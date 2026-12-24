@@ -1,4 +1,5 @@
-import { Button, Chip, GlassObject, Overlay } from "../../design-system/components";
+import { ObjectLayer } from "../../components/ObjectLayer";
+import { Button, Chip, GlassObject } from "../../design-system/components";
 import type { PublicBeat } from "./publicProfileApi";
 
 export interface VisitorActions {
@@ -15,32 +16,29 @@ export function visitorSaveAction(actions: VisitorActions, beat: PublicBeat, isO
   return () => onSaveCopy(beat);
 }
 
-export function VisitorBeatObject({ beat, cover, onClose, onPlay, onDownload, onSaveCopy, onReport, notice, saving }: {
-  beat: PublicBeat; cover?: string; notice?: string; saving?: boolean; onClose: () => void; onPlay?: () => void; onDownload?: () => void; onSaveCopy?: () => Promise<void>; onReport?: () => void;
+export function VisitorBeatObject({ beat, cover, tagColors, onClose, onEdit, onPlay, onDownload, onSaveCopy, onReport, saving }: {
+  beat: PublicBeat; cover?: string; /** By normalised name. */ tagColors: Readonly<Record<string, string>>; /** The owner's own beat, opened by its link. */ onEdit?: () => void; saving?: boolean; onClose: () => void; onPlay?: () => void; onDownload?: () => void; onSaveCopy?: () => Promise<void>; onReport?: () => void;
 }) {
-  return <Overlay onClose={onClose}>
-    <GlassObject size="large" labelledBy="public-beat-heading" tint={cover} onClose={onClose} style={{ width: 860 }}>
-      <div className="vx-beat">
-        <div>
-          {cover && <img className="vx-beat-cover" src={cover} alt="" />}
-          <div className="vx-acts">
+  return <ObjectLayer kind="beat" onClose={onClose}>
+    <GlassObject size="large" labelledBy="public-beat-heading" tint={cover} onClose={onClose}>
+      <div className="bgo-beat">
+        <div className="bgo-beat-left">
+          <div className="bgo-beat-cover">{cover && <img src={cover} alt="" />}</div>
+          <div className="bgo-acts">
             <Button size={36} variant="primary" icon="play" disabled={!onPlay} onClick={onPlay}>Play</Button>
+            {onEdit && <Button size={36} icon="edit" onClick={onEdit}>Edit</Button>}
             {onDownload && <Button size={36} icon="download" label="Download" onClick={onDownload} />}
             {onSaveCopy && <Button size={36} disabled={saving} onClick={onSaveCopy}>Save a copy</Button>}
             {onReport && <Button size={36} onClick={onReport}>Report</Button>}
           </div>
         </div>
-        <div>
-          {notice && <p role="status">{notice}</p>}
+        <div className="bgo-beat-right">
           <h2 id="public-beat-heading">{beat.name}</h2>
-          <div className="vx-by">{beat.owner.handle}</div>
-          <div className="vx-facts">
-            {beat.bpm !== null && <div><small>BPM</small><b>{beat.bpm}</b></div>}
-            {beat.key && <div><small>Key</small><b>{beat.key}</b></div>}
-          </div>
-          <div className="vx-chips">{beat.tags.map(tag => <Chip key={tag}>{tag.toLowerCase()}</Chip>)}</div>
+          <div className="bgo-by">{beat.owner.handle}</div>
+          <div className="bgo-facts"><div><small>BPM</small><b>{beat.bpm ?? "—"}</b></div><div><small>Key</small><b>{beat.key || "—"}</b></div></div>
+          <div className="bgo-chips">{beat.tags.length ? beat.tags.map(tag => <Chip key={tag} color={tagColors[tag.trim().toLowerCase()]}>{tag.toLowerCase()}</Chip>) : <small>No tags</small>}</div>
         </div>
       </div>
     </GlassObject>
-  </Overlay>;
+  </ObjectLayer>;
 }

@@ -1,6 +1,7 @@
 // «My profile»: capturas de la ventana única del perfil en computadora (1440×900) y en teléfono (390×844) sobre el fixture
 // tests/visual/folders.html con `looks=1` (la Gallery real con dobles: perfil, foto por piezas e invitaciones). Todo local.
-// Uso: node scripts/prueba-manual/sonda-mi-perfil.mjs <carpeta de salida fuera del repo> <carpeta temporal>
+// Con `publico` al final solo mira la página pública (`open=page`): propia y ajena, tres perfiles, oscuro y claro, menú de un beat.
+// Uso: node scripts/prueba-manual/sonda-mi-perfil.mjs <carpeta de salida fuera del repo> <carpeta temporal> [publico]
 import path from 'node:path';
 import { createServer } from 'vite';
 import { remote } from 'webdriverio';
@@ -66,7 +67,50 @@ const overflowing = () => [...document.querySelectorAll('.bgmp *')].filter((node
 
 const size = () => { const box = document.querySelector('.bg-object:has(> .bgmp)'); const rect = box.getBoundingClientRect(); return { ancho: Math.round(rect.width), alto: Math.round(rect.height), seDesplaza: box.scrollHeight > box.clientHeight + 1 || document.querySelector('.bgo-layer > .bg-scrim').scrollHeight > innerHeight + 1, pantalla: [innerWidth, innerHeight] }; };
 
+/** La página pública: el perfil propio y el ajeno, el menú de un beat (clic derecho; en el teléfono, mantener pulsado) y su ventana. */
+async function publicPage({ browser, shot, tap, say }, phone) {
+  const pre = phone ? 'tel' : 'pc';
+  const open = async (query) => { await browser.url(`${PAGE}&open=page&${query}`); await sleep(3500); };
+  const first = (selector) => browser.$(`.bg-card:has(.bg-card-title) ${selector}`);
+  const menu = async () => {
+    const cover = await first('.bg-card-cover');
+    if (!phone) await cover.click({ button: 'right' });
+    else {
+      const { x, y } = await browser.execute((node) => { const box = node.getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }; }, cover);
+      await browser.action('pointer', { parameters: { pointerType: 'touch' } }).move({ x, y }).down().pause(800).up().perform();
+    }
+    await sleep(500);
+    await say('menú', () => [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent));
+  };
+  for (const [name, query] of [['propio', 'as=purp4821'], ['ajeno-maya', 'as=maya0713&visitor=1'], ['ajeno-kenji', 'as=kenji2208&visitor=1']]) for (const theme of ['oscuro', 'claro']) {
+    await open(`${query}${theme === 'claro' ? '&theme=light' : ''}`);
+    if (!phone) await (await first('.bg-card-cover')).moveTo();
+    await shot(`${pre}-${name}-${theme}`);
+    await say('tags del primer beat', () => { const tags = document.querySelector('.bg-card .bg-card-tags'); return tags && [...tags.children].map((node) => node.textContent || getComputedStyle(node).backgroundColor); });
+    if (name === 'ajeno-kenji') continue;
+    await menu();
+    await shot(`${pre}-${name}-${theme}-menu`);
+    await open(`${query}${theme === 'claro' ? '&theme=light' : ''}`);
+    await browser.execute(() => { document.querySelector('.lab-gallery-main').scrollTop = 260; });
+    await sleep(500);
+    await shot(`${pre}-${name}-${theme}-bajando`);
+  }
+  await open('as=maya0713&visitor=1');
+  await tap('.bg-card-name > button:not(.bg-card-more)');
+  await shot(`${pre}-ajeno-maya-details`);
+  await open('as=maya0713&visitor=1&theme=light');
+  await tap('.bg-card-name > button:not(.bg-card-more)');
+  await shot(`${pre}-ajeno-maya-details-claro`);
+  await open('as=maya0713&visitor=1');
+  await tap('.bg-pile');
+  await shot(`${pre}-carpeta`);
+  await open('');
+  await shot(`${pre}-vacio`);
+}
+
 try {
+  if (process.argv[4] === 'publico') for (const phone of [false, true]) await session(phone, (tools) => publicPage(tools, phone));
+  else {
   await session(false, async ({ browser, shot, tap, type, say, escape }) => {
     await tap('button[aria-label="Places"]');
     await shot('pc-01-navegacion-public-gallery');
@@ -131,4 +175,5 @@ try {
     await sleep(5000);
     await shot('tel-08-pagina-publica-con-plan');
   });
+  }
 } finally { await server.close(); }

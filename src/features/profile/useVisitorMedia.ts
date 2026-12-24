@@ -5,22 +5,26 @@ import { COVERS_FIRST_MAX_MS, createShareMedia } from "../../share/shareMedia";
 import { createSharePlayer, type ShareTrack } from "../../share/sharePlayer";
 import { audioClock } from "../../share/playbarAudio";
 import { downloadMaster } from "../../share/downloads";
+import { errorNotice, progressNotice, type Notice } from "../../lib/notice";
 import { saveBlobWithBrowser } from "../../lib/saveBlob";
 import { ownerArtwork } from "./ownerArtwork";
 import type { PublicBeat, PublicProfileApi } from "./publicProfileApi";
 
 /** `owner()`: the viewer's confirmed account when the server says it is the owner, so their own covers come from this browser's Gallery cache. */
-function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => void, notice: (text: string) => void, owner: () => Promise<string | null> | null) {
+function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => void, notify: (notice: Notice | null) => void, owner: () => Promise<string | null> | null) {
   const controller = new AbortController();
   const { signal } = controller;
   const api = profile.visitor(handle, signal);
   const audio = new Audio();
+  // Playing again takes back only what was said here: «Link copied» is not its to dismiss.
+  let said = false;
+  const notice = (next: Notice | null) => { if (next || said) notify(next); said = next !== null; };
   const runtime = new WebTransportWorkerClient(undefined, { visitor: true });
   const update = () => { if (!signal.aborted) refresh(); };
   for (const event of ["play", "pause", "ended", "playing"]) audio.addEventListener(event, update);
   const transport = createShareTransport({
     api, runtime,
-    onBusy: () => notice("Too many people are listening right now. Trying again…"),
+    onBusy: () => notice(progressNotice("Too many people are listening right now. Trying again…")),
     active: () => document.visibilityState === "visible" || !audio.paused,
   });
   const media = createShareMedia({ api, transport, localArtwork: ownerArtwork(owner) });
@@ -34,10 +38,10 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
     access: (id, abort) => media.access(id, "MASTER", abort),
     read: (file, offset, length, abort) => media.read(file, offset, length, abort),
     onChange: state => {
-      if (state.mode) notice("");
+      if (state.mode) notice(null);
       if (state.error && !signal.aborted) {
         current = undefined;
-        notice("Couldn't play this beat");
+        notice(errorNotice("Couldn't play this beat"));
       }
       update();
     },
@@ -77,7 +81,7 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
       void media.artworkIdle(COVERS_FIRST_MAX_MS).then(() => { if (!signal.aborted) prepare(beat); });
     },
     onPlay(beat: PublicBeat) {
-      notice("");
+      notice(null);
       if (current?.beatId === beat.beatId) { player.toggle(); return; }
       current = beat;
       player.play(indexOf(beat));
@@ -96,7 +100,7 @@ function visitorMedia(profile: PublicProfileApi, handle: string, refresh: () => 
   };
 }
 
-export function useVisitorMedia(api: PublicProfileApi, handle: string | undefined, notice: (text: string) => void, owner: () => Promise<string | null> | null = () => null) {
+export function useVisitorMedia(api: PublicProfileApi, handle: string | undefined, notice: (notice: Notice | null) => void, owner: () => Promise<string | null> | null = () => null) {
   const [, refresh] = useReducer(n => n + 1, 0);
   const [media, setMedia] = useState<ReturnType<typeof visitorMedia>>();
   // Read when a cover is asked for, not when the media is made: the restored session may arrive after it.

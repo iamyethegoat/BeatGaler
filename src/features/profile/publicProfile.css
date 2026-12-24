@@ -1,18 +1,17 @@
 /* Public profile and public folder: a Gallery page (the approved design, Studio's Gallery2 Visual «profile»). The page, its header,
    its veil and its grid are the Gallery's own (gallery.css, shell.css); here is only what a profile adds: the colours of the
-   picture behind everything, the hero, the folder's head, the empty notes and the beat object. */
+   picture behind everything, the hero, the folder's head and the empty notes. */
 
-/* The picture's two colours, as soft stains behind the page (ProfileAura). */
-.bgp .vx-aura { position: fixed; inset: 0; z-index: 0; opacity: .07; pointer-events: none; overflow: hidden; }
-:root[data-theme="light"] .bgp .vx-aura { opacity: .14; }
-.bgp .vx-aura > i { position: absolute; filter: blur(110px); border-radius: 58% 42% 63% 37% / 45% 60% 40% 55%; }
-.bgp .vx-aura > i:nth-child(1) { left: 52%; top: -18%; width: 760px; height: 560px; transform: rotate(-28deg); }
-.bgp .vx-aura > i:nth-child(2) { left: 4%; top: 48%; width: 900px; height: 520px; transform: rotate(18deg); }
-.bgp .vx-aura::after { content: ""; position: absolute; inset: 0; opacity: .5; mix-blend-mode: overlay; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)'/%3E%3C/svg%3E"); }
+/* The picture's two colours, as quiet lights behind the page (ProfileAura), under a still grain that keeps such faint gradients from
+   showing steps. */
+.bgp-aura { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.bgp-aura > svg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .13; }
+:root[data-theme="light"] .bgp-aura > svg { opacity: .16; }
+.bgp-aura::after { content: ""; position: absolute; inset: 0; opacity: .035; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)'/%3E%3C/svg%3E"); }
 .bgp > .lab-gallery-main { z-index: 1; }
 
-/* Over the stains the veil is much lighter and always there, so nothing changes colour with the first scroll (as in Studio). */
-.bgp .bgs-veil { opacity: 1; background: linear-gradient(90deg, rgba(var(--bg-page-rgb), .1) 0%, rgba(var(--bg-page-rgb), .25) 22%, rgba(var(--bg-page-rgb), .25) 62%, rgba(var(--bg-page-rgb), .1) 80%, rgba(var(--bg-page-rgb), .1) 100%); }
+/* Over the page's lights the veil under the header is much lighter: they go on behind it. */
+.bgp .bgs-veil { background: linear-gradient(90deg, rgba(var(--bg-page-rgb), .1) 0%, rgba(var(--bg-page-rgb), .25) 22%, rgba(var(--bg-page-rgb), .25) 62%, rgba(var(--bg-page-rgb), .1) 80%, rgba(var(--bg-page-rgb), .1) 100%); }
 /* Without tags the header keeps its two ends apart. */
 .bgp-gap { flex: 1; }
 
@@ -28,53 +27,45 @@
 .bgp-hero > p { color: var(--bg-text-3); margin: 0 0 18px; }
 .bgp-hero > div { display: flex; gap: 8px; }
 
-.bgp-head { margin: 4px 0 32px; }
-.bgp-head > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 0; }
-.bgp-head > p { color: var(--bg-text-3); margin: 2px 0 0; display: flex; align-items: center; gap: 8px; }
+.bgp-place { margin: 4px 0 32px; }
+.bgp-place > h1 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 0; }
+.bgp-place > p { color: var(--bg-text-3); margin: 2px 0 0; display: flex; align-items: center; gap: 8px; }
 
 .bgp-face { width: 20px; height: 20px; border-radius: 50%; }
 .bgp-monogram { display: inline-grid; place-items: center; flex: none; background: var(--bg-fill-2); color: var(--bg-text-2); }
 .bgp-hero > .bgp-monogram { font-size: 40px; }
 .bgp-empty { margin: 28px 0 0; text-align: center; color: var(--bg-text-3); }
 
-/* Cards. */
+/* Cards: the Gallery's. The cover without a player to press shows its symbol. */
 .bgp button, .bgp a { touch-action: manipulation; }
-.bgp .public-beat-title { color: inherit; font: inherit; border: 0; padding: 0; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.bgp .lab-gallery-grid > .bg-card { width: 100%; }
 .bgp .bg-card-cover:disabled { cursor: default; }
 .bgp .bg-card-cover:disabled > .bg-icon { opacity: 1; }
-/* The beat menu sits in a span inside .bg-card-name, which clips its children: let only the menu host overflow. */
-.bgp .bg-card-name > span:has(> .bg-card-more) { margin-left: auto; overflow: visible; }
 .bgp .bg-pile:empty::before, .bgp .bg-pile:empty::after { content: ""; position: absolute; inset: 8%; border-radius: 10px; background: var(--bg-fill-2); box-shadow: var(--bg-edge); transform: rotate(-9deg); }
 .bgp .bg-pile:empty::after { transform: rotate(7deg); }
+.bgp .bgo-beat-cover > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* A visitor has up to four actions: they stay on one line under the cover. */
+.bgp .bgo-acts { gap: 4px; }
 
-/* The beat object (VisitorBeatObject). */
-.bgp .vx-beat { display: grid; grid-template-columns: 300px 1fr; gap: 32px; padding: 16px; }
-.bgp .vx-beat-cover { width: 300px; max-width: 100%; aspect-ratio: 1; height: auto; border-radius: var(--bg-r-24); object-fit: cover; display: block; box-shadow: 0 40px 60px -30px #000; background: #161617; }
-.bgp .vx-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 20px; }
-.bgp .vx-beat h2 { font-size: 34px; font-weight: 600; letter-spacing: -.8px; margin: 4px 60px 2px 0; line-height: 1.15; }
-.bgp .vx-facts { display: flex; gap: 32px; margin: 22px 0 18px; }
-.bgp .vx-facts > div > small { display: block; font-size: 12px; color: var(--bg-text-3); }
-.bgp .vx-facts > div > b { font-size: 20px; font-weight: 600; }
-.bgp .vx-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
-.bgp .vx-by { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--bg-text-2); margin-top: 8px; }
-
-/* Phone: kept as it worked until the phone gets its own design (owner, 2026-12-18). The tags take a second row of the header,
-   the grid two or three covers wide with a small gap, a smaller hero. Nothing here shapes the desktop. */
+/* Phone: the tags take a second row of the header, with the tools at the end of the first; the grid two or three covers wide with a small gap,
+   a smaller hero. Nothing here shapes the desktop. */
 @media (max-width: 699px) {
   .bgp { --gallery-grid-column-gap: 12px; --gallery-grid-row-gap: 18px; }
   .bgp .bgs-header { height: auto; }
   .bgp .bgs-header-row { height: auto; flex-wrap: wrap; row-gap: 6px; }
+  .bgp .bgs-header-row > .bgs-tools { margin-left: auto; }
   .bgp .bgs-header-row > .bgs-tags { order: 1; flex: 1 0 100%; height: 40px; padding: 0; justify-content: flex-start; }
+  .bgp .bgs-header-row > .bgs-tags:not([data-more-left]) { --fade-left: 0px; }
   .bgp .bgs-header-row > .bgs-tags .bgs-tag { font-size: 15px; }
   .bgp .bgs-header-row > .bgs-tags .bgs-tags-track { gap: 20px; }
-  .bgp > .lab-gallery-main { padding-top: 72px; }
-  .bgp:has(.bgs-tags) > .lab-gallery-main { padding-top: 118px; }
+  :root .bgs-page.bgp > .lab-gallery-main { padding-top: calc(72px + var(--safe-top, 0px)); }
+  :root .bgs-page.bgp:has(.bgs-tags) > .lab-gallery-main { padding-top: calc(118px + var(--safe-top, 0px)); }
+  :root .bgs-page.bgp:has(.bgs-tags) .bgs-veil { height: calc(200px + var(--safe-top, 0px)); } /* as far down as the tags, which stay put here */
   .bgp .bgs-brand { font-size: 22px; }
   .bgp-hero { margin-bottom: 18px; padding-top: 0; }
   .bgp-hero > .bgp-face { width: 96px; height: 96px; }
   .bgp-name > h1 { font-size: 28px; }
-  .bgp-head { margin-bottom: 22px; }
-  .bgp-head > h1 { font-size: 28px; }
-  .bgp .vx-beat { grid-template-columns: 1fr; gap: 16px; }
-  .bgp .vx-beat > div:first-child { order: 1; }
+  .bgp-place { margin-bottom: 22px; }
+  .bgp-place > h1 { font-size: 28px; }
+  .bgp .bgo-beat { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }

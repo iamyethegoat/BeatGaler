@@ -29,7 +29,7 @@ function liftCard(card: HTMLElement, x: number, y: number) {
   // A cover drawn on a canvas does not come with the copy.
   const drawn = card.querySelectorAll("canvas");
   copy.querySelectorAll("canvas").forEach((canvas, at) => { if (drawn[at].width) canvas.getContext("2d")?.drawImage(drawn[at], 0, 0); });
-  copy.classList.add("bg-hold-card");
+  copy.classList.add("bg-root", "bg-hold-card"); // out of its page it still needs the system's ink and font
   copy.setAttribute("aria-hidden", "true");
   for (const id of ["data-beat-card-id", "data-beat-slot-id"]) copy.removeAttribute(id);
   Object.assign(copy.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, transformOrigin: `${x - box.left}px ${y - box.top}px`, pointerEvents: "none" });
