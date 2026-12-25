@@ -31,7 +31,10 @@ jobs:
       - name: Avisos de seguridad del Cloud
         if: always()
         run: npm --prefix cloud-server audit --audit-level=high
-      - name: Avisos de seguridad de la Web
+      - name: Avisos de seguridad de lo que la Web publica
+        if: always()
+        run: npm audit --omit=dev --audit-level=high
+      - name: Avisos de seguridad de las herramientas de desarrollo
         if: always()
         run: npm audit --audit-level=high
 
