@@ -8,7 +8,7 @@
 //  - Licencia cobrada y entregada con el impuesto rechazado: no se puede deshacer. Queda abierto (TAX_NOT_CHARGED) para el operador.
 
 const crypto = require('crypto');
-const { recordEvent } = require('./store');
+const { recordEvent } = require('./order-record');
 const { isCharged, mainCapture } = require('./paypal');
 const { createTaxRows } = require('./tax-payment');
 

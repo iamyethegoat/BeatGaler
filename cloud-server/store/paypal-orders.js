@@ -12,7 +12,7 @@
 const { sharedTx } = require('../catalog/library-tx');
 const { PaymentError } = require('./payment-error');
 const { NotReady, mismatchOf, createPayments } = require('./payments');
-const { recordEvent } = require('./store');
+const { recordEvent } = require('./order-record');
 const { DeliveryError } = require('./delivery');
 const { isCharged, mainCapture, minorOf, noticeParts } = require('./paypal');
 const { createPaypalTaxes } = require('./paypal-tax');

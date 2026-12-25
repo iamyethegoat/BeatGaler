@@ -13,7 +13,7 @@ const { recordError } = require('../error-log');
 const { PaymentError } = require('./payment-error');
 const { DELIVERY_ATTEMPTS, NotReady, iso2, createPayments } = require('./payments');
 const { StripeError, verifyWebhook, ACCOUNT_RE } = require('./stripe');
-const { ORDER_ID_RE, recordEvent } = require('./store');
+const { ORDER_ID_RE, recordEvent } = require('./order-record');
 const { DeliveryError } = require('./delivery');
 
 const MAX_ATTEMPTS = 12;

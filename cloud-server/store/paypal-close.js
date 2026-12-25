@@ -7,7 +7,8 @@ const { CatalogQueryError, notFound } = require('../catalog/cursor');
 const { sharedTx } = require('../catalog/library-tx');
 const { closeInTx } = require('./delivery');
 const { isCharged } = require('./paypal');
-const { ORDER_ID_RE, conflict } = require('./store');
+const { conflict } = require('./inputs');
+const { ORDER_ID_RE } = require('./order-record');
 
 // api: createPaypalClient. dryRun → { plan }; si no → { result }
 async function closePaypalOrder({ pool, api, orderId, note, moderator, dryRun = true }) {

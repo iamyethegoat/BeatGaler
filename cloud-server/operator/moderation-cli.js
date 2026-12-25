@@ -6,7 +6,7 @@
 const { OperatorError, usage, stop, parseArgs } = require('./cli-args');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createModerationDesk } = require('../catalog/moderation');
-const { salesByCountry, storeIssues } = require('../store/store');
+const { salesByCountry, storeIssues } = require('../store/operator-reports');
 const { taxByQuarter, unfinishedTaxes } = require('../store/tax-report');
 const { closePaypalOrder } = require('../store/paypal-close');
 const { createPaypalClient } = require('../store/paypal');

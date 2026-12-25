@@ -22,7 +22,8 @@ const { nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, refreshBeatTagFacets
 const { prependRank } = require('../catalog/operations');
 const licenses = require('./licenses');
 const { recordError } = require('../error-log');
-const { TOKEN_RE, conflict, orderHolder, orderPath, recordEvent } = require('./store');
+const { conflict } = require('./inputs');
+const { TOKEN_RE, orderHolder, orderPath, recordEvent } = require('./order-record');
 
 const MAIL_RETRY_MS = 60 * 60_000;
 const HOLD_GENERATION = 'order'; // las retenciones de un pedido no viven en ninguna generación de biblioteca

@@ -6,7 +6,7 @@
 // se paga ni se entrega. Si quien pagó es de un país con impuesto y declaró otro (vat.js), la venta se anula y se devuelve. Todo es idempotente, y un pedido cerrado (REFUNDED, REVOKED, EXPIRED) no se reabre con un «pagado» tardío.
 
 const { sharedTx } = require('../catalog/library-tx');
-const { recordEvent } = require('./store');
+const { recordEvent } = require('./order-record');
 const { DeliveryError } = require('./delivery');
 
 const DELIVERY_ATTEMPTS = 4; // un pago cobrado que no se puede entregar: tras estos intentos se devuelve
