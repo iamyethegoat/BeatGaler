@@ -21,20 +21,46 @@ const visitorOwner = (visitorHash) => {
 };
 
 // drawers: createDrawers({ principal: 'VISITOR' }). Con otro papel daría bots TRANSPORT a un anónimo: el constructor lo rechaza.
-function createVisitorDirect({ drawers = null, sessionSource = null, bindBuilder = null, sessionTtlCapS = 900, now = () => new Date(), log = () => {} } = {}) {
+function createVisitorDirect({
+  drawers = null,
+  sessionSource = null,
+  bindBuilder = null,
+  sessionTtlCapS = 900,
+  now = () => new Date(),
+  log = () => {},
+} = {}) {
   if (!drawers || drawers.principal !== 'VISITOR') throw new Error('createVisitorDirect requires VISITOR drawers');
-  if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function') throw new Error('createVisitorDirect requires sessionSource and bindBuilder');
+  if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function')
+    throw new Error('createVisitorDirect requires sessionSource and bindBuilder');
   const warm = new Set();
   // botId → { originHash, at } del último informe de flood sin quórum.
   const floodReports = new Map();
 
   // Sin sessionId reserva (puerta y origen); con sessionId renueva o releva; con tempAuthMetadata vincula la clave temporal.
-  async function session({ visitorHash, sessionId = null, tempAuthMetadata = null, rebind = false, doorId = null, originHash = null } = {}) {
+  async function session({
+    visitorHash,
+    sessionId = null,
+    tempAuthMetadata = null,
+    rebind = false,
+    doorId = null,
+    originHash = null,
+  } = {}) {
     const owner = visitorOwner(visitorHash);
     if (sessionId === null && tempAuthMetadata !== null) throw inputInvalid('SESSION_ID');
     const expiresAt = tempAuthExpiresAt(tempAuthMetadata, now(), sessionTtlCapS);
     const reserve = () => drawers.reserveLease({ ...owner, warmBotIds: [...warm], doorId, originHash });
-    const r = await buildBootstrap({ drawers, owner, sessionId, expiresAt, tempAuthMetadata, rebind, reserve, sessionSource, bindBuilder, requireWritable: false });
+    const r = await buildBootstrap({
+      drawers,
+      owner,
+      sessionId,
+      expiresAt,
+      tempAuthMetadata,
+      rebind,
+      reserve,
+      sessionSource,
+      bindBuilder,
+      requireWritable: false,
+    });
     warm.add(r.lease.botId);
     if (r.ms >= 2000) log(`[visitor-direct] slow session authorization ms=${r.ms} bind=${tempAuthMetadata !== null}`);
     return r.body;
@@ -53,7 +79,9 @@ function createVisitorDirect({ drawers = null, sessionSource = null, bindBuilder
     if (!Number.isFinite(retryAfterMs)) throw inputInvalid('RETRY_AFTER');
     if (retryAfterMs <= FLOOD_MIN_MS) return { accepted: false };
     let lease;
-    try { lease = await drawers.liveLease({ ...owner, sessionId }); } catch (error) {
+    try {
+      lease = await drawers.liveLease({ ...owner, sessionId });
+    } catch (error) {
       if (error && error.code === 'SESSION_LEASE_INVALID') return { accepted: false };
       throw error;
     }
