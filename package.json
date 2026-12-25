@@ -30,7 +30,6 @@
     "test:cloud:integration": "node scripts/run-cloud-tests.mjs --integration"
   },
   "dependencies": {
-    "@breezystack/lamejs": "1.2.7",
     "@mediabunny/mp3-encoder": "1.66.5",
     "@mtcute/web": "^0.31.0",
     "@polar-sh/checkout": "^0.6.0",
