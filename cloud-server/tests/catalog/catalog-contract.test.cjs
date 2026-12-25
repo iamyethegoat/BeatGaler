@@ -195,9 +195,8 @@ test('0084: ningún módulo del servidor lee catalog_access_0084_archive', () =>
   assert.deepEqual(naming.sort(), [path.join('catalog', 'backup.js'), 'postgres-migrations.js']);
 });
 
-test('beatIdIssues coincide con D-06 y el fixture t01-id-astral', () => {
-  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'catalog', 't01-id-astral.json'), 'utf8'));
-  const [ok, tooLong, mixed] = fx.beats.map((b) => b.id);
+test('beatIdIssues coincide con D-06: el largo se mide en UTF-16, también con caracteres astrales', () => {
+  const [ok, tooLong, mixed] = ['😀'.repeat(128), '😀'.repeat(129), `${'a'.repeat(255)}😀`];
   assert.deepEqual(contract.beatIdIssues(ok), []);
   assert.ok(contract.beatIdIssues(tooLong).includes('UTF16_LENGTH'));
   assert.ok(contract.beatIdIssues(mixed).includes('UTF16_LENGTH'));

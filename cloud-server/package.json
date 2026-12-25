@@ -6,20 +6,11 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "test:containment": "node ../scripts/regression-http-containment.mjs",
-    "test:auth-hardening": "node tests/auth-public-registration-hardening.test.cjs && node tests/email-verification-authority.test.cjs && node tests/auth-identity-preflight.test.cjs && node tests/pending-signup-safety.test.mjs && node tests/signup-activation-safety.test.cjs && node tests/sensitive-auth-containment.test.cjs && node tests/session-security.test.cjs && node tests/account-lifecycle.test.cjs && node --test tests/access-welcome-activation.test.cjs && node tests/staged-email-change-routes.test.cjs && node tests/account-email-ses-staged.test.cjs && node tests/postgres-schema.test.cjs && node tests/postgres-migration-runner.test.cjs",
     "preflight:auth-identity": "node scripts/auth-identity-preflight.cjs",
     "import:legacy-email-verifications": "node scripts/import-legacy-email-verifications.cjs",
-    "test:billing-v1": "node --test tests/billing-commercial-catalog.test.cjs tests/billing-access-resolver.test.cjs tests/billing-polar-sandbox.test.cjs tests/billing-polar-production.test.cjs tests/billing-polar-sdk-contract.test.cjs tests/billing-polar-lifecycle-adapter.test.cjs tests/billing-polar-renewal-proof.test.cjs tests/billing-polar-daily.test.cjs tests/billing-polar-failure-progress.test.cjs tests/billing-web-runtime.test.cjs tests/billing-web-checkout-runtime.test.cjs tests/billing-webhook-runtime.test.cjs tests/billing-provider-environment-runtime.test.cjs",
     "smoke:aws-secret-provider": "node scripts/aws-secret-provider-smoke.cjs",
-    "smoke:polar-sandbox": "node scripts/polar-sandbox-smoke.cjs",
     "preflight:web-billing": "node scripts/web-billing-preflight.cjs",
-    "billing:reconcile": "node scripts/billing-reconcile-user.cjs",
-    "preflight:polar-sandbox-e2e": "node --check scripts/polar-sandbox-e2e.cjs && node --check scripts/polar-sandbox-e2e-guard.cjs && node --check billing-polar-renewal-proof.js && node --check scripts/polar-sandbox-daily-e2e.cjs && node --check scripts/polar-sandbox-daily-config.cjs && node --check scripts/polar-sandbox-daily-state.cjs && node --check scripts/polar-sandbox-failure-progress.cjs && node --check scripts/polar-sandbox-failed-renewal-e2e.cjs",
-    "e2e:polar-sandbox": "node scripts/polar-sandbox-e2e-guard.cjs",
-    "test:billing-checkout-pg": "node --test tests/billing-checkout-persistent.integration.cjs",
-    "test:billing-webhook-pg": "node --test tests/billing-webhook-durable.integration.cjs",
-    "test:billing-lifecycle-pg": "node --test tests/billing-lifecycle.integration.cjs",
-    "test:billing-reconciliation-pg": "node --test tests/billing-reconciliation.test.cjs tests/billing-reconciliation-runtime.test.cjs"
+    "billing:reconcile": "node scripts/billing-reconcile-user.cjs"
   },
   "keywords": [],
   "author": "",

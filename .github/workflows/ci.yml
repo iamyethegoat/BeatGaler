@@ -1,59 +1,25 @@
-# CI de V1: Web y Cloud se comprueban en cada push a `main` o a una rama de revisión `local/**` que cambie código, pruebas,
-# scripts o migraciones SQL. El catálogo PostgreSQL (suites con su descriptor y PG efímero) sigue en catalog-checks.yml.
-# Los workflows de pull_request existentes no se tocan (pueden ser checks requeridos de la protección de main).
-# Sin secretos, AWS, Telegram ni producción: PostgreSQL es un service container desechable sin datos, con centinela.
-name: CI V1 - Web y Cloud
+# Todo lo que se comprueba en cada subida, a cualquier rama y una sola vez por commit: un PR enseña el resultado del commit que propone
+# (por eso no hay disparador `pull_request`, que lo repetiría). Sin filtro de rutas: el check obligatorio siempre contesta.
+# `CI completo` resume los demás trabajos: es el que se exige para unir a main y el que mira scripts/aws/deploy.sh antes de publicar.
+# Sin secretos ni servicios reales: el PostgreSQL es un contenedor desechable, de la misma versión mayor que producción.
+name: CI
 
 on:
   push:
-    branches:
-      - main
-      - 'local/**'
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'cloud-server/**'
-      - 'scripts/**'
-      - 'public/**'
-      - 'index.html'
-      - 'share.html'
-      - 'deploy/web/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vite.config.ts'
-      - 'tsconfig*.json'
-      - '.node-version'
-      - '.github/workflows/ci.yml'
-  pull_request:
-    branches:
-      - main
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'cloud-server/**'
-      - 'scripts/**'
-      - 'public/**'
-      - 'index.html'
-      - 'share.html'
-      - 'deploy/web/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vite.config.ts'
-      - 'tsconfig*.json'
-      - '.node-version'
-      - '.github/workflows/ci.yml'
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-v1-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}
+  # En main no se corta: un commit que se va a publicar necesita su resultado.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   web:
-    name: Web (typecheck, unit, component-dom, integration, guardas, build)
+    name: Web
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -66,41 +32,34 @@ jobs:
           cache: npm
       - name: Instalar dependencias bloqueadas
         run: npm ci --no-audit --no-fund
-      - name: Pruebas Web (npm run test:web)
+      - name: La versión es la misma en todos los manifiestos
+        run: npm run version:check
+      - name: Tipos y pruebas (npm run test:web)
         run: npm run test:web
-      - name: Prueba TLS readiness del deploy Web
-        run: bash tests/v1-web-tls-readiness.test.sh
-      - name: Prueba release-switch Web (symlink atomico, solo Linux)
-        run: bash tests/v1-web-release-switch.test.sh
-      - name: Prueba nginx real de los enlaces compartidos (/p/, /l/, gzip, log enmascarado)
+      - name: nginx real con los enlaces compartidos
         run: |
           command -v nginx >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq nginx; }
           bash tests/nginx-share.test.sh
-      - name: Build Web como producción y humo en Chrome del bundle real
+      - name: Instalador Web por SSH (sintaxis, espera de TLS y cambio de release)
+        run: |
+          bash -n deploy/web/install-web-production.sh
+          pwsh -NoProfile -Command '[void][scriptblock]::Create((Get-Content -Raw scripts/deploy-web-production.ps1))'
+          bash tests/v1-web-tls-readiness.test.sh
+          bash tests/v1-web-release-switch.test.sh
+      - name: Build como en producción, con sus límites y sus guardas
         run: |
           npm run build:web
-          node scripts/metrics/share-bundle-budget.mjs
-          npm run test:web:smoke
+          node scripts/share-bundle-budget.mjs
+          node scripts/test-public-operations-pages.mjs --dist
+          node scripts/regression-task-5.1-hardening.mjs
+          grep -R --include='*.js' -q '/beatgaler-api' dist
+      - name: La Web construida abre en Chrome
+        run: npm run test:web:smoke
 
   cloud:
-    name: Cloud (unitarias + integración PostgreSQL efímero)
+    name: Cloud
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:16@sha256:c1b3783309b6499c795eed7c20135a1a4d25cae1b575c3d52c6f536129a1b109
-        env:
-          POSTGRES_USER: bg_ci_admin
-          # Contenedor efímero del job; no es credencial de ningún entorno real.
-          POSTGRES_PASSWORD: bg-ci-ephemeral
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U bg_ci_admin -d postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    env:
-      CI: 'true'
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,68 +71,193 @@ jobs:
           cache-dependency-path: cloud-server/package-lock.json
       - name: Instalar dependencias de cloud-server sin scripts
         run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
-      - name: Cloud unitarias (scripts/run-cloud-tests.mjs)
-        run: node scripts/run-cloud-tests.mjs --out "$RUNNER_TEMP/cloud-test-logs"
-      - name: Centinela de la instancia PostgreSQL efímera
-        env:
-          BEATGALER_CLOUD_TEST_ADMIN_URL: postgres://bg_ci_admin:bg-ci-ephemeral@127.0.0.1:5432/postgres
-        run: |
-          id="bgct-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(node -e "process.stdout.write(require('crypto').randomBytes(16).toString('hex'))")"
-          echo "BEATGALER_CLOUD_TEST_INSTANCE_ID=$id" >> "$GITHUB_ENV"
-          BEATGALER_CLOUD_TEST_INSTANCE_ID="$id" node -e "
-            const { Client } = require('./cloud-server/node_modules/pg');
-            const c = new Client({ connectionString: process.env.BEATGALER_CLOUD_TEST_ADMIN_URL });
-            (async () => { await c.connect();
-              await c.query('CREATE SCHEMA bg_test_lab');
-              await c.query('CREATE TABLE bg_test_lab.lab_identity(instance_id text PRIMARY KEY)');
-              await c.query('INSERT INTO bg_test_lab.lab_identity VALUES (\$1)', [process.env.BEATGALER_CLOUD_TEST_INSTANCE_ID]);
-              await c.end(); console.log('sentinel ok'); })().catch((e) => { console.error(e.message); process.exit(1); });"
-      - name: Cloud integración PostgreSQL efímero
-        env:
-          BEATGALER_CLOUD_TEST_ADMIN_URL: postgres://bg_ci_admin:bg-ci-ephemeral@127.0.0.1:5432/postgres
-        run: node scripts/run-cloud-tests.mjs --integration --out "$RUNNER_TEMP/cloud-test-logs"
-      - name: Subir logs completos de Cloud que fallan
+      - name: Pruebas sin base de datos
+        run: node scripts/run-cloud-tests.mjs --out "$RUNNER_TEMP/registros"
+      - name: Guardar los registros de lo que falla
         if: failure()
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: cloud-test-logs
-          path: ${{ runner.temp }}/cloud-test-logs
+          name: cloud
+          path: ${{ runner.temp }}/registros
           if-no-files-found: ignore
 
-  metrics:
-    name: Trinquete de métricas
+  cloud-postgres:
+    name: Cloud con PostgreSQL (${{ matrix.grupo }}/3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        grupo: [1, 2, 3]
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_USER: bg_ci_admin
+          # Contenedor desechable del trabajo; no es credencial de ningún entorno real.
+          POSTGRES_PASSWORD: bg-ci-ephemeral
+          POSTGRES_DB: postgres
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U bg_ci_admin -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      BEATGALER_CLOUD_TEST_ADMIN_URL: postgres://bg_ci_admin:bg-ci-ephemeral@127.0.0.1:54329/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: cloud-server/package-lock.json
+      - name: Instalar dependencias de cloud-server sin scripts
+        run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
+      - name: Centinela del PostgreSQL desechable
+        run: node scripts/ci/centinela-pg.cjs
+      - name: Pruebas con base de datos
+        run: node scripts/run-cloud-tests.mjs --integration --grupo ${{ matrix.grupo }}/3 --out "$RUNNER_TEMP/registros"
+      - name: Guardar los registros de lo que falla
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cloud-postgres-${{ matrix.grupo }}
+          path: ${{ runner.temp }}/registros
+          if-no-files-found: ignore
+
+  catalogo:
+    name: Catálogo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    # En un contenedor: el PostgreSQL no se publica en la máquina y la guarda de red solo deja pasar esa dirección
+    # (cloud-server/tests/helpers/catalog-test-descriptor.json fija dirección, versión y centinela).
+    container:
+      image: node:22.23.2-bookworm@sha256:dd5847a04b0deee391fa145f1f4c6d214196668b6bcc7988ebed67249f226844
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_USER: catalog_lab_admin
+          POSTGRES_PASSWORD: catalog-lab-ephemeral
+          POSTGRES_DB: catalog_lab_sentinel
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=en_US.utf8"
+        options: >-
+          --health-cmd "pg_isready -U catalog_lab_admin -d catalog_lab_sentinel"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      CATALOG_TEST_ADMIN_URL: postgres://catalog_lab_admin:catalog-lab-ephemeral@postgres:5432/catalog_lab_sentinel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Instalar dependencias de cloud-server sin scripts
+        run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
+      - name: Pruebas sin base de datos
+        run: node scripts/catalog-check.cjs unit --out tmp/catalog-check/unit
+      - name: Centinela del PostgreSQL desechable
+        run: node scripts/ci/centinela-pg.cjs catalogo
+      - name: Pruebas con base de datos
+        run: node scripts/catalog-check.cjs integration --out tmp/catalog-check/integration
+      - name: Guardar los registros de lo que falla
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: catalogo
+          path: tmp/catalog-check/
+          if-no-files-found: ignore
+
+  recorrido:
+    name: Recorrido
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_USER: bg_ci_admin
+          POSTGRES_PASSWORD: bg-ci-ephemeral
+          POSTGRES_DB: postgres
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U bg_ci_admin -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      BEATGALER_CLOUD_TEST_ADMIN_URL: postgres://bg_ci_admin:bg-ci-ephemeral@127.0.0.1:54329/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            cloud-server/package-lock.json
+      - name: Instalar dependencias bloqueadas
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
+      - name: Centinela del PostgreSQL desechable
+        run: node scripts/ci/centinela-pg.cjs
+      - name: Registro, subida con portada, recarga, sonido y borrado de la cuenta (1280 y 390 px)
+        run: node scripts/recorrido.mjs --salida "$RUNNER_TEMP/recorrido"
+      - name: Guardar las capturas
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: recorrido-capturas
+          path: ${{ runner.temp }}/recorrido/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+  seguridad:
+    name: Seguridad
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .node-version
-      - name: Generar tablas de métricas
-        continue-on-error: true
+      - name: Los secretos de inicio de sesión son solo del Cloud (ni su nombre en la Web o en un flujo)
         run: |
-          mkdir -p metrics-out
-          node scripts/metrics/metrics.mjs . > metrics-out/metrics.tsv
-          node scripts/metrics/classify-tests.mjs . summary > metrics-out/classify-tests.tsv
-          node scripts/metrics/cloud-reach.mjs . summary > metrics-out/cloud-reach.tsv
-          node scripts/metrics/src-reach.mjs . summary > metrics-out/src-reach.tsv
-      - name: Bloquear regresiones de métricas
+          if git grep -nE '((GOOGLE|X)_CLIENT_SECRET|VITE_[A-Z0-9_]*(CLIENT_)?SECRET)' -- src public; then exit 1; fi
+          if git grep -nE '(GOOGLE|X)_CLIENT_SECRET' -- .github; then exit 1; fi
+      - name: Las acciones externas están fijadas a un commit
+        run: node scripts/check-workflow-action-pins.mjs
+      - name: Las licencias de las dependencias están admitidas
+        run: |
+          node scripts/check-npm-licenses.mjs
+          node scripts/check-pg-licenses.mjs
+      - name: Gitleaks sobre los archivos de este commit
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GITLEAKS_VERSION: '8.30.1'
+          GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
         run: |
-          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
-            BASE_SHA=HEAD^
-          fi
-          node scripts/metrics/ratchet.mjs . --against "$BASE_SHA"
-      - name: Publicar métricas
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: metrics
-          path: metrics-out/
-          if-no-files-found: ignore
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 --output "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir . --config .gitleaks.toml --redact=100 --no-banner
+
+  completo:
+    name: CI completo
+    if: always()
+    needs: [web, cloud, cloud-postgres, catalogo, recorrido, seguridad]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Todos los trabajos en verde
+        env:
+          RESULTADOS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTADOS"
+          for resultado in $RESULTADOS; do [ "$resultado" = success ] || exit 1; done

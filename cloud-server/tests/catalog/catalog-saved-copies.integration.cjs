@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S6/S7 — copias guardadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`): dueño A, receptor V, archivos sembrados
+// Ola 5 · S6/S7 — copias guardadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dueño A, receptor V, archivos sembrados
 // como el navegador (Direct B sobre el Telegram FAKE) y las piezas reales: door-store, saved-copies, file-keys, media, queries, purge y el Inbox.
 // Cubre: sin puerta / token ajeno / beat propio → 404 idéntico; INBOX entre no amigos con el grafo real; guardar por
 // LINK; repetición idempotente y clave reutilizada; ALREADY_SAVED; COPY_LIMIT; sufijo de nombre; fuente cambiada entre la lectura y

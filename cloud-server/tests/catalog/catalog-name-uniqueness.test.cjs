@@ -1,6 +1,6 @@
 'use strict';
 // Unicidad de nombres de beats ACTIVOS: normalización del contrato (trim + toLowerCase) y error NAME_TAKEN 409. La serialización concurrente la dan
-// los locks de biblioteca (mutationTx) y se prueba contra PostgreSQL real en el LAB (`scripts/catalog-lab/probe-name-uniqueness.mjs`).
+// los locks de biblioteca (mutationTx) y se prueba contra PostgreSQL real en catalog-commands.integration.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { nameKey, findNameOwner, assertNameFree } = require('../../catalog/name-uniqueness');

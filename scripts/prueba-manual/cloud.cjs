@@ -7,7 +7,7 @@
 //  - Telegram: doble en memoria (catalog-fake-mtproto) con un cajón compartido OPEN y el bot Bot20 como miembro; bytes cifrados (BGE1),
 //    sesiones Direct por arriendo real del Cloud con la clave temporal simulada; sin MASTER (el monitor de membresía falla sin tocar nada);
 //  - worker del catálogo en este mismo proceso (el Telegram falso vive en su memoria) y siembra de la cuenta de ejemplo.
-// No es el LAB de scripts/catalog-lab ni un proveedor real: solo sirve para probar a mano.
+// No es un proveedor real: solo sirve para probar a mano.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -146,7 +146,7 @@ function installDoubles(pool) {
   cloud('./billing-web-runtime').configure = async () => ({ ready: false, failureCode: 'PRUEBA_MANUAL_SIN_COBRO' });
 }
 
-// ---------- Telegram falso, worker y siembra (mismo flujo que scripts/catalog-lab/lab-preload.cjs) ----------
+// ---------- Telegram falso, worker y siembra ----------
 function installTelegram(pool) {
   const { Api } = cloud('telegram');
   const bigInt = cloud('big-integer');

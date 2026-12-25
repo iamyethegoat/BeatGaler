@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { remote } from 'webdriverio';
-import { localChromeOptions, sleep } from '../catalog-lab/browser-common.mjs';
+import { localChromeOptions, sleep } from './navegador.mjs';
 import { confirmSignupCode, logIn, register } from './entrada.mjs';
 
 const { values } = parseArgs({ options: { app: { type: 'string', default: 'http://127.0.0.1:5170' }, salida: { type: 'string' }, clave: { type: 'string' }, correo: { type: 'string', default: 'demo@prueba.local' }, registro: { type: 'boolean', default: false }, bandeja: { type: 'string', default: 'http://127.0.0.1:5172' } } });

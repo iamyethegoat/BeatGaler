@@ -1,6 +1,6 @@
 'use strict';
 // T07 / E68 — «Remove» de portada = DESVINCULAR en PostgreSQL (decisión del propietario 2026-11-17), contra PostgreSQL real aislado
-// (`node scripts/catalog-check.cjs T07`) con el servidor Telegram FAKE detrás del adaptador real del gateway. Demuestra:
+// (`node scripts/catalog-check.cjs integration`) con el servidor Telegram FAKE detrás del adaptador real del gateway. Demuestra:
 //  - PATCH {artwork:null} + expectedVersion: slot ARTWORK eliminado, versión de archivo RETIRED (+35 días), version/revisión +1, evento, DTO sin portada;
 //  - el objeto físico y sus filas (media_objects PRESENT, partes, ubicaciones) NO se tocan y los bytes originales siguen descargables del proveedor;
 //  - ni el worker (todos los jobs), ni la purga solicitada sobre la papelera, ni un tick posterior borran nada (0 deleteMessage, 0 journal), ni siquiera

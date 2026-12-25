@@ -1,5 +1,5 @@
 'use strict';
-// T09 — Intenciones, reservas y máquina de estados contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T09`).
+// T09 — Intenciones, reservas y máquina de estados contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`).
 // C(T09): free con una plaza y dos imports = una sola reserva; tombstone; cancel/expire/renew races; downgrade; key reusada con otro
 // body; reserva en conflicto; retry tras COMMITTED; recibo igual/distinto; commit 202 mientras falta verificación; callbacks viejos
 // (lease fenced); contadores únicos; 0 bootstrap INDEX / 0 escrituras legacy; jobs claim/renew/complete/fail con fencing y backoff.

@@ -103,12 +103,15 @@ function labConnection(target) {
 function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); } catch { return false; }
+  if (process.platform !== 'win32') return true;
   const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
   return r.status !== 0 || /node/i.test(r.stdout || '');
 }
 
 function killTree(pid) {
-  if (alive(pid)) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+  if (!alive(pid)) return;
+  if (process.platform !== 'win32') { try { process.kill(pid, 'SIGKILL'); } catch { /* ya terminó */ } return; }
+  spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
 }
 
 function readRegistry() {

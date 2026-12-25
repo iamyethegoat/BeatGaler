@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S3 (compartir y puertas) contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T06`). Cada test crea su DB efímera; beats
+// Ola 4 · S3 (compartir y puertas) contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera; beats
 // escritos por SQL con la proyección JS (catalog-ola4-lab), sin archivos ni Telegram. El acceso con archivos y claves está en
 // catalog-doors.integration.cjs.
 //  - PATCH y BULK_PATCH con sharing: published_at del trigger, versión y revisión, evento, perfil al primer PUBLIC, sin efecto → nada.

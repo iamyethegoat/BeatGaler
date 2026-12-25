@@ -11,7 +11,7 @@ const env = (extra = {}) => ({ CATALOG_TEST_ADMIN_URL: URL_OK, CATALOG_TEST_INST
 
 // Simula una instancia: identidad configurable, catálogo de DBs/roles y marcadores.
 function fakeInstance(over = {}) {
-  const st = { connects: 0, queries: [], dbs: new Map(), sysid: '7000000000000000001', sentinel: ID, version: 160015, coll: 'en_US.utf8', ...over };
+  const st = { connects: 0, queries: [], dbs: new Map(), sysid: '7000000000000000001', sentinel: ID, version: 180007, coll: 'en_US.utf8', ...over };
   const factory = (config) => ({
     async connect() { st.connects++; },
     async end() {},
@@ -65,7 +65,7 @@ test('sin conexión antes de validar destino', async () => {
 });
 
 test('identidad de instancia distinta => rechazo sin crear nada', async () => {
-  for (const over of [{ sentinel: `gha-9-9-${'b'.repeat(32)}` }, { version: 180001 }, { coll: 'C' }]) {
+  for (const over of [{ sentinel: `gha-9-9-${'b'.repeat(32)}` }, { version: 170004 }, { coll: 'C' }]) {
     const { st, factory } = fakeInstance(over);
     await assert.rejects(db.createCatalogTestDb({ env: env(), clientFactory: factory }), { code: 'CATALOG_TEST_INSTANCE_MISMATCH' });
     assert.equal(st.queries.filter((q) => /^CREATE /.test(q.text)).length, 0, JSON.stringify(over));

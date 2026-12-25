@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S6 denuncias contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`): catalog/moderation.js (denunciar, mis retiradas,
+// Ola 4 · S6 denuncias contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): catalog/moderation.js (denunciar, mis retiradas,
 // apelar, mesa del operador), operator/moderation-cli.js y moderation-mail.js con un notificador doble (sin correo real). Perfil y puertas
 // sembrados por SQL; resolveHandle es un doble con el contrato de S2. Sin Telegram.
 const test = require('node:test');

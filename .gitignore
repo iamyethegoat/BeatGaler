@@ -58,7 +58,6 @@ patches/
 !patches/
 patches/*
 !patches/@fuman+io+0.0.21.patch
-.regression-build/
 src-tauri/
 
 # Telegram Direct backend runtime/secrets
@@ -72,9 +71,6 @@ cloud-server/transport-pool-state*.tmp*
 # Direct control diagnostics (default DIRECT_DIAGNOSTICS_DIR; production writes under the state dir)
 cloud-server/diagnostics/
 
-# Automated test build output
-.unit-build/
-.billing-e2e/
 
 # Artefactos de ejecuciones locales (no versionar)
 /*.log

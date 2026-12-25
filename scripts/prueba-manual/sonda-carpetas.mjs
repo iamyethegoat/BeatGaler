@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createServer } from 'vite';
 import { remote } from 'webdriverio';
 import { fileURLToPath } from 'node:url';
-import { localChromeOptions, sleep } from '../catalog-lab/browser-common.mjs';
+import { localChromeOptions, sleep } from './navegador.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 if (!process.argv[2]) { console.error('Falta la carpeta de salida.'); process.exit(2); }
 const OUT = path.resolve(process.argv[2]);

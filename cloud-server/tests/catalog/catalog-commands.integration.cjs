@@ -1,5 +1,5 @@
 'use strict';
-// T07 — Mutaciones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T07`). Cada test crea su DB efímera.
+// T07 — Mutaciones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera.
 // C(T07) + r4: PATCH/trash/restore con versión, dos conexiones misma versión = 1 éxito/1 conflicto, no-op/replay, claves distintas,
 // fallo entre sentencias (rollback íntegro), counter drift, selección CAS/rangos, bulk por lotes con conflicto tras el lote 2,
 // respuesta perdida pre/postcommit, workers duplicados, cancel, rename a existente con TRASH intacto, feed /changes. 0 Telegram.
@@ -239,6 +239,13 @@ test('concurrencia: dos conexiones con la misma expectedVersion → exactamente 
     const tr = await Promise.allSettled([0, 1].map((i) => cmds[i].trashBeats({ ...hdr, idempotencyKey: `t-${i}`, items: [{ beatId: 'b0003', expectedVersion: '1' }] })));
     assert.deepEqual(tr.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
     assert.deepEqual((await libRow(pool, lib.userId)), { revision: '5', active: 3, trash: 1 });
+    // el mismo nombre libre para dos beats a la vez (sin distinguir mayúsculas): uno lo consigue
+    const names = await Promise.allSettled([0, 1].map((i) => cmds[i].patchBeat({ ...hdr, beatId: `b000${i + 1}`, idempotencyKey: `n-${i}`, expectedVersion: '2', patch: { name: ['Destino', 'DESTINO '][i] } })));
+    const loser = names.findIndex((r) => r.status === 'rejected');
+    assert.deepEqual([names.filter((r) => r.status === 'fulfilled').length, names[loser]?.reason.code], [1, 'NAME_TAKEN']);
+    // la papelera no reserva el nombre; al restaurar, manda el que ya lo ocupa
+    await cmds[0].patchBeat({ ...hdr, beatId: `b000${loser + 1}`, idempotencyKey: 'n-free', expectedVersion: '2', patch: { name: 'beat 3' } });
+    await assert.rejects(cmds[1].restoreBeats({ ...hdr, idempotencyKey: 'n-back', items: [{ beatId: 'b0003', expectedVersion: '2' }] }), { code: 'NAME_TAKEN' });
   } finally { await Promise.all(pools.map((p) => p.end())); }
   await assertConsistent(pool, lib);
 }));

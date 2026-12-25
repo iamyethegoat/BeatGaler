@@ -1,5 +1,5 @@
 'use strict';
-// T15 / E81 — Eliminación definitiva contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T15`), con el servidor Telegram FAKE detrás
+// T15 / E81 — Eliminación definitiva contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con el servidor Telegram FAKE detrás
 // del adaptador real del gateway (T11), transporte T12, worker T10 y journal externo (memoria con fallos programables). E81: la fase de
 // catálogo (PURGED, tombstone, cuota, Gallery) no espera a Telegram; la limpieza física es durable e independiente: éxito, rechazo, sin
 // respuesta (incierto: solo se reconcilia consultando), archivo compartido, beat parcialmente eliminado de antes de E81, reinicio durante la

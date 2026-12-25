@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { remote } from 'webdriverio';
-import { localChromeOptions, sleep } from '../catalog-lab/browser-common.mjs';
+import { localChromeOptions, sleep } from './navegador.mjs';
 import { confirmSignupCode, ENTRY, logIn, register, showLoginEmail } from './entrada.mjs';
 
 const { values } = parseArgs({ options: {

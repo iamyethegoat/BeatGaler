@@ -105,6 +105,7 @@ has "$(get "https://beatgaler.com:$https_port/gallery")" 'referrer-policy: stric
 for file in app.js app.css data.json mod.wasm; do
   has "$(get -o /dev/null -H 'Accept-Encoding: gzip' "https://beatgaler.com:$https_port/assets/$file")" 'content-encoding: gzip' "/assets/$file"
 done
+has "$(get -o /dev/null "https://beatgaler.com:$https_port/assets/mod.wasm")" 'content-type: application/wasm' '/assets/mod.wasm'
 api="$(get -o /dev/null -H 'Accept-Encoding: gzip' "https://beatgaler.com:$https_port/beatgaler-api/x")"
 has "$api" 'HTTP/[0-9.]* 200' '/beatgaler-api/'
 ! grep -qi '^content-encoding' <<<"$api" || fail 'the API answer is compressed (BREACH)'

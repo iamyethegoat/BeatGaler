@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createServer } from 'vite';
 import { remote } from 'webdriverio';
 import { fileURLToPath } from 'node:url';
-import { localChromeOptions, sleep } from '../catalog-lab/browser-common.mjs';
+import { localChromeOptions, sleep } from './navegador.mjs';
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
 const DESKTOP = args.includes('--desktop');

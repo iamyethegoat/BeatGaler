@@ -7,7 +7,8 @@
 //       BEATGALER_CLOUD_TEST_INSTANCE_ID      id aleatorio ^bgct-[a-z0-9-]{16,}$ que quien levantó la instancia escribió en
 //                                             bg_test_lab.lab_identity(instance_id) de la base de administración.
 //     Sin ese centinela no se crea ni se toca nada (también con CI=true): una base real nunca lo tiene.
-//   node scripts/run-cloud-tests.mjs --list [--integration]   muestra la selección sin ejecutar
+//   --grupo <i>/<n>   solo la parte i de n: CI reparte así la integración entre trabajos en paralelo
+//   --list            muestra la selección sin ejecutar
 //   --out <dir>   directorio de los logs COMPLETOS (stdout+stderr) de los archivos que fallan; por defecto <TEMP>/beatgaler-cloud-tests/logs
 //
 // Seguridad: un proceso por archivo con entorno por allowlist (nunca hereda credenciales), cwd en la raíz del repo, precargas
@@ -37,22 +38,36 @@ const integration = args.has("--integration");
 const { LabRefusal, adminTarget, withAdmin, verifySentinel } = integration ? requireHere("./cloud-test-pg.cjs") : {};
 const listOnly = args.has("--list");
 
-// Integraciones con sujeto fuera de cloud-server/tests (misma convención: base propia creada por el runner).
-const EXTRA_INTEGRATION = ["../../scripts/catalog-bench/generator.smoke.test.cjs"];
+// Segundos de las pruebas más largas, para repartir los grupos por igual. Un valor viejo solo desequilibra, no quita pruebas.
+const SECONDS = { "corte-accounts-load.integration.cjs": 114, "identity-installations-cloud.integration.cjs": 38, "identity-golden-postgres.integration.cjs": 23,
+  "account-e5-characterization.integration.cjs": 20, "identity-store-cross-process.integration.cjs": 16, "account-tombstone-postgres.integration.cjs": 13 };
 const NEVER = new Set(["postgres-live.integration.cjs"]);
 const ADMIN_URL_VARS = ["BEATGALER_STEP1_TEST_ADMIN_URL", "BEATGALER_STEP2_TEST_ADMIN_URL", "BILLING_CHECKOUT_TEST_ADMIN_URL",
-  "BILLING_LIFECYCLE_TEST_ADMIN_URL", "BILLING_E2E_TEST_ADMIN_URL", "BILLING_RECONCILIATION_TEST_ADMIN_URL",
+  "BILLING_LIFECYCLE_TEST_ADMIN_URL", "BILLING_RECONCILIATION_TEST_ADMIN_URL",
   "BILLING_MIGRATION_TEST_ADMIN_URL", "BILLING_WEBHOOK_TEST_ADMIN_URL"];
 const ENV_ALLOW = ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "windir", "WINDIR", "ComSpec", "COMSPEC", "PATHEXT", "TEMP", "TMP",
   "TMPDIR", "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "LANG", "TZ",
   "CI", "GITHUB_ACTIONS"];
 
 function select() {
-  const files = readdirSync(testsDir).filter((f) => !NEVER.has(f)).sort();
-  if (integration) {
-    return [...files.filter((f) => f.endsWith(".integration.cjs")), ...EXTRA_INTEGRATION];
+  const wanted = integration ? /\.integration\.cjs$/ : /(\.test\.(cjs|mjs)|\.runner\.cjs)$/;
+  return group(readdirSync(testsDir).filter((f) => wanted.test(f) && !NEVER.has(f)).sort());
+}
+
+// Cada archivo cae en un grupo y solo en uno: de más largo a más corto, al grupo que menos lleva.
+function group(files) {
+  const at = argv.indexOf("--grupo");
+  if (at < 0) return files;
+  const [, index, count] = /^([1-9])\/([1-9])$/.exec(argv[at + 1] || "") || [];
+  if (!index || Number(index) > Number(count)) fail("--grupo espera <i>/<n>, por ejemplo 1/3.");
+  const seconds = (f) => SECONDS[f] || 4;
+  const groups = Array.from({ length: Number(count) }, () => ({ files: [], total: 0 }));
+  for (const f of [...files].sort((a, b) => seconds(b) - seconds(a))) {
+    const lightest = groups.reduce((a, b) => (b.total < a.total ? b : a));
+    lightest.files.push(f);
+    lightest.total += seconds(f);
   }
-  return files.filter((f) => /\.test\.(cjs|mjs)$/.test(f) || f.endsWith(".runner.cjs"));
+  return groups[Number(index) - 1].files.sort();
 }
 
 function baseEnv(extra = {}) {

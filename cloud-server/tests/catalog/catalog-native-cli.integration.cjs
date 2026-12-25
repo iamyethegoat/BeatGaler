@@ -1,5 +1,5 @@
 'use strict';
-// T17-N — CLI nativa contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T17`): activate (precondiciones §3.1 y §5.0
+// T17-N — CLI nativa contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): activate (precondiciones §3.1 y §5.0
 // verificables en SQL, idempotencia, no-op) y reset (TOCTOU, generaciones RETIRED sin DELETE, reset-<uuid> RESET, capacidades
 // revocadas, ALREADY_APPLIED, LIBRARY_ALREADY_NATIVE: nunca vacía una biblioteca nativa). Ola 2: no hay rebind-chat y reset no
 // toca chats (la biblioteca vive en los cajones). Dry-run demostrado sin efectos por diff de tablas. FAKE: sin Telegram.
