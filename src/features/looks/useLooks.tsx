@@ -3,17 +3,20 @@
 // what «My profile» edits of it, and the invite this device kept from a link. Without the server's `looks` capability (`api` null) there is
 // none of it and nothing is asked.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { later } from "../../components/later";
 import { copyLink } from "../../lib/copyText";
 import { successNotice, type Notice } from "../../lib/notice";
 import type { MyProfileLook } from "../profile/MyProfile";
 import type { MyProfileApi } from "../profile/myProfileApi";
 import { profileRefusalOf } from "../profile/myProfileApi";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
-import { CreateProfileFlow, type FlowStep } from "./CreateProfileFlow";
+import type { FlowStep } from "./CreateProfileFlow";
 import { claimPendingInvite, inviteUrl } from "./inviteLink";
 import { UnlockLayer } from "./UnlockLayer";
 import { revealGroups } from "./PieceReveal";
 import type { LooksApi, LooksMe, LooksPalette } from "./looksApi";
+
+const CreateProfileFlow = later(() => import("./CreateProfileFlow").then((module) => module.CreateProfileFlow));
 
 export function useLooks({ api, profileApi, profile, notify, onFinished }: {
   api: LooksApi | null; profileApi: MyProfileApi | null;
@@ -65,7 +68,7 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
   /** «Create profile», or where it left off. */
   const openCreate = useCallback(() => {
     if (!api || !me) return;
-    void loadPalette().then(() => setFlow(me.setup === "NONE" ? "wall" : profile.current ? "editor" : "line"));
+    void Promise.all([loadPalette(), CreateProfileFlow.preload()]).then(() => setFlow(me.setup === "NONE" ? "wall" : profile.current ? "editor" : "line"));
   }, [api, me, loadPalette, profile.current]);
 
   const saveLine = useCallback(async (line: string): Promise<{ handle: string } | { error: string }> => {
@@ -98,7 +101,7 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
 
   const layer = api && me && (<>
     {flow && palette && <CreateProfileFlow api={api} me={me} initialStep={flow} handle={profile.handle} line={profile.current?.line ?? null} palette={palette}
-      saveLine={saveLine} onLooks={setMe}
+      saveLine={saveLine} onLooks={setMe} onClose={() => setFlow(null)}
       onFinished={() => { setFlow(null); void refresh(); onFinished(profile.handle); }} />}
     {!flow && !unlocksOff && unlocks.length > 0 && <UnlockLayer api={api} me={me} groups={unlocks} onLooks={setMe} onClose={closeUnlocks} />}
   </>);

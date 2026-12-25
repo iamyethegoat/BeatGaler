@@ -3,12 +3,6 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../src/platform", () => ({
-  platform: {
-    kind: "web",
-    account: { getInstallationId: async () => "installation-test" },
-  },
-}));
 vi.mock("../../src/features/library/catalog/catalogDirectPort", () => ({
   prewarmDirectRuntime: vi.fn(),
   discardPrewarmedDirectRuntime: vi.fn(async () => {}),

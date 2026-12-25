@@ -6,7 +6,7 @@
 // Cowork the Gallery is the one of before. GET /beats is a double that mixes like cowork-gallery.js; the grant routes are ola6FakeServer.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { CatalogBeatDto, CatalogListRequest } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
@@ -19,6 +19,9 @@ import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeComm
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { readBlobAsArrayBuffer } from "../../src/features/audio/mp3Metadata";
 import { grantId, ola6Server, type FakeGrant } from "../helpers/ola6FakeServer";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const BASE = "https://cloud.invalid/api";

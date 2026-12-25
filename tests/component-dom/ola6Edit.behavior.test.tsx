@@ -7,7 +7,7 @@
 // collaborator's edit through a grant. The Gallery runs on the catalog's doubles; history and Cowork routes on tests/helpers/ola6FakeServer.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Drawer from "../../src/components/Drawer";
 import { createCatalogServices, type CatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
@@ -22,6 +22,9 @@ import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { grantId, historyId, ola6Server, type FakeOwnBeat } from "../helpers/ola6FakeServer";
 import { userAvatar } from "../../src/features/social/userAvatar";
 import type { MyProfileApi } from "../../src/features/profile/myProfileApi";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const BASE = () => "https://cloud.invalid/api";

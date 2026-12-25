@@ -2,11 +2,11 @@
 // un visitante: /p, /l, perfil público y carpeta, Inbox). Un visitante solo descarga el MP3 con sus tags y su portada; stems y proyecto, solo
 // quien los compró (propietario, 2026-12-18). «Download all» guarda los MP3 en orden en un ZIP sin compresión (`<título>.zip`); por encima de
 // 300 MB en un móvil o 2 GB en un ordenador no se intenta: se descarga cada beat. Un beat cuyo MASTER aún no está verificado llega sin `files`:
-// no se ofrece ni entra en el ZIP.
-import { readBlobAsArrayBuffer, withBeatGalerId3, type Mp3Artwork } from "../features/audio/mp3Metadata";
+// no se ofrece ni entra en el ZIP. Lo que escribe la etiqueta y el ZIP se trae al descargar: la página del enlace abre sin ello.
+import type { Mp3Artwork } from "../features/audio/mp3Metadata";
+import { readBlobAsArrayBuffer } from "../lib/readBlob";
 import type { ShareBeat, ShareFile as ShareFileInfo } from "./shareApi";
 import type { ShareMedia } from "./shareMedia";
-import { createZipStore } from "./zipStore";
 
 export const ZIP_LIMIT_BYTES = { phone: 300 * 1024 * 1024, computer: 2 * 1024 * 1024 * 1024 } as const;
 
@@ -46,6 +46,7 @@ export interface VisitorMp3Beat { name: string; bpm?: number | string | null; ke
 export async function tagVisitorMp3(audio: Blob, beat: VisitorMp3Beat, ownerName: string | null,
   artwork?: () => Promise<Mp3Artwork | null>): Promise<{ blob: Blob; filename: string }> {
   const bpm = beat.bpm === null || beat.bpm === undefined || beat.bpm === "" || beat.bpm === 0 ? null : String(beat.bpm);
+  const { withBeatGalerId3 } = await import("../features/audio/mp3Metadata");
   const blob = await withBeatGalerId3(audio, { metadata: { name: beat.name, artist: ownerName, bpm, key: beat.key || null }, artwork });
   return { blob, filename: `${cleanName(beat.name, "beat")}.mp3` };
 }
@@ -67,6 +68,7 @@ export async function packZip(title: string, all: readonly ShareBeat[], ports: S
   if (!beats.length) return { status: "empty" };
   const total = beats.reduce((sum, beat) => sum + (mp3Of(beat)?.plainSize ?? 0), 0);
   if (total > limitBytes) return { status: "too-large", bytes: total };
+  const { createZipStore } = await import("./zipStore");
   const zip = createZipStore();
   const used = new Set<string>();
   const beatIds: string[] = [];

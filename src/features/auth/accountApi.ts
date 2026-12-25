@@ -1,6 +1,5 @@
 // What a signed-in account asks Galer Cloud: its data, plan, beta, sessions, email, password, second factor and providers.
 // Signing in and out, and what this browser keeps of the session, live in webSession.ts.
-import { platform } from "../../platform";
 import type {
   BeatGalerAccount, BeatGalerBetaLink, BeatGalerPlanDefinition, BeatGalerSessionInfo, OAuthProvider,
 } from "./accountTypes";
@@ -180,7 +179,7 @@ export async function disableMfa(code: string): Promise<void> {
 /** Opens the provider's page in a new tab and waits for what comes out of it; null when its time is over. */
 async function askProvider(start: Record<string, unknown>, poll: Record<string, unknown> = {}): Promise<any> {
   const started = await signedRequest("/auth/oauth/start", start);
-  await platform.external.openUrl(started.authorization_url);
+  window.open(started.authorization_url, "_blank", "noopener,noreferrer");
   const ended = await waitForProvider({
     startedAt: Date.now(),
     ask: async () => {

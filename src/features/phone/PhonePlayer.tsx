@@ -106,7 +106,7 @@ function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisa
   } : undefined, [session]);
 }
 
-export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /** Off where the audio's own engine tells the lock screen (VisitorPlayer). */ lockScreen?: boolean }) {
+export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /** Off where the audio's own engine tells the lock screen (Playbar). */ lockScreen?: boolean }) {
   const { beat, playing, loading, clock, progress, queue, currentIndex, showQueue, shuffleEnabled, repeatMode, controlsDisabled = false,
     onToggle, onSeek, onPrev, onNext, onToggleShuffle, onCycleRepeat, onToggleQueue, onPlayQueueIndex, onAddBeat } = props;
   const [open, setOpen] = useState(false);

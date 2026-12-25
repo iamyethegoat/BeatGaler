@@ -1,7 +1,7 @@
 // From the files of a folder to the beats it holds and what is left out, with the reason. Nothing is sent.
 import { BEAT_NAME_MAX } from "../../../lib/metadataValidation";
 import { readAudioOrigin, type AudioOrigin } from "../audioOrigin";
-import { beatKey, groupBeatFiles, type BeatGroup, type DoubtReason, type GroupResult, type SourceFile } from "../groupBeatFiles";
+import type { BeatGroup, DoubtReason, GroupResult, SourceFile } from "../groupBeatFiles";
 import type { FolderFile } from "./folderFiles";
 import type { PackageSource } from "./projectPackage";
 
@@ -11,6 +11,9 @@ export interface BulkPlan { beats: BulkBeat[]; leftOut: LeftOut[]; source: Packa
 
 /** Smaller than this is a few seconds of sound: not worth opening. */
 const WORTH_OPENING = 400_000;
+/** What tells the beats of a folder apart comes the first time a folder is read; failing, reading it fails (bulkImport says so). */
+const loadGrouping = () => import("../groupBeatFiles");
+type Grouping = Awaited<ReturnType<typeof loadGrouping>>;
 const dirName = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 /** The server's own rule: two names that only differ in capitals are the same. */
@@ -31,7 +34,7 @@ const WHY: Record<DoubtReason, string> = {
 };
 
 /** The program that exported a file is only asked for the audio next to a project that its name did not place: opening 60,000 files would take minutes. */
-async function groupWithOrigins(files: readonly FolderFile[], origin: (file: File) => Promise<AudioOrigin>): Promise<GroupResult> {
+async function groupWithOrigins(files: readonly FolderFile[], origin: (file: File) => Promise<AudioOrigin>, { groupBeatFiles }: Grouping): Promise<GroupResult> {
   const sources: SourceFile[] = files.map(({ path, file }) => ({ path, size: file.size, modified: file.lastModified }));
   const first = groupBeatFiles(sources);
   const projects = new Set([...first.beats, ...first.projectsWithoutAudio].flatMap((b) => b.project?.files.map(dirName) ?? []));
@@ -44,7 +47,7 @@ async function groupWithOrigins(files: readonly FolderFile[], origin: (file: Fil
 }
 
 /** The image next to a beat: the one named like it; otherwise the only one there, if the folder holds no other beat. */
-function folderCovers(files: readonly FolderFile[], beats: readonly BeatGroup[]): (beat: BeatGroup) => string | undefined {
+function folderCovers(files: readonly FolderFile[], beats: readonly BeatGroup[], { beatKey }: Grouping): (beat: BeatGroup) => string | undefined {
   const images = new Map<string, string[]>(), beatsIn = new Map<string, number>();
   for (const { path } of files) if (/\.(jpe?g|png|webp)$/i.test(path) && !fileName(path).startsWith(".")) images.set(dirName(path), [...(images.get(dirName(path)) ?? []), path]);
   for (const { dir } of beats) beatsIn.set(dir, (beatsIn.get(dir) ?? 0) + 1);
@@ -80,10 +83,11 @@ export function planPicked(files: readonly FolderFile[], inLibrary: ReadonlySet<
 /** `inLibrary`: the names (nameKey) already in the account, so that choosing the same folder again only adds what is missing. */
 export async function planFolder(files: readonly FolderFile[], inLibrary: ReadonlySet<string>, origin = readAudioOrigin): Promise<BulkPlan> {
   const ordered = [...files].sort((a, b) => (a.path < b.path ? -1 : 1)); // the same folder always gives the same names
-  const groups = await groupWithOrigins(ordered, origin);
+  const grouping = await loadGrouping();
+  const groups = await groupWithOrigins(ordered, origin, grouping);
   const beats: BulkBeat[] = [];
   const leftOut: LeftOut[] = [];
-  const taken = new Set<string>(), coverOf = folderCovers(ordered, groups.beats);
+  const taken = new Set<string>(), coverOf = folderCovers(ordered, groups.beats, grouping);
   for (const group of [...groups.beats].sort((a, b) => ((a.mp3 ?? a.wav)! < (b.mp3 ?? b.wav)! ? -1 : 1))) {
     const { title, mp3, wav, project, stems, tags } = group, cover = coverOf(group);
     const beat: BulkBeat = { id: (mp3 ?? wav)!, name: freeName(title, taken), mp3, wav, project, stems, tags, ...(cover ? { cover } : {}) };

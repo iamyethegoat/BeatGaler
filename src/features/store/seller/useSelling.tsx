@@ -2,21 +2,29 @@
 // selection — in one hook for the shell. With the store off (no `/store/v1` on the server) it gives nothing and nothing is drawn.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Beat } from "../../../types";
+import { later, preloadWhenIdle } from "../../../components/later";
 import { ObjectLayer } from "../../../components/ObjectLayer";
 import { GlassObject } from "../../../design-system/components";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
 import type { CatalogMutations } from "../../library/catalog/catalogMutations";
 import { profileAddress } from "../../profile/myProfileApi";
-import { AcceptTerms } from "./AcceptTerms";
-import { BeatSale, type BeatSaleEdit } from "./BeatSale";
+import type { BeatSaleEdit } from "./BeatSale";
 import { bulkText, sellBeats } from "./bulkSell";
 import { listingTiers, readMyPrices, type Prices } from "./prices";
 import { storeRefusal } from "../storeClient";
 import type { SaleBeat, SelectedBeatsReader } from "./selectedBeats";
 import { countryOf, providerOf, sellerErrorText, sellerStep, type SaleOptions, type SellerApi, type SellerStatus } from "./sellerApi";
-import { SellingPane, type SellingView } from "./SellingPane";
-import { SellMany, type Pending } from "./SellWindow";
+import type { SellingView } from "./SellingPane";
+import type { Pending } from "./SellWindow";
 import { onOpenSales, takeStoreReturn } from "./storeReturn";
+
+// Only who can sell brings the producer's side, all of it at once.
+const loadSelling = () => import("./sellingWindows");
+const AcceptTerms = later(() => loadSelling().then((module) => module.AcceptTerms));
+const BeatSale = later(() => loadSelling().then((module) => module.BeatSale));
+const SellingPane = later(() => loadSelling().then((module) => module.SellingPane));
+const SellMany = later(() => loadSelling().then((module) => module.SellMany));
+export const SELLING_WINDOWS = [AcceptTerms, BeatSale, SellingPane, SellMany];
 
 const FINISH_AGAIN_MS = 2_000;
 
@@ -61,6 +69,8 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
   // Nobody is told about a store they can't sell in: with no country open to this account and nothing started, it is as if it were off.
   const on = Boolean(service && status && (status.seller || status.sellerCountries.length));
   useEffect(() => (on ? onOpenSales(() => openSelling("sales")) : undefined), [on, openSelling]);
+
+  useEffect(() => (on ? preloadWhenIdle(SELLING_WINDOWS) : undefined), [on]);
 
   const provider = status && providerOf(status, countryOf(status));
   const address = handle ? profileAddress(handle) : "your public profile";

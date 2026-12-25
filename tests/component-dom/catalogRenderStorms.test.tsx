@@ -5,7 +5,7 @@
 // de la Playbar (`Artwork` de 48 px), sobre el Shell y los servicios reales con los dobles del catálogo. Etiqueta: FAKES.
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const renders = vi.hoisted(() => ({ shell: 0, gallery: 0, playbar: 0 }));
 vi.mock("../../src/components/ui", async (importOriginal) => ({
@@ -22,6 +22,9 @@ import { useAudio } from "../../src/hooks/useAudio";
 import { mountEditHarness, type EditHarness } from "../helpers/catalogEditHarness";
 import { FakeAudio } from "../helpers/fakeAudio";
 import type { Beat } from "../../src/types";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

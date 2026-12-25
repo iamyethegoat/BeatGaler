@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GuestGallery from "../../src/features/guest/GuestGallery";
 import { createGuestBeatBox, type GuestBeatBox, type GuestBeatMeta } from "../../src/features/guest/guestBeatBox";
+import { Playbar } from "../../src/components/Playbar";
 import { createWebWavMaster } from "../../src/features/import/webWavMaster";
 import { appAlert } from "../../src/lib/dialog";
 import { PHONE_QUERY } from "../../src/lib/phone";
@@ -130,6 +131,7 @@ describe("galería de invitado", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {});
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    await Playbar.preload(); // la trae la galería en reposo
     await open();
     expect(host.querySelector(".bg-catalog-status")!.textContent).not.toContain("Drop");
     await act(async () => root.unmount()); root = createRoot(host);

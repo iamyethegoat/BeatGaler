@@ -8,7 +8,8 @@
 // The header and the dock float over the only scroller (`lab-gallery-main`), whose rows are virtual (CatalogVirtualGallery).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FloatingNotice } from "../../../components/FloatingNotice";
-import Player from "../../../components/Player";
+import { preloadWhenIdle } from "../../../components/later";
+import { Playbar } from "../../../components/Playbar";
 import { Button } from "../../../design-system/components";
 import { usePhone } from "../../../lib/phone";
 import type { Beat } from "../../../types";
@@ -17,8 +18,7 @@ import GalleryChrome, { type GalleryChromeScope } from "../../design/GALLERY/Gal
 import { BeatTagPeekLayer, useBeatTagPeek } from "../../design/shared/BeatTagPeek";
 import { DragTray } from "../../phone/DragTray";
 import { PhoneChrome, PhoneTopRows } from "../../phone/PhoneChrome";
-import { PhonePlayer } from "../../phone/PhonePlayer";
-import { InboxLayer } from "../../social/inbox/InboxObject";
+import { InboxLayer } from "../../social/inbox/InboxLayer";
 import { dismissBeatGalerStartupLoader } from "../../startup/startupLoader";
 import { usePurchasesInGallery } from "../../store/orders/usePurchasesInGallery";
 import TagRenameDialog from "../../tags/components/TagRenameDialog";
@@ -28,7 +28,7 @@ import { CatalogDropHint } from "./CatalogDropHint";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import { CatalogVirtualGallery } from "./CatalogVirtualGallery";
 import { galleryCardRenderer } from "./galleryCard";
-import { GalleryWindows } from "./GalleryWindows";
+import { GALLERY_WINDOWS, GalleryWindows } from "./GalleryWindows";
 import { NextStep, showsNextStep } from "./NextStep";
 import { useCatalogGalleryScope } from "./useCatalogGalleryScope";
 import { useGalleryAddBeat } from "./useGalleryAddBeat";
@@ -41,7 +41,7 @@ import { useSharedWithMe } from "./useSharedWithMe";
 const NO_BEATS: Beat[] = [];
 const STARTUP_REVEAL_MAX_MS = 1200;
 
-/** Takes the startup overlay away when `ready`, or after STARTUP_REVEAL_MAX_MS at most; true from then on. */
+/** Takes the startup overlay away when `ready`, or after STARTUP_REVEAL_MAX_MS at most, and then brings what it opens without; true from then on. */
 function useGalleryReveal(ready: boolean): boolean {
   const [shown, setShown] = useState(false);
   useEffect(() => {
@@ -51,6 +51,7 @@ function useGalleryReveal(ready: boolean): boolean {
     return () => window.clearTimeout(timer);
   }, [ready, shown]);
   useEffect(() => { if (shown) dismissBeatGalerStartupLoader(); }, [shown]);
+  useEffect(() => (shown ? preloadWhenIdle([Playbar, ...GALLERY_WINDOWS]) : undefined), [shown]);
   return shown;
 }
 
@@ -66,10 +67,9 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const { snapshot, interaction, playback, audio, currentBeat, actions, filters, imports } = scope;
   const { selectMode, selectedCount } = scope.selection;
   const { drawer, setDrawer } = scope.editor;
-  // The one seam of the phone presentation: the same scope and props, another header and another player (src/features/phone).
+  // The one seam of the phone presentation: the same scope and props, another header (src/features/phone) and, in Playbar, another player.
   const phone = usePhone();
   const Chrome = phone ? PhoneChrome : GalleryChrome;
-  const Playbar = phone ? PhonePlayer : Player;
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tagPeek = useBeatTagPeek();
 

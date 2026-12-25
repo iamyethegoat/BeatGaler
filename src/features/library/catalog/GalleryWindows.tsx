@@ -1,24 +1,31 @@
 // The windows that open over the Gallery, in the order they stack: downloads, the Publisher, «Add beat», a whole folder, the review of an
 // import, Settings and a beat's (or several beats') own window.
-import { lazy, Suspense, useMemo } from "react";
+import { useMemo } from "react";
 import AddBeatModal from "../../../components/AddBeatModal";
-import Drawer from "../../../components/Drawer";
-import SettingsPanel from "../../../components/SettingsPanel";
+import { later } from "../../../components/later";
 import { BEAT_NAME_MAX } from "../../../lib/metadataValidation";
+import { PeoplePlace } from "../../design/GALLERY/GalleryChrome";
 import CloudFilesModal from "../../downloads/components/CloudFilesModal";
 import { BulkWindow } from "../../import/bulk/BulkWindow";
+import { MyProfile } from "../../profile/useMyProfile";
 import { publisherEnabled } from "../../publishing/publisherSwitch";
+import { InboxObject } from "../../social/inbox/InboxLayer";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import { createCatalogTrashSource } from "./catalogTrashSource";
 import type { CatalogGalleryScope } from "./useCatalogGalleryScope";
 import type { GalleryAddBeat } from "./useGalleryAddBeat";
 import type { GalleryOwner } from "./useGalleryOwner";
-import { useOwnerBeatEdit } from "./useOwnerBeatEdit";
+import { BeatHistory, useOwnerBeatEdit } from "./useOwnerBeatEdit";
 import type { SharedWithMe } from "./useSharedWithMe";
+
+const Drawer = later(() => import("../../../components/Drawer").then((module) => module.default));
+const SettingsPanel = later(() => import("../../../components/SettingsPanel").then((module) => module.default));
+/** What the Gallery opens without: brought once it shows itself, in the order it is likely to be asked for. */
+export const GALLERY_WINDOWS = [Drawer, BeatHistory, SettingsPanel, InboxObject, MyProfile, PeoplePlace];
 
 // The Publisher is loaded only in a build with its switch on. The check is repeated here on purpose: written in this file, a build without
 // it does not even read the Publisher's files (otherwise its video worker would be left in the output, unused).
-const PublisherPanel = publisherEnabled ? lazy(() => import("../../publishing/PublisherPanel")) : null;
+const PublisherPanel = publisherEnabled ? later(() => import("../../publishing/PublisherPanel").then((module) => module.default)) : null;
 
 export function GalleryWindows({ services, accountId, scope, shared, owner, addBeat, phone, pauseGallery }: {
   services: CatalogServices; accountId: string; scope: CatalogGalleryScope; shared: SharedWithMe; owner: GalleryOwner; addBeat: GalleryAddBeat;
@@ -43,10 +50,8 @@ export function GalleryWindows({ services, accountId, scope, shared, owner, addB
   return <>
     {scope.cloudFiles && <CloudFilesModal {...scope.cloudFiles} />}
     {PublisherPanel && publishing && (
-      <Suspense fallback={null}>
-        <PublisherPanel beats={publishing} accountId={accountId} catalog={services} hidden={Boolean(settings.entry)}
-          onSeePlans={() => settings.openPlans("video_limit")} onClose={() => editor.setPublishing(null)} />
-      </Suspense>
+      <PublisherPanel beats={publishing} accountId={accountId} catalog={services} hidden={Boolean(settings.entry)}
+        onSeePlans={() => settings.openPlans("video_limit")} onClose={() => editor.setPublishing(null)} />
     )}
     {addBeat.window && <AddBeatModal {...addBeat.window} key={addBeat.window.initialFile ? "drop" : "pick"} />}
     {(!settings.entry || folder.uploading) && (

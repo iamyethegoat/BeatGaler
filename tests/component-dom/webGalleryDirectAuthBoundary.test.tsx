@@ -9,13 +9,6 @@ const mocks = vi.hoisted(() => ({
   preconnect: vi.fn(),
 }));
 
-vi.mock("../../src/platform", () => ({
-  platform: {
-    kind: "web",
-    account: { getInstallationId: async () => "test-web-installation" },
-  },
-}));
-
 vi.mock("../../src/features/auth/webSession", () => ({
   restoreBeatGalerSession: mocks.restore,
   resumeBeatGalerSignup: mocks.resumeSignup,

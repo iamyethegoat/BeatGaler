@@ -1,8 +1,9 @@
 // A purchase's own page (`/o/<token>`): where the payment page comes back to and what the email links to. Anyone with the link sees the order and its files,
 // without an account. It lives in the light entry of the shared links (src/share), so it opens at once on a phone.
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "../../../components/appTheme"; // the theme this browser already uses
+import { later } from "../../../components/later";
 import { Button, List, Row } from "../../../design-system/components";
 import { copyText } from "../../../lib/copyText";
 import { ShareBrand, ShareGone, ShareSkeleton } from "../../../share/SharePackPage";
@@ -14,7 +15,7 @@ import { LicenseText } from "./LicenseText";
 import { createOrderFiles, type OrderFiles } from "./orderFiles";
 import "./order.css";
 
-const CardPayment = lazy(() => import("../pay/CardPayment").then(({ CardPayment }) => ({ default: CardPayment })));
+const CardPayment = later(() => import("../pay/CardPayment").then((module) => module.CardPayment));
 
 /** The payment is confirmed in seconds: asked often at first, then calmly. */
 const pollDelay = (elapsedMs: number) => (elapsedMs < 30_000 ? 2_000 : 6_000);
@@ -109,8 +110,8 @@ export function OrderPage({ token, client, files, canceled }: { token: string; c
 
   if (order.status === "PENDING" && order.pay && order.tax && !payDone) return <Shell>
     <Head title="Pay for your license" text={`${order.beatName} · ${order.licenseName} license`} />
-    <Suspense fallback={null}><CardPayment bill={{ priceMinor: order.amountMinor, taxName: order.tax.name, rateBps: order.tax.rateBps, taxMinor: order.tax.taxMinor, country: order.tax.country }} seller={order.seller.name}
-      publishableKey={order.pay.publishableKey} api={{ pay: cardId => client.payOrder(token, cardId), resume: () => client.paymentStatus(token) }} onDone={() => setPayDone(true)} /></Suspense>
+    <CardPayment bill={{ priceMinor: order.amountMinor, taxName: order.tax.name, rateBps: order.tax.rateBps, taxMinor: order.tax.taxMinor, country: order.tax.country }} seller={order.seller.name}
+      publishableKey={order.pay.publishableKey} api={{ pay: cardId => client.payOrder(token, cardId), resume: () => client.paymentStatus(token) }} onDone={() => setPayDone(true)} />
   </Shell>;
 
   if (reading) return <Shell reading>

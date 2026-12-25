@@ -1,10 +1,6 @@
 import type { Facts } from "../features/import/beatFacts";
 import type { Beat } from "../types";
 
-interface PlatformExternalPort {
-  openUrl(url: string): Promise<void>;
-}
-
 export interface PlatformCloudCommitProgress {
   uploadedBytes: number;
   totalBytes: number;
@@ -16,10 +12,6 @@ export type PlatformBeatEditFiles = Partial<Record<PlatformBeatEditSlotKind, Fil
 
 interface PlatformBeatEditorPort {
   pickFile(kind: PlatformBeatEditSlotKind): Promise<File | null>;
-}
-
-interface PlatformAccountPort {
-  getInstallationId(): Promise<string>;
 }
 
 export interface PlatformImportCandidate {
@@ -47,8 +39,6 @@ export interface PlatformImportPort {
 
 export interface PlatformAdapter {
   kind: "web";
-  external: PlatformExternalPort;
-  account: PlatformAccountPort;
   editor: PlatformBeatEditorPort;
   importer: PlatformImportPort;
 }

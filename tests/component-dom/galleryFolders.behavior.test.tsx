@@ -5,7 +5,7 @@
 // capabilities.folders. The owner's folder and profile routes are a double that follows the contract.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCatalogApi } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
@@ -17,6 +17,9 @@ import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeComm
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { dragBeat } from "../helpers/beatDrag";
 import { folderId, json, ola4Server, profileOf, type FakeFolder } from "../helpers/ola4FakeServer";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const BASE = "https://cloud.invalid/api";

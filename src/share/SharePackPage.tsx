@@ -11,8 +11,10 @@
 //  - Ocupado: «Too many people are listening right now. Trying again…» mientras el transporte espera; reintenta solo. Ningún texto nombra al
 //    proveedor de almacenamiento.
 import { Brand } from "../design-system/Brand";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
+import { later } from "../components/later";
+import { Playbar } from "../components/Playbar";
 import { Button, Icon, List, MenuButton, Row, beatNote } from "../design-system/components";
 import { PENDING_COVER, pickCovers } from "../design-system/pileCovers";
 import { whenNear } from "../lib/nearView";
@@ -29,7 +31,6 @@ import { COVERS_FIRST_MAX_MS, type ShareMedia } from "./shareMedia";
 import { ShareErrorBoundary } from "./ShareErrorBoundary";
 import { createSharePlayer, type SharePlayer, type SharePlayerState } from "./sharePlayer";
 import { useQueueControls } from "./useQueueControls";
-import { VisitorPlayer, preloadVisitorPlayer } from "./VisitorPlayer";
 import "./share.css";
 
 /** The texts the visitor can read about the link itself. None names the storage provider. */
@@ -53,7 +54,7 @@ export interface ShareSession {
   onBusy(listener: (retryAfterMs: number) => void): () => void;
 }
 
-const ShareReport = lazy(() => import("./ShareReport"));
+const ShareReport = later(() => import("./ShareReport").then((module) => module.default));
 
 const IDLE: SharePlayerState = { index: -1, mode: null, waiting: false, error: null };
 const AUDIO_EVENTS = ["play", "pause", "playing", "ended", "emptied"] as const;
@@ -200,7 +201,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
       onChange: setState,
     });
     setPlayer(created);
-    void preloadVisitorPlayer(); // seen only once something plays: fetched after the page is drawn, and the sound never waits for it
+    void Playbar.preload(); // seen only once something plays: fetched after the page is drawn, and the sound never waits for it
     return () => { created.destroy(); media.close(); };
   }, [audio, media]);
   useEffect(() => { document.title = `${page.title} — BeatGaler`; }, [page.title]);
@@ -321,13 +322,12 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             </div>
           </header></div>
         )}
-      {current && player && <ShareErrorBoundary><VisitorPlayer beat={items[state.index]} playing={pausable} clock={clock} volume={volume} {...queue}
+      {current && player && <ShareErrorBoundary><Playbar lockScreen={false} beat={items[state.index]} playing={pausable} clock={clock} volume={volume} {...queue}
         menuActions={beatActions(current)} onToggle={() => player.toggle()} onSeek={(ratio) => player.seek(ratio * player.duration())}
         onVolumeChange={value => { audio.volume = value; setVolume(audio.volume); }} /></ShareErrorBoundary>}
-      {reportBeat && session.report?.submit && <Suspense fallback={null}>
-        <ShareReport submit={session.report.submit} target={{ kind: "BEAT", beatId: reportBeat.beatId, doorToken: session.report.doorToken }}
-          subject={{ title: reportBeat.name, note: owner ?? undefined, image: artwork(reportBeat.beatId) }} onClose={() => setReportBeat(null)} />
-      </Suspense>}
+      {reportBeat && session.report?.submit && <ShareReport submit={session.report.submit}
+        target={{ kind: "BEAT", beatId: reportBeat.beatId, doorToken: session.report.doorToken }}
+        subject={{ title: reportBeat.name, note: owner ?? undefined, image: artwork(reportBeat.beatId) }} onClose={() => setReportBeat(null)} />}
       {toast && !busy && <div className="sm-toast" role="status">{toast.download && <Icon name="download" />}{toast.text}</div>}
     </main>
   );
