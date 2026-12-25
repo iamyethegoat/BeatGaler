@@ -33,7 +33,7 @@ const MEMORY_PENDING = Object.freeze(['providerCandidate', 'prepareProvider', 'c
   'finishSignup', 'failSignup', 'permitProviderLink', 'requestReset', 'resetPassword', 'requestVerification', 'verifyEmail',
   'startEmailChange', 'resendEmailChange', 'confirmEmailChange', 'setupMfa', 'inspectMfa', 'enableMfa', 'disableMfa',
   'regenerateRecovery', 'claimDelivery', 'completeDelivery', 'cleanup']);
-// PostgreSQL runs every method: OAuth with the real P5 engine (injected H4 and start authority) and the real modules.
+// PostgreSQL runs every method: OAuth with the real P5 engine (injected cookie proof and start authority) and the real modules.
 const POSTGRES_PENDING = Object.freeze([]);
 // What a fixture may lack: cases that need it are skipped with that reason.
 // reservations: seed.reservation · oauth: `oauth` (the P5 engine of the port) · lostCommit: loseNextCommit(applied) and
@@ -545,7 +545,7 @@ covers(['disconnectProvider'], 'disconnecting X gives the account a temporary na
   assert.ok(await f.port.sessions.resolve(actor.sessionHash));
 });
 
-// ---- OAuth with the real P5 engine (oauth-flows), an injected H4 and the start authority of PostgreSQL. ----
+// ---- OAuth with the real P5 engine (oauth-flows), an injected cookie proof and the start authority of PostgreSQL. ----
 
 async function oauthStart(f, purpose, { installationId = id('install-oauth'), actor = null } = {}) {
   const bound = actor ? { userId: actor.userId, g: (await f.port.accounts.loginCandidate(actor.email)).generation,
@@ -785,7 +785,6 @@ covers(['issue', 'changePassword', 'requestReset', 'resetPassword', 'issueReauth
   const deleted = await f.port.accounts.deleteAccount({ actor: deleting, receiptId: id('receipt'), retentionDays: 30 });
   assert.equal(deleted.receipt.retention_days, 30);
 }, ['lostCommit']);
-
 
 // `pending`: the methods this adapter leaves without cases; their cases are skipped and named. `setup`/`teardown` wrap
 // the file (PostgreSQL creates and drops its own database); `create` gives one fixture per case.

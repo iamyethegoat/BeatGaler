@@ -6,14 +6,15 @@
 //
 // The pool has ONE client: a command that opened a second client while holding the first would wait and fail by timeout,
 // so a nested connection cannot pass unseen. The OAuth guard epoch is held by a separate client, like the single Cloud.
-// OAuth runs the real P5 engine (oauth-flows) with an injected H4 and readStart from PostgreSQL. `loseNextCommit` makes
+// OAuth runs the real P5 engine (oauth-flows) with an injected cookie proof and readStart from PostgreSQL. `loseNextCommit` makes
 // the next COMMIT of a port command lose its acknowledgement (applied or rolled back), so ev and the seal decide in PG.
 const { randomBytes } = require('node:crypto');
 const { Client, Pool } = require('pg');
 const { applyMigrations } = require('../postgres-migrations');
 const { sha256String } = require('../auth-helpers');
 const { createIdentityTransactions } = require('../identity-transaction');
-const { createOAuthStart, createPostgresAccounts } = require('../identity-accounts');
+const { createPostgresAccounts } = require('../identity-accounts');
+const { createOAuthStart } = require('../identity-oauth-evidence');
 const { createOAuthFlows } = require('../oauth-flows');
 const { createIdentityVaults } = require('../identity-vaults');
 const { deterministicId } = require('../identity-primitives');
@@ -144,7 +145,7 @@ const seed = {
 defineAccountContract({ name: 'postgres', pending: POSTGRES_PENDING, features: FIXTURE_FEATURES, setup, teardown,
   create: async () => {
     lossy.armed = null;
-    const oauth = createOAuthFlows({ proveH4: ({ proof }) => typeof proof === 'string' && proof.length > 0,
+    const oauth = createOAuthFlows({ proveCookie: ({ proof }) => typeof proof === 'string' && proof.length > 0,
       readStart: createOAuthStart(state.pool, state.epoch) });
     return fixture(oauth);
   } });

@@ -1,11 +1,11 @@
 'use strict';
 
 const { randomBytes } = require('node:crypto');
+const { recentReauth, sendError } = require('./account-errors');
+const { addRoute, actorWithPermit, permitBody, permitHeader, textInput } = require('./account-sensitive-http');
 const { validEmailAsProvided } = require('./auth-helpers');
+const { failure } = require('./identity-command');
 const { hashPassword, PASSWORD_HASH_ALGORITHM } = require('./password-kdf');
-const { addRoute, actorWithPermit, failure, permitBody, permitHeader, recentReauth,
-  sendError, textInput,
-} = require('./account-sensitive-http');
 
 const invalidEmail = [400, 'EMAIL_INVALID', 'Enter a valid email address.'];
 const invalidVerification = [400, 'EMAIL_VERIFICATION_INVALID', 'Verification link is invalid or expired.'];

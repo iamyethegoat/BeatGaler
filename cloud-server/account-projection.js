@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P6. Projection of an account into its two public formats, without I/O: the account payload and the data export
+// Projection of an account into its two public formats, without I/O: the account payload and the data export
 // (built here for the PostgreSQL port, identity-account-auth.exportAccount, and for the memory port of the tests).
 // `source` holds only what the formats show; any other field (hashes, salts, secrets, tokens, ciphertexts) is ignored.
 //   source.user       { id, username, usernameSource, email, createdAt, hasPassword, mfaEnabled, providers }

@@ -551,7 +551,7 @@ test('a rejected login or MFA commit stays isolated and a committed session surv
     assert.deepEqual(await sessionHashes(pool, account), [sha256(session.token)]);
 
     // X80 retirado (E6): falla la escritura de MFA. Solo ese comando responde 503; no hay veneno: el proceso sigue vivo,
-    // otro login de la misma cuenta confirma y la sesión anterior se conserva (x80-commit-isolation-postgres.integration.cjs).
+    // otro login de la misma cuenta confirma y la sesión anterior se conserva (commit-isolation-postgres.integration.cjs).
     await pool.query("ALTER TABLE mfa_factors ADD CONSTRAINT golden_mfa_failure CHECK (user_id <> 'usr_golden-poison') NOT VALID");
     let other;
     try {

@@ -3,10 +3,10 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { sha256String } = require('../auth-helpers');
-const {
-  createIdentityAccountAuth, loginCandidate, emailCandidate, tokenCandidate, requireProof, requireSession,
-  permitSensitive, spendRecoveryCode, oauthSnapshot, requireOAuthEpoch, requirePublicOAuthProof,
-} = require('../identity-account-auth');
+const { createIdentityAccountAuth } = require('../identity-account-auth');
+const { loginCandidate, emailCandidate, tokenCandidate } = require('../identity-account-reads');
+const { requireProof, requireSession, permitSensitive, spendRecoveryCode, oauthSnapshot, requireOAuthEpoch,
+  requirePublicOAuthProof } = require('../identity-proofs');
 const { EXPORTED_ACCOUNT_FIELDS } = require('../account-projection');
 const { createDeliveryPreparer, createDeliveryProcessor } = require('../identity-account-delivery');
 const { encryptSecretForStorage, decryptSecretFromStorage } = require('../secret-envelope');

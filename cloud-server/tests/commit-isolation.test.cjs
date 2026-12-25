@@ -6,7 +6,7 @@
 // aplicado (acuse perdido, sello visible) → valor; no aplicado (COMMIT no llegó) → IDENTITY_COMMIT_INDETERMINATE sin
 // cambio; huérfano (testigo bloqueado) → IDENTITY_COMMIT_INDETERMINATE. No hay veneno: el siguiente comando de A y el
 // cambio ya confirmado de B siguen intactos. La versión contra PostgreSQL real es
-// x80-commit-isolation-postgres.integration.cjs.
+// commit-isolation-postgres.integration.cjs.
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const express = require('express');

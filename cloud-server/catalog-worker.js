@@ -9,7 +9,7 @@ const { openPostgresPools } = require('./postgres-bootstrap');
 const { postgresConfig } = require('./postgres-runtime-config');
 const { assembleWorkerCatalog } = require('./catalog-assembly');
 const { assertAccountAuthorityConfig, assertExactSchema } = require('./cloud-authority-boot');
-const { guardEpoch } = require('./identity-accounts');
+const { guardEpoch } = require('./identity-oauth-evidence');
 const { recordError } = require('./error-log');
 const { installProcessGuards } = require('./process-guards');
 

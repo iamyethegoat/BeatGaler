@@ -3,7 +3,7 @@
 // E5 · P1 con PostgreSQL efímero: H1, H2, H4, H6 y H7 y los cerrojos asesores de §3.2 tal como ocurren HOY, con server.js real
 // y barreras (sin esperas fijas). Los cerrojos se observan en pg_locks y pg_stat_activity (solo lectura).
 // Cada aserción que P10 debe invertir lleva «P10 INVIERTE (§…)». H8, H9, H10 y H11 quedan declarados en
-// account-e5-characterization.test.cjs. Solo con scripts/run-cloud-tests.mjs --integration y su centinela.
+// account-characterization.test.cjs. Solo con scripts/run-cloud-tests.mjs --integration y su centinela.
 //
 // El mismo archivo es el proceso del Cloud cuando recibe --e5-worker: añade una barrera a las del arnés
 // (helpers/identity-installations.worker.cjs) y después carga ese worker, que arranca server.js.
@@ -82,7 +82,7 @@ function withCloud(exercise, { seed = async () => null } = {}) {
     const seeded = await seed(pool);
     const barriers = await startBarriers();
     try {
-      const cloud = await start('e5', { worker: '../account-e5-characterization.integration.cjs',
+      const cloud = await start('e5', { worker: '../account-characterization.integration.cjs',
         args: [`--barrier=${barriers.port}`, '--e5-worker'] });
       cloud.call = (method, path, { token, body, headers, signal } = {}) => cloud.request(path.slice('/auth/'.length), {
         method, body, signal, headers: { ...headers, ...(token && { authorization: 'Bearer ' + token }) },
@@ -139,7 +139,7 @@ test('H1: un guardado de otra cuenta mientras el reset espera a PG no devuelve l
   });
 });
 
-test('corte R1 H4: un token de reset inexistente responde 400 sin llegar a derivar la clave', { timeout: 150_000 }, async () => {
+test('un token de reset inexistente responde 400 sin llegar a derivar la clave', { timeout: 150_000 }, async () => {
   await withCloud(async ({ barriers, cloud }) => {
     // Si la KDF corriera antes de comprobar el token, la petición quedaría detenida en esta barrera.
     const paused = barriers.hold('hash:e5-r1-dead-token');
@@ -147,7 +147,7 @@ test('corte R1 H4: un token de reset inexistente responde 400 sin llegar a deriv
     try {
       const outcome = await Promise.race([
         completeReset(cloud, { email: 'e5-r1-nobody@example.test', code: '000-000' }, 'e5-r1-dead-token').then(response => response.status),
-        until(() => done || paused.waiting() >= 1, 'corte R1 H4: sin respuesta ni KDF').then(() => 'kdf'),
+        until(() => done || paused.waiting() >= 1, 'sin respuesta ni KDF').then(() => 'kdf'),
       ]);
       assert.equal(outcome, 400, 'el token se comprueba antes de la KDF');
       assert.equal(paused.waiting(), 0);
@@ -172,7 +172,7 @@ test('H2: dos resets con un guardado después de cada uno no reviven la clave an
   }, { seed: async pool => [await seedAccount(pool, 'e5-h2', 303), await seedAccount(pool, 'e5-h2-other', 304)] });
 });
 
-test('H4/X133: solo el navegador iniciador completa y recoge el OAuth', { timeout: 150_000 }, async () => {
+test('solo el navegador iniciador completa y recoge el OAuth', { timeout: 150_000 }, async () => {
   await withCloud(async ({ cloud }) => {
     const flow = await startOAuth(cloud, 'e5-h4-victim', 'e5-h4-installation');
     assert.equal((await flow.callback({ foreignBrowser: true })).status, 400);

@@ -1,17 +1,18 @@
 'use strict';
 
-const { sha256String: sha256, bearerTokenOptionalRequest: bearerToken } = require('./auth-helpers');
-const { actorFromRequest, requestSession, sendAuthorityFailure, sendSessionInvalid, sendSessionUnavailable } = require('./session-authority');
+const { CSRF_COOKIE, SESSION_COOKIE, bearerToken, clearBrowserCookies, isWebClient, parseCookies, setBrowserCookies } =
+  require('./account-request-credentials');
+const { sha256String: sha256 } = require('./auth-helpers');
+const { sendAuthorityFailure, sendError, sendSessionUnavailable, sessionInvalid } = require('./account-errors');
+const { actorFromRequest, requestSession } = require('./session-authority');
 const crypto = require('node:crypto');
 
-const SESSION_COOKIE = '__Host-beatgaler_session';
-const CSRF_COOKIE = '__Host-beatgaler_csrf';
-const WEB_CLIENT = 'web';
 const BROWSER_SESSION_SENTINEL = 'browser-cookie-session';
-const SESSION_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const PUBLIC_LOGIN_ROUTES = new Set(['/auth/login', '/auth/register', '/auth/signup/verify', '/auth/signup/resend', '/auth/signup/status',
   '/auth/password/reset/request', '/auth/password/reset/complete']);
 const CSRF_EXEMPT_ROUTES = new Set(['/auth/session']);
+const csrfRequiredError = [403, 'CSRF_REQUIRED', 'CSRF validation failed. Refresh the session and retry.'];
+const sessionNotFound = [404, 'SESSION_NOT_FOUND', 'Session was not found.'];
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 function routePath(req) {
@@ -22,66 +23,6 @@ function timingSafeTextEqual(left, right) {
   const a = Buffer.from(String(left || ''), 'utf8');
   const b = Buffer.from(String(right || ''), 'utf8');
   return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
-}
-
-function parseCookies(req) {
-  const raw = String(req?.headers?.cookie || '');
-  const out = Object.create(null);
-  for (const pair of raw.split(';')) {
-    const index = pair.indexOf('=');
-    if (index <= 0) continue;
-    const name = pair.slice(0, index).trim();
-    const value = pair.slice(index + 1).trim();
-    if (!name) continue;
-    try { out[name] = decodeURIComponent(value); }
-    catch { out[name] = value; }
-  }
-  return out;
-}
-
-function appendSetCookie(res, value) {
-  const previous = typeof res.getHeader === 'function' ? res.getHeader('Set-Cookie') : undefined;
-  const items = previous == null ? [] : (Array.isArray(previous) ? previous.slice() : [String(previous)]);
-  items.push(value);
-  res.setHeader('Set-Cookie', items);
-}
-
-// X80-C policy: the Host header only. X-Forwarded-Host is never trusted (no allow-list exists); nginx forwards
-// Host $host, and every decision compares this value with an exact configured host (fail-closed otherwise).
-function requestHost(req) {
-  return String(req?.headers?.host || '').trim().toLowerCase();
-}
-
-function cookieSameSite(req) {
-  const origin = String(req?.headers?.origin || '').trim();
-  if (!origin) return 'Strict';
-  try {
-    const host = requestHost(req);
-    const originHost = new URL(origin).host.toLowerCase();
-    return host && originHost === host ? 'Strict' : 'None';
-  } catch {
-    return 'None';
-  }
-}
-
-function sessionCookie(token, req, maxAge = SESSION_COOKIE_MAX_AGE_SECONDS) {
-  return `${SESSION_COOKIE}=${encodeURIComponent(String(token || ''))}; Path=/; Max-Age=${Math.max(0, Number(maxAge) || 0)}; HttpOnly; Secure; SameSite=${cookieSameSite(req)}`;
-}
-
-function csrfCookie(token, req, maxAge = SESSION_COOKIE_MAX_AGE_SECONDS) {
-  return `${CSRF_COOKIE}=${encodeURIComponent(String(token || ''))}; Path=/; Max-Age=${Math.max(0, Number(maxAge) || 0)}; Secure; SameSite=${cookieSameSite(req)}`;
-}
-
-function clearBrowserCookies(req, res) {
-  appendSetCookie(res, sessionCookie('', req, 0));
-  appendSetCookie(res, csrfCookie('', req, 0));
-}
-
-function isWebClient(req) {
-  const explicit = String(req?.headers?.['x-beatgaler-client'] || '').trim().toLowerCase();
-  if (explicit === WEB_CLIENT) return true;
-  const cookies = parseCookies(req);
-  return Boolean(cookies[SESSION_COOKIE]);
 }
 
 function publicSessionId(sessionHash) {
@@ -112,14 +53,6 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
     };
   }
 
-  function reject(res, status, code, message) {
-    return res.status(status).json({ error: message, code });
-  }
-
-  function rejectedCredential(source, cookies, code = 'SESSION_INVALID', message = 'Session invalid. Sign in again.') {
-    return { ok: false, code, message, source, cookies };
-  }
-
   // Order: the authority answers, then the session must be live. The middleware checks CSRF last.
   // On public sign-in routes only a Bearer is a credential. Cookies and rotated aliases are ignored there.
   async function resolvePresentedCredential(req, { publicRoute = false } = {}) {
@@ -127,11 +60,11 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
     const cookieToken = publicRoute ? '' : String(cookies[SESSION_COOKIE] || '').trim();
     const presentedToken = cookieToken || bearerToken(req);
     const source = cookieToken ? 'cookie' : 'bearer';
-    if (!cookieToken && presentedToken === BROWSER_SESSION_SENTINEL) return rejectedCredential(source, cookies);
+    if (!cookieToken && presentedToken === BROWSER_SESSION_SENTINEL) return { ok: false };
 
     const innerHash = sha256(presentedToken);
     const record = await sessions.resolve(innerHash);
-    if (!record) return rejectedCredential(source, cookies);
+    if (!record) return { ok: false };
     return { ok: true, source, cookies, presentedToken, innerToken: presentedToken, innerHash,
       userId: String(record.user_id), record };
   }
@@ -173,11 +106,11 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
     }
     if (!credential.ok) {
       if (web && !publicRoute) clearBrowserCookies(req, res);
-      return reject(res, 401, credential.code, credential.message);
+      return sendError(res, sessionInvalid);
     }
 
     if (csrfRequired(req, credential) && !validCsrf(req, credential)) {
-      return reject(res, 403, 'CSRF_REQUIRED', 'CSRF validation failed. Refresh the session and retry.');
+      return sendError(res, csrfRequiredError);
     }
 
     req.beatgalerSessionSecurity = credential;
@@ -191,9 +124,7 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
   function sendSession(req, res, payload, token, { status = 200 } = {}) {
     if (!isWebClient(req)) return res.status(status).json({ ...payload, token });
     const csrf = randomBytes(24).toString('base64url');
-    const seconds = SESSION_COOKIE_MAX_AGE_SECONDS;
-    appendSetCookie(res, sessionCookie(token, req, seconds));
-    appendSetCookie(res, csrfCookie(csrf, req, seconds));
+    setBrowserCookies(req, res, { token, csrf });
     const { token: _token, ...body } = payload;
     if (body.account && typeof body.account === 'object') {
       const { token: _nestedToken, ...account } = body.account;
@@ -224,7 +155,7 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
       const rows = await sessions.list(actor.userId);
       const target = rows.find(row => publicSessionId(row.session_key_hash) === targetId)?.session_key_hash;
       if (!target || !await sessions.revoke({ actor, target })) {
-        return reject(res, 404, 'SESSION_NOT_FOUND', 'Session was not found.');
+        return sendError(res, sessionNotFound);
       }
       const currentRevoked = target === actor.sessionHash;
       if (currentRevoked && isWebClient(req)) clearBrowserCookies(req, res);
@@ -250,7 +181,7 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
   }
 
   function requireSession(req, res, next) {
-    if (!requestSession(req)) return sendSessionInvalid(res);
+    if (!requestSession(req)) return sendError(res, sessionInvalid);
     return next();
   }
 
@@ -258,6 +189,4 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
     cors(req, res, next) { augmentCorsHeaders(res); return next(); } };
 }
 
-module.exports = {
-  isWebClient, parseCookies, requestHost, clearBrowserCookies, createSessionSecurityRuntime, SESSION_COOKIE, CSRF_COOKIE,
-};
+module.exports = { createSessionSecurityRuntime };

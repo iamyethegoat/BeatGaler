@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 
-const { seedAccount } = require('./helpers/u4b-postgres.cjs');
+const { seedAccount } = require('./helpers/identity-postgres.cjs');
 const sizes = String(process.env.BEATGALER_M74_MEASURE_N || '').split(',').filter(Boolean).map(Number)
   .filter(n => Number.isSafeInteger(n) && n > 0);
 const p95 = values => [...values].sort((a, b) => a - b)[Math.floor(values.length * 0.95)];

@@ -1,17 +1,17 @@
 'use strict';
 
-// E5 · P9-B. Admission rules of the account authority (contract §1.3, §2 rule 2, §3.2, §4.3 and §8), without callbacks.
+// Admission rules of the account authority, without callbacks.
 // - `createSealedCommand`: one command = one transaction; `ev` (evidence of this attempt) or the seal decides a lost COMMIT.
 // - `admitBegin`: the closed admission that creating a vault requires (account, signup or provider), inside the caller's
 //   transaction (identity-vaults.create).
-// - `admitSession`: `U FOR SHARE` and a fresh read of the actor session (Direct, checkout and portal; wired in PD/P10).
-// Ola 2: the advisory keys of the private group per account left with it (capacity `(2,0)` and bot assignment `(3,0)`):
+// - `admitSession`: `U FOR SHARE` and a fresh read of the actor session (Direct, checkout and portal).
+// The advisory keys of the retired private groups (capacity `(2,0)` and bot assignment `(3,0)`) left with them:
 // creating a vault no longer counts anything and no bot is assigned per vault.
 
 const { failure } = require('./identity-command');
 const { requireRowCount } = require('./identity-transaction');
 const { stableUserId } = require('./identity-primitives');
-const { lockUser, requireProof, requireSession, requireOAuthEpoch, requirePublicOAuthProof } = require('./identity-account-auth');
+const { lockUser, requireProof, requireSession, requireOAuthEpoch, requirePublicOAuthProof } = require('./identity-proofs');
 
 // How long an admission renews the reservation of an installation or the concession of a signup.
 const LEASE_MS = 120_000;
@@ -23,7 +23,7 @@ const ADMISSION_ERRORS = Object.freeze(['IDENTITY_INPUT_INVALID', 'IDENTITY_PROO
   'SIGNUP_CONCESSION_LOST', 'OAUTH_INSTALLATION_INVALID', 'OAUTH_EPOCH_INVALID', 'OAUTH_EPOCH_UNAVAILABLE']);
 
 // The witness takes U NO KEY UPDATE (the writer's lock) in a fresh transaction. Evidence of this attempt confirms the whole
-// transaction even if another command moved the seal since; without evidence, only this command's seal does (§2 rule 2).
+// transaction even if another command moved the seal since; without evidence, only this command's seal does.
 function createSealedCommand(transactions, options = {}) {
   return function command({ user, seal = true, evidence = null, beforeCommit = null }, work) {
     let value;
@@ -112,7 +112,7 @@ async function leaseUntil(tx, lease, signupId = null) {
   return rows[0].until;
 }
 
-// §4.3: called by identity-vaults.create after `U NO KEY UPDATE` and the tombstone check. Order inside:
+// Called by identity-vaults.create after `U NO KEY UPDATE` and the tombstone check. Order inside:
 // reservation or link → concession (signups) → renew both. The caller repeats its own final check later.
 async function admitBegin(tx, { userId, admission }) {
   checkAdmission(admission);
@@ -128,7 +128,7 @@ async function admitBegin(tx, { userId, admission }) {
   if (admission.kind === 'provider') {
     await requireProvisional(tx, userId, admission.provisionalId);
     await lockReservation(tx, admission.installationId);
-    // §1.5: the epoch is checked before the first write.
+    // The epoch is checked before the first write.
     await requireOAuthEpoch(tx.query, admission.authorityEpoch);
     await renewReservation(tx, { installationId: admission.installationId, userId, token: admission.token,
       until: await leaseUntil(tx, LEASE_MS), code: 'OAUTH_INSTALLATION_INVALID' });
@@ -158,7 +158,7 @@ async function admitBegin(tx, { userId, admission }) {
   return { kind: 'signup' };
 }
 
-// §8: in the caller's transaction. FOR SHARE waits for any account command and admits the foreign keys; a fresh
+// In the caller's transaction. FOR SHARE waits for any account command and admits the foreign keys; a fresh
 // statement then reads the live session, without tombstone or provisional, and the current email of this admission.
 async function admitSession(query, { userId, sessionHash }) {
   if (typeof userId !== 'string' || !userId || !HASH.test(String(sessionHash))) throw failure('SESSION_INVALID');

@@ -8,7 +8,7 @@ const { randomBytes } = require('node:crypto');
 const test = require('node:test');
 const { hashPassword } = require('../password-kdf');
 const { login, password, sessionHashes, settledDeliveries, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
-const { seedAccount } = require('./helpers/u4b-postgres.cjs');
+const { seedAccount } = require('./helpers/identity-postgres.cjs');
 
 // Contrato público de main: /auth/login 401 = 'Invalid email or password.' (sanitizeAuthJson); U4a 7b973f0 lo restauró.
 const invalidCredentials = 'Invalid email or password.';

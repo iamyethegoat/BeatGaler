@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { password, sessionHashes, sha256, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
-const { seedAccount } = require('./helpers/u4b-postgres.cjs');
+const { seedAccount } = require('./helpers/identity-postgres.cjs');
 const clouds = require('./helpers/identity-clouds.cjs');
 
 const {

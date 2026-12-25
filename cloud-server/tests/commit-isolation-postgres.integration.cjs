@@ -4,7 +4,7 @@
 // queda retenido en un proxy TCP: mientras tanto /healthz responde y el comando de la cuenta B confirma en su propio
 // cliente. Después el COMMIT de A termina como aplicado (acuse perdido), no aplicado (no llega) o huérfano (la
 // transacción sigue abierta en el servidor); cada desenlace se decide solo para A por su testigo, sin veneno: B
-// conserva su cambio y el siguiente comando de A confirma. Versión sin PostgreSQL: x80-commit-isolation.test.cjs.
+// conserva su cambio y el siguiente comando de A confirma. Versión sin PostgreSQL: commit-isolation.test.cjs.
 const assert = require('node:assert/strict');
 const net = require('node:net');
 const test = require('node:test');

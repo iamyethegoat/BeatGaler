@@ -60,7 +60,7 @@ verifyDirectFactoryReferences(read);
 const serverEntry = read('cloud-server', 'server.js');
 const serverCore = read('cloud-server', 'server-core.js');
 const server = `${serverEntry}\n${serverCore}`;
-const control = read('cloud-server', 'direct-transport-control.js');
+const control = ['direct-transport-control.js', 'managed-bot-tokens.js'].map(file => read('cloud-server', file)).join('\n');
 const envExample = read('cloud-server', '.env.example');
 const packageJson = JSON.parse(read('cloud-server', 'package.json'));
 const externalWait = parse('postgres-external-wait.js', read('cloud-server', 'postgres-external-wait.js'));

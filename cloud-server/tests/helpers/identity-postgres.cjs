@@ -11,7 +11,7 @@ function openAccounts(pool, options = {}) {
   return createPostgresAccounts({
     pool, transactions: createIdentityTransactions({ pool }),
     keyring: { key: Buffer.alloc(32, 7), keyVersion: 1 },
-    signupPepper: 'u4b-postgres-fixture-pepper-0123456789',
+    signupPepper: 'identity-postgres-fixture-pepper-0123456789',
     ...options,
   });
 }

@@ -15,8 +15,8 @@ function failClosed(message) {
   throw new Error(`STOP: ${message}; refusing to start (server.js must prepare the boot).`);
 }
 
-// `identity` (E5 · P10): the account authority composed by identity-authority.js after the boot contract of
-// cloud-authority-boot.js. `account`: the single HTTP composition of A and B over it (cloud-account-composition.js).
+// `identity`: the account authority composed by identity-authority.js after the boot contract of
+// cloud-authority-boot.js. `account`: the single HTTP composition of accounts over it (cloud-account-composition.js).
 // There is no JSON authority and no default: without both, nothing is prepared.
 function prepareCloudBoot({ guards, catalog, identity, account } = {}) {
   assertCompletePort(identity?.port);

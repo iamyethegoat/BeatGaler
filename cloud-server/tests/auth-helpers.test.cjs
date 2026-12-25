@@ -5,10 +5,10 @@ const test = require('node:test');
 const {
   normalizeEmail,
   validEmailAsProvided,
-  bearerTokenOptionalRequest,
   sha256String,
   sha256Bytes,
 } = require('../auth-helpers');
+const { bearerToken } = require('../account-request-credentials');
 
 test('normalizeEmail recorta, convierte a minúsculas y usa vacío para valores falsy', () => {
   assert.equal(normalizeEmail(' \tÉL@EXAMPLE.COM\u00a0'), 'él@example.com');
@@ -36,7 +36,7 @@ test('validEmailAsProvided', () => {
   assert.equal(validEmailAsProvided(`${'a'.repeat(249)}İ@b.c`), true);
 });
 
-test('bearerTokenOptionalRequest', () => {
+test('bearerToken', () => {
   for (const [authorization, expected] of [
     ['Bearer token', 'token'],
     ['bEaReR\t  TökEn\u00a0 ', 'TökEn'],
@@ -48,11 +48,11 @@ test('bearerTokenOptionalRequest', () => {
     ['', ''],
     [null, ''],
   ]) {
-    assert.equal(bearerTokenOptionalRequest({ headers: { authorization } }), expected);
+    assert.equal(bearerToken({ headers: { authorization } }), expected);
   }
-  assert.equal(bearerTokenOptionalRequest({}), '');
-  assert.equal(bearerTokenOptionalRequest(undefined), '');
-  assert.equal(bearerTokenOptionalRequest(null), '');
+  assert.equal(bearerToken({}), '');
+  assert.equal(bearerToken(undefined), '');
+  assert.equal(bearerToken(null), '');
 });
 
 const emptyHash = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';

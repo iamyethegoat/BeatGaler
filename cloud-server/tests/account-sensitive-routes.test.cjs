@@ -3,11 +3,12 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createMemoryFixture } = require('./helpers/identity-memory.cjs');
-const { listen, testGuards } = require('./helpers/account-b-http.cjs');
+const { listen, testGuards } = require('./helpers/account-http.cjs');
 const { createAccountMfaRoutes } = require('../account-mfa-routes');
 const { createAccountEmailRoutes } = require('../account-email-routes');
 const { createPublicDeliveryWindow } = require('../identity-account-delivery');
-const { createAccountOAuthRoutes, proveAccountOAuthCookie } = require('../account-oauth-routes');
+const { createAccountOAuthRoutes } = require('../account-oauth-routes');
+const { proveFlowCookie } = require('../oauth-flow-primitives');
 const { createOAuthFlows } = require('../oauth-flows');
 const { failure } = require('../identity-command');
 const { sha256String } = require('../auth-helpers');
@@ -28,7 +29,7 @@ async function oauthApp(t) {
   let expiredAtCommit = false;
   let gate;
   const effects = [];
-  const oauthFlows = createOAuthFlows({ now: () => now, proveH4: proveAccountOAuthCookie,
+  const oauthFlows = createOAuthFlows({ now: () => now, proveCookie: proveFlowCookie,
     readStart: async () => ({ epoch: liveEpoch, snapshot: '14:14:' }) });
   const fixture = createMemoryFixture();
   const userId = fixture.seed.user({ username: 'listener', email: 'listener@example.test' });
@@ -163,7 +164,7 @@ test('H3: disconnect without recent reauth has no command or revocation effect',
     permitHash: sha256String('test-permit') }, provider: 'x' }]);
 });
 
-test('H4: same host and per-flow cookie are required for callback and poll', async t => {
+test('same host and per-flow cookie are required for callback and poll', async t => {
   const app = await oauthApp(t);
   const first = await app.start();
   const second = await app.start();
@@ -251,7 +252,7 @@ test('D8 Web can start and poll without supplying an installation and only its s
   assert.deepEqual(app.effects, ['exchange', 'permit-commit', 'confirm']);
 });
 
-test('H4: delivery checks fresh G and epoch and RAM disappears at restart', async t => {
+test('delivery checks fresh G and epoch and RAM disappears at restart', async t => {
   const app = await oauthApp(t);
   const first = await app.start();
   assert.equal((await app.callback(first)).status, 200);
@@ -268,7 +269,7 @@ test('H4: delivery checks fresh G and epoch and RAM disappears at restart', asyn
   assert.deepEqual((await app.poll(third)).body, { ok: true, pending: true });
 });
 
-test('H4: concurrent tabs reserve only one delivery and independent flows still work', async t => {
+test('concurrent tabs reserve only one delivery and independent flows still work', async t => {
   const app = await oauthApp(t);
   const first = await app.start();
   const second = await app.start();

@@ -52,7 +52,7 @@ function database({ inTx = {} } = {}) {
 
 // A reauth flow started by SESSION, whose callback verified the subject: the poll of that session finds it `ready`.
 async function readyFlow() {
-  const flows = createOAuthFlows({ proveH4: () => true, readStart: async () => ({ epoch: EPOCH }) });
+  const flows = createOAuthFlows({ proveCookie: () => true, readStart: async () => ({ epoch: EPOCH }) });
   const started = await flows.start({ provider: 'google', purpose: 'reauth', installationId: 'inst-1', userId: 'u1', g: '4',
     sessionHash: SESSION, providerSubject: 'gsub' });
   const claim = flows.claimCallback({ state: started.state, provider: 'google', proof: 'cookie' });

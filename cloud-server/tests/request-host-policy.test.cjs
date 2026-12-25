@@ -5,7 +5,7 @@
 // Web gate nor change the SameSite of the session cookies.
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { requestHost, clearBrowserCookies } = require('../session-security');
+const { requestHost, clearBrowserCookies } = require('../account-request-credentials');
 
 const req = headers => ({ headers });
 const sameSite = request => {

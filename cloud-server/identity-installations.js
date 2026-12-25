@@ -191,4 +191,20 @@ function createIdentityInstallations({ pool, transactions = createIdentityTransa
   return { owner, check, list, reserve, renew, release };
 }
 
-module.exports = { bindInstallation, createIdentityInstallations, lockInstallation, readOwner, unbindInstallation };
+// identity-installations turns an unexpected SQL error into INSTALLATION_AUTHORITY_UNAVAILABLE without its SQLSTATE.
+// The port keeps the raw error of the call and rethrows it, so 55P03 is IDENTITY_TX_UNAVAILABLE and the rest alerts.
+async function viaInstallations(tx, call) {
+  let raw = null;
+  const query = (sql, values) => tx.query(sql, values).catch(error => {
+    raw = error;
+    throw error;
+  });
+  try {
+    return await call(query);
+  } catch (error) {
+    if (error?.code === 'INSTALLATION_AUTHORITY_UNAVAILABLE' && raw) throw raw;
+    throw error;
+  }
+}
+
+module.exports = { bindInstallation, createIdentityInstallations, lockInstallation, readOwner, unbindInstallation, viaInstallations };

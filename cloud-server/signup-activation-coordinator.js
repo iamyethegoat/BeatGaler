@@ -4,7 +4,7 @@ const { randomBytes, createHash } = require('node:crypto');
 const { sha256String } = require('./auth-helpers');
 const { SESSION_TTL_MS } = require('./session-authority');
 
-// E5 FASE2 punto 4: stableUserId vive en identity-primitives.js.
+// stableUserId vive en identity-primitives.js.
 const { stableUserId } = require('./identity-primitives');
 
 function usernameSeed(userId) {

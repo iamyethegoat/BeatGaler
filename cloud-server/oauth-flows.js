@@ -33,9 +33,9 @@ function validSnapshot(value) {
 // Evidence for effects and delivery is server-side, read under the required locks on the
 // same connection. Call assertActive(claim, evidence, { admit: true }) before the last COMMIT.
 // Call consume synchronously under the delivery guard. reservePoll exposes no result secret.
-function createOAuthFlows({ proveH4, readStart, now = () => performance.now(), randomBytes = systemRandom } = {}) {
-  if (typeof proveH4 !== 'function' || typeof readStart !== 'function') {
-    throw new TypeError('OAuth requires H4 and start authority');
+function createOAuthFlows({ proveCookie, readStart, now = () => performance.now(), randomBytes = systemRandom } = {}) {
+  if (typeof proveCookie !== 'function' || typeof readStart !== 'function') {
+    throw new TypeError('OAuth requires the cookie proof and start authority');
   }
   const flows = new Map();
   const counts = new Map();
@@ -119,7 +119,7 @@ function createOAuthFlows({ proveH4, readStart, now = () => performance.now(), r
     const cookie = randomSecret(randomBytes);
     const hardUntil = now() + FLOW_MS;
     flows.set(id, {
-      id, state, provider, purpose, scope, installationId, pkceVerifier, h4Hash: secretHash(cookie),
+      id, state, provider, purpose, scope, installationId, pkceVerifier, cookieHash: secretHash(cookie),
       epoch: authority.epoch, snapshot: bound ? null : authority.snapshot,
       expected: bound ? { userId, g, sessionHash, providerSubject } : null,
       hardUntil, until: hardUntil, phase: 'PENDIENTE',
@@ -129,11 +129,11 @@ function createOAuthFlows({ proveH4, readStart, now = () => performance.now(), r
     return { flowId: id, state, pkceChallenge: Buffer.from(secretHash(pkceVerifier), 'hex').toString('base64url'), cookie };
   }
 
-  // The H4 port must verify the cookie for this flow synchronously. A Promise is not proof.
+  // The proof must verify the cookie for this flow synchronously. A Promise is not proof.
   function proves(flow, proof) {
     if (!nonempty(proof)) return false;
     try {
-      const valid = proveH4({ flowId: flow.id, expectedHash: flow.h4Hash, proof });
+      const valid = proveCookie({ flowId: flow.id, expectedHash: flow.cookieHash, proof });
       if (types.isPromise(valid)) void valid.catch(() => {});
       return valid === true;
     } catch { return false; }
