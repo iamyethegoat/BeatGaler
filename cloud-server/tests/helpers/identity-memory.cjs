@@ -241,6 +241,11 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
         purge_at: new Date(deletedAt + days * 86_400_000).toISOString(), retention_days: days,
         provider_cleanup: 'local_credentials_removed' } };
     }),
+    cleanup: () => command(s => {
+      const expired = [...s.tokens].filter(([, token]) => token.expiresAt <= now());
+      for (const [hash] of expired) s.tokens.delete(hash);
+      return expired.length;
+    }),
   };
   for (const name of pending) {
     accounts[name] = async () => { throw failure('SESSION_AUTHORITY_UNAVAILABLE'); };
@@ -282,6 +287,11 @@ function createMemoryFixture({ pending = [] } = {}) {
     dropVault(userId) {
       store.data.vaults.delete(userId);
     },
+    token(userId, { expired }) {
+      const hash = sha256String(`mem-token-${++ids}`);
+      store.data.tokens.set(hash, { userId, kind: 'password_reset', expiresAt: clock + (expired ? -1 : 1) * 3_600_000 });
+      return hash;
+    },
     capability(userId, sessionHash) {
       const id = `mem-cap-${++ids}`;
       store.data.capabilities.set(id, { userId, sessionHash, status: 'ACTIVE', reason: null });
@@ -295,6 +305,7 @@ function createMemoryFixture({ pending = [] } = {}) {
     seed,
     notices: async userId => store.data.notices.filter(notice => notice.userId === userId)
       .map(({ type, details }) => ({ type, details: structuredClone(details) })),
+    tokenExists: async hash => store.data.tokens.has(hash),
     capabilityStatus: id => store.data.capabilities.get(id)?.status ?? null,
     ageSession: async (sessionHash, { startedMsAgo, expiresInMs }) => {
       const session = store.data.sessions.get(sessionHash);

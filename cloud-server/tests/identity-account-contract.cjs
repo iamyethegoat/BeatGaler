@@ -27,16 +27,16 @@ const ACCOUNT_PORT_METHODS = Object.freeze([
   'cleanup', 'setupMfa', 'confirmProviderDelivery',
 ]);
 // What each adapter leaves without port cases, and why. Every other method must run its cases.
-// The memory adapter reimplements only P2-A/P2-B results; anything more would test a copy of itself.
+// The memory adapter reimplements only sessions, passwords, export, deletion and cleanup; anything more would test a copy of itself.
 const MEMORY_PENDING = Object.freeze(['providerCandidate', 'prepareProvider', 'completeProvider', 'confirmProviderDelivery',
   'disconnectProvider', 'register', 'signupGate', 'verifySignup', 'resendSignup', 'signupStatus', 'claimSignup',
   'finishSignup', 'failSignup', 'permitProviderLink', 'requestReset', 'resetPassword', 'requestVerification', 'verifyEmail',
   'startEmailChange', 'resendEmailChange', 'confirmEmailChange', 'setupMfa', 'inspectMfa', 'enableMfa', 'disableMfa',
-  'regenerateRecovery', 'claimDelivery', 'completeDelivery', 'cleanup']);
-// PostgreSQL runs every method: OAuth with the real P5 engine (injected cookie proof and start authority) and the real modules.
+  'regenerateRecovery', 'claimDelivery', 'completeDelivery']);
+// PostgreSQL runs every method: OAuth with the real OAuth engine (injected cookie proof and start authority) and the real modules.
 const POSTGRES_PENDING = Object.freeze([]);
 // What a fixture may lack: cases that need it are skipped with that reason.
-// reservations: seed.reservation · oauth: `oauth` (the P5 engine of the port) · lostCommit: loseNextCommit(applied) and
+// reservations: seed.reservation · oauth: `oauth` (the OAuth engine of the port) · lostCommit: loseNextCommit(applied) and
 // emailChangeAttempts(userId) · sql: signupFailures(signupId), installationOwner(id).
 const FIXTURE_FEATURES = Object.freeze(['reservations', 'oauth', 'lostCommit', 'sql']);
 
