@@ -12,7 +12,7 @@ const {
   createPersistentCheckoutService,
 } = require('../billing-checkout-persistent');
 
-const { POLAR_SDK_ENTRY, PolarAdapterError } = require('../billing-polar');
+const { POLAR_SDK_ENTRY, PolarAdapterError } = require('../billing-polar-config');
 const { createBetaLink, redeemBetaLink } = require('../beta-testers');
 
 const ADMIN_URL = process.env.BILLING_CHECKOUT_TEST_ADMIN_URL || '';
