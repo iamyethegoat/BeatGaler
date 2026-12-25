@@ -45,7 +45,7 @@ const express = require('express');
 const { CatalogAuthorityError } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { LIMITS } = require('./list-request');
-const { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES } = require('./commands');
+const { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES } = require('./contract');
 const { mountPublicSide } = require('./public-routes');
 const { recordError } = require('../error-log');
 

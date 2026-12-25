@@ -27,7 +27,7 @@ const { createDoorStore, doorCommands, resolveToken } = require('./door-store');
 const { createDoorTokens } = require('./door-tokens');
 const { createShareStore } = require('./share-store');
 const { createSharePublic } = require('./share-public');
-const { selectedBeatIdsInTx } = require('./commands');
+const { selectedBeatIdsInTx } = require('./selection');
 const mediaModule = require('./media');
 const { noKeyring, keyMissing } = require('./file-keys');
 

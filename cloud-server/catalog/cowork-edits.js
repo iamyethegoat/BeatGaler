@@ -1,6 +1,7 @@
 'use strict';
 
-const { BODY_METADATA_BYTES, patchBeatInTx } = require('./commands');
+const { BODY_METADATA_BYTES } = require('./contract');
+const { patchBeatInTx } = require('./beat-edit');
 const { coworkOnceInTx } = require('./cowork');
 const { enabled, ownerOf, requirePlan, requireCoworkEditInTx } = require('./cowork-access');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { normalizeTag, validatePatch } = require('../../catalog/metadata-rules.js');
 const { projectBeat } = require('../../catalog/beat-projection.js');
-const { addTagsToDoc, removeTagsFromDoc } = require('../../catalog/commands.js');
+const { addTagsToDoc, removeTagsFromDoc } = require('../../catalog/beat-edit.js');
 
 const cases = [
   // Descripción, entrada, normalizeTag, normKey, aceptación en PATCH.

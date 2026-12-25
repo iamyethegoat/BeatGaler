@@ -14,6 +14,7 @@ const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const queries = require('../../catalog/queries.js');
 const commands = require('../../catalog/commands.js');
+const selectionMod = require('../../catalog/selection.js');
 const codec = require('../../catalog/beat-projection.js');
 const { rebuildDerivedProjections } = require('../../catalog/facets.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
@@ -46,7 +47,7 @@ const auth = (pool) => authority.createCatalogAuthority({ pool });
 function sharesOf(pool, plan = 'free') {
   const libraryTx = createLibraryTx({ pool, authority: auth(pool), variant: 'shares' });
   return createShareStore({ libraryTx, doorCommands: doorCommands(libraryTx), tokens: createDoorTokens({ keyring: testKeyring() }),
-    resolveAccess: async () => catalogLimits({ quotas: PLAN_DEFINITIONS[plan].quotas }), selections: commands.selectedBeatIdsInTx });
+    resolveAccess: async () => catalogLimits({ quotas: PLAN_DEFINITIONS[plan].quotas }), selections: selectionMod.selectedBeatIdsInTx });
 }
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;

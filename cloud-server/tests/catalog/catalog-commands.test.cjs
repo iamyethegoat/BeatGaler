@@ -4,6 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
 const commands = require('../../catalog/commands.js');
+const beatProjection = require('../../catalog/beat-projection.js');
+const beatEdit = require('../../catalog/beat-edit.js');
 const authority = require('../../catalog/authority.js');
 const { beatRowsFromDoc, patchBeatDto } = require('../../catalog/beat-projection');
 const { createCoworkEdits } = require('../../catalog/cowork-edits');
@@ -240,24 +242,24 @@ test('filas del documento: search_text conserva el separador y el orden de los c
 
 test('applyPatchToDoc conserva claves no editadas y su orden; docChanged detecta no-op y cambios (incluido crop null vs ausente)', () => {
   const doc = { id: 'b1', sort_order: 3, name: 'Old', bpm: '90', key: 'C', tags: ['a'], rating: 1, artwork: { telegram_message_id: 5 }, extra: { keep: true } };
-  const after = commands.applyPatchToDoc(doc, { name: 'New', tags: ['x', 'y'], crop: { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' } });
+  const after = beatProjection.applyPatchToDoc(doc, { name: 'New', tags: ['x', 'y'], crop: { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' } });
   assert.deepEqual(Object.keys(after), ['id', 'sort_order', 'name', 'bpm', 'key', 'tags', 'rating', 'artwork', 'extra', 'image_crop']);
   assert.deepEqual([after.name, after.tags, after.bpm, after.artwork, after.extra], ['New', ['x', 'y'], '90', { telegram_message_id: 5 }, { keep: true }]);
-  assert.equal(commands.docChanged(doc, commands.applyPatchToDoc(doc, { name: 'Old', tags: ['a'] })), false, 'misma intención = no-op');
-  assert.equal(commands.docChanged(doc, commands.applyPatchToDoc(doc, { crop: null })), true, 'image_crop ausente → null es un cambio de documento');
-  assert.equal(commands.docChanged(doc, commands.applyPatchToDoc(doc, { rating: 1 })), false);
+  assert.equal(beatEdit.docChanged(doc, beatProjection.applyPatchToDoc(doc, { name: 'Old', tags: ['a'] })), false, 'misma intención = no-op');
+  assert.equal(beatEdit.docChanged(doc, beatProjection.applyPatchToDoc(doc, { crop: null })), true, 'image_crop ausente → null es un cambio de documento');
+  assert.equal(beatEdit.docChanged(doc, beatProjection.applyPatchToDoc(doc, { rating: 1 })), false);
   assert.notEqual(after.tags, doc.tags, 'copia, no alias');
 });
 
 test('addTagsToDoc/removeTagsFromDoc (T16/V09 bulk tagsOp): añade preservando orden y dedupe por norm_key, quita por norm_key, no-op si no cambia nada', () => {
   const doc = { id: 'b1', tags: ['Even', 't0'] };
-  const added = commands.addTagsToDoc(doc, ['NEW', 'even']); // "even" ya existe (case-insensitive) → no duplica
+  const added = beatEdit.addTagsToDoc(doc, ['NEW', 'even']); // "even" ya existe (case-insensitive) → no duplica
   assert.deepEqual(added.tags, ['Even', 't0', 'NEW']);
-  assert.equal(commands.addTagsToDoc(doc, ['even', 'T0']), null, 'todo ya presente (norm_key) → no-op');
-  const removed = commands.removeTagsFromDoc(doc, ['EVEN']);
+  assert.equal(beatEdit.addTagsToDoc(doc, ['even', 'T0']), null, 'todo ya presente (norm_key) → no-op');
+  const removed = beatEdit.removeTagsFromDoc(doc, ['EVEN']);
   assert.deepEqual(removed.tags, ['t0']);
-  assert.equal(commands.removeTagsFromDoc(doc, ['nope']), null, 'nada que quitar → no-op');
-  assert.equal(commands.removeTagsFromDoc({ id: 'b2' }, ['x']), null, 'sin array de tags → no-op');
+  assert.equal(beatEdit.removeTagsFromDoc(doc, ['nope']), null, 'nada que quitar → no-op');
+  assert.equal(beatEdit.removeTagsFromDoc({ id: 'b2' }, ['x']), null, 'sin array de tags → no-op');
 });
 
 test('precondiciones antes de la transacción: patch inválido, versión, lote > 50, cuerpo > 64 KiB, clave de idempotencia; nada toca la DB', async () => {

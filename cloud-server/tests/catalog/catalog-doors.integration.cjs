@@ -16,6 +16,7 @@ const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
 const queries = require('../../catalog/queries.js');
 const commands = require('../../catalog/commands.js');
+const selectionMod = require('../../catalog/selection.js');
 const { createCatalogWorker } = require('../../catalog/worker.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
 const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs');
@@ -54,7 +55,7 @@ const newToken = () => crypto.randomBytes(16).toString('base64url');
 function sharesOf(pool, a) {
   const libraryTx = createLibraryTx({ pool, authority: a, variant: 'doors' });
   return createShareStore({ libraryTx, doorCommands: doorCommands(libraryTx), tokens: createDoorTokens({ keyring: testKeyring() }),
-    resolveAccess: async () => catalogLimits(null), selections: commands.selectedBeatIdsInTx });
+    resolveAccess: async () => catalogLimits(null), selections: selectionMod.selectedBeatIdsInTx });
 }
 const tokenOf = (path) => path.slice(3);
 
