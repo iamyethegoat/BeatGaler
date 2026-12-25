@@ -5,7 +5,8 @@
 // capacidades; `resolve` de P9-B excluye las cuentas con lápida, así que no hace falta otro filtro.
 
 const crypto = require('node:crypto');
-const { addRoute, actorWithPermit, permitBody, permitHeader, recentReauth } = require('./account-sensitive-http');
+const { recentReauth } = require('./account-errors');
+const { addRoute, actorWithPermit, permitBody, permitHeader } = require('./account-sensitive-http');
 
 const MAX_RETENTION_DAYS = 3650;
 const retentionRequired = [503, 'ACCOUNT_RETENTION_POLICY_REQUIRED',

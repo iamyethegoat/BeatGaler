@@ -6,11 +6,11 @@ const { performance } = require('node:perf_hooks');
 const { setTimeout: delay } = require('node:timers/promises');
 const { normalizeEmail, sha256String, validEmailAsProvided } = require('./auth-helpers');
 const { sessionClientName } = require('./session-client-name');
+const { sendSignupError } = require('./account-errors');
 const { createAccountRouteGuards } = require('./account-request-adapter');
 const { actorFromRequest, requestSession } = require('./session-authority');
 const { clearBrowserCookies, clearSignupCookie, credentialFields, hasWebHeader, isWebClient, setSignupCookie, signupCookie } =
   require('./account-request-credentials');
-const boundaries = require('./pending-signup-boundary');
 const { createPendingSignupService } = require('./pending-signup-service');
 const { createSignupActivationCoordinator } = require('./signup-activation-coordinator');
 const { createPublicDeliveryWindow } = require('./identity-account-delivery');
@@ -83,11 +83,6 @@ const registrationBody = {
   installationId: installation(MAX_NEW_INSTALLATION_ID_LENGTH),
 };
 
-function signupError(res, error) {
-  boundaries.setRetryAfter(res, error);
-  return res.status(boundaries.statusForError(error)).json(boundaries.publicError(error));
-}
-
 function rejectInput(path, res, error) {
   const { field: invalidField } = error;
   if (path === '/auth/password/reset/complete') return res.status(400).json(invalidField === 'newPassword' ? resetPolicy : resetInvalid);
@@ -97,10 +92,10 @@ function rejectInput(path, res, error) {
   if (path === '/auth/register') {
     const code = { email: 'EMAIL_INVALID', usernameBase: 'USERNAME_BASE_INVALID', password: 'PASSWORD_POLICY',
       installationId: 'INSTALLATION_INVALID' }[invalidField];
-    if (code) return signupError(res, { code });
+    if (code) return sendSignupError(res, { code });
   }
   if (path === '/auth/login' && invalidField === 'email') return res.status(401).json(emailLoginRequired);
-  if (path.startsWith('/auth/signup/')) return signupError(res, {
+  if (path.startsWith('/auth/signup/')) return sendSignupError(res, {
     code: invalidField === 'challenge' ? 'SIGNUP_CODE_FORMAT_INVALID' : 'SIGNUP_CONTINUATION_INVALID',
   });
   if (invalidField === 'email') return res.status(400).json({ error: 'Enter a valid email address.', code: 'EMAIL_INVALID' });
@@ -180,7 +175,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
       return res.status(202).json({ ok: true, signup_pending: true, signup_id: result.signup_id,
         status: result.status, expires_at: result.expires_at, challenge_expires_at: result.challenge_expires_at });
     } catch (error) {
-      return signupError(res, error);
+      return sendSignupError(res, error);
     }
   });
 
@@ -200,7 +195,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
         if (active) clearSignupCookie(res);
         return res.status(name === 'status' || active ? 200 : 202).json(details);
       } catch (error) {
-        return signupError(res, error);
+        return sendSignupError(res, error);
       }
     });
   }

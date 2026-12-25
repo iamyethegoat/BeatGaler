@@ -2,6 +2,7 @@
 
 // The guard stages that every account router shares, over one instance of the quotas and of the session resolver.
 
+const { sendError, sessionExpired } = require('./account-errors');
 const { clearBrowserCookies, credentialFields, isWebClient } = require('./account-request-credentials');
 const { requestSession } = require('./session-authority');
 
@@ -24,7 +25,7 @@ function createAccountHttpStages({ express, durable, memory, security }) {
         return next();
       }
       clearSession(req, res);
-      return res.status(401).json({ error: 'Session expired. Sign in again.', code: 'SESSION_INVALID' });
+      return sendError(res, sessionExpired);
     }
     req.accountActor = Object.freeze({ userId: session.userId, sessionHash: session.innerHash,
       ...(session.record?.installation_id ? { installationId: String(session.record.installation_id) } : {}) });

@@ -1,13 +1,13 @@
 'use strict';
 
 const { performance } = require('node:perf_hooks');
-const { addRoute, actorWithPermit, authorityUnavailable, failure, permitBody, permitHeader,
-  sendError, textInput, unavailableCodes,
-} = require('./account-sensitive-http');
 const { createPollQuota, trackFlows } = require('./account-oauth-flow-memory');
 const { authorizationUrl, providerConfig } = require('./account-oauth-provider');
 const { loginLink, sendExpired, sendResult } = require('./account-oauth-result-page');
+const { authorityUnavailable, sendError, sessionExpired, unavailableCodes } = require('./account-errors');
 const { flowCookies, setFlowCookie } = require('./account-request-credentials');
+const { addRoute, actorWithPermit, permitBody, permitHeader, textInput } = require('./account-sensitive-http');
+const { failure } = require('./identity-command');
 const { decodeProviderIdentity, pgText } = require('./identity-input');
 const { recordError } = require('./error-log');
 
@@ -15,7 +15,6 @@ const restart = [400, null, 'OAuth sign-in request expired. Start again.'];
 const startInvalid = [400, 'OAUTH_START_INVALID', 'OAuth sign-in request is invalid.'];
 const browserRequired = [403, 'OAUTH_BROWSER_REQUIRED', 'Authentication service is temporarily unavailable. Please try again.'];
 const pending = { ok: true, pending: true };
-const sessionExpired = [401, 'SESSION_INVALID', 'Session expired. Sign in again.'];
 // The Web starts and collects through its own host (https://beatgaler.com/beatgaler-api), but the provider returns to
 // BEATGALER_OAUTH_PUBLIC_BASE (https://api.beatgaler.com), which never receives a `__Host-` cookie of the Web host. A
 // callback without the cookie on the public host is therefore sent once to the Web host that started the flow, before the

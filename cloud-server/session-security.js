@@ -3,13 +3,16 @@
 const { CSRF_COOKIE, SESSION_COOKIE, bearerToken, clearBrowserCookies, isWebClient, parseCookies, setBrowserCookies } =
   require('./account-request-credentials');
 const { sha256String: sha256 } = require('./auth-helpers');
-const { actorFromRequest, requestSession, sendAuthorityFailure, sendSessionInvalid, sendSessionUnavailable } = require('./session-authority');
+const { sendAuthorityFailure, sendError, sendSessionUnavailable, sessionInvalid } = require('./account-errors');
+const { actorFromRequest, requestSession } = require('./session-authority');
 const crypto = require('node:crypto');
 
 const BROWSER_SESSION_SENTINEL = 'browser-cookie-session';
 const PUBLIC_LOGIN_ROUTES = new Set(['/auth/login', '/auth/register', '/auth/signup/verify', '/auth/signup/resend', '/auth/signup/status',
   '/auth/password/reset/request', '/auth/password/reset/complete']);
 const CSRF_EXEMPT_ROUTES = new Set(['/auth/session']);
+const csrfRequiredError = [403, 'CSRF_REQUIRED', 'CSRF validation failed. Refresh the session and retry.'];
+const sessionNotFound = [404, 'SESSION_NOT_FOUND', 'Session was not found.'];
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 function routePath(req) {
@@ -50,14 +53,6 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
     };
   }
 
-  function reject(res, status, code, message) {
-    return res.status(status).json({ error: message, code });
-  }
-
-  function rejectedCredential(source, cookies, code = 'SESSION_INVALID', message = 'Session invalid. Sign in again.') {
-    return { ok: false, code, message, source, cookies };
-  }
-
   // Order: the authority answers, then the session must be live. The middleware checks CSRF last.
   // On public sign-in routes only a Bearer is a credential. Cookies and rotated aliases are ignored there.
   async function resolvePresentedCredential(req, { publicRoute = false } = {}) {
@@ -65,11 +60,11 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
     const cookieToken = publicRoute ? '' : String(cookies[SESSION_COOKIE] || '').trim();
     const presentedToken = cookieToken || bearerToken(req);
     const source = cookieToken ? 'cookie' : 'bearer';
-    if (!cookieToken && presentedToken === BROWSER_SESSION_SENTINEL) return rejectedCredential(source, cookies);
+    if (!cookieToken && presentedToken === BROWSER_SESSION_SENTINEL) return { ok: false };
 
     const innerHash = sha256(presentedToken);
     const record = await sessions.resolve(innerHash);
-    if (!record) return rejectedCredential(source, cookies);
+    if (!record) return { ok: false };
     return { ok: true, source, cookies, presentedToken, innerToken: presentedToken, innerHash,
       userId: String(record.user_id), record };
   }
@@ -111,11 +106,11 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
     }
     if (!credential.ok) {
       if (web && !publicRoute) clearBrowserCookies(req, res);
-      return reject(res, 401, credential.code, credential.message);
+      return sendError(res, sessionInvalid);
     }
 
     if (csrfRequired(req, credential) && !validCsrf(req, credential)) {
-      return reject(res, 403, 'CSRF_REQUIRED', 'CSRF validation failed. Refresh the session and retry.');
+      return sendError(res, csrfRequiredError);
     }
 
     req.beatgalerSessionSecurity = credential;
@@ -160,7 +155,7 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
       const rows = await sessions.list(actor.userId);
       const target = rows.find(row => publicSessionId(row.session_key_hash) === targetId)?.session_key_hash;
       if (!target || !await sessions.revoke({ actor, target })) {
-        return reject(res, 404, 'SESSION_NOT_FOUND', 'Session was not found.');
+        return sendError(res, sessionNotFound);
       }
       const currentRevoked = target === actor.sessionHash;
       if (currentRevoked && isWebClient(req)) clearBrowserCookies(req, res);
@@ -186,7 +181,7 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
   }
 
   function requireSession(req, res, next) {
-    if (!requestSession(req)) return sendSessionInvalid(res);
+    if (!requestSession(req)) return sendError(res, sessionInvalid);
     return next();
   }
 
