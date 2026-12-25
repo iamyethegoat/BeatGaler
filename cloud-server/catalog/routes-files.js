@@ -1,6 +1,6 @@
 'use strict';
 // Rutas de los archivos: confirmar una subida, Direct B, el paquete de prefijos, los presets y permisos del Publisher, las rondas de
-// reproducción y el acceso a los medios. Ninguna recibe ni sirve bytes (E77).
+// reproducción y el acceso a los medios. Ninguna recibe ni sirve bytes.
 
 const { CREATED } = require('./http');
 
@@ -8,10 +8,10 @@ const { CREATED } = require('./http');
 const reportOf = (b) => ({ attempt: b.attempt, outcome: b.outcome, code: b.code ?? null, retryAfterMs: b.retryAfterMs ?? null });
 const COMMIT_ANSWER = Object.freeze({ status: (r) => r.status, body: (r) => r.operation });
 
-// Transferencias (C7): commit idempotente (202/200/409), renovar la reserva y las partes por Direct B (E70).
+// Transferencias: commit idempotente (202/200/409), renovar la reserva y las partes por Direct B.
 // Direct B es el plano de datos navegador ↔ Telegram. La sesión no entrega credenciales permanentes; el ticket fija random_id y despacho
-// ANTES del efecto; el recibo del navegador es un candidato que verifica el worker (PROVIDER). E77: único transporte de archivos (PROJECT
-// incluido); el Cloud no recibe bytes. El ticket ata el envío al bot del arriendo de esta sesión web (C7.8): sessionId en el cuerpo, la
+// ANTES del efecto; el recibo del navegador es un candidato que verifica el worker (PROVIDER). Único transporte de archivos (PROJECT
+// incluido); el Cloud no recibe bytes. El ticket ata el envío al bot del arriendo de esta sesión web: sessionId en el cuerpo, la
 // sesión web la pone el servidor.
 function transferBlocks({ commands, operations, direct }) {
   const partOf = ({ fence, params }) => ({ ...fence(), operationId: params.id, partKey: params.partKey });
@@ -52,7 +52,7 @@ function transferBlocks({ commands, operations, direct }) {
   ];
 }
 
-// E75 — MAIN de prefijos: SOLO metadatos y autorización (el navegador construye y sube el documento por Direct B; el Cloud no ve sus bytes).
+// MAIN de prefijos: SOLO metadatos y autorización (el navegador construye y sube el documento por Direct B; el Cloud no ve sus bytes).
 function prefixBlock({ prefixPacks }) {
   return {
     mountIf: Boolean(prefixPacks),
@@ -152,7 +152,7 @@ function playbackBlocks({ playback, media }) {
   });
   return [
     {
-      // T14 — rondas Shuffle persistidas (r4 §5) y vecinos de orden (I2). El cliente nunca recibe la permutación ni los IDs del conjunto.
+      // Rondas Shuffle persistidas y vecinos de orden. El cliente nunca recibe la permutación ni los IDs del conjunto.
       mountIf: Boolean(playback),
       rows: [
         [
@@ -187,7 +187,7 @@ function playbackBlocks({ playback, media }) {
       ],
     },
     {
-      // T14/E77 — acceso a medios por referencia SQL (§8.6): autorización y referencia directa por parte; los bytes los lee el navegador.
+      // Acceso a medios por referencia SQL: autorización y referencia directa por parte; los bytes los lee el navegador.
       mountIf: Boolean(media),
       rows: [
         [

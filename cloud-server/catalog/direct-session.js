@@ -8,7 +8,7 @@ const { CatalogQueryError, inputInvalid } = require('./cursor');
 const { UNBOUND, PART_MAY_HAVE_SENT_SQL } = require('./transfer-rows');
 
 const SESSION_PROTOCOL = 'catalog-v1-direct';
-// Remitente de una parte no terminada que pudo llegar al proveedor: el arriendo nuevo prefiere ese bot para no fijarla a otro (C7.8).
+// Remitente de una parte no terminada que pudo llegar al proveedor: el arriendo nuevo prefiere ese bot para no fijarla a otro.
 const PENDING_SENDER_SQL = `SELECT p.sender_id FROM catalog_operation_parts p
   JOIN catalog_transfer_operations o ON o.user_id = p.user_id AND o.operation_id = p.operation_id
   WHERE p.user_id = $1 AND o.status IN ('PREPARED', 'TRANSFERRING', 'VERIFYING')
@@ -88,7 +88,7 @@ async function buildBootstrap({
   return { body, lease, replaced, ms };
 }
 
-// E73 (C): precalienta en segundo plano la autorización permanente (handshake MTProto + login del bot) de los próximos bots que tomaría un
+// Precalienta en segundo plano la autorización permanente (handshake MTProto + login del bot) de los próximos bots que tomaría un
 // arriendo nuevo de `drawers`. Sin vinculación (metadata null): no emite claves temporales. Secuencial, espaciado y fail-soft: el primer fallo
 // (flood, red, credencial) detiene la tanda para no insistir contra Telegram; el arranque y /readyz no dependen de esto. Los bots listos van a
 // `warm`.
@@ -143,7 +143,7 @@ function createDirectSessions({
   log,
   metrics,
 }) {
-  // Bots con la autorización permanente ya hecha en este proceso: a igual carga, el arriendo nuevo prefiere uno de ellos (E73).
+  // Bots con la autorización permanente ya hecha en este proceso: a igual carga, el arriendo nuevo prefiere uno de ellos.
   const warm = new Set();
   const requireTransport = () => {
     if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function')
@@ -195,7 +195,7 @@ function createDirectSessions({
     warm.add(r.lease.botId);
     metrics.sessions++;
     metrics.lastSessionMs = r.ms;
-    // E73: una autorización lenta delata un bot sin precalentar (handshake permanente dentro de la petición del usuario).
+    // Una autorización lenta delata un bot sin precalentar (handshake permanente dentro de la petición del usuario).
     if (r.ms >= 2000) log(`[catalog-direct] slow session authorization ms=${r.ms} bind=${tempAuthMetadata !== null}`);
     return r.body;
   }
@@ -209,7 +209,7 @@ function createDirectSessions({
     return { released: r.released };
   }
 
-  // E73 (C): precalentamiento de los bots TRANSPORT (prewarmBots).
+  // Precalentamiento de los bots TRANSPORT (prewarmBots).
   async function prewarm({ maxBots = 3, gapMs = 1500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
     const out = await prewarmBots({ drawers, sessionSource, bindBuilder, warm, maxBots, gapMs, sleep, log, tag: 'catalog-direct' });
     metrics.prewarmed += out.filter((x) => x.ok).length;

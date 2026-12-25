@@ -1,5 +1,5 @@
 'use strict';
-// E75/Ola 2 — MAIN de prefijos de audio: coordinación SOLO de metadatos. El Cloud nunca lee ni envía bytes de MP3 ni de paquetes.
+// MAIN de prefijos de audio: coordinación SOLO de metadatos. El Cloud nunca lee ni envía bytes de MP3 ni de paquetes.
 //  - Un único MAIN vigente por biblioteca (catalog_prefix_packs PUBLISHED). Lo construye, lo cifra (BGE1, una clave nueva por construcción) y lo
 //    sube el NAVEGADOR por Direct B a un cajón; aquí solo se persiste la identidad del envío y su clave envuelta antes del efecto (STAGED), se
 //    comprueba el mensaje en el proveedor (RPC de metadatos: tamaño, remitente y marcador `catalog:v1 pack=…`) y se publica con compare-and-swap
@@ -20,7 +20,7 @@ const { packCaptionFor } = require('./transport-gateway');
 const fileKeysMod = require('./file-keys');
 
 const PREFIX_BYTES = 2 * fileKeysMod.PLAIN_CHUNK_BYTES; // 131.040: dos trozos BGE1 enteros en claro (la primera lectura)
-const MAIN_REBUILD_THRESHOLD = 5; // decisión del propietario (E75): reconstruir con 5 o más cambios confirmados
+const MAIN_REBUILD_THRESHOLD = 5; // decisión del propietario: reconstruir con 5 o más cambios confirmados
 const MAIN_BUILD_TTL_MS = 10 * 60_000; // una construcción STAGED más antigua se da por abandonada
 const MAX_ENTRIES = 20_000;
 const PACK_ID_RE = /^pk-[A-Za-z0-9_-]{8,60}$/;
@@ -31,7 +31,7 @@ const MP3_SQL = "(lower(coalesce(fv.mime, '')) IN ('audio/mpeg', 'audio/mp3') OR
 const inputInvalid = (reason) => new CatalogQueryError('INPUT_INVALID', 400, 'invalid MAIN pack request', { reason });
 
 // Prefijos vigentes: MASTER MP3 VERIFIED de beats ACTIVE con clave ACTIVE, tamaño en claro en todas sus partes y ubicación PRIMARY conocida de la
-// parte 0. `file_sha256` y `file_size` son los del contenido en claro. Ola 5: la clave de una copia guardada es su retención ACTIVE (con el
+// parte 0. `file_sha256` y `file_size` son los del contenido en claro. La clave de una copia guardada es su retención ACTIVE (con el
 // plain_sha256 de la clave del autor), así que el MAIN del receptor incluye sus copias.
 const CANDIDATES_SQL = `SELECT cf.file_id, k.plain_sha256 AS file_sha256, s.plain_size::text AS file_size, p.plain_size::text AS part0_size
   FROM catalog_current_files cf
@@ -78,7 +78,7 @@ function createPrefixPacks({ pool = null, authority = null, gateway = null, draw
 
   // ---------- GET /catalog/v1/prefix-packs/manifest ----------
   // `entries`: prefijos vigentes que el MAIN cubre (dónde leerlos dentro del MAIN en claro). `pending`: archivos vigentes que el MAIN no cubre
-  // (el contador de cambios); el navegador lee su prefijo con el acceso del archivo. `main`: el documento y su clave (§2.4), desenvuelta tras la lectura.
+  // (el contador de cambios); el navegador lee su prefijo con el acceso del archivo. `main`: el documento y su clave, desenvuelta tras la lectura.
   async function manifest({ userId } = {}) {
     const out = await libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const cands = (await client.query(CANDIDATES_SQL, [uid, lib.active_generation_id])).rows;
@@ -119,7 +119,7 @@ function createPrefixPacks({ pool = null, authority = null, gateway = null, draw
   }
 
   // ---------- POST /catalog/v1/prefix-packs/main ----------
-  // Ticket: identidad del envío y clave envuelta persistidas ANTES del efecto (C7.8): cajón de writeDrawerFor y bot del arriendo de la sesión.
+  // Ticket: identidad del envío y clave envuelta persistidas ANTES del efecto: cajón de writeDrawerFor y bot del arriendo de la sesión.
   // Rechaza una base obsoleta (otro dispositivo ya publicó) y una construcción en curso. Cada construcción lleva su propia clave.
   async function beginMain({ userId, webSessionHash, sessionId, era, epoch, packId, baseVersion, plainSize, sizeBytes, sha256, keyId, key, entries } = {}) {
     if (typeof packId !== 'string' || !PACK_ID_RE.test(packId)) throw inputInvalid('PACK_ID');

@@ -1,6 +1,6 @@
 'use strict';
 const { databaseUrlArg, operatorSsl } = require('./database-url-arg');
-// Ola 8 · fase 1 · CLI del dueño para la foto de perfil (DISENO-OLA8): cargar el catálogo de piezas (looks/catalog.json), poner al día las
+// CLI del dueño para la foto de perfil: cargar el catálogo de piezas (looks/catalog.json), poner al día las
 // cuentas que ya existían, regalar una pieza y crear códigos. Como moderation-cli: simulación por defecto (corre todo en una transacción
 // y la deshace); con --apply enseña el plan y pide escribir la palabra de confirmación. Proceso aparte: nunca corre dentro del Cloud.
 const { OperatorError, usage, stop, parseArgs } = require('./cli-args');

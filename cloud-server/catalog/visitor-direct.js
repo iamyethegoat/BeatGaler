@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 — Direct B del visitante sin cuenta (DISENO-OLA3 §2.2). Un visitante de un pack o enlace arrienda un bot VISITOR (solo lee los cajones)
+// Direct B del visitante sin cuenta. Un visitante de un pack o enlace arrienda un bot VISITOR (solo lee los cajones)
 // con su clave temporal, igual que un dueño con un bot TRANSPORT: misma reserva, renovación con relevo y vínculo (buildBootstrap de direct.js),
 // sin catálogo ni cajones escribibles, y nunca una credencial permanente.
 //  - Identidad: el hash del secreto del visitante (visitorHash) es su sesión web y 'vs-' + sus 32 primeros hex, su usuario. No hay tabla.
@@ -68,7 +68,7 @@ function createVisitorDirect({ drawers = null, sessionSource = null, bindBuilder
     return { accepted: true };
   }
 
-  // Al arrancar: la autorización permanente de los bots VISITOR, para que ninguna petición de visitante pague el login del bot (E73).
+  // Al arrancar: la autorización permanente de los bots VISITOR, para que ninguna petición de visitante pague el login del bot.
   const prewarm = ({ maxBots = VISITOR_PREWARM_BOTS, gapMs = 1500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) =>
     prewarmBots({ drawers, sessionSource, bindBuilder, warm, maxBots, gapMs, sleep, log, tag: 'visitor-direct' });
 

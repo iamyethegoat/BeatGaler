@@ -1,7 +1,7 @@
 'use strict';
-// T16/T11 + Ola 2 (S4) — Gateway real sobre cajones compartidos: bot miembro del cajón, cliente perezoso, guardas de arranque, D12 (canal sin
+// Gateway real sobre cajones compartidos: bot miembro del cajón, cliente perezoso, guardas de arranque (canal sin
 // remitente, sin messages.Search). Sin red ni credenciales reales: `resolveBots` falso + Telegram FAKE detrás del adaptador real
-// `createTelegramGateway`. Etiqueta FAKE: no es evidencia de proveedor (G2 NOT_PROVEN; S4 se valida contra Telegram real en M1).
+// `createTelegramGateway`. Etiqueta FAKE: no es evidencia de proveedor (G2 NOT_PROVEN).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
@@ -15,7 +15,7 @@ const TOKEN = '123456789:AAFakeTokenFakeTokenFakeTokenFakeToken00';
 const DEV = { BEATGALER_CATALOG_GATEWAY_ENABLED: 'true', NODE_ENV: 'development' };
 const A = '-1001001'; const B = '-1001002';
 
-// Cajón FAKE (D12): el bot que verifica no es quien publicó, así que Telegram le da la publicación de canal sin from_id, con out=false y
+// Cajón FAKE: el bot que verifica no es quien publicó, así que Telegram le da la publicación de canal sin from_id, con out=false y
 // post=true. Solo los miembros leen (si no, CHANNEL_PRIVATE) y un bot no puede llamar a messages.Search.
 function fakeDrawers() {
   const posts = new Map(); const members = new Map(); const calls = []; let next = 500;
@@ -124,7 +124,7 @@ test('D12 en canal: la verificación no depende de out ni del remitente; exige l
   await assert.rejects(ask({ partKey: 'FILES:1:0' }), (e) => e.code === 'PROVIDER_CAPTION_MISMATCH' && e.transient === false);
   await assert.rejects(ask({ operationId: null, partKey: null }), (e) => e.code === 'PROVIDER_MARKER_REQUIRED' && e.transient === false, 'sin remitente, sin marca no hay prueba de identidad');
   await assert.rejects(ask({ messageId: 4242 }), (e) => e.code === 'PROVIDER_MESSAGE_NOT_FOUND');
-  // El MAIN de prefijos (E75) también es una publicación de canal: se verifica por su marca de paquete.
+  // El MAIN de prefijos también es una publicación de canal: se verifica por su marca de paquete.
   const main = drawers.post(A, g.packCaptionFor('pk-abc'), { size: 777 });
   assert.equal((await gateway.verifyMessage({ chatId: A, messageId: main.messageId, packId: 'pk-abc' })).size, 777);
   await assert.rejects(gateway.verifyMessage({ chatId: A, messageId: main.messageId, packId: 'pk-other' }), (e) => e.code === 'PROVIDER_CAPTION_MISMATCH');

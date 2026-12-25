@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S6 CLI de moderación (DISENO-OLA4 §2.6; D4/D5: modera el propietario y nada se oculta sin su decisión) sobre
+// CLI de moderación (modera el propietario y nada se oculta sin su decisión) sobre
 // catalog/moderation.js (createModerationDesk). Simulación por defecto, como drawers-cli: sin --apply no escribe nada; con --apply enseña el
 // plan y pide escribir el id del objeto. Proceso aparte: nunca corre dentro del servicio Cloud. Solo PostgreSQL (los avisos quedan en
 // moderation_mail_outbox y los envía el Cloud), salvo store-close, que además lee la orden en PayPal.

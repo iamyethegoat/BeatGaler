@@ -156,7 +156,7 @@ function createAccountStore({ pool, transactions, commandOptions = {} }) {
     },
     async insertSession(tx, { userId, sessionHash, installationId = null, expiresAt = null, clientKind = 'web' }) {
       if (!HASH.test(String(sessionHash))) throw failure('IDENTITY_INPUT_INVALID');
-      // S1 (main 7acbd44): before a new session, the account's expired ones and those beyond the newest
+      // Before a new session, the account's expired ones and those beyond the newest
       // MAX_SESSIONS_PER_ACCOUNT - 1 close with their capabilities. Every caller holds the user lock U.
       await tx.query(`WITH old AS (
         SELECT session_key_hash FROM auth_sessions WHERE user_id=$1 AND expires_at <= statement_timestamp()

@@ -1,7 +1,7 @@
 'use strict';
 
-// M7.4-char: comportamiento del almacén de identidad con PostgreSQL y dos procesos Cloud (se ejecuta con el PG efímero).
-// P9-B: PostgreSQL decide cuentas y sesiones en ambos procesos y confirma la escritura antes de responder.
+// Comportamiento del almacén de identidad con PostgreSQL y dos procesos Cloud (se ejecuta con el PG efímero).
+// PostgreSQL decide cuentas y sesiones en ambos procesos y confirma la escritura antes de responder.
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { login, password, sessionHashes, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');

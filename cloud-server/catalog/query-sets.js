@@ -11,7 +11,7 @@ const { QUERY_SET_BATCH_MAX } = LIMITS;
 const PREDICATE_MAX_BYTES = 8192; // CHECK de catalog_query_sets.predicate_json (0026)
 const LEASE_MINUTES = 30;
 
-// ---------- Conjuntos de consulta (C12-r4 §3; V02-B paso 5). Escrituras breves; sin scheduling (T10). ----------
+// ---------- Conjuntos de consulta. Escrituras breves; sin scheduling. ----------
 const SET_SQL = `SELECT s.set_id, s.generation_id, s.authority_era::text AS authority_era,
   s.authority_epoch::text AS authority_epoch, s.scope, s.predicate_json, s.predicate_hash,
   s.base_revision::text AS base_revision, s.status, s.member_count::text AS member_count, s.frontier_beat_id,
@@ -102,7 +102,7 @@ function createQuerySets({ libraryTx, randomUUID }) {
           });
         }
       }
-      // T10: la construcción la programa el worker (job idempotente por set); la lectura de Gallery no espera a READY (r4 §3).
+      // La construcción la programa el worker (job idempotente por set); la lectura de Gallery no espera a READY.
       if (created) await enqueue({ jobId: `job-qs-${setId}`, kind: 'QUERY_SET_BUILD', operationId: null, payload: { setId } });
       await client.query(
         `INSERT INTO catalog_query_set_leases(user_id, set_id, consumer_id, consumer_kind, lease_until)

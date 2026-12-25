@@ -12,7 +12,7 @@ if (characterizeMultipleClouds || retryMs !== undefined) {
   const acquire = guard.acquireSingleCloudGuard;
   // Solo el arnés con centinela inyecta la excepción histórica o el plazo corto.
   guard.acquireSingleCloudGuard = characterizeMultipleClouds
-    // E5 §1.5: the double publishes a fresh epoch but holds no lock, so OAuth effects find no live holder and fail closed.
+    // The double publishes a fresh epoch but holds no lock, so OAuth effects find no live holder and fail closed.
     ? async () => ({ epoch: require('node:crypto').randomBytes(16).toString('hex'), held: () => true, assertHeld() {} })
     : (config, options) => acquire(config, { ...options, retryMs });
 }

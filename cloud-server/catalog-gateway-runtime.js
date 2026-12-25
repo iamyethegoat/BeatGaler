@@ -1,12 +1,12 @@
 'use strict';
-// T16/T11 + Ola 2 (S4) — Gateway real de medios (NATIVO r2.1 §8.6) para server.js y el worker: SOLO metadatos (verificar, borrar, probar
+// Gateway real de medios para server.js y el worker: SOLO metadatos (verificar, borrar, probar
 // ausencia). Cada chat es un cajón compartido (canal de Telegram) y lo atiende un bot MIEMBRO de ese cajón: `resolveBots(chatId)` da los bots
 // listos, mejor primero (SQL es la única autoridad; en el montaje, `memberBotsForChat` de catalog/drawers.js). Ningún token sale del proceso.
 //  - Apagado por defecto: sin BEATGALER_CATALOG_GATEWAY_ENABLED=true no se monta nada (fail-closed, 503 / jobs en reintento).
 //  - En producción exige además BEATGALER_CATALOG_G2_APPROVED=true (dictamen G2): G2 sigue NOT_PROVEN, el cercado no se declara aquí.
 //  - Clientes perezosos: no se abre ninguna sesión (ni se lee ningún token) hasta la primera operación real.
 //  - Un cajón sin miembro listo (o un chat que no es cajón) falla cerrado antes de cualquier efecto externo.
-//  - D12: un bot no puede llamar a messages.Search. La reconciliación por búsqueda responde SEARCH_UNSUPPORTED y queda para MASTER.
+//  - Un bot no puede llamar a messages.Search. La reconciliación por búsqueda responde SEARCH_UNSUPPORTED y queda para MASTER.
 const { readCatalogConfig, GATEWAY_FLAG, G2_FLAG, OWNER_EXCEPTION_FLAG } = require('./catalog/config');
 const { createTelegramGateway, GatewayError } = require('./catalog/transport-gateway');
 
@@ -26,7 +26,7 @@ function assertGatewayConfigAllowed(config) {
 function assertGatewayAllowed(env) { return assertGatewayConfigAllowed(readCatalogConfig(env)); }
 
 // Un bot que dejó de ser miembro del cajón (lo sacaron o se fue) devuelve estos rechazos al leer. Otro miembro puede atender la lectura cuando
-// el monitor de S5 lo marque MISSING, así que no es un fallo permanente del archivo: la lectura se reintenta y la caché del cajón se vacía.
+// el monitor de membresía lo marque MISSING, así que no es un fallo permanente del archivo: la lectura se reintenta y la caché del cajón se vacía.
 const NOT_MEMBER_RE = /^(CHANNEL_PRIVATE|CHAT_ADMIN_REQUIRED|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL)$/;
 
 function createGatewayRuntime({ resolveBots, clientProvider, sdk, log = null, chatTtlMs = 5_000, now = () => Date.now() } = {}) {
@@ -106,7 +106,7 @@ function createGatewayRuntime({ resolveBots, clientProvider, sdk, log = null, ch
   }
 
   // Efectos (borrado): miembros SIEMPRE frescos de SQL; las lecturas toleran la caché corta (TTL). Un efecto ya en vuelo no se puede revocar:
-  // el cerco real es el control de credenciales (G2).
+  // el cerco real es el control de credenciales.
   const call = (method, { fresh = false } = {}) => async (args = {}) => {
     let route;
     try { route = await routeFor(args.chatId, fresh); } catch (error) { // ruteo/apertura: ocurre antes de delegar en el gateway → ningún efecto externo
@@ -126,7 +126,7 @@ function createGatewayRuntime({ resolveBots, clientProvider, sdk, log = null, ch
     }
   };
 
-  // D12: un bot no puede llamar a messages.Search. Falla cerrado sin abrir sesión: la parte sigue en RECONCILE y la reconcilia MASTER (operador).
+  // Un bot no puede llamar a messages.Search. Falla cerrado sin abrir sesión: la parte sigue en RECONCILE y la reconcilia MASTER (operador).
   async function searchByRandomId() {
     metrics.searchRefused++;
     throw new GatewayError('SEARCH_UNSUPPORTED', 'a bot session cannot search messages; reconcile with MASTER', { transient: false, effectPossible: false, classification: { kind: 'PERMANENT', action: 'RECONCILE', effectPossible: false } });

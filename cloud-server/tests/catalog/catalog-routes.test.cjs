@@ -1,5 +1,5 @@
 'use strict';
-// T06 — Rutas HTTP /catalog/v1 con autoridad y consultas falsas, servidor en 127.0.0.1 (política loopback). Sin DB ni Telegram.
+// Rutas HTTP /catalog/v1 con autoridad y consultas falsas, servidor en 127.0.0.1 (política loopback). Sin DB ni Telegram.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');

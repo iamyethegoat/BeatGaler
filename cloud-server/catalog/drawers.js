@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 — cajones compartidos y arriendos de sesión (ADR-0005). Solo SQL: sin anillo de claves ni Telegram; el worker usa las funciones
+// Cajones compartidos y arriendos de sesión (ADR-0005). Solo SQL: sin anillo de claves ni Telegram; el worker usa las funciones
 // de módulo. Un cajón es un canal que guarda los bytes cifrados de muchas bibliotecas; un arriendo ata una sesión del navegador a un bot.
 //  - Cajón de escritura: el OPEN menos cargado de la única familia ACTIVE. Los contadores se suben al confirmar (recordStored).
 //  - Arriendo: cada arriendo nuevo toma el bot elegible menos ocupado; la renovación conserva el bot mientras siga elegible y, si deja de
@@ -7,7 +7,7 @@
 //  - El dueño de un arriendo es (user_id, web_session_hash): cualquier otra sesión recibe 409 SESSION_LEASE_INVALID. Una reserva nueva
 //    reutiliza la reserva (RESERVED, aún sin vincular) de ese par si su bot sigue elegible; un arriendo ya vinculado (ACTIVE) es de la pestaña
 //    que lo vinculó y nunca se entrega a otra. Si no, nace otro, hasta USER_LEASES_MAX vivos por usuario (429).
-//  - Ola 3: con principal 'VISITOR' la instancia arrienda bots VISITOR (solo leen) a visitantes sin cuenta, con su propio cerrojo y los topes
+//  - Con principal 'VISITOR' la instancia arrienda bots VISITOR (solo leen) a visitantes sin cuenta, con su propio cerrojo y los topes
 //    de VISITOR_CAPS por visitante, origen, puerta y bot. Un visitante nunca recibe un bot TRANSPORT ni una cuenta un VISITOR (también en SQL).
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
@@ -20,7 +20,7 @@ const RESERVE_TTL_MS = 120_000;
 const PREWARM_MAX = 50;
 // Arriendos vivos por usuario como mucho (todas sus sesiones web juntas): sin tope, una cuenta podría llenar el cupo de todos los bots.
 const USER_LEASES_MAX = 8;
-// Arriendos vivos de visitante como mucho (perBot, tras medir G-SHARE en el LAB). Con 4 bots VISITOR caben 600 a la vez:
+// Arriendos vivos de visitante como mucho (perBot, por mediciones con Telegram real de prueba). Con 4 bots VISITOR caben 600 a la vez:
 //  - perOrigin 150: miles de teléfonos salen por la misma IP de su compañía; aun así, un origen no pasa de la cuarta parte.
 //  - perDoor 400: un perfil o pack con éxito usa dos tercios; los otros 200 quedan siempre para el resto.
 const VISITOR_CAPS = Object.freeze({ perVisitor: 2, perOrigin: 150, perDoor: 400, perBot: 150 });
@@ -168,7 +168,7 @@ function createDrawers({ pool = null, principal = 'USER', now = () => new Date()
     [sessionId, uid, webSessionHash, bot.id, bot.family_id, replaces, at, new Date(at.getTime() + reserveTtlMs), doorId, originHash])).rows[0]);
   }
 
-  // 503 DRAWERS_NOT_READY si falta la familia, un cajón OPEN o un bot elegible. Solo en la provisión (D7).
+  // 503 DRAWERS_NOT_READY si falta la familia, un cajón OPEN o un bot elegible. Solo en la provisión.
   async function assertReady() {
     const r = (await tx((client) => client.query(`SELECT ${ACTIVE_FAMILIES_SQL} AS families, (SELECT count(*) FROM ${OPEN_DRAWERS_SQL})::int AS open_drawers,
       (SELECT count(*) FROM transport_bots b WHERE ${ELIGIBLE})::int AS eligible`))).rows[0];
@@ -185,7 +185,7 @@ function createDrawers({ pool = null, principal = 'USER', now = () => new Date()
     return r.rows.map((x) => ({ chatId: x.chat_id, writable: !visitor && x.state === 'OPEN' }));
   }
 
-  // RESERVED durante reserveTtlMs: si nadie lo vincula, caduca solo (D2, sin nonce). Si el par (usuario, sesión web) ya tiene una reserva
+  // RESERVED durante reserveTtlMs: si nadie lo vincula, caduca solo (sin nonce). Si el par (usuario, sesión web) ya tiene una reserva
   // viva sin vincular con bot elegible (y es el preferido, si lo hay), se devuelve esa: aperturas repetidas no acumulan reservas. Si dos
   // pestañas reciben la misma, la primera que la vincula se la queda (bindLease) y la otra pide otra.
   // Visitante: lleva la puerta y el origen; reutiliza solo una reserva de la misma puerta y, si no, respeta VISITOR_CAPS: visitante u origen

@@ -93,7 +93,7 @@ const callbacks = Object.freeze({
   returnUrl: 'https://app.beatgaler.test/settings/billing',
 });
 
-// E5 §8: el checkout admite al actor; cada usuario de prueba tiene una sesión viva con este hash derivado.
+// El checkout admite al actor; cada usuario de prueba tiene una sesión viva con este hash derivado.
 const sessionHashOf = userId => require('node:crypto').createHash('sha256').update(`session:${userId}`).digest('hex');
 const actorOf = userId => ({ userId, sessionHash: sessionHashOf(userId) });
 

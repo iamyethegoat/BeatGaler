@@ -64,7 +64,7 @@ test('checkout espera capacidad sin pedir el pool principal ni llamar a Polar', 
   const externalWaitPool = offlinePool(t, sql => {
     if (sql.includes('pg_advisory_lock')) locks += 1;
     if (sql.includes("SET state='OPEN'")) return row({ state: 'OPEN', provider_checkout_id: 'checkout_1' });
-    // E5 §8: la admisión del actor va por el mismo cliente externo (U FOR SHARE y la sesión viva).
+    // La admisión del actor va por el mismo cliente externo (U FOR SHARE y la sesión viva).
     if (sql.includes('FOR SHARE')) return row({ id: 'checkout-user' });
     if (sql.includes('FROM auth_sessions s JOIN users u')) return row({ email: 'listener@example.test' });
     return lockQuery(sql) || empty;
@@ -357,7 +357,7 @@ test('server.js entrega los dos pools distintos a sus consumidores y los cierra'
     assert.equal(configured.get(name).pool, principal, name);
     assert.equal(configured.get(name).externalWaitPool, externalWaitPool, name);
   }
-  // Ola 2: el catálogo no espera a Telegram dentro de una petición (sin pertenencia por chat), así que no recibe el pool de espera.
+  // El catálogo no espera a Telegram dentro de una petición (sin pertenencia por chat), así que no recibe el pool de espera.
   assert.equal(configured.get('catalog').pool, principal);
   assert.equal(configured.get('catalog').externalWaitPool, undefined);
   events.length = 0;

@@ -1,5 +1,5 @@
 'use strict';
-// T14/E77/Ola 2 — Acceso a medios por referencia SQL (NATIVO r2.1 §8.6; CONTRATO C7.9, §C9 acceso denegado). SOLO metadatos y autorización:
+// Acceso a medios por referencia SQL. SOLO metadatos y autorización:
 //  - `issueAccess(fileId)` (dueño): autoriza por tenant + generación activa + beat ACTIVE (TRASH/PURGING/tombstone → 403 ACCESS_DENIED) + archivo
 //    vigente en su slot con versión VERIFIED + ubicaciones KNOWN con objeto PRESENT. Devuelve la clave BGE1 del archivo y, por parte, tamaños
 //    en claro y cifrado, hash cifrado y la referencia directa (cajón, mensaje y documento) para que el NAVEGADOR lea y descifre los bytes de
@@ -103,7 +103,7 @@ async function loadParts(client, ownerId, gen, fv, archived) {
   };
 }
 
-// Respuesta de acceso (§2.4) con la clave ya desenvuelta. Un visitante la recibe sin `epoch` ni `revisionLibrary`.
+// Respuesta de acceso con la clave ya desenvuelta. Un visitante la recibe sin `epoch` ni `revisionLibrary`.
 function toAccessDto(row, { rawKey, cacheKey, epoch, revisionLibrary, ttlMs = ACCESS_TTL_MS } = {}) {
   const parts = row.parts.map((p) => ({
     partIndex: p.part_index, plainSize: Number(p.plain_size), cipherSize: Number(p.size_bytes), cipherSha256: p.sha256 ?? null,
@@ -137,14 +137,14 @@ function createCatalogMedia({ pool = null, authority = null, fileKeys = null, ac
       if (found.problem) throw found.problem.code === 'ACCESS_DENIED' ? denied(found.problem.reason, found.problem.detail) : keyMissing({ reason: found.problem.reason });
       return { row: found, lib: ctx, uid: owner };
     });
-    const rawKey = fileKeys.unwrapKeyRow(row.key, { userId: uid }); // Ola 5: en una copia guardada, la retención del receptor
+    const rawKey = fileKeys.unwrapKeyRow(row.key, { userId: uid }); // En una copia guardada, la retención del receptor
     try {
       metrics.accesses++;
       return toAccessDto(row, { rawKey, cacheKey: `${uid}:${lib.authority_epoch}:${row.beatId}:${fileId}:${row.revision}`, epoch: lib.authority_epoch, revisionLibrary: lib.revision, ttlMs: accessTtlMs });
     } finally { rawKey.fill(0); }
   }
 
-  // ---------- POST /files/:fileId/parts/:partIndex/bytes (Direct B, D4) ----------
+  // ---------- POST /files/:fileId/parts/:partIndex/bytes (Direct B) ----------
   // El navegador descargó la parte de Telegram y calculó su SHA-256 con los bytes REALES recibidos (cifrados). Si coincide con el hash declarado,
   // la ubicación sube a nivel BYTES (atestiguado por el lector; el servidor no leyó los bytes). Una discrepancia no cambia
   // ningún estado: se devuelve 409 BYTES_MISMATCH para que el cliente avise y no reproduzca/exporte como íntegro.

@@ -1,8 +1,8 @@
 'use strict';
-// Ola 2 · S6b — puertas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dueño A, visitante V y otro dueño B, archivos
+// Puertas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dueño A, visitante V y otro dueño B, archivos
 // sembrados como el navegador (Direct B sobre el Telegram FAKE) y las piezas reales: door-store (hechos y órdenes) y shared-media (acceso).
 // Cubre: beat PRIVATE sin puerta, LINK con token bueno y malo, PACK, PROFILE con beat público y privado, descarga
-// o la puerta (COWORK, PACK), puerta revocada, caducada, aún no abierta y apagada (Ola 3: PACK y LINK por share-store), miembro quitado, puerta de otro dueño ignorada, papelera, cuarentena del
+// o la puerta (COWORK, PACK), puerta revocada, caducada, aún no abierta y apagada (PACK y LINK por share-store), miembro quitado, puerta de otro dueño ignorada, papelera, cuarentena del
 // dueño (404 al visitante, 409 al dueño), idempotencia, versión, guardia BGN04 y la clave ausente de errores y logs. Etiqueta FAKE: sin
 // proveedor real.
 const test = require('node:test');
@@ -51,7 +51,7 @@ const H = sha('x');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
 const newToken = () => crypto.randomBytes(16).toString('base64url');
-// Ola 3: PACK y LINK los crea share-store (door-store responde KIND_MANAGED); el token sale de la ruta /p/<token> o /l/<token>.
+// PACK y LINK los crea share-store (door-store responde KIND_MANAGED); el token sale de la ruta /p/<token> o /l/<token>.
 function sharesOf(pool, a) {
   const libraryTx = createLibraryTx({ pool, authority: a, variant: 'doors' });
   return createShareStore({ libraryTx, doorCommands: doorCommands(libraryTx), tokens: createDoorTokens({ keyring: testKeyring() }),
@@ -255,7 +255,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
   const spy = spyConsole();
   let grantedKey; let tLink; let tPack; let tDownload;
   try {
-    // 1) PRIVATE (sin fila de compartir) y sin puertas: nadie, con o sin sesión; el dueño no entra por aquí (D4)
+    // 1) PRIVATE (sin fila de compartir) y sin puertas: nadie, con o sin sesión; el dueño no entra por aquí
     await hidden({}, 'private beat, no door');
     await hidden({ viewerId: null }, 'anonymous, no door');
     await hidden({ slotKey: 'FILES:0' }, 'download slot, no door');
@@ -290,7 +290,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     await rejects(linkFor(B, beatA), 'NOT_FOUND', () => true); // beatA is not B's
     await create(B, { kind: 'PROFILE', beatIds: [] });
 
-    // 4) PROFILE: solo la puerta del perfil (Ola 4: catalog_public_profiles.profile_door_id); beat público sí; privado no; revocada no
+    // 4) PROFILE: solo la puerta del perfil (catalog_public_profiles.profile_door_id); beat público sí; privado no; revocada no
     await sharing('PUBLIC');
     await hidden({ viewerId: null }, "public beat, only B's PROFILE door");
     const stray = await create(A, { kind: 'PROFILE', beatIds: [] });
@@ -583,7 +583,7 @@ test('INBOX: atomic notice and door, replay, lost friendship and renewed friends
   assert.deepEqual(await counts(), { doors: 2, notices: 0 });
 }));
 
-// ---------- Ola 6 · S8: transferencias de un colaborador (Cowork) ----------
+// ---------- transferencias de un colaborador (Cowork) ----------
 test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del dueño, C7.8, portada retirada con el reemplazo, caída tras el envío, conflicto de versión, plan del dueño y permiso retirado', () => withDb(async (pool) => {
   const { keyedIntent, TEST_SESSION, DRAWER_CHAT } = require('../helpers/catalog-file-keys.cjs');
   const { createCatalogDirect } = require('../../catalog/direct.js');
@@ -657,7 +657,7 @@ test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del d
   await rejects(ops.putReceipt({ ...hdrOf(A), operationId: art.operationId, partKey: 'p', receipt: receipt(9000) }), 'NOT_FOUND');
   assert.deepEqual(lessees, []); // para el dueño y para un tercero la parte delegada no existe: ni siquiera se consulta un arriendo
   const first = await api.issueSendTicket(art);
-  // C7.8: al volver el ticket la identidad de envío (bot del colaborador y random_id) y el despacho ya están persistidos.
+  // Al volver el ticket la identidad de envío (bot del colaborador y random_id) y el despacho ya están persistidos.
   assert.deepEqual([first.botId, first.attempt, lessees.at(-1), await partOf(art)], ['Bot20', 1, V.userId, { dispatch_state: 'DISPATCHED', sender_id: 'Bot20', random_id: first.randomId }]);
   assert.equal(JSON.stringify(first).includes('token'), false);
   assert.equal((await api.reportSend({ ...art, attempt: 1, outcome: 'REJECTED' })).retry, 'SAME_IDENTITY');

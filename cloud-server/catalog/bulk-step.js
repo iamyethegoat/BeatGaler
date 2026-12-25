@@ -187,7 +187,7 @@ function createBulkStep({ libraryTx, archive, lookGate, trashOne, restoreOne }) 
       const facetsBefore = await facets.snapshotGroups(client, uid, gen, ids);
       const edits = [];
       const stateOnly = new Set(); // trash/restore: los grupos NO se reescriben (FK ON UPDATE CASCADE propaga state/manual_rank)
-      // Ola 8: una operación que publica, creada antes de encender la foto de perfil, no publica sin perfil.
+      // Una operación que publica, creada antes de encender la foto de perfil, no publica sin perfil.
       const publicBlocked =
         o.kind === 'BULK_PATCH' && payload.sharing?.privacy === 'PUBLIC' && lookGate !== null && !(await lookGate.hasInTx(client, uid));
       for (const it of items) {

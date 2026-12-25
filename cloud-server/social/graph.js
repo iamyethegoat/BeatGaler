@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · social graph (ADR-0008, §2.3; owner, 16-dec: friends only, mutual, no followers; the same limits for every plan).
+// Social graph (ADR-0008; owner: friends only, mutual, no followers; the same limits for every plan).
 // Each command is one short transaction (sharedTx: deadlines, BGN04 → 409) that first takes the advisory lock of both users in id order,
 // so every check (friend cap, pending request, block) and its write happen alone for that pair and for each user's count.
 // Writes are idempotent through social_requests where a retry could repeat a visible effect (requests and their answers); unfriend,
@@ -107,7 +107,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
     if (!isId(otherId) || otherId === userId) throw inputInvalid('OTHER_USER_ID');
   };
 
-  // [interfaz Ola 4] Public user cards; until it exists, the username without a photo.
+  // Public user cards (social-profiles.js); without them, the username without a photo.
   async function cards(client, ids) {
     if (profiles?.loadUserCards) return profiles.loadUserCards(client, ids);
     const rows = (await client.query('SELECT id, username FROM users WHERE id = ANY($1::text[])', [ids])).rows;
@@ -342,7 +342,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
     return tx(async (client) => cards(client, await visibleIds(client, userId, wanted)));
   }
 
-  // People: my friends, or everyone discoverable [interfaz Ola 4] (without that directory, Everyone shows nobody). q: at least 2
+  // People: my friends, or everyone discoverable (without that directory, Everyone shows nobody). q: at least 2
   // characters. 60 calls a minute. → { items: [{ user, relationship, status, counts: { friends } }], next }
   async function people({ userId, filter = 'everyone', q = null, after = null, limit = 60 } = {}) {
     requireUser(userId);

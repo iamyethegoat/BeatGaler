@@ -1,7 +1,7 @@
 'use strict';
 
-// X80-C U3a · D8. completeProviderReauth of the PostgreSQL port (identity-accounts.js) with the real P5 engine and
-// scripted SQL: the permit (account_tokens) and the admission of the flow share ONE transaction; P5 admits only with the
+// completeProviderReauth of the PostgreSQL port (identity-accounts.js) with the real OAuth engine and
+// scripted SQL: the permit (account_tokens) and the admission of the flow share ONE transaction; OAuth admits only with the
 // evidence read inside that transaction, after the permit; it keeps the permit only after the COMMIT, and any refusal
 // finishes the flow without one. The real SQL runs in identity-account-contract-postgres.integration.cjs.
 const assert = require('node:assert/strict');

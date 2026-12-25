@@ -1,16 +1,16 @@
 'use strict';
-// T10 — Worker durable con leases (CONTRATO C8; TAREAS §T10; MATRIZ-T §T10). Programa los pasos invocables de T06/T07/T09:
+// Worker durable con leases. Ejecuta los pasos de conjuntos, lotes, transferencias y purgas:
 //  - claim FOR UPDATE SKIP LOCKED (≤10), lease 60 s con lease_generation creciente, COMMIT y release antes de ejecutar;
 //  - concurrencia 2 global y 1 por biblioteca para efectos externos; renovación de lease en transacción independiente;
 //  - ningún cliente SQL retenido mientras se espera al transporte: la verificación/búsqueda remota corre fuera de toda transacción y
 //    su resultado se guarda con fencing (owner + generation + época) → un worker viejo no confirma nada;
 //  - dispatch incierto → RECONCILE: cero resultados no demuestra que no se envió; múltiples → BLOCKED; nunca reenvío automático;
-//  - backoff exponencial con jitter (≤15 min, FLOOD_WAIT/Retry-After manda), 8 transitorios → BLOCKED (OUTAGE_ATTEMPTS si es una caída
-//    durante la verificación), permanentes → BLOCKED inmediato;
+//  - backoff exponencial con jitter (≤15 min, FLOOD_WAIT/Retry-After manda), 8 transitorios → BLOCKED (OUTAGE_ATTEMPTS en el commit y en
+//    una verificación con el proveedor o la base caídos), permanentes → BLOCKED inmediato;
 //  - cada heartbeatEveryMs deja su latido en worker_heartbeat;
 //  - shutdown deja checkpoint y lease (expiran solos); health: backlog, oldest_age, blocked, leased, running;
 //  - cada sweepEveryMs barre importaciones abandonadas (reserva vencida, ninguna parte pudo enviarse) → CANCELED; lo que pudo enviarse no se toca.
-// El transporte es una interfaz inyectada (gateway T11); aquí nunca se envía nada: solo verify/search sobre identidades ya persistidas.
+// El transporte es una interfaz inyectada (transport-gateway.js); aquí nunca se envía nada: solo verify/search sobre identidades ya persistidas.
 
 const crypto = require('crypto');
 const { recordError, withErrorContext } = require('../error-log');
@@ -24,7 +24,7 @@ class WorkerJobError extends Error {
 }
 const isTransient = (error) => {
   if (error instanceof WorkerJobError) return error.transient;
-  if (error && typeof error.transient === 'boolean') return error.transient; // GatewayError (T11): clasificación explícita del proveedor
+  if (error && typeof error.transient === 'boolean') return error.transient; // GatewayError: clasificación explícita del proveedor
   const code = error && error.code;
   // library-tx envuelve el error de PostgreSQL: el SQLSTATE viaja en `detail`. Datos, integridad, esquema y reglas propias no se arreglan solos.
   if (/^(22|23|42|BG)/.test(String(error?.detail?.sqlstate ?? ''))) return false;
@@ -64,14 +64,14 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     if (!r.rows.length) throw new WorkerJobError('PART_MISSING', 'part not found', { transient: false });
     return r.rows[0];
   }
-  // Efecto remoto: nunca dentro de una transacción ni con cliente del pool retenido (C1.5). Límite por biblioteca.
+  // Efecto remoto: nunca dentro de una transacción ni con cliente del pool retenido. Límite por biblioteca.
   async function remote(userId, fn) {
     const inLib = perLibrary.get(userId) || 0;
     if (inLib >= o.perLibraryConcurrency) throw new WorkerJobError('LIBRARY_BUSY', 'another external effect is running for this library', { transient: true });
     perLibrary.set(userId, inLib + 1); metrics.remoteCalls++;
     try { return await fn(); } finally { const n = (perLibrary.get(userId) || 1) - 1; if (n <= 0) perLibrary.delete(userId); else perLibrary.set(userId, n); }
   }
-  // Jobs encolados por el worker (C7): un job_id ya en cola (23505) es el mismo job, así que se encola una sola vez.
+  // Jobs encolados por el worker: un job_id ya en cola (23505) es el mismo job, así que se encola una sola vez.
   const enqueueOnce = (job) => operations.enqueueJob(job).catch((error) => { if (error?.detail?.sqlstate !== '23505') throw error; });
   // El commit pudo pedirlo antes el cliente y estar esperando su próximo intento: ya está todo, así que va ahora.
   async function commitNow(job, reason) {
@@ -94,7 +94,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   }
 
   const handlers = {
-    // Verificación del proveedor independiente del recibo (C7.5): leer remoto fuera de SQL, luego checkpoint con fencing.
+    // Verificación del proveedor independiente del recibo: leer remoto fuera de SQL, luego checkpoint con fencing.
     async TRANSFER_VERIFY(job) {
       if (!transport || typeof transport.verifyMessage !== 'function') throw new WorkerJobError('TRANSPORT_UNAVAILABLE', 'no transport gateway configured', { transient: true, retryAfterMs: 30_000 });
       const partKey = job.payload.partKey;
@@ -108,11 +108,11 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       if (r.ready) await commitNow(job, 'READY');
       return { verified: true, ready: r.ready };
     },
-    // Commit idempotente (C7.6): 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible. Una reserva vencida no lo
+    // Commit idempotente: 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible. Una reserva vencida no lo
     // impide (el commit vuelve a comprobar la cuota); nada se reenvía: solo se instala lo ya verificado.
     async TRANSFER_COMMIT(job) {
       const h = await libraryHeaders(job.userId);
-      // Ola 6 · S8: la operación de un colaborador se instala con el actor y el permiso persistidos al crearla; operations vuelve a comprobar
+      // La operación de un colaborador se instala con el actor y el permiso persistidos al crearla; operations vuelve a comprobar
       // el permiso (retirado → 404 → BLOCKED, sin recurrir al dueño). Con Cowork apagado no hay consulta: operations la cierra (FAILED,
       // COWORK_CLOSED) y responde OPERATION_TRANSITION_INVALID, que bloquea el job sin instalar nada.
       const guest = operations.cowork ? (await pool.query('SELECT actor_id, grant_id FROM catalog_cowork_operations WHERE user_id = $1 AND operation_id = $2', [job.userId, job.operationId])).rows[0] : null;
@@ -128,7 +128,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       if (r.status === 202) throw new WorkerJobError('NOT_READY', 'verification pending', { transient: true, retryAfterMs: 5000 });
       return { committed: true, beatId: r.operation.beatId };
     },
-    // Reconciliación (C7.7–8): buscar evidencia por identidad persistida; 0 → sigue RECONCILE (no se reenvía); 1 → adopta recibo y verifica; >1 → BLOCKED.
+    // Reconciliación: buscar evidencia por identidad persistida; 0 → sigue RECONCILE (no se reenvía); 1 → adopta recibo y verifica; >1 → BLOCKED.
     async TRANSFER_RECONCILE(job) {
       if (!transport || typeof transport.searchByRandomId !== 'function') throw new WorkerJobError('TRANSPORT_UNAVAILABLE', 'no transport gateway configured', { transient: true, retryAfterMs: 30_000 });
       const partKey = job.payload.partKey;
@@ -148,7 +148,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       if (matches.length > 1) throw new WorkerJobError('RECONCILE_AMBIGUOUS', 'multiple provider matches for the same random_id', { transient: false });
       if (matches.length === 0) { metrics.reconcileUncertain++; throw new WorkerJobError('RECONCILE_UNCERTAIN', 'no provider evidence yet; dispatch stays uncertain (no resend)', { transient: true, retryAfterMs: 60_000 }); }
       const m = matches[0];
-      // T11/E5 (opción A, 2026-11-13): la búsqueda por marcador no es exhaustiva, así que una sola coincidencia no prueba unicidad.
+      // La búsqueda por marcador no es exhaustiva, así que una sola coincidencia no prueba unicidad.
       // Sin prueba explícita (transport.proveUniqueMatch === true: archivo correcto Y único) se bloquea para revisión; nunca se adopta, reenvía ni borra.
       const proven = typeof transport.proveUniqueMatch === 'function'
         ? (await remote(job.userId, () => transport.proveUniqueMatch({ chatId: part.chat_id, senderId: part.sender_id, declaredSize: Number(part.declared_size), operationId: job.operationId, partKey, match: m }))) === true
@@ -160,7 +160,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       if (r.ready) await commitNow(job, 'RECONCILED');
       return { reconciled: true, ready: r.ready };
     },
-    // Construcción de conjuntos (T06): hasta stepsPerClaim lotes por claim; BUILDING restante → re-encolar; READY/STALE → DONE.
+    // Construcción de conjuntos: hasta stepsPerClaim lotes por claim; BUILDING restante → re-encolar; READY/STALE → DONE.
     async QUERY_SET_BUILD(job) {
       if (!queries) throw new WorkerJobError('QUERIES_UNAVAILABLE', 'queries module not configured', { transient: true });
       let last = null;
@@ -171,7 +171,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       await continueLater('QUERY_SET_BUILD', job);
       return { status: 'BUILDING', memberCount: last.memberCount, continued: true };
     },
-    // Lotes de operaciones bulk/rename (T07): un paso por iteración, CONFLICT/CANCELLED/PARTIAL/COMPLETED terminan el job.
+    // Lotes de operaciones bulk/rename: un paso por iteración, CONFLICT/CANCELLED/PARTIAL/COMPLETED terminan el job.
     async OPERATION_STEP(job) {
       if (!commands) throw new WorkerJobError('COMMANDS_UNAVAILABLE', 'commands module not configured', { transient: true });
       const h = await libraryHeaders(job.userId);
@@ -183,7 +183,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       await continueLater('OPERATION_STEP', job);
       return { status: last.status, continued: true };
     },
-    // Purge durable (T15, C9): cada paso es una transacción corta + (para objetos) journal y llamadas remotas fuera de SQL; el módulo
+    // Purge durable: cada paso es una transacción corta + (para objetos) journal y llamadas remotas fuera de SQL; el módulo
     // decide UNCERTAIN/BLOCKED; un fallo transitorio reintenta con backoff; nunca se borra sin journal verificado.
     async PURGE(job) {
       if (!purge || typeof purge.step !== 'function') throw new WorkerJobError('PURGE_UNAVAILABLE', 'purge module not configured', { transient: true, retryAfterMs: 30_000 });

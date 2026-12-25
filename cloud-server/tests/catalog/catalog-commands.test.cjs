@@ -1,5 +1,5 @@
 'use strict';
-// T07 — Comandos: transformación del documento canónico, precondiciones y contratos con pool falso. Sin red ni DB.
+// Comandos: transformación del documento canónico, precondiciones y contratos con pool falso. Sin red ni DB.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
@@ -205,8 +205,8 @@ test('PATCH conserva escrituras y orden de facetas cuando cambian o se conservan
       } });
       const result = await make(pool, { randomUUID: () => 'patch-fixed' }).patchBeat({ userId: 'u1', beatId: 'b1', ...H, expectedVersion: '1', patch });
       assert.equal(result.noop, false);
-      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2 (Ola 1: solo cambia el espacio del UPDATE de publish;
-      // Ola 2: solo desaparece de la lectura de la biblioteca la subconsulta current_chat_id).
+      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado (solo cambia el espacio del UPDATE de publish;
+      // Solo desaparece de la lectura de la biblioteca la subconsulta current_chat_id).
       assert.equal(createHash('sha256').update(JSON.stringify([pool.statements, result])).digest('hex'), golden);
     });
   }
@@ -275,7 +275,7 @@ test('precondiciones antes de la transacción: patch inválido, versión, lote >
   await assert.rejects(c.restoreBeats({ userId: 'u1', ...H, items: [] }), (e) => e.detail.reason === 'BATCH_EMPTY');
   await assert.rejects(c.createOperation({ userId: 'u1', ...H, kind: 'IMPORT' }), (e) => e.detail.reason === 'OPERATION_KIND');
   await assert.rejects(c.createOperation({ userId: 'u1', ...H, kind: 'BULK_PATCH', selectionId: 'sel-1', selectionVersion: '0', patch: { tags: ['a'] } }), (e) => e.detail.reason === 'BULK_PATCH_TAGS');
-  // T16/V09 — bulk añadir/quitar tags (tagsOp): precondiciones antes de tocar la DB, sin reemplazar nunca el set.
+  // Bulk añadir/quitar tags (tagsOp): precondiciones antes de tocar la DB, sin reemplazar nunca el set.
   await assert.rejects(c.createOperation({ userId: 'u1', ...H, kind: 'BULK_PATCH', selectionId: 'sel-1', selectionVersion: '0', patch: {}, tagsOp: { op: 'replace', tags: ['a'] } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'BULK_TAGS_OP');
   await assert.rejects(c.createOperation({ userId: 'u1', ...H, kind: 'BULK_PATCH', selectionId: 'sel-1', selectionVersion: '0', patch: {}, tagsOp: { op: 'add', tags: [] } }), (e) => e.detail.reason === 'BULK_TAGS_OP');
   await assert.rejects(c.createOperation({ userId: 'u1', ...H, kind: 'BULK_PATCH', selectionId: 'sel-1', selectionVersion: '0', patch: {} }), (e) => e.detail.reason === 'PATCH', 'sin tagsOp y sin campos: sigue requiriendo un patch no vacío');

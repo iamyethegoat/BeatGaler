@@ -1,5 +1,5 @@
 'use strict';
-// Filas de una transferencia: formas de sus identificadores, SQL de lectura, su DTO y la regla de «pudo enviarse» (C7.8).
+// Filas de una transferencia: formas de sus identificadores, SQL de lectura, su DTO y la regla de «pudo enviarse».
 
 const crypto = require('crypto');
 const { notFound } = require('./cursor');
@@ -9,7 +9,7 @@ const RESERVATION_MAX_MS = 24 * 60 * 60_000;
 const SHA_RE = /^[0-9a-f]{64}$/;
 const SENDER_RE = /^[A-Za-z0-9_:-]{1,128}$/;
 const DOCUMENT_ID_RE = /^-?[0-9]{1,20}$/; // id de documento de Telegram (int64), como en provider_document_id
-// D6: remitente de una operación y de sus partes antes del ticket. Una parte sin atar no se despacha.
+// Remitente de una operación y de sus partes antes del ticket. Una parte sin atar no se despacha.
 const UNBOUND = 'UNBOUND';
 // `last_error` de una operación cancelada cuando algo pudo haberse enviado ya.
 const CANCEL_AFTER_DISPATCH = 'CANCEL_AFTER_DISPATCH';
@@ -17,7 +17,7 @@ const CANCEL_AFTER_DISPATCH = 'CANCEL_AFTER_DISPATCH';
 // Únicos estados en los que ninguna parte puede haber llegado al proveedor (VERIFYING/READY/CONFLICT ya tienen recibo o verificación).
 const DISCARDABLE_STATUSES = Object.freeze(['PREPARED', 'TRANSFERRING', 'RECONCILE']);
 
-// C7.8 — una parte (alias `p`) PUDO llegar al proveedor salvo prueba en contra. La prueba: nunca se despachó, o cada despacho tiene su ticket
+// Una parte (alias `p`) PUDO llegar al proveedor salvo prueba en contra. La prueba: nunca se despachó, o cada despacho tiene su ticket
 // cerrado como fallo SIN efecto informado por el navegador (FAILED: rechazo, subida fallida, permanente, revocado, abortado). Un ticket vivo
 // o sin informe, un envío incierto o enviado, un recibo, una verificación o un despacho sin ticket (gateway) cuentan como posible envío:
 // esa operación no se cancela ni se descarta, la resuelve la reconciliación (nunca un reenvío a ciegas). Una sola lectura agregada de tickets.
@@ -29,7 +29,7 @@ const PART_MAY_HAVE_SENT_SQL = `(p.dispatch_state NOT IN ('PENDING', 'DISPATCHED
 const SENT_PARTS_SQL = `SELECT p.part_key, p.dispatch_state FROM catalog_operation_parts p
   WHERE p.user_id = $1 AND p.operation_id = $2 AND ${PART_MAY_HAVE_SENT_SQL}`;
 
-// random_id de Telegram: entero firmado de 64 bits, uniforme, como string decimal (C7.3). Se persiste antes del efecto.
+// random_id de Telegram: entero firmado de 64 bits, uniforme, como string decimal. Se persiste antes del efecto.
 function randomInt64String(bytes = crypto.randomBytes) {
   const b = bytes(8);
   return b.readBigInt64BE(0).toString();
@@ -38,7 +38,7 @@ function randomInt64String(bytes = crypto.randomBytes) {
 // (32 bits), que podían chocar con otra operación de la misma biblioteca y su generación (clave primaria de catalog_file_versions).
 const fileIdPrefix = (operationId) => `f-${operationId.slice(4)}-`;
 const fileIdOf = (operationId, slotKey) => `${fileIdPrefix(operationId)}${slotKey.replace(':', '_')}`;
-// Alta prepend (C6): rango menor que el mínimo de los beats ACTIVE, sin renumerar. También la usa la copia guardada (saved-copies).
+// Alta prepend: rango menor que el mínimo de los beats ACTIVE, sin renumerar. También la usa la copia guardada (saved-copies).
 async function prependRank(client, uid, gen) {
   const rank = (
     await client.query(
@@ -51,14 +51,14 @@ async function prependRank(client, uid, gen) {
 }
 // Ruta heredada de la versión de archivo de un slot: MASTER → $.master, FILES:3 → $.files[3].
 const legacyPathOf = (slotKey) => `$.${slotKey.toLowerCase().replace('files:', 'files[')}${slotKey.startsWith('FILES:') ? ']' : ''}`;
-// Plazas de la cuota C1.10. Ola 5 (P2, propietario 16-dic): una copia guardada ACTIVE no ocupa plaza; tiene su propio límite (saved-copies).
+// Plazas de la cuota. Una copia guardada ACTIVE no ocupa plaza; tiene su propio límite (saved-copies).
 const USAGE_SQL = `SELECT l.active_count::int AS a, l.trash_count::int AS t, l.purging_count::int AS p, l.pending_count::int AS n,
   (SELECT count(*)::int FROM catalog_beat_copies c
     WHERE c.user_id = l.user_id AND c.generation_id = l.active_generation_id AND c.state = 'ACTIVE') AS copies
   FROM catalog_libraries l
   WHERE l.user_id = $1`;
 const int64 = (s) => typeof s === 'string' && /^-?[0-9]{1,19}$/.test(s) && BigInt(s) >= -(2n ** 63n) && BigInt(s) <= 2n ** 63n - 1n;
-// Cuota C1.10: active + trash + purging + pending contra Access (max_beats; null = sin límite). Nunca lee library_beats ni INDEX.
+// Cuota: active + trash + purging + pending contra Access (max_beats; null = sin límite). Nunca lee library_beats ni INDEX.
 // `intent.guest` (T5) admite un beat por encima del límite.
 const quotaExtra = (intent) => (intent && intent.guest === true ? 1 : 0);
 
@@ -99,7 +99,7 @@ async function opDto(client, uid, operationId, extra = {}) {
     createdAt: o.created_at,
     updatedAt: o.updated_at,
     completedAt: o.completed_at,
-    // Identidad de envío expuesta solo en lo necesario para la transferencia por gateway: nunca chat ni token (§8.6).
+    // Identidad de envío expuesta solo en lo necesario para la transferencia por gateway: nunca chat ni token.
     parts: parts.map((p) => ({
       partKey: p.part_key,
       slotKey: p.slot_key,
@@ -133,7 +133,7 @@ async function opDto(client, uid, operationId, extra = {}) {
     ...extra,
   };
 }
-// Partes que pudieron llegar al proveedor (C7.8); vacío = ninguna.
+// Partes que pudieron llegar al proveedor; vacío = ninguna.
 const sentParts = async (client, uid, operationId) => (await client.query(SENT_PARTS_SQL, [uid, operationId])).rows;
 
 module.exports = {

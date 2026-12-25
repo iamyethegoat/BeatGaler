@@ -8,7 +8,7 @@ const { createSignupActivationCoordinator } = require('../signup-activation-coor
 const { runnerDatabase } = require('./helpers/accounts-postgres.cjs');
 const { openAccounts } = require('./helpers/identity-postgres.cjs');
 
-// La activación de server.js sobre PostgreSQL real. Ola 2: el vault es solo una fila (sin grupo). `beforeCreate` y
+// La activación de server.js sobre PostgreSQL real. El vault es solo una fila (sin grupo). `beforeCreate` y
 // `afterCreate` rodean a su comando; `afterFinish` sigue al cierre ACTIVE.
 function activation(pool, { beforeCreate, afterCreate, afterFinish } = {}) {
   const port = openAccounts(pool);

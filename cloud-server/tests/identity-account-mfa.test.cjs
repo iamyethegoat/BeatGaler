@@ -20,7 +20,7 @@ async function enableWithSecret(f, who = actor) {
   return { secret, codes };
 }
 
-// Contract §6, computed here independently of the module.
+// Computed here independently of the module.
 function contractAad(row, kind) {
   return ['account-receipt-v1', row.user_id, row.session_key_hash, kind, row.token_hash,
     kind === 'reauth' ? row.request_hash : ''].join('\0');

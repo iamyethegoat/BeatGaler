@@ -1,6 +1,6 @@
 'use strict';
-// T07 — Mutaciones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera.
-// C(T07) + r4: PATCH/trash/restore con versión, dos conexiones misma versión = 1 éxito/1 conflicto, no-op/replay, claves distintas,
+// Mutaciones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera.
+// C + r4: PATCH/trash/restore con versión, dos conexiones misma versión = 1 éxito/1 conflicto, no-op/replay, claves distintas,
 // fallo entre sentencias (rollback íntegro), counter drift, selección CAS/rangos, bulk por lotes con conflicto tras el lote 2,
 // respuesta perdida pre/postcommit, workers duplicados, cancel, rename a existente con TRASH intacto, feed /changes. 0 Telegram.
 const test = require('node:test');
@@ -98,7 +98,7 @@ test('C9: perfiles de transacción, contexto del usuario, locks y cuarentena ant
     await assert.rejects(commandTx.mutate(own.userId, own, forbiddenBody), { code: 'VAULT_QUARANTINED' });
     await assert.rejects(make('queries').deriveWrite(own.userId, forbiddenBody), { code: 'VAULT_QUARANTINED' });
     await assert.rejects(make('playback').read(own.userId, forbiddenBody), { code: 'VAULT_QUARANTINED' }, 'las lecturas también fallan cerradas');
-    // D13.4: el estado de operaciones, purgas y rondas sigue legible en cuarentena (instantánea, sin contexto de biblioteca).
+    // El estado de operaciones, purgas y rondas sigue legible en cuarentena (instantánea, sin contexto de biblioteca).
     assert.deepEqual(await make('playback').status(own.userId, async ({ uid, ctx, client }) => [uid, ctx,
       (await client.query("SELECT current_setting('transaction_isolation') AS i, current_setting('transaction_read_only') AS ro")).rows[0]]),
     [own.userId, undefined, { i: 'repeatable read', ro: 'on' }]);

@@ -1,5 +1,5 @@
 'use strict';
-// T06 — Consultas: parseo C12 §4.1, hash de filtros, SQL generado y contratos de cursor/errores con pool falso. Sin red ni DB.
+// Consultas: parseo, hash de filtros, SQL generado y contratos de cursor/errores con pool falso. Sin red ni DB.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');

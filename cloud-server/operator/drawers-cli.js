@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · CLI de operador de los cajones (contrato §2.9) sobre drawer-operator.js. Simulación por defecto, como catalog-cli.js:
+// CLI de operador de los cajones sobre drawer-operator.js. Simulación por defecto, como catalog-cli.js:
 // sin --apply no escribe en PostgreSQL ni en Telegram. Con --apply enseña el plan y pide escribir el destino antes de hacer nada.
 // Como mucho un EditAdmin cada 2 s (lo garantiza el operador). Proceso aparte: nunca corre dentro del servicio Cloud. La sesión MASTER lleva
 // el cerrojo MASTER (master-storage.js): si el monitor del Cloud u otra herramienta la tiene, se para con STOP-ENV MASTER_BUSY.

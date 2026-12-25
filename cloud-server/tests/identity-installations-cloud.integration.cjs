@@ -17,7 +17,7 @@ const busy = 'This installation is already being claimed by another authenticate
 const unavailable = 'SESSION_AUTHORITY_UNAVAILABLE';
 // La instalación queda sin dueño, como tras un logout de otra sesión en el mismo navegador.
 const release = (pool, id) => pool.query('DELETE FROM account_installations WHERE installation_id = $1', [id]);
-// El workflow D6 ejecuta varios archivos sobre la misma base: solo cuenta lo que crea este.
+// El CI ejecuta varios archivos sobre la misma base: solo cuenta lo que crea este.
 let earlierReservations;
 const withClouds = exercise => clouds.withClouds(async context => {
   earlierReservations ??= new Set(await reservations(context.pool));
@@ -187,7 +187,7 @@ test('OAuth nuevo reserva entre procesos: ni un login ni otro OAuth ni un alta c
     assert.equal((await rival.callback()).status, 400);
     assert.equal(json(await rival.poll(), 400).error, 'OAuth sign-in request expired. Start again.');
     assert.equal(json(await signup.verify(), 409).code, 'INSTALLATION_CLAIM_BUSY');
-    // H9 (main 88122fb): la reserva se rechaza antes de reclamar el alta, que sigue en VERIFIED y se puede reintentar.
+    // La reserva se rechaza antes de reclamar el alta, que sigue en VERIFIED y se puede reintentar.
     assert.equal(await signup.state(pool), 'VERIFIED');
     for (const email of [rival.email, signup.email]) assert.deepEqual(await usersWithEmail(pool, email), []);
     assert.equal((await row(pool, 'reserve-installation')).reserved_by, winner.token, 'nadie libera la reserva ajena');
@@ -263,7 +263,7 @@ test('defecto 3: cerrar HTTP tras crear la bóveda no libera la reserva ni permi
     assert.deepEqual(await usersWithEmail(pool, late.email), [], 'la provisional no se vuelve usable');
     json(await b.call('POST', '/auth/sessions', { token: winner }));
 
-    // Incluso sin rival, una reserva vencida ya no autoriza el vínculo (§1.5).
+    // Incluso sin rival, una reserva vencida ya no autoriza el vínculo.
     const expired = await startOAuth(a, 'closed-expired', 'closed-expired');
     paused = barriers.hold('vault:');
     const callback = expired.callback();
@@ -338,7 +338,7 @@ test('si la reserva se pierde tras preparar X, el núcleo no guarda nada ni crea
     const paused = barriers.hold('x-prepared:prepared-user');
     const callback = flow.callback();
     await paused.reach(callback);
-    // `prepareX` ya confirmó la identidad (E5). Lo siguiente que confirmaría un proveedor es el núcleo.
+    // `prepareX` ya confirmó la identidad. Lo siguiente que confirmaría un proveedor es el núcleo.
     const prepared = await traces(pool, 'prepared-user');
     const saving = barriers.hold('commit:provider');
     const vault = barriers.hold('vault:');
@@ -547,7 +547,7 @@ test('pool real con max=10: 10 y 12 esperas no retienen clientes y otra sesión 
       assert.equal(n, count);
     }
 
-    // Las activaciones conservan el cliente de su cerrojo hasta E5. Solo se mide: esto no es un PASS de R1.
+    // Las activaciones conservan el cliente de su cerrojo. Solo se mide.
     const activations = [];
     for (let i = 0; i < signups; i++) activations.push(await startSignup(a, `pool-signup-${i}`, `pool-signup-${i}`));
     const paused = barriers.hold('vault:');
@@ -579,7 +579,7 @@ test('corte R1 H3: tras PROVIDER_REGISTRATION_CONFLICT la reserva del flujo se l
 test('en los casos anteriores nadie escribió el estado heredado ni quedó ninguna reserva', async () => {
   await withAccountsPostgres(async ({ pool }) => {
     assert.deepEqual((await pool.query('SELECT state_key FROM runtime_compat_state')).rows, []);
-    // Una reserva vencida ya está libre (contrato E5 §4.5 fila 1, §1.5: su vencimiento es la liberación); OAuth deja la
+    // Una reserva vencida ya está libre (su vencimiento es la liberación); OAuth deja la
     // de «closed-expired» vencida a propósito. Ninguna puede seguir viva.
     const { rows: live } = await pool.query(`SELECT installation_id FROM account_installations
       WHERE user_id IS NULL AND reserved_until > clock_timestamp()`);

@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · laboratorio común de las pruebas con PostgreSQL de la ola (S1/S4 y S2/S5): DB efímera por prueba (catalog-test-db, descriptor
+// Laboratorio común de las pruebas con PostgreSQL: DB efímera por prueba (catalog-test-db, descriptor
 // fail-closed), biblioteca nativa, beats escritos por SQL con la proyección JS y filas de compartir. Sin Telegram.
 const assert = require('node:assert/strict');
 const crypto = require('crypto');

@@ -1,8 +1,8 @@
 'use strict';
 
-// E5 · P9-B. PostgreSQL adapter of the account port (identity-accounts.js) with scripted SQL: contract codes, one budget
-// of 3 attempts per command, seal target, the P3↔P5 bridge with evidence read in SQL, the store shapes and the mail
-// written by P2-A through this adapter and claimed by P2-C. The real SQL runs in
+// PostgreSQL adapter of the account port (identity-accounts.js) with scripted SQL: contract codes, one budget
+// of 3 attempts per command, seal target, the bridge between OAuth and the admission, with evidence read in SQL, the store shapes and the mail
+// written through this adapter and claimed for delivery. The real SQL runs in
 // identity-account-contract-postgres.integration.cjs.
 const assert = require('node:assert/strict');
 const test = require('node:test');
@@ -170,7 +170,7 @@ function guardRows(epochs, user = null, delivery = null) {
 const userRow = (g, extra = {}) => ({ id: 'u1', g, session: null, subject: 's', visible: true, provisional: false,
   bumped_here: false, ...extra });
 
-// The real P5 engine (oauth-flows) with an injected cookie proof and start authority.
+// The real OAuth engine (oauth-flows) with an injected cookie proof and start authority.
 async function realClaim(purpose = 'login', bound = {}) {
   const flows = createOAuthFlows({ proveCookie: () => true, readStart: async () => ({ epoch: EPOCH, snapshot: '10:20:' }) });
   const started = await flows.start({ provider: 'google', purpose, installationId: 'inst-1', ...bound });
@@ -227,7 +227,7 @@ test('the bridge refuses a G moved by someone else and a provisional whose subje
   assert.throws(() => provisional.flow.assertCurrent(), { code: 'OAUTH_FLOW_INVALID' });
   assert.throws(() => createOAuthFlow({ flows, claim }), { code: 'OAUTH_FLOW_INVALID' }, 'user is required');
 
-  // PostgreSQL shows another guard holder: the evidence carries that epoch, never the claim's, and P5 drops the flow.
+  // PostgreSQL shows another guard holder: the evidence carries that epoch, never the claim's, and OAuth drops the flow.
   const third = await realClaim();
   const moved = createOAuthFlow({ flows: third.flows, claim: third.claim, user: () => ({ userId: 'u1', subject: 's' }) });
   assert.equal((await moved.refresh(guardRows(['e'.repeat(32)], userRow('4')).query)).epoch, 'e'.repeat(32));
@@ -347,13 +347,13 @@ test('a reset mail written by P2-A through the adapter carries what P2-C needs t
   const secret = JSON.parse(decryptSecretFromStorage({ ciphertext: Buffer.from(ciphertext, 'base64'),
     nonce: Buffer.from(nonce, 'base64'), keyVersion }, { resolveKey: keyring.resolveKey, aad: `auth-delivery:${id}` }));
   assert.equal(secret.email, user.email, 'P2-C and the worker read `email`');
-  // E2: a short code (NNN-NNN) whose subject is its keyed hash, bound to the account; never the code itself.
+  // A short code (NNN-NNN) whose subject is its keyed hash, bound to the account; never the code itself.
   assert.match(secret.token, /^[0-9]{3}-[0-9]{3}$/);
   assert.equal(subjectRef, createHmac('sha256', 'pepper').update(`password-reset-code\0u1\0${secret.token.replace('-', '')}`)
     .digest('hex'), 'the subject is the keyed code hash');
   assert.equal(outbox[0][11].getTime(), 1_000_000 + 15 * 60_000, 'expiry from the PostgreSQL clock');
 
-  // P2-C claims that same row through the adapter's processor store.
+  // The delivery claims that same row through the adapter's processor store.
   const expiresAt = new Date(Date.now() + 600_000);
   const row = { id, kind, user_id: 'u1', signup_id: null, subject_ref: subjectRef, expires_at: expiresAt, state: 'PENDING',
     attempt_count: 0, claim_id: null, claim_until: null, secret_ciphertext: ciphertext, secret_nonce: nonce,

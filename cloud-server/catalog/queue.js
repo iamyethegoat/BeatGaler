@@ -2,7 +2,7 @@
 
 const { canonicalJson } = require('./authority');
 
-// C7: the only INSERT INTO catalog_jobs. The caller passes its connection (the transaction client, or the pool for
+// The only INSERT INTO catalog_jobs. The caller passes its connection (the transaction client, or the pool for
 // autocommit). A job_id already queued is kept once; `onConflict: 'fail'` reports it as 23505 instead.
 function enqueue(connection, uid, { jobId, kind, operationId, payload, onConflict }) {
   const conflict = onConflict === 'fail' ? '' : ' ON CONFLICT (job_id) DO NOTHING';

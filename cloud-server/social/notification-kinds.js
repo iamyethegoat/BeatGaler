@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · Inbox notice kinds (ADR-0008, §2.4). Mirrors social_notification_kinds (migration 0081, checked by a test): a new kind
+// Inbox notice kinds (ADR-0008). Mirrors social_notification_kinds (migration 0081, checked by a test): a new kind
 // is an INSERT there and a row here.
 //   retentionDays: how long an unread notice lives (a read one, at most 30 days more). grouped: one notice per (kind, group key) that
 //   counts each event and goes back to the top; its actors live in subject.actorIds.
@@ -13,10 +13,10 @@ const NOTIFICATION_KINDS = Object.freeze({
   BEAT_RECEIVED: kindRow(90, false),
   COPY_SAVED: kindRow(30, true),
   PACK_ACTIVITY: kindRow(30, true),
-  LOOK_GIFT: kindRow(90, false), // Ola 8 (0110): una pieza para la foto, regalada por el dueño de BeatGaler
-  LOOK_UNLOCK: kindRow(90, false), // Ola 8 (0113): una pieza desbloqueada (una meta cumplida o la pieza del mes)
-  SALE: kindRow(90, false), // Ola 7 (0120): vendiste una licencia
-  PURCHASE_READY: kindRow(90, false), // Ola 7 (0120): tu compra está lista
+  LOOK_GIFT: kindRow(90, false), // Una pieza para la foto, regalada por el dueño de BeatGaler
+  LOOK_UNLOCK: kindRow(90, false), // Una pieza desbloqueada (una meta cumplida o la pieza del mes)
+  SALE: kindRow(90, false), // Vendiste una licencia
+  PURCHASE_READY: kindRow(90, false), // Tu compra está lista
 });
 
 const MAX_ACTORS = 3;
@@ -40,7 +40,7 @@ function mergeSubject(prev, next, actorUserId) {
   return out;
 }
 
-// What the Web may offer on a notice (§2.5).
+// What the Web may offer on a notice.
 function noticeActions(kind) {
   if (kind === 'FRIEND_REQUEST' || kind === 'COWORK_INVITE') return ['ACCEPT', 'DECLINE'];
   if (kind === 'BEAT_RECEIVED') return ['PLAY', 'SAVE'];

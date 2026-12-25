@@ -1,6 +1,6 @@
 'use strict';
 
-// X80-C §3 · retirada de X80 con PostgreSQL efímero real (run-cloud-tests --integration). El COMMIT del comando de A
+// Aislamiento del COMMIT entre cuentas con PostgreSQL efímero real (run-cloud-tests --integration). El COMMIT del comando de A
 // queda retenido en un proxy TCP: mientras tanto /healthz responde y el comando de la cuenta B confirma en su propio
 // cliente. Después el COMMIT de A termina como aplicado (acuse perdido), no aplicado (no llega) o huérfano (la
 // transacción sigue abierta en el servidor); cada desenlace se decide solo para A por su testigo, sin veneno: B

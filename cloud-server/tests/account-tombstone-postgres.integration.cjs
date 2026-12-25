@@ -1,6 +1,6 @@
 'use strict';
 
-// X111: la lápida de una cuenta borrada vive en PostgreSQL (account_tombstones). Tras reiniciar, o desde otro
+// La lápida de una cuenta borrada vive en PostgreSQL (account_tombstones). Tras reiniciar, o desde otro
 // proceso, la cuenta se comporta como borrada: login, sesión previa, OAuth, alta con el mismo correo y recuperación.
 // Un COMMIT fallido de la lápida hace fallar el borrado; una lectura fallida deniega el acceso.
 
@@ -13,7 +13,7 @@ const { oauthCookie, webAnswer } = require('./helpers/web-client.cjs');
 
 const worker = 'identity-golden.worker.cjs';
 const invalid = { error: 'Invalid email or password.' };
-// Contrato E5 §2: un fallo o una duda de PostgreSQL responde 503 SESSION_AUTHORITY_UNAVAILABLE (sustituye al AUTH_SERVICE_UNAVAILABLE heredado).
+// Un fallo o una duda de PostgreSQL responde 503 SESSION_AUTHORITY_UNAVAILABLE.
 const unavailable = /^\{"error":"Session validation is temporarily unavailable\.","code":"SESSION_AUTHORITY_UNAVAILABLE"\}$/;
 const bearer = token => ({ authorization: 'Bearer ' + token });
 const loginBody = account => ({ email: account.email, password, beatgalerUserId: account.installation });
@@ -23,7 +23,7 @@ function json(response, status) {
   return JSON.parse(response.text);
 }
 
-// Solo la Web abre sesiones (main 97c18dc, X125): el token llega en la cookie de sesión, no en el cuerpo.
+// Solo la Web abre sesiones (main 97c18dc): el token llega en la cookie de sesión, no en el cuerpo.
 const web = (response, status) => webAnswer(response.path, response.cookies, json(response, status));
 
 async function seedWithGoogle(pool, name, number) {
@@ -41,7 +41,7 @@ async function deleteAccount(cloud, token) {
 
 // Lo que ve hoy una cuenta borrada en el proceso que la borró (antes de reiniciar) y lo que debe ver cualquier otro
 // arranque o proceso: ninguna vía devuelve una sesión válida de esa cuenta ni la reconstruye.
-// `epochHeld: false` = dos Cloud vivos (doble del guard sin cerrojo, E5 §1.5): OAuth falla cerrado antes de la lápida.
+// `epochHeld: false` = dos Cloud vivos (doble del guard sin cerrojo): OAuth falla cerrado antes de la lápida.
 async function assertBehavesDeleted(cloud, { pool, allMail }, account, label, { epochHeld = true } = {}) {
   assert.deepEqual(json(await cloud.request('login', { body: loginBody(account) }), 401), invalid, label + ' login');
 
@@ -52,7 +52,7 @@ async function assertBehavesDeleted(cloud, { pool, allMail }, account, label, { 
     return assertNoComeback({ pool, allMail }, account, label, cloud);
   }
   const started = json(start, 200);
-  // X133: el flujo lo termina y recoge el navegador que lo empezó; sin su cookie lo rechazaría la vinculación, no la lápida.
+  // El flujo lo termina y recoge el navegador que lo empezó; sin su cookie lo rechazaría la vinculación, no la lápida.
   const headers = { cookie: oauthCookie(start.cookies) };
   assert.ok(headers.cookie);
   const state = new URL(started.authorization_url).searchParams.get('state');
@@ -101,7 +101,7 @@ test('X111: tras reiniciar (mismo directorio o host nuevo) la cuenta borrada sig
       const restarted = await start(dir, { worker });
       const old = await restarted.request('session', { headers: bearer(token), body: { beatgalerUserId: account.installation } });
       assert.equal(old.status, 401, old.text);
-      // Web (X125): un 401 solo puede BORRAR cookies (valor vacío y Max-Age=0); nunca emitir una sesión.
+      // Web: un 401 solo puede BORRAR cookies (valor vacío y Max-Age=0); nunca emitir una sesión.
       assert.deepEqual(old.cookies.filter(cookie => !/^[^=]+=;.*Max-Age=0/.test(cookie)), [], 'el 401 no emite cookies con valor');
       await assertBehavesDeleted(restarted, context, account, dir);
       await restarted.stop();
@@ -137,7 +137,7 @@ test('X111: dos procesos: A borra y B (que ya conocía la cuenta) la rechaza; le
     json(await b.request('login', { body: loginBody(other) }), 200);
 
     await assertBehavesDeleted(b, context, account, 'b', { epochHeld: false });
-  }, { characterizeMultipleClouds: true }); // dos Cloud vivos a la vez: excepción histórica del arnés (M7.4d-d1)
+  }, { characterizeMultipleClouds: true }); // dos Cloud vivos a la vez: solo lo permite este arnés
 });
 
 test('X111: si el COMMIT de la lápida falla, el borrado responde error y la cuenta sigue viva', async () => {

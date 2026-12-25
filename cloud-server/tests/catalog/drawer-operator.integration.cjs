@@ -1,8 +1,8 @@
 'use strict';
-// Ola 2 · S5 — operador de cajones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`) y un MASTER doble (sin Telegram):
+// Operador de cajones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`) y un MASTER doble (sin Telegram):
 // SQL antes que Telegram (el miembro ya está PENDING/MISSING cuando llega el EditAdmin y no hay transacción abierta), simulación sin
 // efectos, un EditAdmin cada 2 s, derechos por papel, abrir y sellar un cajón, el monitor marca MISSING y repara, el registro de admins
-// se atribuye por arriendo y la CLI. FAKE: no es evidencia de Telegram real (eso es M1).
+// se atribuye por arriendo y la CLI. FAKE: no es evidencia de Telegram real.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -58,7 +58,7 @@ function fakeMaster(pool, clock) {
         entry.sqlState = (await pool.query("SELECT m.state FROM transport_drawer_members m JOIN transport_drawers d ON d.drawer_id = m.drawer_id WHERE d.chat_id = $1 AND m.bot_id = $2", [`-100${req.channel.id}`, entry.botId])).rows[0]?.state ?? null;
         if (failEdit.get(entry.botId) === 'HANG') return new Promise(() => {});
         if (failEdit.has(entry.botId)) throw rpcError(failEdit.get(entry.botId));
-        // Como Telegram real (M1): todo admin de canal vuelve también con banUsers y other.
+        // Como Telegram real: todo admin de canal vuelve también con banUsers y other.
         if (!entry.rights.length && !entry.other) ch.admins.delete(tg); else ch.admins.set(tg, { ...req.adminRights, banUsers: true, other: true });
         return {};
       }
@@ -269,7 +269,7 @@ test('CLI contra SQL real: simulación sin efectos; --apply sin confirmar no cam
   await assert.rejects(cli.run(['seal-drawer', '--drawer', 'dr-nope', '--reason', 'x']), (e) => { const x = cli.describeError(e); return x.code === 'DRAWER_UNKNOWN' && x.exit_code === 3; });
 }));
 
-// ---------- M2: alta de bots desde el pool, alta por familia, retirada e informe ----------
+// ---------- alta de bots desde el pool, alta por familia, retirada e informe ----------
 
 test('sync-bots: el pool del servidor entra en transport_bots con su identidad; simulación sin efectos, idempotente y sin tocar conflictos', () => withDb(async (pool) => {
   await pool.query("UPDATE transport_bots SET telegram_user_id = '1021' WHERE id = 'Bot21'");

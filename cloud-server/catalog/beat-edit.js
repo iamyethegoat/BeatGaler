@@ -57,11 +57,11 @@ async function profileCreated(client, uid) {
   return created ? { handle: profile.handle, created: true } : null;
 }
 
-// ---------- documento canónico v2 y proyecciones (codec T04) ----------
+// ---------- documento canónico v2 y proyecciones ----------
 function docChanged(before, after) {
   return deepDiff(before, after).length > 0;
 }
-// T16/V09 — bulk add/remove de tags sobre BULK_PATCH (payload.tagsOp); nunca reemplaza el conjunto (eso sigue siendo TAG_RENAME
+// Bulk add/remove de tags sobre BULK_PATCH (payload.tagsOp); nunca reemplaza el conjunto (eso sigue siendo TAG_RENAME
 // para un tag o PATCH individual para el set completo). Añade preservando orden y dedupe por norm_key; quita por norm_key.
 function addTagsToDoc(doc, tags) {
   const current = Array.isArray(doc.tags) ? doc.tags : [];
@@ -115,7 +115,7 @@ async function archiveEdits(client, input) {
 }
 
 // The caller owns the library lock, validates the patch, and authorizes any delegated actor.
-// lookGate (Ola 8, inyectada: looks/public-gate.js): con la foto de perfil encendida, pasar a PUBLIC exige haber creado el perfil (409
+// lookGate (inyectada: looks/public-gate.js): con la foto de perfil encendida, pasar a PUBLIC exige haber creado el perfil (409
 // LOOK_PROFILE_REQUIRED).
 async function patchBeatInTx(
   { client, ctx, uid, publish },

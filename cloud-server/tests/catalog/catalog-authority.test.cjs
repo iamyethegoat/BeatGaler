@@ -1,5 +1,5 @@
 'use strict';
-// T05-N — Autoridad nativa sin PostgreSQL real (pools falsos, red denegada). NATIVO r2.1 §3, §5.1, §6.2, §8.5, §12.
+// Autoridad nativa sin PostgreSQL real (pools falsos, red denegada).
 // Las pruebas contra PostgreSQL real están en catalog-authority.integration.cjs (suite T05 del runner).
 process.env.DIRECT_DIAGNOSTICS_DIR ||= require('node:path').join(require('node:os').tmpdir(), 'diag');
 const test = require('node:test');
@@ -71,7 +71,7 @@ test('predicado nativo: cada rastro legacy, marca ausente o bot fuera de lista �
   assert.deepEqual(authority.evaluateNativePredicate(null, activation).reasons, ['NO_VAULT']);
   assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), catalog_native_eligible: false }, activation).reasons, ['NOT_MARKED_ELIGIBLE']);
   assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), index_bootstrap_pending: false }, activation).reasons, ['BOOTSTRAP_NOT_PENDING']);
-  // Ola 2: la biblioteca no registra chat; el chat de un vault antiguo ni siquiera se lee.
+  // La biblioteca no registra chat; el chat de un vault antiguo ni siquiera se lee.
   assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), telegram_chat_id: '-1001', chat_known: true }, activation), { eligible: true, reasons: [] });
   assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), transport_bot_id: 'Bot99' }, activation).reasons, ['TRANSPORT_BOT_NOT_ALLOWED']);
   const traces = Object.keys(eligibleVault()).filter((k) => k.startsWith('t_'));
@@ -94,7 +94,7 @@ test('provision con pool falso: orden de escrituras §3.4.5 e idempotencia por f
   const first = await a.provisionLibrary({ userId: 'u1' });
   assert.equal(first.created, true);
   assert.equal(first.context.authority, 'POSTGRES');
-  // Ola 2: la biblioteca nace sin chat (sus archivos van a los cajones): ni fila CURRENT ni chat en el descriptor ni en el contexto.
+  // La biblioteca nace sin chat (sus archivos van a los cajones): ni fila CURRENT ni chat en el descriptor ni en el contexto.
   assert.equal('chat_id' in first.context, false);
   assert.deepEqual([descriptor.vault_id, descriptor.chat_id], ['v1', null]);
   assert.equal(pool.statements.some((s) => /catalog_library_chats|catalog_chats|telegram_chat_id/.test(s)), false);

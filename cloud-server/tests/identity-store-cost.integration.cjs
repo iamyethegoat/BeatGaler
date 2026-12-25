@@ -1,6 +1,6 @@
 'use strict';
 
-// M7.4-char: medición (no aserción de rendimiento) del coste por petición autenticada con N cuentas en PostgreSQL.
+// Medición (no aserción de rendimiento) del coste por petición autenticada con N cuentas en PostgreSQL.
 // Solo corre con BEATGALER_M74_MEASURE_N=<N> (un tamaño por ejecución: cada ejecución usa su propia base); sin ella no hace nada, para no gastar tiempo en CI.
 // Imprime TSV: N, arranque (ms), media/p95 de /auth/account y /auth/sessions, media de login (ruta de escritura).
 const assert = require('node:assert/strict');

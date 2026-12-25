@@ -1,7 +1,7 @@
 'use strict';
-// Ola 4 · S4 carpetas del dueño (DISENO-OLA4 §2.4 con las decisiones del propietario del 16-dic, §8).
-//  - Un beat está en una sola carpeta (D1): su carpeta es catalog_beat_sharing.folder_id. Añadirlo a otra lo mueve.
-//  - La carpeta manda la visibilidad de todos sus beats (Q7). La regla vive en SQL (0071): la FK compuesta (dueño, carpeta, privacidad) →
+// Carpetas del dueño.
+//  - Un beat está en una sola carpeta: su carpeta es catalog_beat_sharing.folder_id. Añadirlo a otra lo mueve.
+//  - La carpeta manda la visibilidad de todos sus beats. La regla vive en SQL (0071): la FK compuesta (dueño, carpeta, privacidad) →
 //    (dueño, carpeta, visibilidad) con ON UPDATE CASCADE cambia todos los beats en la misma sentencia que la carpeta, y el trigger de
 //    escritura pone o quita published_at. Aquí solo se escribe la fila de la carpeta o la de cada beat con la visibilidad de su carpeta.
 //  - Un beat que sale de una carpeta (sacarlo o borrar la carpeta) pasa a PRIVATE (trigger de 0071; seguridad primero); moverlo a otra toma la
@@ -67,7 +67,7 @@ function versionOf(expectedVersion) {
   return v;
 }
 
-// lookGate (Ola 8, looks/public-gate.js): con la foto de perfil encendida, hacer pública una carpeta o meter beats en una pública exige
+// lookGate (looks/public-gate.js): con la foto de perfil encendida, hacer pública una carpeta o meter beats en una pública exige
 // haber creado el perfil (409 LOOK_PROFILE_REQUIRED). null: sin esa regla.
 function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID(), lookGate = null } = {}) {
   if (!libraryTx || typeof libraryTx.mutate !== 'function') throw new Error('createFolders requires the library transaction');

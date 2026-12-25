@@ -38,49 +38,49 @@ function assertInitialSchemaContract(migrations = listMigrations()) {
   return migrations;
 }
 
-// T03: contrato del catálogo (CONTRATO C3 + T01-B). Solo se evalúa cuando existen tablas catalog_*.
+// Contrato del catálogo. Solo se evalúa cuando existen tablas catalog_*.
 // No relaja nada de lo anterior: los nombres catalog_* no eluden las prohibiciones de beats/trash/deleted.
 const CATALOG_REQUIRED_TABLES = Object.freeze([
   'catalog_libraries', 'catalog_generations', 'catalog_beats', 'catalog_beat_tags', 'catalog_beat_tag_groups',
   'catalog_facets', 'catalog_trash_entries', 'catalog_tombstones', 'catalog_file_versions', 'catalog_file_parts',
   'catalog_media_objects', 'catalog_part_locations', 'catalog_current_files', 'catalog_legacy_fields',
   'catalog_query_sets', 'catalog_query_set_leases', 'catalog_query_members',
-  // T05-N (0027_catalog_native.sql): tablas nativas; las guardas solo actúan con activación u origin NATIVE/RESET.
+  // Tablas nativas; las guardas solo actúan con activación u origin NATIVE/RESET.
   'catalog_native_activation', 'catalog_library_chats', 'catalog_chat_rebinds', 'catalog_account_deletions',
-  // T07 (0029_catalog_commands.sql): operaciones, eventos, lotes, selección.
+  // Operaciones, eventos, lotes, selección.
   'catalog_operations', 'catalog_events', 'catalog_operation_batches', 'catalog_operation_batch_items', 'catalog_selections', 'catalog_selection_ops', 'catalog_selection_op_ids',
-  // T09 (0030_catalog_transfer_operations.sql): intenciones de transferencia, partes con random_id, reservas y jobs con lease.
+  // Intenciones de transferencia, partes con random_id, reservas y jobs con lease.
   'catalog_transfer_operations', 'catalog_operation_parts', 'catalog_reservations', 'catalog_jobs',
-  // T12 (0031_catalog_transfer_capabilities.sql): capacidades de transferencia (solo hash) y journal de intentos por parte.
+  // Capacidades de transferencia (solo hash) y journal de intentos por parte.
   'catalog_transfer_capabilities',
-  // T14 (0032_catalog_playback.sql): rondas Shuffle persistidas (mapping disperso, consumidos, comandos idempotentes) y concesiones de medios.
+  // Rondas Shuffle persistidas (mapping disperso, consumidos, comandos idempotentes) y concesiones de medios.
   'catalog_playback_rounds', 'catalog_round_mapping', 'catalog_round_consumed', 'catalog_round_commands', 'catalog_media_grants',
-  // T15 (0033_catalog_purge.sql): intenciones de purge, items por beat, manifiesto de objetos con journal y confirmación.
+  // Intenciones de purge, items por beat, manifiesto de objetos con journal y confirmación.
   'catalog_purges', 'catalog_purge_items', 'catalog_purge_objects',
-  // T17 (0034_catalog_native_cli.sql): auditoría append-only de rebind-chat (vaults con o sin fila de catálogo).
+  // Auditoría append-only de rebind-chat (vaults con o sin fila de catálogo).
   'catalog_vault_rebind_audit',
-  // T19-N (0035_catalog_restore.sql): corridas de restore y hallazgos de reconciliación del journal externo.
+  // Corridas de restore y hallazgos de reconciliación del journal externo.
   'catalog_restore_runs', 'catalog_restore_findings',
-  // T20-N (0039_catalog_search_gram_counts.sql): contadores exactos de 1-/2-gramas por biblioteca/estado (proyección de search_text).
+  // Contadores exactos de 1-/2-gramas por biblioteca/estado (proyección de search_text).
   'catalog_search_gram_counts',
-  // E75 (0041_catalog_prefix_packs.sql): manifiesto SQL del MAIN de prefijos de audio (los bytes viven en Telegram; nunca un INDEX).
+  // Manifiesto SQL del MAIN de prefijos de audio (los bytes viven en Telegram; nunca un INDEX).
   'catalog_prefix_packs', 'catalog_prefix_pack_entries',
   // P-4b (0048_catalog_publisher_presets.sql): presets de metadatos del Publisher, un documento TEXT por biblioteca.
   'catalog_publisher_presets',
   // P-6/P-7 (0049_catalog_publish_permits.sql): qué beat se mandó a publicar y cuándo.
   'catalog_publish_permits',
-  // Ola 2 (0052, 0054): BGE1 file keys and a beat's sharing facts.
+  // BGE1 file keys and a beat's sharing facts.
   'catalog_operation_keys', 'catalog_file_keys', 'catalog_key_holds', 'catalog_beat_sharing',
-  // Ola 4 (0070, 0071, 0073): public profiles, idempotent requests, folders and the profile photo.
+  // Public profiles, idempotent requests, folders and the profile photo.
   'catalog_public_profiles', 'catalog_requests', 'catalog_folders', 'catalog_profile_images',
-  // Ola 5 (0083): saved copies and their idempotency.
+  // Saved copies and their idempotency.
   'catalog_beat_history', 'catalog_history_files', 'catalog_edit_audit',
   'catalog_cowork', 'catalog_cowork_operations', 'catalog_cowork_requests', 'catalog_personal_ratings',
   'catalog_beat_copies', 'catalog_copy_requests',
   // 0084: archive of the dropped download choices, only for the rollback (the app never reads it).
   'catalog_access_0084_archive',
 ]);
-// Guardas 0027 que el contrato exige presentes (NATIVO r2.1 §3.2, §5.1, §6, §7). No relajan nada de 0026.
+// Guardas 0027 que el contrato exige presentes. No relajan nada de 0026.
 const CATALOG_NATIVE_REQUIRED = Object.freeze([
   [/ALTER TABLE vaults ADD COLUMN catalog_native_eligible boolean NOT NULL DEFAULT false/i, 'vault native eligibility must default to false'],
   [/ALTER TABLE catalog_generations ADD COLUMN origin text NOT NULL DEFAULT 'LEGACY_IMPORT'\s+CHECK \(origin IN \('LEGACY_IMPORT', 'NATIVE', 'RESET'\)\)/i, 'generation origin must default to LEGACY_IMPORT'],
@@ -90,7 +90,7 @@ const CATALOG_NATIVE_REQUIRED = Object.freeze([
   [/CREATE TRIGGER vaults_catalog_rebind_guard BEFORE UPDATE OF telegram_chat_id, id, user_id ON vaults/i, 'vault rebind guard is required'],
   [/ERRCODE = 'BGL01'/, 'legacy write fence SQLSTATE is required'],
 ]);
-// T06 (0028_catalog_queries.sql): perfil A1 ICU, proyecciones display/search NOT NULL e índices de tupla (C12-r4 §3–§4).
+// Colación ICU, proyecciones display/search NOT NULL e índices de tupla.
 const CATALOG_QUERIES_REQUIRED = Object.freeze([
   [/CREATE COLLATION catalog_name_icu_und_v1 \(provider = icu, locale = 'und', deterministic = false\)/, 'name order profile must be ICU und, non-deterministic (A1)'],
   [/ALTER TABLE catalog_beats ALTER COLUMN name_display SET NOT NULL/, 'name_display projection must be NOT NULL'],

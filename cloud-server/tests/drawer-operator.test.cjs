@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · S5 — operador de cajones sin base de datos: derechos por papel, EditAdmin con esos derechos, ritmo de un EditAdmin cada 2 s,
+// Operador de cajones sin base de datos: derechos por papel, EditAdmin con esos derechos, ritmo de un EditAdmin cada 2 s,
 // monitor periódico y la CLI (simulación por defecto, --apply solo con confirmación). Lo que necesita SQL real está en
 // tests/catalog/drawer-operator.integration.cjs (CI). Sin Telegram: el cliente MASTER es un doble.
 const test = require('node:test');
@@ -26,7 +26,7 @@ test('permisos por papel: TRANSPORT solo publica; VISITOR ninguno (sigue siendo 
 });
 
 test('rightsMatch: acepta lo que Telegram devuelve de verdad a un TRANSPORT (banUsers y other impuestos) y detecta la deriva', () => {
-  // Telegram real (M1, 2026-12-16): EditAdmin con solo postMessages vuelve con postMessages + banUsers + other.
+  // Telegram real (2026-12-16): EditAdmin con solo postMessages vuelve con postMessages + banUsers + other.
   const real = { postMessages: true, banUsers: true, other: true };
   assert.equal(drawerRights.rightsMatch(real, 'TRANSPORT'), true);
   assert.equal(drawerRights.rightsMatch({ postMessages: true }, 'TRANSPORT'), true);
@@ -173,7 +173,7 @@ test('CLI: errores de uso (exit 2) y ayuda', async () => {
   assert.equal(h.calls.length, 0);
 });
 
-// ---------- M2 ----------
+// ---------- alta de bots e informe ----------
 
 const TOKEN = '123456789:AAH-secret_secret_secret_secret_secret';
 

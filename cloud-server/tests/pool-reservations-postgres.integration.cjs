@@ -1,6 +1,6 @@
 'use strict';
 
-// S1, X140 y N3 en PostgreSQL efímero. Solo con el runner y su centinela.
+// Las reservas del pool en PostgreSQL efímero. Solo con el runner y su centinela.
 const assert = require('node:assert/strict');
 const { Pool } = require('pg');
 const { runnerDatabase } = require('./helpers/accounts-postgres.cjs');

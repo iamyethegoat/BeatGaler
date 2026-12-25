@@ -1,7 +1,7 @@
 'use strict';
 
-// X80-C §3 · retirada de X80 (sustituye a x80-current-failures-retire-in-e6.test.cjs). Sin cola global ni barrera de
-// respuestas: el COMMIT de un comando de la cuenta A (identity-transaction + createSealedCommand, el camino de P9-B) no
+// Aislamiento del COMMIT entre cuentas. Sin cola global ni barrera de
+// respuestas: el COMMIT de un comando de la cuenta A (identity-transaction + createSealedCommand, el camino del puerto PostgreSQL) no
 // retiene /healthz ni el comando de otra cuenta, y su desenlace se decide por comando con el testigo de su fila:
 // aplicado (acuse perdido, sello visible) → valor; no aplicado (COMMIT no llegó) → IDENTITY_COMMIT_INDETERMINATE sin
 // cambio; huérfano (testigo bloqueado) → IDENTITY_COMMIT_INDETERMINATE. No hay veneno: el siguiente comando de A y el

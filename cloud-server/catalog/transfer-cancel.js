@@ -50,7 +50,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
     // Lo verificado ya no es dudoso: cancelar solo deja de instalarlo (la parte conserva su evidencia).
     const uncertain = (await sentParts(client, uid, operationId)).filter((p) => p.dispatch_state !== 'VERIFIED');
     if (uncertain.length && !(o.status === 'RECONCILE' && o.last_error === CANCEL_AFTER_DISPATCH)) {
-      // Pudo haber envío: RECONCILE con objetos retenidos; la reserva sigue HELD hasta resolver (nada se borra, C7).
+      // Pudo haber envío: RECONCILE con objetos retenidos; la reserva sigue HELD hasta resolver (nada se borra).
       await client.query(
         "UPDATE catalog_transfer_operations SET status = 'RECONCILE', last_error = $3 WHERE user_id = $1 AND operation_id = $2",
         [uid, operationId, CANCEL_AFTER_DISPATCH],
@@ -92,7 +92,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
 
   // ---------- barrido del worker: importaciones abandonadas ----------
   // Reserva vencida (nadie la renovó) y ninguna parte pudo llegar al proveedor → CANCELED con la plaza liberada (reserva EXPIRED). Lo que
-  // pudo enviarse no se toca: queda para la reconciliación (C7.8). Cada operación en su propia transacción corta, con el lock de su
+  // pudo enviarse no se toca: queda para la reconciliación. Cada operación en su propia transacción corta, con el lock de su
   // biblioteca y re-comprobación; sin red. Con una restauración sin reconciliar no se barre nada (mismo cierre que el reclamo de jobs).
   // Solo bibliotecas que libraryTx.mutate admite (POSTGRES, IDLE, sin cuarentena): una congelada no ocupa el lote en cada pasada.
   async function expireAbandonedImports({ limit = 20 } = {}) {

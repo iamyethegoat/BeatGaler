@@ -1,15 +1,15 @@
 'use strict';
 
-// E5 · P8-A/P9-B. Common suite of the `sessions` + `sessions.accounts` port (contract §10). The same cases run against the
+// Common suite of the `sessions` + `sessions.accounts` port. The same cases run against the
 // memory adapter (identity-account-memory.test.cjs) and against PostgreSQL with the real modules
-// (identity-account-contract-postgres.integration.cjs). Errors are the contract names of §10.
+// (identity-account-contract-postgres.integration.cjs). Errors are the contract names.
 //
 // A fixture from `await create()` gives: `port` ({ sessions, accounts }), `reopen()` (another port over the same stored
 // data: restart or second writer), async `seed.{user,installation,vault,capability,provider,token}`, `capabilityStatus(id)`,
 // `tokenExists(hash)`, `ageSession(hash, { startedMsAgo, expiresInMs })` (moves a session's sign-in and expiry relative to
 // the store's clock), `notices(userId)` (the stored security notices), `alerts` (what the port's alert received, when the adapter has one), `epoch` (the live OAuth guard epoch), `vaults` (identity-vaults) and `locks`. Each adapter declares what it leaves PENDING.
 // The memory adapter has no locks (`locks: false`): this suite proves results, isolation, revocation, tombstones, secrets
-// and no loss, NOT lock order, waits or races. Those stay with the PostgreSQL probes and P9-B.
+// and no loss, NOT lock order, waits or races. Those stay with the PostgreSQL suites.
 
 const assert = require('node:assert/strict');
 const { after, before, describe, test } = require('node:test');
@@ -95,7 +95,7 @@ covers(['issue', 'resolve', 'list', 'loginCandidate', 'profile'], 'a password pr
   assert.equal(profile.user.hasPassword, true);
   assert.equal(profile.vault.title, 'Vault issuer');
   assert.equal(JSON.stringify(profile).includes(password('issuer').hash), false, 'profile carries no secret');
-  // §2.1/§2.5: the login links a free installation; another owner keeps its own (INSTALLATION_CONFLICT, nothing issued).
+  // The login links a free installation; another owner keeps its own (INSTALLATION_CONFLICT, nothing issued).
   const free = id('install-free');
   const linked = await f.port.sessions.issue({ userId, proof: actor.proof, installationId: free });
   assert.equal((await f.port.sessions.resolve(hashOf(linked))).installation_id, free);
@@ -271,7 +271,7 @@ covers(['issue', 'resolve', 'changePassword'], 'committed writes survive a resta
     ['password_changed']);
 });
 
-// ---- P9-B: these run the real P2-A/P2-B/P2-C/P3/P4 modules on the PostgreSQL adapter (PENDING in memory). ----
+// ---- these run the real modules on the PostgreSQL adapter (PENDING in memory). ----
 
 // RFC 6238 code for a base32 secret, as an authenticator app computes it.
 function totp(secret, at = Date.now()) {
@@ -384,7 +384,7 @@ covers(['permitProviderLink', 'disconnectProvider'], 'linking spends a permit un
   await assert.rejects(f.port.accounts.permitProviderLink({ actor: granted, epoch: f.epoch }), code('REAUTH_REQUIRED'));
   await f.seed.provider(userId, 'google', `sub-${randomBytes(4).toString('hex')}`);
   assert.ok((await f.port.accounts.profile(actor)).user.providers.google);
-  // Disconnecting is sensitive (§10): without a permit it is refused, with one it removes only that provider.
+  // Disconnecting is sensitive: without a permit it is refused, with one it removes only that provider.
   await assert.rejects(f.port.accounts.disconnectProvider({ provider: 'google', actor }), code('REAUTH_REQUIRED'));
   await f.port.accounts.disconnectProvider({ provider: 'google', actor: await permit(f.port, actor) });
   assert.equal((await f.port.accounts.profile(actor)).user.providers.google, undefined);
@@ -420,7 +420,7 @@ covers(['register', 'signupGate', 'verifySignup', 'resendSignup', 'signupStatus'
   const activationId = randomUUID();
   const claimed = await f.port.accounts.claimSignup({ ...input, activationId });
   assert.equal(claimed.status, 'PROVISIONING');
-  // §4.3: the vault is created under the signup admission before the signup may finish. Ola 2: one SQL command, no chat.
+  // The vault is created under the signup admission before the signup may finish. One SQL command, no chat.
   const vaultAdmission = { kind: 'signup', signupId: input.signupId, activationId };
   assert.equal((await f.vaults.create({ userId: claimed.userId,
     admission: { ...vaultAdmission, activationId: randomUUID() } }).catch(error => error)).code, 'SIGNUP_CONCESSION_LOST');
@@ -465,7 +465,7 @@ covers(['link', 'revoke', 'resolve'], 'link the actor installation; a logout fre
   assert.ok(linked.installation_linked_at);
   const stranger = await signIn(f.port, (await account(f, 'linkage-b')).email);
   await assert.rejects(f.port.sessions.link({ actor: stranger, installationId }), code('INSTALLATION_CONFLICT'));
-  // §2.1: the logout ends the session and frees its installation; the next account can link it.
+  // The logout ends the session and frees its installation; the next account can link it.
   assert.equal(await f.port.sessions.revoke({ actor, target: actor.sessionHash, installationId }), 1);
   assert.equal(await f.port.sessions.link({ actor: stranger, installationId }), true);
   // A repeated logout deletes nothing, so it does not undo the stranger's link.
@@ -545,7 +545,7 @@ covers(['disconnectProvider'], 'disconnecting X gives the account a temporary na
   assert.ok(await f.port.sessions.resolve(actor.sessionHash));
 });
 
-// ---- OAuth with the real P5 engine (oauth-flows), an injected cookie proof and the start authority of PostgreSQL. ----
+// ---- OAuth with the real OAuth engine (oauth-flows), an injected cookie proof and the start authority of PostgreSQL. ----
 
 async function oauthStart(f, purpose, { installationId = id('install-oauth'), actor = null } = {}) {
   const bound = actor ? { userId: actor.userId, g: (await f.port.accounts.loginCandidate(actor.email)).generation,
@@ -591,7 +591,7 @@ covers(['providerCandidate', 'completeProvider', 'confirmProviderDelivery'], 'a 
   const subject = id('gfail');
   await f.seed.provider(userId, 'google', subject);
   const flow = await oauthStart(f, 'login');
-  // No reservation for this flow: P3 refuses the installation and the port finishes the flow with ok:false.
+  // No reservation for this flow: the admission refuses the installation and the port finishes the flow with ok:false.
   const candidate = await f.port.accounts.providerCandidate({ claim: flow.claim,
     raw: { sub: subject, email, email_verified: true, name: 'Failed' } });
   await assert.rejects(f.port.accounts.completeProvider({ claim: flow.claim, candidate }),
@@ -641,7 +641,7 @@ covers(['providerCandidate', 'completeProvider', 'confirmProviderDelivery'], 'li
   assert.equal((await f.port.sessions.resolve(actor.sessionHash)).installation_id, installationId);
 }, ['oauth']);
 
-// E2: a short reset code only works with its own account's email, five wrong codes invalidate it, a new request
+// A short reset code only works with its own account's email, five wrong codes invalidate it, a new request
 // replaces it, and it expires.
 covers(['requestReset', 'resetPassword', 'claimDelivery', 'completeDelivery'], 'a short reset code is bound to its account, limited to 5 wrong attempts and expires', async f => {
   const victim = await account(f, 'codeowner');
@@ -712,7 +712,7 @@ covers(['startEmailChange', 'confirmEmailChange'], 'a short email-change code lo
   assert.equal(await f.port.accounts.loginCandidate(newEmail), null);
 }, ['oauth', 'sql']);
 
-// ---- Lost COMMIT acknowledgements (§2): ev or seal decide; nothing applied stays indeterminate. ----
+// ---- Lost COMMIT acknowledgements: ev or seal decide; nothing applied stays indeterminate. ----
 
 covers(['issue', 'changePassword', 'requestReset', 'resetPassword', 'issueReauth', 'exportAccount', 'startEmailChange',
   'confirmEmailChange', 'enableMfa', 'regenerateRecovery', 'deleteAccount', 'link', 'revoke'], 'a lost COMMIT acknowledgement is decided by ev or the seal', async f => {
@@ -824,7 +824,7 @@ function defineAccountContract({ name, create, pending = [], features = [], setu
           try {
             await body(f);
           } catch (error) {
-            // B3: an unexpected failure leaves the port as SESSION_AUTHORITY_UNAVAILABLE; its alert names the SQLSTATE.
+            // An unexpected failure leaves the port as SESSION_AUTHORITY_UNAVAILABLE; its alert names the SQLSTATE.
             if (f.alerts?.length) error.message += ` · alerts: ${JSON.stringify(f.alerts)}`;
             throw error;
           }

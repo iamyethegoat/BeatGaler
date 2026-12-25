@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S4: /social/v1 over real HTTP in loopback on the real graph and Inbox, against the throwaway PostgreSQL that
+// /social/v1 over real HTTP in loopback on the real graph and Inbox, against the throwaway PostgreSQL that
 // `node scripts/run-cloud-tests.mjs --integration` creates for this file (DATABASE_URL). The session is a Bearer naming the user (the
 // session resolver and CSRF are covered with the real Cloud boot in social-routes.test.cjs). Covers: request → the Inbox poll changes its
 // ETag (304 while equal) → the notice with the sender's card and its actions → accept → friends on both sides; silent decline (the sender

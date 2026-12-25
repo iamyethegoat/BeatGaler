@@ -1,5 +1,5 @@
 'use strict';
-// T07 — Paridad exacta entre catalog/metadata-rules.js y src/lib/metadataValidation.ts (CONTRATO C5 "Validación de nuevos valores").
+// Paridad exacta entre catalog/metadata-rules.js y src/lib/metadataValidation.ts.
 // Se ejecuta con `node --experimental-strip-types` para cargar el TS real del cliente; sin red ni DB.
 const test = require('node:test');
 const assert = require('node:assert/strict');

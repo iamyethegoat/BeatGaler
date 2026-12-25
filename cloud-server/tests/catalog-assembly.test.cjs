@@ -129,7 +129,7 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
     'authority', 'fileKeys', 'queries', 'commands', 'operations', 'gateway', 'publishGateway',
     'playback', 'media', 'purge', 'drawers', 'prefixPacks', 'publisherPresets', 'publishPermits', 'direct', 'drawers', 'visitorDirect', 'doors', 'monitor', 'log',
   ]);
-  // Ola 3: los visitantes tienen sus propios cajones (bots VISITOR) y su Direct B con la misma sesión de bot y el mismo vínculo que el dueño.
+  // Los visitantes tienen sus propios cajones (bots VISITOR) y su Direct B con la misma sesión de bot y el mismo vínculo que el dueño.
   const visitorDrawers = f.calls.filter(([name]) => name === 'drawers')[1][1];
   assert.equal(visitorDrawers.principal, 'VISITOR');
   const visitor = f.input('visitorDirect');
@@ -264,9 +264,9 @@ test('Ensamblado del worker: sin lectura de cuentas; conserva disponibilidad, Ac
     transport: null, purge: f.purge, options: { pollMs: 1000 }, log: undefined,
   });
   assert.deepEqual(catalog, { worker: f.worker, gatewayRuntime: null, mediaGateway: null });
-  // Ola 2: el worker no tiene anillo de claves; sus operaciones solo usan el SQL de los cajones.
+  // El worker no tiene anillo de claves; sus operaciones solo usan el SQL de los cajones.
   assert.deepEqual([f.input('operations').drawers, f.input('operations').fileKeys], [f.drawerSql, null]);
-  // P5: la cuota del catálogo es la de Access (el tope de uso razonable D11 se prueba en access-runtime-consumers.test.cjs).
+  // La cuota del catálogo es la de Access (el tope de uso razonable se prueba en access-runtime-consumers.test.cjs).
   assert.deepEqual(await f.input('operations').resolveAccess('user-1'), f.limits);
   assert.equal(f.input('catalogAccess'), 'user-1');
 });
@@ -362,7 +362,7 @@ test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puert
   assert.equal(f.input('doors').catalogConfig.coworkEnabled, true);
   assert.match(r.log, / history=on cowork=on looks=off$/);
 
-  // Ola 8: la foto de perfil por capas solo con BEATGALER_LOOKS_ENABLED; apagada, /looks/v1 responde 404 (services.looks null).
+  // La foto de perfil por capas solo con BEATGALER_LOOKS_ENABLED; apagada, /looks/v1 responde 404 (services.looks null).
   assert.equal(r.services.looks, null);
   r = await run({ BEATGALER_LOOKS_ENABLED: 'true' });
   assert.deepEqual(Object.keys(r.services.looks).sort(), ['claimInvite', 'createCodeInTx', 'equip', 'finish', 'giftInTx', 'looksOf', 'markSeen', 'me', 'palette', 'redeem', 'start']);

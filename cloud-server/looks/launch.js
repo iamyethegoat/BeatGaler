@@ -1,5 +1,5 @@
 'use strict';
-// Ola 8 · el paso de lanzamiento (decisión del dueño, 19-dic; solo con su sí al desplegar): «nada público sin perfil». Lo público de hoy
+// El paso de lanzamiento (decisión del dueño, 19-dic; solo con su sí al desplegar): «nada público sin perfil». Lo público de hoy
 // pasa a privado y cada cuenta vuelve a publicarlo después de «Create profile». Lo corre el operador (operator/looks-cli.js launch).
 //  - countLaunch: solo cuenta (SELECT), sin escribir nada.
 //  - launchInTx: en la transacción del llamador, para las cuentas SIN perfil creado (sin fila en look_profiles; al lanzar, todas):

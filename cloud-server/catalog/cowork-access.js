@@ -38,7 +38,7 @@ const scopeSql = `FROM catalog_cowork c
       OR EXISTS (SELECT FROM catalog_beat_sharing s JOIN catalog_folders f ON f.user_id=s.owner_user_id AND f.folder_id=s.folder_id
         WHERE s.owner_user_id=c.user_id AND s.folder_id=c.folder_id AND s.beat_id=b.beat_id AND ${availableFolder}))`;
 
-// Ola 6 · los permisos ACTIVE que recibió un colaborador, con los hechos que los autorizan (los mismos que scopeSql) más lo que comprueba
+// Los permisos ACTIVE que recibió un colaborador, con los hechos que los autorizan (los mismos que scopeSql) más lo que comprueba
 // libraryTx.read del dueño (biblioteca POSTGRES en su generación activa, sin cuarentena). `guest` es la expresión del colaborador, `owners`
 // la de los dueños con plan vigente (text[]) y `grant`, si se da, la de un solo permiso (uuid: la carpeta compartida abierta). Los hechos
 // se evalúan una vez por permiso (OFFSET 0 = barrera del planificador). Columnas: owner_id, generation_id, grant_id, grant_beat_id,
@@ -54,7 +54,7 @@ const guestGrantsSql = (guest, owners, grant = null) => `SELECT c.user_id AS own
         WHERE x.owner_user_id=c.user_id AND x.door_id=c.door_id AND x.beat_id=c.beat_id))
     OFFSET 0`;
 
-// Ola 6 · galería mixta: todos los beats que un colaborador recibió por permisos ACTIVE (guestGrantsSql), con el mismo alcance que
+// Galería mixta: todos los beats que un colaborador recibió por permisos ACTIVE (guestGrantsSql), con el mismo alcance que
 // scopeSql (una carpeta incluye lo que se le añada después). Una fila por (dueño, beat): si un beat llega por su permiso y por el de su
 // carpeta (solo permisos de beat antiguos), gana el del beat. Las filas aún no comprueban el beat: unirlas con `sharedBeatJoinSql`.
 const guestScopeSql = (guest, owners, grant = null) => `SELECT DISTINCT ON (g.owner_id, x.beat_id) g.owner_id, g.generation_id, x.beat_id,

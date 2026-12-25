@@ -194,7 +194,7 @@ async function observeMountedCloud(t) {
     const login = await send('POST', '/auth/login', {
       headers: browser,
       body: { email: account.email, password: account.password, beatgalerUserId: account.beatgalerUserId },
-      // X117: bajo carga el login real supera el plazo de 2,5 s por defecto; las
+      // Bajo carga el login real supera el plazo de 2,5 s por defecto; las
       // demás pruebas con login real ya usan 10–15 s. El plazo solo detecta
       // cuelgues, no mide latencia. (El bloqueo largo era el prewarm de mtcute:
       // X117d, resuelto en helpers/composition-cloud.cjs.)

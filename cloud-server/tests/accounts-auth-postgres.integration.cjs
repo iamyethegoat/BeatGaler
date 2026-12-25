@@ -81,7 +81,7 @@ test('M7.1e: cambio escalonado de email con reenvío, rotación del código y re
     assert.equal(invalid.code, 'EMAIL_CHANGE_INVALID');
 
     const confirmed = await cloud.post('email/change/confirm', { token: second.token }, token);
-    // Contrato E5: el aviso al email antiguo queda en el outbox, así que la respuesta dice `false` y el correo sale después.
+    // El aviso al email antiguo queda en el outbox, así que la respuesta dice `false` y el correo sale después.
     assert.deepEqual(confirmed, { ok: true, email, sessions_revoked: true, old_email_notified: false });
     assert.deepEqual((await cloud.delivered()).filter(message => message.kind === 'email_changed_notice')
       .map(({ idempotency_key: key, ...rest }) => (assert.ok(key, 'mail carries its outbox id'), rest)),
@@ -148,15 +148,15 @@ test('E2b: dos Cloud ven al instante emisión, logout y revoke-all; reinicio y l
 
     const { rows } = await pool.query('SELECT DISTINCT op, sql FROM e2b_session_writes');
     const allowed = [
-      // Puerto P8-A: vincular la instalación también marca last_seen_at (y /auth/session anota el nombre del navegador y renueva la
+      // Vincular la instalación también marca last_seen_at (y /auth/session anota el nombre del navegador y renueva la
       // caducidad, como mucho hasta un año desde la entrada); la emisión guarda client_kind y last_seen_at.
       /^UPDATE auth_sessions SET installation_id = \$3, last_seen_at = statement_timestamp\(\)\s+WHERE user_id = \$1 AND session_key_hash = \$2 AND expires_at > statement_timestamp\(\)$/,
       /^UPDATE auth_sessions SET installation_id = \$3, client_name = COALESCE\(\$4, client_name\),\s+last_seen_at = statement_timestamp\(\),\s+expires_at = GREATEST\(expires_at, LEAST\(statement_timestamp\(\) \+ interval '1 millisecond' \* \$5,\s+created_at \+ interval '1 millisecond' \* \$6\)\)\s+WHERE user_id = \$1 AND session_key_hash = \$2 AND expires_at > statement_timestamp\(\)$/,
       /^INSERT INTO auth_sessions \(session_key_hash, user_id, created_at, expires_at,\s+installation_id, client_kind, last_seen_at\)\s+VALUES \(\$1, \$2, statement_timestamp\(\)/,
       /^DELETE FROM auth_sessions WHERE user_id = \$1 AND session_key_hash = \$2\s+RETURNING installation_id$/,
-      // S1 (main 7acbd44): al emitir, las caducadas y las que pasan de 500 de esa cuenta se cierran con sus capacidades.
+      // Al emitir, las caducadas y las que pasan de 500 de esa cuenta se cierran con sus capacidades.
       /^WITH old AS \(\s+SELECT session_key_hash FROM auth_sessions WHERE user_id=\$1 AND expires_at <= statement_timestamp\(\)\s+UNION ALL\s+\(SELECT session_key_hash FROM auth_sessions WHERE user_id=\$1 AND expires_at > statement_timestamp\(\)\s+ORDER BY created_at DESC, session_key_hash DESC OFFSET \$2\)\s+\), closed AS \(\s+DELETE FROM auth_sessions s USING old WHERE s\.session_key_hash=old\.session_key_hash\s+RETURNING s\.session_key_hash\s+\)\s+UPDATE direct_capabilities c SET status='REVOKED', revoked_at=now\(\), revoke_reason='session_limit'\s+FROM closed WHERE c\.auth_session_hash=closed\.session_key_hash AND c\.user_id=\$1 AND c\.status IN \('ACTIVE', 'AUTHORIZED'\)$/,
-      // Borrado de cuenta, reset y correo: flujo heredado hasta E5.
+      // Borrado de cuenta, reset y correo.
       /^DELETE FROM auth_sessions WHERE user_id = \$1$/,
       // Escrituras de esta prueba.
       /^INSERT INTO auth_sessions\(session_key_hash,user_id,created_at,expires_at\) VALUES\(\$1,\$2,now\(\),now\(\)/,

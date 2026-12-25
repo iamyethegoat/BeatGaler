@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S5 el ÚNICO predicado de «sale en público» (DISENO-OLA4 §1 «Public Gallery: qué sale», §4). Toda lectura pública lo importa:
+// El ÚNICO predicado de «sale en público». Toda lectura pública lo importa:
 // el perfil (profiles.resolveHandle y sus recuentos) y la galería pública (public-gallery.js). Nada público se decide fuera de aquí.
 //  - Un beat sale si: su fila de compartir es PUBLIC; está ACTIVE en la generación activa de su dueño; no tiene retirada BEAT activa; si está en
 //    una carpeta, la carpeta no tiene retirada FOLDER activa (una carpeta retirada no sale en el perfil, y sus beats tampoco); y el perfil del

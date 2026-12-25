@@ -104,16 +104,16 @@ const cases = [
   ['worker', [], (db) => createCatalogOperations(db).enqueueJob({ ...request, kind: 'TRANSFER_COMMIT', payload: { z: true, a: 42 } })],
 ];
 
-// Baseline from git show 2aa481f for job INSERTs, and 4279a2e for complete traces (including M4.3b).
+// Baseline from git show 2aa481f for job INSERTs, and 4279a2e for complete traces.
 // Ola 1b: one INSERT text. Direct and purge bound the same kind they used to inline ('TRANSFER_RECONCILE', 'PURGE') as $3,
 // and the worker form only lost the compact placeholder spacing; connections, order and the rest of every trace are unchanged.
-// Ola 2 S3: transfer verify/commit/reconcile only add p.plain_size to the part read, and verify joins transport_bots for the bound bot's user id.
-// Ola 2 S2: the direct ticket's part read also adds p.plain_size (the ticket returns the plain size); the session lease is checked after PART_UNCERTAIN.
+// Transfer verify/commit/reconcile only add p.plain_size to the part read, and verify joins transport_bots for the bound bot's user id.
+// The direct ticket's part read also adds p.plain_size (the ticket returns the plain size); the session lease is checked after PART_UNCERTAIN.
 const deduplicatedSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (job_id) DO NOTHING";
 const directSql = deduplicatedSql;
 const purgeSql = deduplicatedSql;
 const workerSql = "INSERT INTO catalog_jobs(job_id, user_id, kind, operation_id, payload_json) VALUES ($1, $2, $3, $4, $5)";
-// Ola 6 S9: las trazas de transfer verify/commit/reconcile cambian solo porque la lectura de la operación siempre dice si es delegada (OP_SQL).
+// Las trazas de transfer verify/commit/reconcile cambian solo porque la lectura de la operación siempre dice si es delegada (OP_SQL).
 const baseline = {
   'bulk': [
     [

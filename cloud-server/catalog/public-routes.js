@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S8 — HTTP de perfiles, carpetas, denuncias y galería pública (DISENO-OLA4 §2.8 y §4). Solo glue HTTP: lo monta
+// HTTP de perfiles, carpetas, denuncias y galería pública. Solo glue HTTP: lo monta
 // routes.createCatalogRouter en su mismo router, bajo /catalog/v1 y con `Cache-Control: no-store`.
 // Todo tras BEATGALER_DOORS_ENABLED: sin `publicSide` (bandera apagada) cada ruta responde 404 NOT_FOUND.
 //  Con sesión (las órdenes llevan Idempotency-Key, X-Catalog-Era y X-Catalog-Epoch; sin ellas → 428):
@@ -20,7 +20,7 @@ const { CREATED_UNLESS_REPLAY, bodyOf, failRequest, idempotencyHeader, ifMatchVe
 
 const MINUTE = 60_000;
 const perMinute = (max) => Object.freeze({ max, windowMs: MINUTE });
-// §4 (raspado): peticiones por minuto de un origen sin sesión; accessItems, archivos por hora. handleCheck y report son por cuenta. Un origen son
+// Peticiones por minuto de un origen sin sesión; accessItems, archivos por hora. handleCheck y report son por cuenta. Un origen son
 // muchas personas (share-limits.js): caben unas 150 visitas en un minuto (perfil, reserva, vínculo, cierre y un beat = 5 de `profile`).
 const PUBLIC_LIMITS = Object.freeze({
   profile: perMinute(900),
@@ -114,7 +114,7 @@ function signedBlocks({ publicSide: pub, take }) {
         ['post', '/folders/:folderId/items', (call) => pub.folders.addItems(itemsOf(call)), FOLDER],
         ['post', '/folders/:folderId/items/remove', (call) => pub.folders.removeItems(itemsOf(call)), FOLDER],
 
-        // Denuncias: las retiradas del dueño y su apelación; denunciar pide sesión (D3) y solo alcanza lo que quien denuncia ve.
+        // Denuncias: las retiradas del dueño y su apelación; denunciar pide sesión y solo alcanza lo que quien denuncia ve.
         ['get', '/moderation', ({ userId }) => pub.moderation.mine({ userId })],
         [
           'post',

@@ -66,7 +66,7 @@ async function blockReasonFor(client, uid, gen, po, flags) {
       [uid, po.object_id, gen],
     )
   ).rows[0].n; // generaciones RETIRED protegidas hasta su retención (0027)
-  const otherUsers = await crossUserLiveRefs(client, { userId: uid, chatId: po.chat_id, messageId: po.message_id }); // Ola 5: copias guardadas
+  const otherUsers = await crossUserLiveRefs(client, { userId: uid, chatId: po.chat_id, messageId: po.message_id }); // Copias guardadas
   return evaluateObjectBlock({
     otherLiveRefs: others + otherGenRefs + otherUsers,
     retainedUntilFuture: retained > 0,

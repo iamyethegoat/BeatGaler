@@ -30,7 +30,7 @@ test('each ledger stage needs matching evidence and an exact provisional', () =>
   assert.equal(canReuseSignup(row, { ...full, installation: null }), false);
   assert.equal(canReuseSignup(row, { ...full, ledger: [userEntry, { ...installEntry, idempotency_key: 'other' }] }), false);
   assert.equal(canReuseSignup(row, { ...full, ledger: [ledger('surprise', {})] }), false);
-  // A started vault step exists only in the legacy ledger: it must name the chat of the vault (Ola 2 reads no vault_creations).
+  // A started vault step exists only in the legacy ledger: it must name the chat of the vault.
   const legacyVault = ledger('vault', { user_id: userId, telegram_chat_id: '22' });
   assert.equal(canReuseSignup(row, { ...full, vault: { user_id: userId, telegram_chat_id: 22, used: false }, ledger: [userEntry, legacyVault] }), true);
   assert.equal(canReuseSignup(row, { ...full, vault: { user_id: userId, telegram_chat_id: 23, used: false }, ledger: [userEntry, legacyVault] }), false);

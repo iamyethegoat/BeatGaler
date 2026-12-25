@@ -14,7 +14,7 @@ const { recordError } = require('./error-log');
 const { installProcessGuards } = require('./process-guards');
 const { startPeriodicPass } = require('./periodic-pass');
 
-// E5 · P10 (§10.3): the worker starts AFTER the Cloud, on the exact schema, without migrating or decrypting accounts.
+// The worker starts AFTER the Cloud, on the exact schema, without migrating or decrypting accounts.
 // A live Cloud is the single holder of the authority lock with a published epoch; without it the worker refuses.
 async function requireWorkerAuthority(pool, { exactSchema = assertExactSchema, liveEpoch = query => guardEpoch(query) } = {}) {
   await exactSchema(pool);

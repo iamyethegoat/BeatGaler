@@ -1,13 +1,13 @@
 'use strict';
-// Ola 4 · S6 denuncias (DISENO-OLA4 §2.6 con las decisiones del propietario del 16-dic, §8; modelo de 0072).
-//  - Denuncia solo una cuenta con sesión y correo verificado (D3), y solo algo que ella misma puede ver: un perfil, carpeta o beat públicos por
+// Denuncias, retiradas y apelaciones (tablas de 0072).
+//  - Denuncia solo una cuenta con sesión y correo verificado, y solo algo que ella misma puede ver: un perfil, carpeta o beat públicos por
 //    el @, o un beat por el token de su enlace o pack. Cualquier otra cosa responde 404, así la denuncia no sirve para enumerar.
-//  - Nada se oculta solo (D4, D5): la denuncia queda OPEN hasta que el propietario decide con la CLI (createModerationDesk). Actuar crea una
+//  - Nada se oculta solo: la denuncia queda OPEN hasta que el propietario decide con la CLI (createModerationDesk). Actuar crea una
 //    retirada (moderation_holds) que oculta el objetivo a todos menos a su dueño; desestimar la cierra. Una retirada se levanta, nunca se borra.
 //  - El dueño ve sus retiradas (mine) sin nada de quien denunció, y apela una vez por denuncia en los 30 días siguientes a la decisión.
-//  - Contacto solo a través de BeatGaler (D6): cada aviso es una fila de moderation_mail_outbox en la misma transacción; el correo se lee de
+//  - Contacto solo a través de BeatGaler: cada aviso es una fila de moderation_mail_outbox en la misma transacción; el correo se lee de
 //    users.email al enviar (moderation-mail.js). Cada cambio deja una fila en moderation_events.
-//  - Reincidencia (D7): pendiente de política; aquí no se cuenta nada.
+//  - Reincidencia: pendiente de política; aquí no se cuenta nada.
 // Tablas de toda la instalación, fuera de una biblioteca: transacciones cortas con sharedTx; la biblioteca del dueño solo se lee (con su
 // cuarentena) para comprobar que el objetivo es visible y tomar la instantánea. Idempotencia con catalog_requests (0070). Sin red.
 const crypto = require('crypto');
@@ -85,7 +85,7 @@ const BEAT_SNAPSHOT_SQL = `SELECT b.name,
 // Carpeta visible por el @: pública y sin retirada.
 const FOLDER_SQL = `SELECT f.name FROM catalog_folders f WHERE f.user_id = $1 AND f.folder_id = $2 AND f.visibility = 'PUBLIC'
   AND NOT ${ACTIVE_HOLD_SQL('f.user_id', "'FOLDER'", 'f.folder_id')}`;
-// Perfil visible desde fuera (D11): tiene al menos un beat público ACTIVE de la generación activa sin retirada. $1 dueño, $2 generación.
+// Perfil visible desde fuera: tiene al menos un beat público ACTIVE de la generación activa sin retirada. $1 dueño, $2 generación.
 const PROFILE_SQL = `SELECT p.line FROM catalog_public_profiles p WHERE p.user_id = $1 AND EXISTS (SELECT 1 FROM catalog_beat_sharing s
     JOIN catalog_beats b ON b.user_id = s.owner_user_id AND b.generation_id = $2 AND b.beat_id = s.beat_id AND b.state = 'ACTIVE'
     WHERE s.owner_user_id = p.user_id AND s.privacy = 'PUBLIC' AND NOT ${ACTIVE_HOLD_SQL('s.owner_user_id', "'BEAT'", 's.beat_id')})`;
@@ -98,7 +98,7 @@ async function mail(client, kind, reportId, toUserId) {
   await client.query('INSERT INTO moderation_mail_outbox(kind, report_id, to_user_id, to_moderators) VALUES ($1, $2, $3, $4)', [kind, reportId, toUserId, toUserId === null]);
 }
 
-// libraryTx: createLibraryTx del lector (read); profiles: { resolveHandle } (S2); doorStore: { loadFacts } (door-store).
+// libraryTx: createLibraryTx del lector (read); profiles: { resolveHandle }; doorStore: { loadFacts } (door-store).
 function createModeration({ pool, libraryTx, profiles, doorStore, now = () => new Date(), randomUUID = () => crypto.randomUUID(), limits = {} } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createModeration requires a pool');
   if (!libraryTx || typeof libraryTx.read !== 'function') throw new Error('createModeration requires the library transaction');
@@ -342,7 +342,7 @@ function createModerationDesk({ pool, randomUUID = () => crypto.randomUUID() } =
     });
   }
 
-  // Ola 7 · retirada por derechos de autor de un beat con ventas: además de dejar de venderse (ya no es público), el operador puede pausar las
+  // Retirada por derechos de autor de un beat con ventas: además de dejar de venderse (ya no es público), el operador puede pausar las
   // descargas de lo ya comprado mientras la retirada siga activa (store/delivery.js lo consulta). Queda en la auditoría de la retirada.
   async function pausePurchases({ holdId, pause, moderator, dryRun } = {}) {
     const actor = actorOf(moderator);

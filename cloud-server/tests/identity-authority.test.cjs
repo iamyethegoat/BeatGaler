@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P10 (corte, unión 1). The single composition of the account authority and the rate limit of its alerts.
+// The single composition of the account authority and the rate limit of its alerts.
 // The pool is a double that counts every request: it proves that a closed authority never reaches PostgreSQL.
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');

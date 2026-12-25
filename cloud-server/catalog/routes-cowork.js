@@ -1,5 +1,5 @@
 'use strict';
-// Ola 6: rutas del historial de un beat (dueño) y de Cowork (dueño y colaborador).
+// Rutas del historial de un beat (dueño) y de Cowork (dueño y colaborador).
 // Registradas siempre (el contrato las lista): con su bandera apagada (servicio null) responden 404 NOT_FOUND antes de leer cabeceras,
 // cuerpo o SQL. El actor y la sesión web salen de la sesión; del cuerpo solo se toman los campos nombrados.
 
@@ -70,7 +70,7 @@ function grantBlock({ cowork }) {
         ({ req, userId }) =>
           cowork.grants.list({ userId, side: queryValue(req, 'side'), ...cursorOf(req), grantId: queryValue(req, 'grantId') ?? null }),
       ],
-      // Las carpetas compartidas conmigo (Ola 6: solo se colabora en carpetas), con su portada y la ficha del dueño.
+      // Las carpetas compartidas conmigo (solo se colabora en carpetas), con su portada y la ficha del dueño.
       ['get', '/cowork/folders', guest(({ userId }) => cowork.reads.listFolders({ userId }))],
       [
         'post',

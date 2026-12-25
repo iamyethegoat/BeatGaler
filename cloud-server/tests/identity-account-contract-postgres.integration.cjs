@@ -1,12 +1,12 @@
 'use strict';
 
-// E5 · P9-B. The common port suite (identity-account-contract.cjs) on PostgreSQL, with the real modules composed by
+// The common port suite (identity-account-contract.cjs) on PostgreSQL, with the real modules composed by
 // identity-accounts.js. It creates its own database with a random name on the server the runner verified, applies every
 // migration, and drops it at the end. Run only through `node scripts/run-cloud-tests.mjs --integration`.
 //
 // The pool has ONE client: a command that opened a second client while holding the first would wait and fail by timeout,
 // so a nested connection cannot pass unseen. The OAuth guard epoch is held by a separate client, like the single Cloud.
-// OAuth runs the real P5 engine (oauth-flows) with an injected cookie proof and readStart from PostgreSQL. `loseNextCommit` makes
+// OAuth runs the real OAuth engine (oauth-flows) with an injected cookie proof and readStart from PostgreSQL. `loseNextCommit` makes
 // the next COMMIT of a port command lose its acknowledgement (applied or rolled back), so ev and the seal decide in PG.
 const { randomBytes } = require('node:crypto');
 const { Client, Pool } = require('pg');
@@ -177,7 +177,7 @@ function fixture(oauth) {
         expires_at = statement_timestamp() + interval '1 millisecond' * $3 WHERE session_key_hash = $1`,
       [sessionHash, startedMsAgo, expiresInMs]);
     },
-    // E2: ages the account's reset code and email-change request past their expiry (sql feature).
+    // Ages the account's reset code and email-change request past their expiry (sql feature).
     expireAccountCodes: async userId => {
       await q(`UPDATE account_tokens SET issued_at = now() - interval '2 hours', expires_at = now() - interval '1 hour'
         WHERE user_id = $1 AND kind = 'password_reset'`, [userId]);

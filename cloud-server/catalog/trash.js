@@ -45,7 +45,7 @@ function createTrash({ libraryTx, randomUUID, recordOperation }) {
         WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 RETURNING version::text AS version`,
       [uid, gen, row.beat_id],
     );
-    // Ola 4: sale de su carpeta y pasa a PRIVATE (restaurarlo no lo vuelve a publicar).
+    // Sale de su carpeta y pasa a PRIVATE (restaurarlo no lo vuelve a publicar).
     await client.query(
       `UPDATE catalog_beat_sharing
         SET privacy = 'PRIVATE', folder_id = NULL, version = version + 1, updated_at = now()

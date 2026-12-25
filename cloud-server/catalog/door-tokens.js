@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · S2 — tokens de las puertas PACK y LINK (DISENO-OLA3 §0.2, §3.1). Puro: sin SQL, sin red y sin reloj.
+// Tokens de las puertas PACK y LINK. Puro: sin SQL, sin red y sin reloj.
 // El token se DERIVA: HMAC-SHA256 de una clave del anillo del servidor sobre `${ownerId}|${doorId}`, recortado a 16 bytes (128 bits,
 // 22 caracteres base64url). Así solo se guarda su sha256 (access_doors.token_hash) y la versión de la clave (token_kek_version), y el dueño
 // puede volver a copiar su enlace cuando quiera: se recalcula. K(v) = HKDF-SHA256(anillo(v), salt vacío, info 'bg-door-token:v1', 32).

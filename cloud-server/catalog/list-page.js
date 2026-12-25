@@ -79,7 +79,7 @@ function pageOf({ rows, limit, direction, startOrdinal: start = null, base, keyO
     startOrdinal,
     cursors: {
       next: hasNext ? at(page.at(-1), 'forward', false, startOrdinal + page.length) : null,
-      previous: startOrdinal > 0 ? beforeOf() : null, // ordinal 0 → previousCursor null (C12 §4.3)
+      previous: startOrdinal > 0 ? beforeOf() : null, // ordinal 0 → previousCursor null
       resume: at(page[0], 'forward', true, startOrdinal),
     },
   };
@@ -116,7 +116,7 @@ function createListPages({ signer }) {
         current_revision: lib.revision,
       });
     }
-    // Ola 6: un cursor de antes de encender (o apagar) la galería mixta tiene otra tupla: viejo, no inválido.
+    // Un cursor de antes de encender (o apagar) la galería mixta tiene otra tupla: viejo, no inválido.
     // La lista lleva la versión de su tupla (MIX_CURSOR); las facetas, que no ordenan por puntuación, siguen con mix: true.
     if ((payload.mix ?? null) !== (req.mix === true ? (kind === 'beats' ? MIX_CURSOR : true) : null))
       throw new CatalogQueryError('CURSOR_STALE', 409, 'cursor belongs to a previous revision or context', {
@@ -153,7 +153,7 @@ function createListPages({ signer }) {
         requestedOffset: r.requestedOffset,
         anchorOrdinal: r.startOrdinal,
       });
-    if (r.totalShared !== undefined) body.totalShared = r.totalShared; // Ola 6: solo en la galería mixta
+    if (r.totalShared !== undefined) body.totalShared = r.totalShared; // Solo en la galería mixta
     const bytes = Buffer.byteLength(JSON.stringify(body), 'utf8');
     if (bytes > PAGE_MAX_BYTES)
       throw new CatalogQueryError('CATALOG_PAGE_TOO_LARGE', 413, 'serialized page exceeds 2 MiB', { bytes, max_bytes: PAGE_MAX_BYTES });

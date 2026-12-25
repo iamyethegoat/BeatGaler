@@ -1,6 +1,6 @@
 'use strict';
 
-// A1: el arranque dice cuántos saltos de proxy se aceptan y, en producción con 0, avisa de que todos comparten los
+// El arranque dice cuántos saltos de proxy se aceptan y, en producción con 0, avisa de que todos comparten los
 // límites por IP. El valor por defecto no cambia.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');

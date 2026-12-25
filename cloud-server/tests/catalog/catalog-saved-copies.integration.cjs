@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S6/S7 — copias guardadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dueño A, receptor V, archivos sembrados
+// Copias guardadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dueño A, receptor V, archivos sembrados
 // como el navegador (Direct B sobre el Telegram FAKE) y las piezas reales: door-store, saved-copies, file-keys, media, queries, purge y el Inbox.
 // Cubre: sin puerta / token ajeno / beat propio → 404 idéntico; INBOX entre no amigos con el grafo real; guardar por
 // LINK; repetición idempotente y clave reutilizada; ALREADY_SAVED; COPY_LIMIT; sufijo de nombre; fuente cambiada entre la lectura y
@@ -113,7 +113,7 @@ test('S6b guardar: solo con acceso vigente; idempotencia, ya guardada, límite, 
   assert.deepEqual([replay.replay, replay.beatId, replay.copy.savedAt], [true, saved.beatId, saved.copy.savedAt]);
   await rejects(save({ idempotencyKey: k1 }), 'IDEMPOTENCY_MISMATCH');
   await rejects(save({ doorToken: link.doorToken }), 'ALREADY_SAVED', (e) => e.status === 409 && e.detail.beatId === saved.beatId);
-  // S5: entre amigos la puerta INBOX sí deja pasar (y aquí choca con la copia ya guardada)
+  // Entre amigos la puerta INBOX sí deja pasar (y aquí choca con la copia ya guardada)
   await rejects(m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat }), 'ALREADY_SAVED');
 
   // 6) Aviso COPY_SAVED al autor, con el receptor como actor

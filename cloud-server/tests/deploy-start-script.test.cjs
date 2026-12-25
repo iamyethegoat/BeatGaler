@@ -1,6 +1,6 @@
 'use strict';
 
-// R3 (main 88122fb) en deploy/aws/beatgaler-start.sh: se ejecuta el script real con un `systemctl` doble en PATH. Con el
+// deploy/aws/beatgaler-start.sh: se ejecuta el script real con un `systemctl` doble en PATH. Con el
 // Cloud parado sigue hasta la release activa, que aquí no existe; con cualquier otro estado se niega antes, sin tocar nada.
 // En Windows solo con el bash de Git: el lanzador de WSL (System32/WindowsApps) nunca se usa.
 const assert = require('node:assert/strict');

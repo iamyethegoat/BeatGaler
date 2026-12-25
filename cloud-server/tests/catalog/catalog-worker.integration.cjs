@@ -1,5 +1,5 @@
 'use strict';
-// T10 — Worker con leases contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dos workers nunca confirman el mismo job
+// Worker con leases contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dos workers nunca confirman el mismo job
 // con token viejo; fake lento (30 s de reloj) no retiene cliente SQL y la metadata de otra biblioteca sigue; caída antes/después de
 // claim/dispatch/recibo/commit → recuperación determinista (RECONCILE para envío incierto, nunca reenvío); conjuntos y bulk reanudan tras
 // "reinicio" sin recalcular miembros; health/backlog. No es G2 real.
@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -77,7 +77,7 @@ const settlesIdle = async (pool, samples = 300) => { for (let i = 0; i < samples
 // Espera a que se cumpla una condición, no a que pase un tiempo: en un CI lento 100 ms pueden no bastar.
 const until = async (check, what, timeoutMs = 20_000) => { for (const end = Date.now() + timeoutMs; Date.now() < end;) { const v = await check(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error(`no ocurrió a tiempo: ${what}`); };
 const jobsOf = async (pool, uid) => (await pool.query('SELECT job_id, kind, state, lease_generation::text AS g, attempts, lease_owner FROM catalog_jobs WHERE user_id = $1 ORDER BY created_at, job_id', [uid])).rows;
-// Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos (gateway T11 simulado). El documento de un mensaje
+// Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos. El documento de un mensaje
 // es el del recibo o, sin él, 900000 + messageId (como el gateway real, que siempre lo devuelve).
 function fakeGateway({ verifyDelayMs = 0, messages = new Map() } = {}) {
   const calls = { verify: 0, search: 0, inflight: 0, maxInflight: 0 };
@@ -86,7 +86,7 @@ function fakeGateway({ verifyDelayMs = 0, messages = new Map() } = {}) {
     calls, messages,
     hold() { gate = new Promise((r) => { open = r; }); }, release() { open?.(); gate = null; },
     async verifyMessage({ messageId, declaredSize, documentId = null }) { calls.verify++; calls.inflight++; calls.maxInflight = Math.max(calls.maxInflight, calls.inflight); try { if (gate) await gate; if (verifyDelayMs) await new Promise((r) => setTimeout(r, verifyDelayMs)); const m = messages.get(messageId); if (!m) throw Object.assign(new Error('not found'), { code: 'FAKE_NOT_FOUND', status: 404 }); return { size: m.size ?? declaredSize, sha256: m.sha256 ?? null, documentId: documentId ?? String(900000 + messageId) }; } finally { calls.inflight--; } },
-    async proveUniqueMatch() { return true; }, // modela un transporte con prueba de archivo correcto y único (E5 opción A; el gateway de búsqueda real no la tiene)
+    async proveUniqueMatch() { return true; }, // modela un transporte con prueba de archivo correcto y único (el gateway de búsqueda real no la tiene)
     async searchByRandomId({ randomId }) { calls.search++; return [...messages.values()].filter((m) => m.randomId === randomId).map((m) => ({ messageId: m.messageId, documentId: String(900000 + m.messageId), size: m.size, sha256: m.sha256 ?? null })); },
   };
 }
@@ -117,7 +117,7 @@ test('dos workers: cada job lo adquiere exactamente uno; lease vencido → gener
     const verifyJob = leased.find((j) => j.kind === 'TRANSFER_VERIFY');
     assert.deepEqual([verifyJob.state, Boolean(verifyJob.lease_owner)], ['LEASED', true], 'la verificación está arrendada por exactamente un worker mientras el proveedor no responde');
     assert.ok(leased.every((j) => j.state !== 'LEASED' || /^w[01]$/.test(j.lease_owner)));
-    // mientras el verificador espera al proveedor, ningún cliente SQL del worker está retenido (C1.5)
+    // mientras el verificador espera al proveedor, ningún cliente SQL del worker está retenido
     // (el commit reclamado a la vez sí usa SQL: se espera a que termine)
     for (const p of pools) assert.ok(await settlesIdle(p, 5000), 'sin conexiones retenidas durante el efecto remoto');
     assert.equal(gw.calls.inflight, 1, 'el efecto remoto sigue en curso');
@@ -353,7 +353,7 @@ test('conjuntos y bulk reanudan tras "reinicio" del worker sin recalcular miembr
   await ops.enqueueJob({ userId: lib.userId, kind: 'PURGE', payload: {}, jobId: 'job-purge' });
   for (let i = 0; i < 20; i++) { const r = await w3.runOnce(); if (!r.length) break; }
   b = await cmd.getOperation({ userId: lib.userId, operationId: bulk.operationId });
-  // T07: el miembro editado externamente (b0699, lote 14) sigue con versión distinta → la operación vuelve a CONFLICT en ese lote con 650 confirmados; no hay retry ciego
+  // El miembro editado externamente (b0699, lote 14) sigue con versión distinta → la operación vuelve a CONFLICT en ese lote con 650 confirmados; no hay retry ciego
   assert.deepEqual([b.status, b.progress.confirmed, b.progress.conflictBatchSeq], ['CONFLICT', 650, 15], 'lotes 3..15 tras reanudar; el 15 (b0699) entra en conflicto');
   assert.equal((await jobsOf(pool, lib.userId)).filter((j) => j.kind === 'OPERATION_STEP' && j.state !== 'DONE').length, 0, 'los pasos encadenados terminan DONE al entrar en CONFLICT');
   // cancelar y drenar: el worker completa la cancelación y el reporte cuadra
@@ -367,7 +367,7 @@ test('conjuntos y bulk reanudan tras "reinicio" del worker sin recalcular miembr
   assert.equal((await jobsOf(pool, lib.userId)).find((j) => j.job_id === 'job-purge').state, 'QUEUED', 'sin purge inyectado el job espera (transitorio); con el módulo T15 lo procesa catalog-purge.integration');
 }));
 
-// Fencing atómico de leases (T10, hallazgos GPT-6): un worker con lease viejo/reasignado no puede fallar, completar ni persistir recibos.
+// Fencing atómico de leases: un worker con lease viejo/reasignado no puede fallar, completar ni persistir recibos.
 async function reconcileFixture(pool) {
   const lib = await nativeLibrary(pool); const { ops, q, cmd } = modules(pool, null);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };

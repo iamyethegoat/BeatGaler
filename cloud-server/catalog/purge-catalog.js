@@ -15,7 +15,7 @@ function createPurgeCatalogPhase({ libraryTx, libraryHeaders, hasGateway, hasJou
   const enqueueCleanupJob = (enqueue, purgeId) =>
     enqueue({ jobId: `job-pclean-${randomUUID()}`.slice(0, 64), kind: 'PURGE', operationId: purgeId, payload: { purgeId } });
 
-  // ---------- catálogo: un beat sale definitivamente de la biblioteca (TRASH, o PURGING de antes de E81) → PURGED ----------
+  // ---------- catálogo: un beat sale definitivamente de la biblioteca (TRASH, o el antiguo PURGING) → PURGED ----------
   async function purgeFromCatalog(client, uid, gen, beatId, purgeId, fromState, revision, objectsTotal, publish) {
     const ids = [uid, gen, beatId];
     await client.query(
@@ -26,7 +26,7 @@ function createPurgeCatalogPhase({ libraryTx, libraryHeaders, hasGateway, hasJou
     );
     await client.query('DELETE FROM catalog_history_files WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3', ids);
     await client.query('DELETE FROM catalog_beat_history WHERE user_id=$1 AND generation_id=$2 AND beat_id=$3', ids);
-    // Ola 6 (0094): las estrellas personales de los colaboradores sobre este beat se van con él.
+    // Las estrellas personales de los colaboradores sobre este beat se van con él.
     await client.query('DELETE FROM catalog_personal_ratings WHERE owner_id=$1 AND generation_id=$2 AND beat_id=$3', ids);
     const facetsBefore = await facets.snapshotGroups(client, uid, gen, [beatId]);
     await client.query(
@@ -39,7 +39,7 @@ function createPurgeCatalogPhase({ libraryTx, libraryHeaders, hasGateway, hasJou
         WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3 AND status <> 'DELETED'`,
       [uid, gen, beatId],
     );
-    // Ola 5: una copia guardada suelta aquí las claves del autor (sus retenciones) y su procedencia queda RELEASED, en la misma transacción.
+    // Una copia guardada suelta aquí las claves del autor (sus retenciones) y su procedencia queda RELEASED, en la misma transacción.
     if (
       (
         await client.query(
@@ -60,7 +60,7 @@ function createPurgeCatalogPhase({ libraryTx, libraryHeaders, hasGateway, hasJou
     }
     // Facetas por delta (la faceta TRASH deja de contar el beat; los grupos siguen al estado por FK ON UPDATE CASCADE), bajo el lock de biblioteca.
     await facets.applyFacetDelta(client, uid, gen, facetsBefore, await facets.snapshotGroups(client, uid, gen, [beatId]), revision);
-    // tombstone CATALOG (R11: compatible con el exportador) en la misma transacción que el PURGED; 0026 lo prohíbe mientras el beat está vivo
+    // tombstone CATALOG (compatible con el exportador) en la misma transacción que el PURGED; 0026 lo prohíbe mientras el beat está vivo
     await client.query(
       `INSERT INTO catalog_tombstones(user_id, generation_id, beat_id, source, deleted_at, assets_known)
         VALUES ($1, $2, $3, 'CATALOG', now(), true)
@@ -97,7 +97,7 @@ function createPurgeCatalogPhase({ libraryTx, libraryHeaders, hasGateway, hasJou
     metrics.purged++;
   }
 
-  // Estados anteriores a E81 (beats que quedaron en PURGING, purgas DELETING): el catálogo se cierra igual que ahora (PURGED) y sus objetos
+  // Estados que ya no se crean (beats que quedaron en PURGING, purgas DELETING): el catálogo se cierra igual que ahora (PURGED) y sus objetos
   // pendientes siguen como limpieza durable del mismo manifiesto. Bajo el lock de biblioteca.
   async function settlePriorPurging(client, uid, gen, revision, publish) {
     const rows = (
@@ -221,7 +221,7 @@ function createPurgeCatalogPhase({ libraryTx, libraryHeaders, hasGateway, hasJou
           operation_id: live.purge_id,
         });
       }
-      // límite de papelera capturado en la revisión actual: lo enviado a la papelera después queda fuera (TAREAS §T15.1)
+      // límite de papelera capturado en la revisión actual: lo enviado a la papelera después queda fuera
       const limit = (
         await client.query(
           `SELECT coalesce(max(export_position), -1)::int AS p FROM catalog_trash_entries
@@ -266,7 +266,7 @@ function createPurgeCatalogPhase({ libraryTx, libraryHeaders, hasGateway, hasJou
             purgeId,
             id,
           ]);
-      // el worker (C8) recorre la papelera en lotes y luego limpia objetos; el job nace en la misma transacción que la intención
+      // el worker recorre la papelera en lotes y luego limpia objetos; el job nace en la misma transacción que la intención
       await enqueue({ jobId: `job-purge-${purgeId}`.slice(0, 64), kind: 'PURGE', operationId: purgeId, payload: { purgeId } });
       // una acción explícita del usuario reanuda la limpieza diferida de purgas anteriores (si su causa ya no aplica)
       await resumeCleanupTx(client, uid, enqueue);

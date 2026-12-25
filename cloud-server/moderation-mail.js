@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S6 envío de los avisos de denuncias (moderation_mail_outbox, 0072). Las filas nacen en la transacción del cambio (catalog/moderation.js);
+// Envío de los avisos de denuncias (moderation_mail_outbox, 0072). Las filas nacen en la transacción del cambio (catalog/moderation.js);
 // aquí se envían fuera de toda transacción con el proveedor de correo de cuentas (account-email-provider.js) y sus plantillas.
 //  - Reclamo con claim_id/claim_until, como auth_delivery_outbox: un reclamo vencido vuelve a la cola. Un fallo deja la fila reclamada hasta
 //    retryDelay(intentos) (la espera de account-mail-worker) y, tras MAX_ATTEMPTS, FAILED. Clave de idempotencia por fila: un reintento tras un

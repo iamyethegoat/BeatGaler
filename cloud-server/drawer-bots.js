@@ -133,7 +133,7 @@ function createDrawerBots({ pool, needMaster, bounded, tx, checkDrawerId, drawer
     return out;
   }
 
-  // ---------- M2: alta de bots, alta por familia, retirada e informe ----------
+  // ---------- alta de bots, alta por familia, retirada e informe ----------
 
   // Identidad pública (getMe con plazo) de los bots del pool, una vez por operador: la simulación y la aplicación ven lo mismo.
   let poolSeen = null;

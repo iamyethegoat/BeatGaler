@@ -1,5 +1,5 @@
 'use strict';
-// Entrega de una compra (CONTRATO §5). Un pedido pagado recibe SUS archivos, congelados: las mismas referencias a los mensajes de
+// Entrega de una compra. Un pedido pagado recibe SUS archivos, congelados: las mismas referencias a los mensajes de
 // Telegram del vendedor (ningún byte se copia ni pasa por el Cloud) y su propia retención de clave (catalog_key_holds, titular
 // `order:<id>`, motivo PURCHASED). Desde ahí, y nunca desde la biblioteca del vendedor, se sirven:
 //  - el enlace personal del pedido (order-link.js; /o/<token>): quien lo tiene descarga los archivos de su licencia, ni uno más (solo existen esos);

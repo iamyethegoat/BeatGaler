@@ -1,7 +1,7 @@
 'use strict';
-// Ola 4 · S6 denuncias contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): catalog/moderation.js (denunciar, mis retiradas,
+// Denuncias contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): catalog/moderation.js (denunciar, mis retiradas,
 // apelar, mesa del operador), operator/moderation-cli.js y moderation-mail.js con un notificador doble (sin correo real). Perfil y puertas
-// sembrados por SQL; resolveHandle es un doble con el contrato de S2. Sin Telegram.
+// sembrados por SQL; resolveHandle es un doble. Sin Telegram.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -36,7 +36,7 @@ async function withDb(fn) {
   } finally { await pool.end(); await h.cleanup(); }
 }
 const auth = (pool) => authority.createCatalogAuthority({ pool });
-// Doble de profiles.resolveHandle (contrato §2.2): null si no existe o tiene una retirada PROFILE activa.
+// Doble de profiles.resolveHandle: null si no existe o tiene una retirada PROFILE activa.
 const profiles = {
   async resolveHandle(queryable, handle) {
     const r = (await queryable.query(`SELECT p.user_id, p.profile_id, p.handle FROM catalog_public_profiles p WHERE p.handle = lower($1)
@@ -101,7 +101,7 @@ const reportOf = (pool, reportId) => pool.query('SELECT * FROM moderation_report
 const outbox = async (pool, reportId) => (await pool.query('SELECT kind, to_user_id, to_moderators FROM moderation_mail_outbox WHERE report_id = $1 ORDER BY mail_id', [reportId])).rows
   .map((m) => `${m.kind}:${m.to_moderators ? 'MODERATORS' : m.to_user_id}`);
 const eventsOf = async (pool, reportId) => (await pool.query('SELECT kind, actor FROM moderation_events WHERE report_id = $1 ORDER BY event_id', [reportId])).rows.map((e) => `${e.kind}:${e.actor}`);
-// ¿Lo oye un visitante por la puerta PROFILE? (los hechos y la regla de verdad, sin retirada aplicada aquí: eso es S3).
+// ¿Lo oye un visitante por la puerta PROFILE? (los hechos y la regla de verdad, sin retirada aplicada aquí).
 async function audible(m, o, beatId, viewerId) {
   return m.libraryTx.read(o.userId, async ({ client }) => {
     const facts = await m.doorStore.loadFacts(client, { ownerId: o.userId, beatId, viewerId });
@@ -138,7 +138,7 @@ test('S6 report: sesión con correo verificado, objetivo visible, instantánea, 
   assert.equal(await count(pool, 'moderation_reports'), 1);
   assert.equal(await count(pool, 'moderation_mail_outbox'), 2);
 
-  // Nada se oculta solo (D4): ni con declaración jurada ni con varios denunciantes; el beat sigue sonando por el perfil.
+  // Nada se oculta solo: ni con declaración jurada ni con varios denunciantes; el beat sigue sonando por el perfil.
   for (let i = 0; i < 3; i++) await m.mod.report({ reporterId: await account(pool), idempotencyKey: key(), ...body });
   assert.equal(await count(pool, 'moderation_reports', "state = 'OPEN'"), 4);
   assert.equal(await count(pool, 'moderation_holds'), 0);
@@ -148,7 +148,7 @@ test('S6 report: sesión con correo verificado, objetivo visible, instantánea, 
 test('S6 report: solo lo que quien denuncia puede ver; cualquier otra cosa es el mismo 404', () => withDb(async (pool) => {
   const m = modules(pool);
   const o = await owner(pool, { beats: 2, privateBeats: ['b001'] });
-  const empty = await owner(pool, { beats: 1, privateBeats: ['b000'] }); // perfil sin nada público (D11)
+  const empty = await owner(pool, { beats: 1, privateBeats: ['b000'] }); // perfil sin nada público
   const reporter = await account(pool);
   const send = (target, reason = 'OTHER') => m.mod.report({ reporterId: reporter, idempotencyKey: key(), target, reason });
   const privateFolder = await publicFolder(pool, o, 'PRIVATE');

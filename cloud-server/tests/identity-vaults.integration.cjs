@@ -1,6 +1,6 @@
 'use strict';
 
-// Ola 2: el vault de una cuenta es solo el ancla de su biblioteca. Crearlo es un comando SQL (identity-vaults.create) sin
+// El vault de una cuenta es solo el ancla de su biblioteca. Crearlo es un comando SQL (identity-vaults.create) sin
 // chat privado, sin intento en vault_creations y sin clave de capacidad. PostgreSQL efímero verificado por el runner.
 const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
@@ -84,7 +84,7 @@ test('vault de una cuenta con PostgreSQL efímero verificado por el runner', { t
   const tombstone = (db, userId) => db.query(
     "INSERT INTO account_tombstones(user_id, source, deleted_at) VALUES ($1, 'ACCOUNT_DELETE', now())", [userId],
   );
-  // E5 §4.3: create exige una admisión cerrada; cada usuario sembrado tiene una sesión viva con este hash.
+  // Create exige una admisión cerrada; cada usuario sembrado tiene una sesión viva con este hash.
   const sessionHashOf = userId => createHash('sha256').update(`session:${userId}`).digest('hex');
   const input = userId => ({ userId, admission: { kind: 'account', proof: { sessionHash: sessionHashOf(userId) } } });
   const row = async userId => (await a.query(`SELECT id, telegram_chat_id, title, index_bootstrap_pending

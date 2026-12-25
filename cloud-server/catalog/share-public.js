@@ -1,12 +1,12 @@
 'use strict';
-// Ola 3 · API pública de packs y enlaces para visitantes sin cuenta (DISENO-OLA3 §2.1–§2.3, §3.3; S3). Sin HTTP: share-routes.js la monta.
+// API pública de packs y enlaces para visitantes sin cuenta . Sin HTTP: share-routes.js la monta.
 //  - El visitante no tiene cookie: su secreto (`visitor`, 32 bytes en base64url) llega en el cuerpo y aquí solo vive su hash
 //    (visitorHash = sha256hex('bg-visitor:v1|' + visitor)). La IP se reduce a originHash = HMAC(K_origin(día UTC), ip), con K_origin derivado
 //    del anillo del servidor por HKDF; ni la IP ni el token se guardan ni se registran.
 //  - Un token de forma inválida, desconocido, de una puerta apagada, caducada o revocada, de un dueño en cuarentena o sin biblioteca: el mismo
 //    404 NOT_FOUND. Más de notFound.max fallos 404 de un origen en la ventana → 429 RATE_LIMITED durante blockMs.
 //  - El dueño se resuelve por el hash del token (door-store.resolveToken) y todo lo demás ocurre en su instantánea, con su cuarentena.
-//  - Decisiones del propietario (§9): solo se descarga el MP3. `files` lleva solo MASTER; en `access`
+//  - Decisiones del propietario: solo se descarga el MP3. `files` lleva solo MASTER; en `access`
 //    solo se piden MASTER y ARTWORK, y PROJECT o FILES:n son null siempre.
 //  - Las respuestas no llevan id de usuario ni de puerta; la cacheKey del público no lleva el dueño (shared-media).
 
@@ -38,7 +38,7 @@ const DOOR_SQL = `SELECT d.kind, d.expires_at, p.title
   LEFT JOIN access_door_packs p ON p.owner_user_id = d.owner_user_id AND p.door_id = d.door_id
   WHERE d.owner_user_id = $1 AND d.door_id = $2 AND d.state = 'ACTIVE'
     AND (d.starts_at IS NULL OR d.starts_at <= $3::timestamptz) AND (d.expires_at IS NULL OR d.expires_at > $3::timestamptz)`;
-// Beats ACTIVE y sin retirada (Ola 4) de la puerta en su orden, con su portada y el MASTER verificado (nombre, tipo y tamaño en claro, si todas las partes lo saben).
+// Beats ACTIVE y sin retirada de la puerta en su orden, con su portada y el MASTER verificado (nombre, tipo y tamaño en claro, si todas las partes lo saben).
 const BEATS_SQL = `SELECT b.beat_id, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2,
     (b.has_artwork OR EXISTS (SELECT 1 FROM catalog_current_files a WHERE a.user_id = b.user_id AND a.generation_id = b.generation_id
       AND a.beat_id = b.beat_id AND a.slot_key = 'ARTWORK')) AS has_artwork,
@@ -56,7 +56,7 @@ const BEATS_SQL = `SELECT b.beat_id, b.name_display AS name, b.bpm_display AS bp
 const MEMBER_SQL = `SELECT 1 FROM access_door_beats db
   JOIN catalog_beats b ON b.user_id = db.owner_user_id AND b.generation_id = $4 AND b.beat_id = db.beat_id AND b.state = 'ACTIVE'
   WHERE db.owner_user_id = $1 AND db.door_id = $2 AND db.beat_id = $3 AND NOT ${heldSql('BEAT', 'b.user_id', 'b.beat_id')}`;
-// Contadores anónimos de la puerta (decisión del propietario, 16-dic): reproducciones y descargas. Los guardados llegan con la Ola 5.
+// Contadores anónimos de la puerta (decisión del propietario, 16-dic): reproducciones y descargas.
 const COUNT_SQL = Object.freeze({
   plays: `INSERT INTO access_door_stats(owner_user_id, door_id, plays, last_played_at) VALUES ($1, $2, 1, $3::timestamptz)
   ON CONFLICT (owner_user_id, door_id) DO UPDATE SET plays = access_door_stats.plays + 1,
@@ -65,8 +65,8 @@ const COUNT_SQL = Object.freeze({
   ON CONFLICT (owner_user_id, door_id) DO UPDATE SET downloads = access_door_stats.downloads + 1`,
 });
 
-// doorStore: { resolveToken(queryable, tokenHash) → { ownerId, doorId, kind } | null } (door-store, S2), consultado sobre `pool`.
-// sharedMedia: shared-media (issueSharedAccessMany). libraryTx: la de las puertas. visitorDirect: visitor-direct (S4).
+// doorStore: { resolveToken(queryable, tokenHash) → { ownerId, doorId, kind } | null } (door-store), consultado sobre `pool`.
+// sharedMedia: shared-media (issueSharedAccessMany). libraryTx: la de las puertas. visitorDirect: visitor-direct.
 // ownerNameOf(userId) → nombre público | null (identity-authority.publicName; hoy users.username). keyring: el anillo del servidor (deriva K_origin). limits: createShareLimits() o null.
 function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDirect, ownerNameOf = () => null, limits = null, keyring, now = () => new Date(), log = () => {} } = {}) {
   if (!doorStore || typeof doorStore.resolveToken !== 'function') throw new Error('createSharePublic requires doorStore.resolveToken');
@@ -136,7 +136,7 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     limit('open', originHash);
     const visitorHash = visitorHashOf(visitor);
     const ref = await resolve(token);
-    // Ola 4: el nombre que se muestra del dueño es el @ de su perfil; sin perfil todavía, el de ownerNameOf.
+    // El nombre que se muestra del dueño es el @ de su perfil; sin perfil todavía, el de ownerNameOf.
     const { page, handle } = await asOwner('read', ref.ownerId, async ({ client, uid, ctx }) => {
       const door = await liveDoor(client, { ownerId: uid, doorId: ref.doorId });
       const rows = (await client.query(BEATS_SQL, [uid, ref.doorId, ctx.active_generation_id])).rows;

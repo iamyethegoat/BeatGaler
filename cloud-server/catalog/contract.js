@@ -1,5 +1,5 @@
 'use strict';
-// T03 — Contrato del catálogo PostgreSQL: valores cerrados y validación de identidad de tenant/generación.
+// Contrato del catálogo PostgreSQL: valores cerrados y validación de identidad de tenant/generación.
 // Espejo de CHECKs de 0026_catalog_core.sql; la DB sigue siendo la autoridad de las restricciones.
 
 const AUTHORITY = Object.freeze(['LEGACY', 'POSTGRES']);
@@ -53,7 +53,7 @@ function beatIdIssues(id) {
   return issues;
 }
 
-// T16/V09 (hallazgo con cliente real): los job ids de partes incluían la partKey del cliente ('MASTER:0', 'FILES:0:0') y violaban
+// Los job ids de partes incluían la partKey del cliente ('MASTER:0', 'FILES:0:0') y violaban
 // catalog_jobs_job_id_check (^[A-Za-z0-9_-]{1,64}$). Un solo constructor para verify/reconcile: caracteres fuera del alfabeto → '_' y,
 // si el id excede 64, sufijo sha256 corto (nunca un recorte que pueda colisionar entre partes de la misma operación).
 function partJobId(kind, operationId, partKey) {

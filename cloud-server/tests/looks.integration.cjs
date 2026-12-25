@@ -1,5 +1,5 @@
 'use strict';
-// Ola 8 · fase 1 (looks/looks.js, migración 0110) contra el PostgreSQL desechable que `node scripts/run-cloud-tests.mjs --integration`
+// Fase 1 (looks/looks.js, migración 0110) contra el PostgreSQL desechable que `node scripts/run-cloud-tests.mjs --integration`
 // crea para este archivo (DATABASE_URL). Sin red ni proveedor.
 // Cubre: sin perfil creado no hay foto; crear el perfil sortea fondo y silueta al azar entre los 48 tonos y pone el Beta Hat, una vez; equipar solo lo propio y de su lugar, sin quitar fondo ni silueta, a lo sumo 2
 // accesorios y con la versión vista; la meta del primer beat; los códigos (una vez por cuenta, usos, vencidos); el regalo con su aviso
@@ -325,7 +325,7 @@ test('las fotos de otras cuentas: solo capas, en orden de dibujo; una cuenta sin
 
 test('invitaciones por @: cuentan cuando la cuenta invitada tiene el correo verificado y 5 beats subidos (0112); premios de 1 y 3 del mes; nada de trampas', async () => {
   const host = await created();
-  // El link es el @ del perfil público (Ola 4).
+  // El link es el @ del perfil público.
   const doorId = `door-${crypto.randomUUID()}`;
   await library(host);
   await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode) VALUES ($1, $2, 'PROFILE', 'OPEN')", [host, doorId]);

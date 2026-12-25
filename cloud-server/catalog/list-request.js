@@ -38,7 +38,7 @@ const LIMITS = Object.freeze({
   LEGACY_BLOCK,
 });
 
-// ---------- parseo de la petición (C12 §4.1) ----------
+// ---------- parseo de la petición ----------
 function scalar(query, key) {
   const v = query[key];
   if (v === undefined) return undefined;
@@ -73,7 +73,7 @@ function parseBool(raw, param) {
   if (raw !== 'true' && raw !== 'false') throw inputInvalid('ENUM', { param, allowed: ['true', 'false'] });
   return raw === 'true';
 }
-// Ola 4: carpeta, sueltos y visibilidad entran solo si se piden, así el hash (y los cursores) de una petición sin ellos no cambia.
+// Carpeta, sueltos y visibilidad entran solo si se piden, así el hash (y los cursores) de una petición sin ellos no cambia.
 function scopeOf(f) {
   const s = {};
   if (f.folder) s.folder = f.folder;
@@ -94,7 +94,7 @@ function canonicalQ(raw) {
   if (Buffer.byteLength(q, 'utf8') > Q_MAX_BYTES) throw inputInvalid('QUERY_TOO_LARGE', { max_bytes: Q_MAX_BYTES });
   return q;
 }
-// cowork (Ola 6, solo con la bandera): la galería mixta. `mix` = la vista ACTIVE sin carpeta, sueltos ni visibilidad (filtros que solo
+// cowork (solo con la bandera): la galería mixta. `mix` = la vista ACTIVE sin carpeta, sueltos ni visibilidad (filtros que solo
 // hablan de lo mío) incluye lo compartido conmigo; shared=only deja solo eso. Sin cowork, `shared` se ignora como antes. Sueltos
 // (loose=true, la galería por defecto con carpetas) es solo mío: lo compartido vive en su carpeta compartida (decisión del propietario,
 // 19-dic-2026) y sale mezclado solo al buscar o filtrar por tags, o con la etiqueta «Shared».
@@ -114,7 +114,7 @@ function parseListRequest(query = {}, { cowork = false } = {}) {
   if (edge !== undefined && edge !== 'last') throw inputInvalid('ENUM', { param: 'edge', allowed: ['last'] });
   if (cursor !== undefined && edge !== undefined) throw inputInvalid('CURSOR_AND_EDGE');
   if (query.bgPage !== undefined || query.offset !== undefined) throw inputInvalid('LEGACY_PARAM_ON_CATALOG_LIST');
-  // Ola 4: folder=<fo-…> (los beats de una carpeta del dueño), loose=true (los que no están en ninguna) y visibility=PUBLIC|PRIVATE.
+  // folder=<fo-…> (los beats de una carpeta del dueño), loose=true (los que no están en ninguna) y visibility=PUBLIC|PRIVATE.
   const folder = scalar(query, 'folder') ?? null;
   if (folder !== null && !FOLDER_ID_RE.test(folder)) throw inputInvalid('FOLDER');
   const loose = parseBool(scalar(query, 'loose'), 'loose');
@@ -151,7 +151,7 @@ function parseListRequest(query = {}, { cowork = false } = {}) {
     ...(cowork ? { mix } : {}),
   });
 }
-// ---------- Facetas (C12-r4 §6): frecuencia desc, nombre A1, clave binaria; activos por identidad ----------
+// ---------- Facetas: frecuencia desc, nombre, clave binaria; activos por identidad ----------
 function parseFacetsRequest(query = {}) {
   const scope = parseEnum(scalar(query, 'scope'), STATES, 'ACTIVE', 'scope');
   const limit = parseLimit(scalar(query, 'limit'), { max: FACETS_LIMIT_MAX, dflt: FACETS_LIMIT_MAX });

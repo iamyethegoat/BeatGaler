@@ -10,7 +10,7 @@
 // verificada, y PayPal deja crear otra orden para ese id (`payee.merchant_id`). Devolver una captura ajena: 403; devuelve el productor en
 // su PayPal y aquí se reacciona. Cobrar la tarjeta por API a otro productor tampoco se puede (PAYEE_NOT_ENABLED_FOR_CARD_PROCESSING):
 // solo se usa su página.
-// SIN COMPROBAR (DISENO-PAYPAL.md); si uno falla, se cambia donde se indica y en ningún otro sitio:
+// SIN COMPROBAR; si uno falla, se cambia donde se indica y en ningún otro sitio:
 //  A. COBRAR (no solo crear) la orden de un productor nombrado por `payee.merchant_id`: createOrder. orderFacts da por hecho que la orden
 //     leída lo trae; si faltara, no se cobra. En real, además, cobrar a un tercero sin ser socio de PayPal (posible PAYEE_NOT_CONSENTED o
 //     NOT_AUTHORIZED): el pedido se cerraría sin cobrar a nadie.

@@ -429,7 +429,7 @@ test('a new signup interrupted at each step reopens without review unless an eff
   assert.deepEqual(h.state, before);
 });
 
-// §4.5 row 1 and §1.5: expiry is the release. §4.2 governs only a live reservation.
+// Expiry is the release. The holder rule governs only a live reservation.
 // A rejection becomes its code, so each case fails by its own assertion.
 const claimStatus = promise => promise.then(result => result.status, error => error.code);
 const foreignToken = (index, id) => ['oauth:other-flow', `signup:${id}:${uuid(9)}`][index];

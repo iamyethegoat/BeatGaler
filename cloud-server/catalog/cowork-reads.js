@@ -1,5 +1,5 @@
 'use strict';
-// Ola 6 · lecturas del colaborador: los beats de un permiso Cowork activo, leídos en la instantánea del dueño con el mismo alcance que
+// Lecturas del colaborador: los beats de un permiso Cowork activo, leídos en la instantánea del dueño con el mismo alcance que
 // autoriza sus ediciones (cowork-access.scopeSql). Dan lo que el colaborador necesita para editar: la versión del beat (ETag fuerte "N",
 // la que piden If-Match del PATCH y del REPLACE), la versión del permiso, la era y la época de la biblioteca del dueño y las posiciones
 // actuales (para pedir acceso por /shared/...?grantId). Cualquier negativa es el mismo 404: permiso ajeno, cerrado o pendiente, beat

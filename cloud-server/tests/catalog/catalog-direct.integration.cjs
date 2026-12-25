@@ -1,17 +1,17 @@
 'use strict';
-// E70 — Direct B (Web) sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con Telegram FAKE:
+// Direct B (Web) sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con Telegram FAKE:
 //  - el «navegador» es OTRA sesión del mismo bot (otra clave de autorización) que envía con el random_id y el caption del ticket;
 //  - el servidor (sesión del gateway) NO envía ni sube bytes: solo verifica (PROVIDER) y reconcilia.
 // Prueba: camino feliz sin bytes en Cloud, reintento sin efecto con la MISMA identidad, incierto → reconciliación sin reenvío (un solo mensaje),
 // ticket sin informe → bloqueado, recibo tardío contradictorio rechazado, aislamiento entre usuarios, sesión por arriendo de bot (cajones,
 // sin credenciales) y el ticket que ata la parte al bot del arriendo (relevo, PART_SENDER_PINNED). Los arriendos son los de drawers.js.
-// NO demuestra aislamiento entre usuarios que comparten un bot en Telegram real (D2 omitido) ni G2.
+// NO demuestra aislamiento entre usuarios que comparten un bot en Telegram real ni G2.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, seedDrawerBots, testDrawers, testFileKeys, keyedOperations, withTestKeys } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, seedDrawerBots, testDrawers, testFileKeys, keyedOperations, withTestKeys } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -312,7 +312,7 @@ test('aislamiento: otro usuario no obtiene ticket, informe ni recibo; PROJECT ex
     await rejects(m.direct.submitReceipt({ ...hdrOf(B), operationId: op.operationId, partKey: 'm0', attempt: t.attempt, receipt: receiptOf(sent, master) }), 'NOT_FOUND');
     await rejects(m.direct.reportSend({ ...hdrOf(A), operationId: op.operationId, partKey: 'm0', attempt: t.attempt, outcome: 'SENT' }), 'INPUT_INVALID');
     await rejects(m.direct.reportSend({ ...hdrOf(A), operationId: op.operationId, partKey: 'm0', attempt: 0, outcome: 'REJECTED' }), 'INPUT_INVALID');
-    await rejects(m.direct.issueSendTicket({ ...(await tk(m, A)), operationId: op.operationId, partKey: 'p0' }), 'PROJECT_ACCESS_UNAVAILABLE'); // E77: PROJECT va por Direct B, pero sin resolver de Access (plan) no se emite ticket
+    await rejects(m.direct.issueSendTicket({ ...(await tk(m, A)), operationId: op.operationId, partKey: 'p0' }), 'PROJECT_ACCESS_UNAVAILABLE'); // PROJECT va por Direct B, pero sin resolver de Access (plan) no se emite ticket
     await rejects(m.direct.issueSendTicket({ ...(await tk(m, A)), epoch: '999', operationId: op.operationId, partKey: 'm0' }), 'CATALOG_EPOCH_STALE');
   });
 });
@@ -365,7 +365,7 @@ test('sesión: un arriendo por sesión en el bot menos ocupado, cajones en lugar
   });
 });
 
-// F6 (verificación en navegador, 2026-12-17): cada carga de la Gallery reserva y vincula un arriendo que vive lo que su clave temporal (10 min).
+// Cada carga de la Gallery reserva y vincula un arriendo que vive lo que su clave temporal (10 min).
 // La Web lo suelta al salir de la página (pagehide → /direct/session/stop); si no llegara ese aviso, el tope por usuario es lo que se ve.
 test('recargas: ocho cargas que no sueltan su arriendo agotan el tope del usuario (429); soltándolo al salir, cada recarga abre sesión y sigue enviando', async () => {
   await withDb(async (pool) => {

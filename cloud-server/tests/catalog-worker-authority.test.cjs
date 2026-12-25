@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P10 (§10.3): the catalog worker starts after the Cloud, on the exact schema, without migrating or reading accounts.
+// The catalog worker starts after the Cloud, on the exact schema, without migrating or reading accounts.
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { main, requireWorkerAuthority } = require('../catalog-worker');

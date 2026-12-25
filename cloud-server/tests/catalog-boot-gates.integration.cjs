@@ -1,6 +1,6 @@
 'use strict';
 
-// Caracterización (M4.1a) de las compuertas de arranque G-a/G-c/G-d/G-e contra PostgreSQL EFÍMERO (solo lo ejecuta CI:
+// Caracterización de las compuertas de arranque G-a/G-c/G-d/G-e contra PostgreSQL EFÍMERO (solo lo ejecuta CI:
 // `node scripts/run-cloud-tests.mjs --integration`, que crea la base, fija DATABASE_URL y verifica el centinela de la instancia).
 // Arranca el server.js REAL en un proceso hijo con autoridad PostgreSQL y observa cómo termina el arranque.
 // G-c/G-d: el arranque con autoridad nativa SIN gateway y SIN journal deja `gateway=none journal=none`; el comportamiento de purge/transferencias
@@ -23,7 +23,7 @@ const MANIFEST = crypto.createHash('sha256').update('boot-gates-manifest').diges
 const PG_ENV = {
   DATABASE_URL,
   BEATGALER_POSTGRES_SSL_MODE: 'disable',
-  // E5: la autoridad de cuentas exige la pimienta del alta (valor de prueba inventado, 32+ bytes).
+  // La autoridad de cuentas exige la pimienta del alta (valor de prueba inventado, 32+ bytes).
   BEATGALER_SIGNUP_PEPPER: 'test-only-signup-pepper-0123456789abcdef',
   BEATGALER_SECRET_ENVELOPE_KEY_B64: Buffer.alloc(32, 7).toString('base64'),
 };

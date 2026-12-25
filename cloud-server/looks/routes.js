@@ -1,5 +1,5 @@
 'use strict';
-// Ola 8 · fase 1 — HTTP de la foto de perfil por capas: /looks/v1 (DISENO-OLA8; contrato en looks/api-manifest.json).
+// HTTP de la foto de perfil por capas: /looks/v1 (contrato en looks/api-manifest.json).
 // Solo pegamento: la sesión que aceptó el resolvedor (cookie + CSRF, como /catalog/v1 y /social/v1), delegación a looks.js y errores estables.
 //  - BEATGALER_LOOKS_ENABLED apagada (o sin PostgreSQL) → toda ruta responde 404 NOT_FOUND.
 //  - Cache-Control: no-store; todo error es {error, code, detail}; 429 RATE_LIMITED lleva Retry-After (segundos).

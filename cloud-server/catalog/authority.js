@@ -1,12 +1,12 @@
 'use strict';
-// T05-N — Autoridad nativa PostgreSQL (NATIVO-POSTGRES-20261108 r2.1 §2, §3, §8.5, §12).
-//  - resolveContext(): SOLO lectura (transacción READ ONLY). Nunca crea una biblioteca por inferencia (C1.3).
+// Autoridad nativa PostgreSQL.
+//  - resolveContext(): SOLO lectura (transacción READ ONLY). Nunca crea una biblioteca por inferencia.
 //  - provisionLibrary(): POST idempotente por user_id, una transacción corta, sin red, lock del vault (FOR UPDATE) y
 //    predicado nativo íntegro en SQL. Si no se cumple: ROLLBACK, 409 LIBRARY_RESET_REQUIRED y 0 escrituras.
 //  - Faltan activación o PG: 503 CATALOG_UNAVAILABLE. Un error SQL nunca implica catálogo vacío.
-//  - Ola 2 (un solo sistema): la biblioteca nace sin chat. Sus archivos van a los cajones compartidos; nada aquí lee ni
+//  - La biblioteca nace sin chat. Sus archivos van a los cajones compartidos; nada aquí lee ni
 //    escribe catalog_library_chats ni vaults.telegram_chat_id.
-// No importa INDEX ni consulta Telegram. No contiene ninguna ruta de borrado de cuenta (§6.1 deshabilitado).
+// No importa INDEX ni consulta Telegram. No contiene ninguna ruta de borrado de cuenta.
 
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
@@ -23,7 +23,7 @@ const PROVISION_LIBRARY_SQL = Object.freeze({
 });
 
 const INDEX_OPERATION_TYPES = Object.freeze(['get_index', 'replace_index', 'delete_messages']);
-// §8.5: ningún cliente nativo recibe credenciales de Telegram.
+// Ningún cliente nativo recibe credenciales de Telegram.
 const DIRECT_CREDENTIAL_KEYS = Object.freeze(['bot_token', 'telegram_api_id', 'telegram_api_hash', 'api_id', 'api_hash']);
 const PERMANENT_CREDENTIAL = /^(?:bot_token|(?:telegram_)?api_hash|(?:perm|permanent)_auth_key)$/i;
 const SQLSTATE = Object.freeze({
@@ -48,7 +48,7 @@ function canonicalJson(value) {
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
   return JSON.stringify(value);
 }
-// Descriptor canónico de una generación nativa vacía (§3.4.2): su SHA-256 es el source_hash. Ola 2: sin chat (chat_id null).
+// Descriptor canónico de una generación nativa vacía: su SHA-256 es el source_hash. Sin chat (chat_id null).
 function nativeGenerationDescriptor({ era, vaultId }) {
   return { schema: 'beatgaler.catalog.generation', version: 1, origin: 'NATIVE', authority_era: String(era), vault_id: String(vaultId), chat_id: null, beats: 0 };
 }
@@ -76,7 +76,7 @@ function stripDirectPublicJson(body, rootOnlyKeys) {
   return json === undefined ? undefined : JSON.parse(json);
 }
 
-// Devuelve una copia sin credenciales de Telegram (§8.5, probado sobre el JSON serializado).
+// Devuelve una copia sin credenciales de Telegram (probado sobre el JSON serializado).
 function stripDirectCredentials(session) {
   if (!session || typeof session !== 'object') return session;
   return stripDirectPublicJson(session, ['telegram_api_id', 'api_id']);
@@ -86,7 +86,7 @@ function containsDirectCredentials(value) {
   return DIRECT_CREDENTIAL_KEYS.some((key) => new RegExp(`"${key}"\\s*:`).test(text));
 }
 
-// Lista exacta de rastros legacy del predicado nativo (§3.4.4). Origen: consumer-map §"Existentes" y migraciones:
+// Lista exacta de rastros legacy del predicado nativo. Los crean estas migraciones:
 //  vault_index_pointers (0014:7), library_quota_state (0015:5), library_beat_reservations (0015:11), library_beats (0015:27),
 //  library_project_uploads (0017:5), library_legacy_project_copies (0017:17), library_trash_purges (0018:5),
 //  pin authority: vaults.index_pin_restricted_bot_id/index_pin_restricted_at (0016:6-7) y project_media_restricted_bot_id (0017:3),
@@ -150,14 +150,14 @@ async function readActivation(client) {
   const row = r.rows[0];
   return Object.freeze({ environmentId: row.environment_id, runId: row.run_id, transportBotIds: parseTransportBotIds(row.transport_bot_ids), directTokenExposure: row.direct_token_exposure, activatedAt: row.activated_at });
 }
-// §6.2.3 Fail-closed por usuario: en cuarentena del flush nadie lee ni escribe un valor dudoso, con o sin biblioteca.
+// Fail-closed por usuario: en cuarentena del flush nadie lee ni escribe un valor dudoso, con o sin biblioteca.
 async function assertNotQuarantined(client, userId) {
   const r = await client.query('SELECT 1 FROM control_plane_flush_quarantine WHERE user_id = $1 AND resolved_at IS NULL LIMIT 1', [userId]);
   if (r.rows.length) throw new CatalogAuthorityError('VAULT_QUARANTINED', 409, 'vault is quarantined by the control-plane flush', {});
 }
 
 function createCatalogAuthority({ pool = null, randomUUID = () => crypto.randomUUID() } = {}) {
-  // §3.4.1 Precondiciones de disponibilidad. Cualquier fallo: 503 sin efectos. Nunca "catálogo vacío".
+  // Precondiciones de disponibilidad. Cualquier fallo: 503 sin efectos. Nunca "catálogo vacío".
   async function availability(client = pool) {
     if (!pool || typeof pool.connect !== 'function') throw unavailable('POSTGRES_UNAVAILABLE');
     let activation;
@@ -195,7 +195,7 @@ function createCatalogAuthority({ pool = null, randomUUID = () => crypto.randomU
     } finally { client.release(); }
   }
 
-  // §3.4 Una transacción, sin red. Idempotente por PK user_id.
+  // Una transacción, sin red. Idempotente por PK user_id.
   async function provisionLibrary({ userId } = {}, { attempt = 0 } = {}) {
     const uid = requireUserId(userId);
     const activation = await availability();
@@ -220,7 +220,7 @@ function createCatalogAuthority({ pool = null, randomUUID = () => crypto.randomU
         // 4. Predicado nativo íntegro en SQL.
         const verdict = evaluateNativePredicate(vault, activation);
         if (!verdict.eligible) throw resetRequired(verdict.reasons);
-        // 5. Escrituras en orden §3.4.5 (la FK a la generación es DEFERRABLE INITIALLY DEFERRED).
+        // 5. Escrituras, en este orden (la FK a la generación es DEFERRABLE INITIALLY DEFERRED).
         const generationId = `native-${randomUUID()}`;
         const lib = (await client.query(PROVISION_LIBRARY_SQL.insertLibrary, [uid, vault.id, generationId])).rows[0];
         const descriptor = canonicalJson(nativeGenerationDescriptor({ era: lib.authority_era, vaultId: vault.id }));
@@ -243,7 +243,7 @@ function createCatalogAuthority({ pool = null, randomUUID = () => crypto.randomU
     return provisionLibrary({ userId: uid }, { attempt: 1 });
   }
 
-  // Guard reutilizable para mutaciones (T07+): biblioteca POSTGRES bajo lock, era y época exigidas y revalidadas.
+  // Guard reutilizable para mutaciones: biblioteca POSTGRES bajo lock, era y época exigidas y revalidadas.
   async function requireLibraryForMutation(client, { userId, era, epoch } = {}) {
     const uid = requireUserId(userId);
     if (!era || !epoch) throw new CatalogAuthorityError('CATALOG_ERA_REQUIRED', 400, 'authority_era and authority_epoch are required');

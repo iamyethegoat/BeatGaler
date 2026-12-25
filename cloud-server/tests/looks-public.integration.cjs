@@ -1,5 +1,5 @@
 'use strict';
-// Ola 8 · «nada público sin perfil» y el lanzamiento (decisiones del dueño, 19-dic) contra el PostgreSQL desechable que
+// «nada público sin perfil» y el lanzamiento (decisiones del dueño, 19-dic) contra el PostgreSQL desechable que
 // `node scripts/run-cloud-tests.mjs --integration` crea para este archivo (DATABASE_URL). Bibliotecas nativas y beats escritos por SQL con
 // la proyección JS (como helpers/catalog-ola4-lab.cjs), sin archivos ni Telegram.
 // Cubre: con BEATGALER_LOOKS_ENABLED, PATCH, BULK_PATCH, la carpeta y meter beats en una carpeta pública responden 409 LOOK_PROFILE_REQUIRED

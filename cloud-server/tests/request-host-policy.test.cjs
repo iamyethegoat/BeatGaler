@@ -1,6 +1,6 @@
 'use strict';
 
-// X80-C policy (U1 open point): behind the proxy the Cloud uses the Host header only and compares it with an exact
+// Behind the proxy the Cloud uses the Host header only and compares it with an exact
 // configured host. X-Forwarded-Host is never trusted (there is no allow-list), so a forged one cannot pass the OAuth
 // Web gate nor change the SameSite of the session cookies.
 const assert = require('node:assert/strict');
@@ -27,7 +27,7 @@ test('a forged X-Forwarded-Host does not turn a cross-site origin into a same-si
     'x-forwarded-host': 'evil.example' })), ['None', 'None']);
 });
 
-// X80-C policy (U1 open point): the profile read of /auth/email/verification/request stays inside its delivery window.
+// The profile read of /auth/email/verification/request stays inside its delivery window.
 test('withinBudget: a read slower than the window yields undefined at the deadline; a fast read keeps its value', async () => {
   const { withinBudget } = require('../cloud-account-composition');
   const started = Date.now();

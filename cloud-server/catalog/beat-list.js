@@ -78,7 +78,7 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
       })
       .then((r) => finishPage(r));
   }
-  // ---------- GET /catalog/v1/beats en la galería mixta (Ola 6) ----------
+  // ---------- GET /catalog/v1/beats en la galería mixta ----------
   // Una sola consulta por keyset: mis beats (su índice ordenado, LIMIT+1) UNION ALL los compartidos conmigo (acotados por los permisos,
   // LIMIT+1), la unión elige LIMIT+1 claves y solo esas filas se proyectan. Tupla = la del sort + dueño. totalLibrary sigue siendo mi
   // biblioteca; totalShared, lo compartido visible; totalMatched, la unión filtrada.
@@ -207,7 +207,7 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
       .then((r) => finishPage(r));
   }
 
-  // ---------- GET /catalog/v1/navigation/legacy (C12 §5.2, solo ACTIVE, sin filtros, bloque 240) ----------
+  // ---------- GET /catalog/v1/navigation/legacy (solo ACTIVE, sin filtros, bloque 240) ----------
   async function resolveLegacyNavigation({ userId, query = {} } = {}) {
     for (const k of ['cursor', 'q', 'includeTag', 'excludeTag', 'edge', 'state'])
       if (query[k] !== undefined) throw inputInvalid('LEGACY_WITH_CATALOG_PARAMS', { param: k });

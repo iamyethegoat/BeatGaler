@@ -3,8 +3,8 @@ const fs = require("fs");
 const path = require("path");
 const { createMasterTransport, withMasterDeadline } = require("./master-storage-transport");
 
-// MASTER session for the drawer membership monitor and the operator tools (operator/drawers-cli.js). Since
-// Ola 2 no account gets a private group: a library keeps its files in shared drawers, so the Cloud never asks MASTER for anything while it
+// MASTER session for the drawer membership monitor and the operator tools (operator/drawers-cli.js).
+// No account gets a private group: a library keeps its files in shared drawers, so the Cloud never asks MASTER for anything while it
 // serves requests.
 const SESSION_FILE = path.join(__dirname, "master-session.txt");
 // One MASTER session at a time across processes (a duplicated auth key is revoked by Telegram): a PostgreSQL session-level advisory lock.

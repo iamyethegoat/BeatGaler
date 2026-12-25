@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · acceso compartido (DISENO-OLA2 §5; contrato §2.4, S6b): un visitante lee un archivo del beat de OTRO usuario a través de una puerta.
+// Acceso compartido: un visitante lee un archivo del beat de OTRO usuario a través de una puerta.
 //  - Una sola lectura en la instantánea del DUEÑO (libraryTx.read(ownerId)), con su cuarentena: los hechos de puertas (door-store) y la fila de
 //    acceso del archivo (media.loadAccessRow, la misma del dueño) salen de esa misma lectura. Sobre esos hechos decide la regla única
 //    doors.decideAccess para todos los archivos del beat. Qué archivo abre lo dice doors.slotGranted: cualquier puerta, MASTER y ARTWORK (el
@@ -7,14 +7,14 @@
 //  - Sin enumeración: cualquier ausencia o denegación (beat, archivo, puerta, biblioteca o cuarentena del dueño) responde 404 NOT_FOUND.
 //  - La clave del archivo se desenvuelve después del COMMIT y solo si se concede; nunca va a logs ni a errores. El token de la puerta se
 //    reduce a su sha256 antes de tocar SQL y no se registra.
-//  - El dueño no pasa por aquí (D4): su acceso es POST /files/:fileId/access (media.issueAccess), que no importa doors.js.
-//  - Con BEATGALER_DOORS_ENABLED apagada no se construye nada (buildDoors → null) y las rutas de puertas responden 404 (S8).
+//  - El dueño no pasa por aquí: su acceso es POST /files/:fileId/access (media.issueAccess), que no importa doors.js.
+//  - Con BEATGALER_DOORS_ENABLED apagada no se construye nada (buildDoors → null) y las rutas de puertas responden 404.
 // Respuesta: el DTO del dueño (media.toAccessDto) sin epoch ni revisionLibrary y con cacheKey `${ownerId}:${keyId}:${revision}`. Los
 // visitantes no llaman a confirmBytes.
-// Ola 3 (DISENO-OLA3 §2.3, S3): issueSharedAccessMany sirve a la API pública /share/v1 varios archivos de una puerta con token en una sola
+// issueSharedAccessMany sirve a la API pública /share/v1 varios archivos de una puerta con token en una sola
 // lectura del dueño. Si la puerta del token no está viva (sin token, apagada, caducada o revocada) → 404 entero; cada ítem denegado → null.
 // Para el público cacheKey = `${keyId}:${revision}`: sin el dueño.
-// Ola 4 (DISENO-OLA4 §2.3, S3): sin token (doorToken null) es el acceso por el perfil público (public-gallery): no hay puerta que comprobar
+// Sin token (doorToken null) es el acceso por el perfil público (public-gallery): no hay puerta que comprobar
 // antes y cada ítem pasa por decideAccess con la puerta PROFILE (perfil vivo, beat PUBLIC y sin retirada). Hasta 48 ítems; los hechos de
 // todos los beats salen de una sola llamada (door-store.loadFactsMany). El tope de MASTER por petición lo pone el llamador.
 
@@ -60,7 +60,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
     if (!validSlot(slotKey)) throw inputInvalid('SLOT_KEY');
     if (doorToken !== null && !(typeof doorToken === 'string' && doorToken.length >= DOOR_TOKEN_MIN && doorToken.length <= DOOR_TOKEN_MAX)) throw inputInvalid('DOOR_TOKEN');
-    if (viewerId === ownerId) throw deny('OWNER_PATH'); // D4
+    if (viewerId === ownerId) throw deny('OWNER_PATH'); // el dueño tiene su propio acceso
     if (!fileKeys) throw noKeyring();
     const doorTokenHash = doorToken === null ? null : sha256Hex(doorToken);
 
@@ -79,7 +79,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
     return grant(row, `${prefix}:${row.key.keyId}:${row.revision}`);
   }
 
-  // ---------- /share/v1 (Ola 3) y perfil público (Ola 4): varios archivos, una sola lectura ----------
+  // ---------- /share/v1 y perfil público: varios archivos, una sola lectura ----------
   // items: [{ beatId, slotKey }] (0..48) → [{ beatId, slotKey, access: Dto | null }] en el mismo orden. Un archivo sin clave usable también es
   // null aquí: un lote no falla entero por un archivo roto (lo cuenta deniedBy.FILE_KEY_MISSING). Con doorToken, la puerta del token tiene que
   // estar viva (si no, 404 entero); sin él (null) es el perfil público.
@@ -138,7 +138,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
   return Object.freeze({ issueSharedAccess, issueSharedAccessMany, metrics });
 }
 
-// Ensamblado (S8; Ola 3 S5): solo con BEATGALER_DOORS_ENABLED (exactamente `true`) existen las puertas; si no, null y sus rutas (las del
+// Ensamblado: solo con BEATGALER_DOORS_ENABLED (exactamente `true`) existen las puertas; si no, null y sus rutas (las del
 // dueño y /share/v1) responden 404 NOT_FOUND. Todo comparte una transacción de biblioteca y unos tokens de puerta (door-tokens, derivados
 // del anillo del servidor): el almacén de puertas, el acceso compartido, los packs y enlaces del dueño (share-store) y, con los arriendos
 // de visitante (visitorDirect; sin Direct B, null), la API pública (share-public). `fileKeys` es el del servidor (createFileKeys) y

@@ -1,15 +1,15 @@
 'use strict';
-// Ola 2 · puertas en SQL (DISENO-OLA2 §5; contrato §2.4, S6b). Dos cosas, ninguna decide el acceso (eso es doors.decideAccess):
+// Puertas en SQL. Dos cosas, ninguna decide el acceso (eso es doors.decideAccess):
 //  - loadFacts: los hechos que necesita la regla, leídos en la instantánea del DUEÑO que abre el llamador (shared-media). Solo puertas del
 //    dueño del beat: una puerta de otro dueño no se carga nunca, aunque su token coincida. El token llega ya como hash (sha256 hex); el
-//    token en claro no entra en SQL ni en logs. memberMatch solo por member_user_id (D8): las filas por e-mail quedan para más tarde.
+//    token en claro no entra en SQL ni en logs. memberMatch solo por member_user_id: las filas por e-mail quedan para más tarde.
 //  - Órdenes del dueño sobre sus puertas (createDoor, addMember, revokeMember, revokeDoor): en su `mutate` (era/época, lock de la biblioteca,
 //    cuarentena), idempotentes con access_door_requests (misma clave y mismo contenido → mismo resultado; distinto → 409 IDEMPOTENCY_MISMATCH),
 //    con la versión de la puerta como If-Match (otra → 409 VERSION_CONFLICT). Las reglas de cada tipo (siempre RESTRICTED, token obligatorio)
 //    las impone el trigger de 0054: su BGN04 llega como 409 CATALOG_NATIVE_RULE (library-tx). No tocan la revisión del catálogo.
-//  - Ola 3 (S2): doorCommands (las piezas de una orden, que comparte share-store para packs y enlaces) y resolveToken (hash → puerta, para
+//  - doorCommands (las piezas de una orden, que comparte share-store para packs y enlaces) y resolveToken (hash → puerta, para
 //    la API pública). Los tokens de PACK y LINK se derivan (door-tokens); aquí solo se guardan su sha256 y la versión de la clave.
-//  - Ola 4 (S3, DISENO-OLA4 §2.3):
+//  - Perfil público y retiradas:
 //    · Un beat con retirada BEAT activa (moderation_holds) no existe para ninguna puerta (beat null → 404 por PROFILE, PACK y LINK); el
 //      dueño no pasa por aquí y lo sigue oyendo. La puerta PROFILE solo alcanza si es la del perfil (catalog_public_profiles.profile_door_id),
 //      y beat.profileVisible es el predicado único de la galería pública (public-visibility.publicBeatSql: PUBLIC, sin retirada de beat,
@@ -18,7 +18,7 @@
 //    · insertDoorInTx: crea una puerta en la transacción del llamador (profiles.ensureProfileInTx crea así la PROFILE).
 //    · Toda orden que cambia una puerta (crear, revocar, miembros; también packs y enlaces de share-store) publica SHARING_CHANGED
 //      {all: true} en el feed: el punto amarillo (`shared`) puede haber cambiado en cualquier beat de la puerta. Sin subir la revisión: una
-//      revisión nueva invalidaría la selección de la que sale un Quick Pack (Ola 3: la selección sigue viva tras crear el pack).
+//      revisión nueva invalidaría la selección de la que sale un Quick Pack (la selección sigue viva tras crear el pack).
 // Sin red ni Telegram. Se construye solo con BEATGALER_DOORS_ENABLED (shared-media.buildDoors).
 
 const crypto = require('crypto');
@@ -127,7 +127,7 @@ async function insertDoorInTx(client, uid, { doorId = `door-${crypto.randomUUID(
   return doorDto(door);
 }
 
-// Las piezas de una orden del dueño sobre sus puertas, compartidas por este almacén y por share-store (packs y enlaces, S2).
+// Las piezas de una orden del dueño sobre sus puertas, compartidas por este almacén y por share-store (packs y enlaces).
 //  command(op, h, request, apply, finish?)  idempotente con access_door_requests: misma clave y mismo contenido → el resultado guardado
 //      con replay:true; distinto → 409 IDEMPOTENCY_MISMATCH. `apply` corre solo la primera vez y su resultado se guarda (≤ 16 KiB y nada
 //      derivable de un token); `finish(client, uid, result)` corre en la misma transacción las dos veces y su salida no se guarda.
@@ -260,7 +260,7 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
   }
 
   // ---------- POST /doors/:doorId/members ----------
-  // Da acceso a una cuenta (D8: solo por id de usuario). Repetir sobre un miembro activo no cambia nada; uno revocado vuelve a estar activo.
+  // Da acceso a una cuenta (solo por id de usuario). Repetir sobre un miembro activo no cambia nada; uno revocado vuelve a estar activo.
   // Una puerta revocada no admite miembros nuevos (404): revocar es definitivo.
   async function addMember({ userId, era, epoch, idempotencyKey, doorId, memberUserId, expectedVersion } = {}) {
     if (typeof doorId !== 'string' || !DOOR_ID_RE.test(doorId)) throw inputInvalid('DOOR_ID');

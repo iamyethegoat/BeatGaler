@@ -1,5 +1,5 @@
 'use strict';
-// T02 / V01-C — Guardas del helper de DB sin PostgreSQL real: cliente pg fake que cuenta conexiones.
+// Guardas del helper de DB sin PostgreSQL real: cliente pg fake que cuenta conexiones.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const db = require('../helpers/catalog-test-db.cjs');

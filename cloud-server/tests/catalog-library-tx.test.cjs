@@ -1,6 +1,6 @@
 'use strict';
 // Comportamiento de la transacción de biblioteca: read = instantánea + cuarentena + contexto; mutate = lock + cuarentena + congelada.
-// Excepciones del propietario: status (D13.4) sin cuarentena; round (D13.3) y continuePurge admiten una biblioteca congelada.
+// Excepciones del propietario: status sin cuarentena; round y continuePurge admiten una biblioteca congelada.
 const assert = require('node:assert/strict');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const { test } = require('node:test');

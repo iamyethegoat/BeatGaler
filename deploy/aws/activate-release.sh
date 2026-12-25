@@ -2,8 +2,8 @@
 # Activa en el host de producción una release Web + Cloud construida desde UN SHA de git (scripts/aws/deploy.sh la invoca por SSM).
 # Entradas (entorno): SHA (40 hex), CLOUD_URL, CLOUD_SHA256, WEB_URL, WEB_SHA256 (URLs S3 prefirmadas de solo lectura).
 # Garantías: nunca borra releases, estado ni configuración; respaldo previo de lo que reemplaza.
-# E5 (corte P10+P11+E6): PostgreSQL es la única autoridad de cuentas. No se exigen ni se copian archivos JSON de cuentas
-# (X123 retirado) y NO hay vuelta atrás automática: la release previa escribía cuentas en JSON y es incompatible con 0047.
+# PostgreSQL es la única autoridad de cuentas. No se exigen ni se copian archivos JSON de cuentas
+# y NO hay vuelta atrás automática: la release previa escribía cuentas en JSON y es incompatible con 0047.
 # Si la salud falla, se detienen los servicios y se pide restauración manual (PostgreSQL + release previa).
 set -euo pipefail
 umask 022

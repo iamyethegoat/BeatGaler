@@ -1,5 +1,5 @@
 'use strict';
-// E70 — Direct B: cableado HTTP del plano directo con módulos FALSOS (sin red externa, sin PostgreSQL) + validaciones puras de direct.js.
+// Direct B: cableado HTTP del plano directo con módulos FALSOS (sin red externa, sin PostgreSQL) + validaciones puras de direct.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
@@ -69,7 +69,7 @@ test('rutas Direct B: sesión sin cabeceras X-Catalog; ticket/informe/recibo con
     assert.equal((await raw(port, 'POST', '/catalog/v1/operations/top-1/parts/m0/send-report', { headers: H, body: { attempt: 1, outcome: 'BAD' } })).body.code, 'INPUT_INVALID');
     r = await raw(port, 'PUT', '/catalog/v1/operations/top-1/parts/m0/direct-receipt', { headers: H, body: { attempt: 2, receipt: { messageId: 9, size: 3 } } });
     assert.deepEqual([r.status, calls.at(-1)[1].attempt, calls.at(-1)[1].receipt], [200, 2, { messageId: 9, size: 3 }]);
-    // E77: no existen rutas de bytes (capacidad, subida, PROJECT por Cloud ni medios por token): 501 explícito
+    // No existen rutas de bytes (capacidad, subida, PROJECT por Cloud ni medios por token): 501 explícito
     for (const [m, p] of [['POST', '/catalog/v1/operations/top-1/parts/m0/capability'], ['PUT', `/catalog/v1/transfer/upload/${'T'.repeat(43)}`], ['PUT', '/catalog/v1/operations/top-1/parts/PROJECT:0/project'], ['GET', `/catalog/v1/media/${'T'.repeat(43)}`]]) assert.equal((await raw(port, m, p, { headers: H })).status, 501, `${m} ${p}`);
     // lectura: el acceso solo autoriza y devuelve referencias; el parámetro ?direct ya no existe
     await raw(port, 'POST', '/catalog/v1/files/f-1/access?direct=1', { headers: H });
@@ -190,7 +190,7 @@ test('direct.js sesión: si el bot deja de ser elegible, la renovación devuelve
   assert.equal(d.metrics.handovers, 1);
 });
 
-// E73 (C): precalentamiento acotado, secuencial y fail-soft de la autorización permanente de los próximos bots que tomaría un arriendo.
+// Precalentamiento acotado, secuencial y fail-soft de la autorización permanente de los próximos bots que tomaría un arriendo.
 test('direct.js prewarm: los candidatos de drawers (límite), sin vinculación, secuencial con pausa, se detiene en el primer fallo y nunca lanza', async () => {
   const asked = []; const sourced = []; const bound = []; const sleeps = []; let active = 0; let maxActive = 0;
   const drawers = { leaseForTicket: never, async prewarmCandidates(n) { asked.push(n); return ['Bot20', 'Bot21', 'Bot22'].slice(0, n); }, async liveDrawers() { return [{ chatId: '-1002', writable: false }, { chatId: '-1001', writable: true }]; } };
@@ -216,7 +216,7 @@ test('direct.js prewarm: los candidatos de drawers (límite), sin vinculación, 
   assert.deepEqual(await createCatalogDirect({ ...sqlFree, pool: { connect: never, query: never }, drawers }).prewarm(), []);
 });
 
-// ---------- Ola 6 · S8: el colaborador usa su sesión Direct sobre la parte del dueño ----------
+// ---------- el colaborador usa su sesión Direct sobre la parte del dueño ----------
 test('S8 colaborador: ticket, informe y recibo con su arriendo y su bot sobre la parte del dueño, con el tope de PROJECT del dueño; el dueño no avanza esa parte', async () => {
   const h = { userId: 'guest', grantId: 'g', webSessionHash: HASH, sessionId: SID, era: 'e', epoch: '1', operationId: 'top-1', partKey: 'm' };
   const part = { delegated: true, role: 'PROJECT', op_status: 'PREPARED', dispatch_state: 'PENDING', sender_id: 'UNBOUND', chat_id: '-1001', declared_size: '100', plain_size: '84' };

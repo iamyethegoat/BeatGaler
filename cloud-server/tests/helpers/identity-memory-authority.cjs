@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P8-A in the REAL composition (X80-C §3 «puerto memoria por inyección explícita en composición del server.js real»).
+// The memory account port in the REAL composition of server.js.
 // Builds an authority with the shape of identity-authority.createIdentityAuthority over the memory port of
 // identity-memory.cjs, plus memory installations/vaults and a memory durable-quota store, and injects it into server.js
 // through cloud-authority-boot.injectAccountAuthorityForTests. Tests only: the injection is refused in production.
@@ -52,7 +52,7 @@ function createMemoryAuthority({ accountOverrides = {}, sessionOverrides = {} } 
   const port = assertCompletePort(Object.freeze({
     ...fixture.port.sessions,
     ...sessionOverrides,
-    // The memory port holds no pending signups (P4 needs PostgreSQL): no email is ever blocked by one.
+    // The memory port holds no pending signups (they need PostgreSQL): no email is ever blocked by one.
     accounts: Object.freeze({ ...fixture.port.accounts, signupGate: async () => ({ blocked: false }), ...accountOverrides }),
     installations, vaults,
   }));
@@ -64,10 +64,10 @@ function createMemoryAuthority({ accountOverrides = {}, sessionOverrides = {} } 
     port, oauthFlows, epoch: EPOCH, actorOf,
     mfa: Object.freeze({ provePassword: mfa.provePassword, factorProof: mfa.factorProof,
       clearExpiredSetups: mfa.clearExpiredSetups }),
-    // D8 needs the P5 evidence and the guard epoch of PostgreSQL: here both fail closed.
+    // Provider links need the OAuth evidence and the guard epoch of PostgreSQL: here both fail closed.
     verifyProviderReauth: unavailable,
     completeProviderReauth: unavailable,
-    // Ola 3: the public name of an owner (identity-account-profile.publicNameOf); the memory port knows none.
+    // The public name of an owner (identity-account-profile.publicNameOf); the memory port knows none.
     publicName: async () => null,
     isOpen: () => open,
     closedReason: () => (open ? null : 'CLOSED'),

@@ -1,7 +1,7 @@
 'use strict';
-// Ola 3 · S3 — la API pública /share/v1 (share-public + shared-media.issueSharedAccessMany) contra PostgreSQL real aislado
+// La API pública /share/v1 (share-public + shared-media.issueSharedAccessMany) contra PostgreSQL real aislado
 // (`node scripts/catalog-check.cjs integration`). Beats sembrados como el navegador (Direct B sobre el Telegram FAKE); las puertas PACK y LINK se
-// insertan en SQL tal como las dejará el almacén del dueño (S2), y la resolución del token y los arriendos de visitante (S4) son dobles.
+// insertan en SQL tal como las dejará el almacén del dueño, y la resolución del token y los arriendos de visitante son dobles.
 // Cubre el SQL propio: página (beats ACTIVE en orden, título, MASTER para cada beat), puerta viva o 404 (PAUSED, caducada,
 // REVOKED, dueño en cuarentena), acceso por ítem, contador de reproducciones, y el token fuera de los logs. Etiqueta FAKE.
 const test = require('node:test');
@@ -87,7 +87,7 @@ async function seedBeat(pool, m, lib, name) {
   return op.beatId;
 }
 const beatVersion = async (pool, lib, beatId) => (await pool.query('SELECT version::text AS version FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [lib.userId, beatId])).rows[0].version;
-// Una puerta con token como la dejará el almacén del dueño (S2): solo el hash del token y la versión de la clave que lo derivó.
+// Una puerta con token como la dejará el almacén del dueño: solo el hash del token y la versión de la clave que lo derivó.
 async function tokenDoor(pool, lib, { kind, beatIds, title = null }) {
   const token = crypto.randomBytes(16).toString('base64url');
   const doorId = `door-${crypto.randomUUID()}`;
@@ -98,7 +98,7 @@ async function tokenDoor(pool, lib, { kind, beatIds, title = null }) {
     [lib.userId, doorId, beatIds]);
   return { token, doorId };
 }
-// door-store.resolveToken (S2) mínimo: el dueño, la puerta y el tipo del hash, en cualquier estado.
+// door-store.resolveToken mínimo: el dueño, la puerta y el tipo del hash, en cualquier estado.
 const resolveToken = async (queryable, tokenHash) => {
   const r = (await queryable.query('SELECT owner_user_id, door_id, kind FROM access_doors WHERE token_hash = $1', [tokenHash])).rows[0];
   return r ? { ownerId: r.owner_user_id, doorId: r.door_id, kind: r.kind } : null;

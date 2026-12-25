@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S8: saved copies over real HTTP in loopback, with the catalog and social routers mounted on the same real services as in the
+// Saved copies over real HTTP in loopback, with the catalog and social routers mounted on the same real services as in the
 // Cloud, against the throwaway PostgreSQL that `node scripts/run-cloud-tests.mjs --integration` creates for this file (DATABASE_URL).
 // Files are seeded as the browser does, on the FAKE Telegram (helpers/catalog-copies-lab.cjs). The session is a Bearer naming the user
 // (the session resolver and CSRF are covered with the real Cloud boot in social-routes.test.cjs). Covers: flag off → 404 and
@@ -80,7 +80,7 @@ test('S8 por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inb
     assert.deepEqual((await on.call(V, 'GET', `/social/v1/relationship/${A.userId}`)).body, { relationship: 'FRIEND' });
 
     // A comparte por un enlace; V lo escucha y lo guarda
-    // Desde la Ola 3 los enlaces nacen en share-store (no por POST /doors).
+    // Los enlaces nacen en share-store (no por POST /doors).
     const door = { body: await linkFor(m, A, beat) };
     const shared = { ownerId: shareOwnerRef(tokenHashOf(door.body.doorToken), A.userId), beatId: beat, doorToken: door.body.doorToken };
     assert.equal((await on.call(V, 'POST', `/catalog/v1/shared/${A.userId}/beats/${beat}/files/MASTER/access`, { body: { doorToken: door.body.doorToken } })).status, 201);

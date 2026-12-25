@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · S6b — almacén de puertas sin base de datos: forma de los hechos que recibe decideAccess, caché de tipos y validación de las órdenes
+// Almacén de puertas sin base de datos: forma de los hechos que recibe decideAccess, caché de tipos y validación de las órdenes
 // antes de abrir la transacción. La semántica SQL (puertas de otro dueño, token, miembros, idempotencia, versión, BGN04) se prueba contra
 // PostgreSQL en catalog-doors.integration.cjs (CI).
 const test = require('node:test');
@@ -264,7 +264,7 @@ test('Cowork edit is bound to owner plan, grant, generation and version even wit
   }
 });
 
-// S6b: the invite link without a database. A scripted client holds one catalog_cowork row; PostgreSQL semantics are covered in
+// The invite link without a database. A scripted client holds one catalog_cowork row; PostgreSQL semantics are covered in
 // catalog-doors.integration.cjs.
 test('Cowork invite link: derived token, only its hash stored, uniform 404, one guest, friendship and no wasted link', async () => {
   const { createCowork } = require('../../catalog/cowork');

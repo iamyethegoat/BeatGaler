@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · S5 — /share/v1 en el Cloud compuesto (server.js → cloud-boot → server-core). Sin PostgreSQL de catálogo: el servicio público es
+// /share/v1 en el Cloud compuesto (server.js → cloud-boot → server-core). Sin PostgreSQL de catálogo: el servicio público es
 // un doble que el ensamblado entrega como el real (catalog-assembly.assembleServerCatalog → services.doors.sharePublic).
 //  - (3) Montado ANTES del resolutor de sesión: una cookie de sesión caducada no cambia nada (200, sin Set-Cookie; el resolutor respondería
 //    401 y borraría las cookies).

@@ -1,5 +1,5 @@
 'use strict';
-// T06 — Cursores firmados (C12 §4.2): firma, canonicidad, kid, tamaño, claves del entorno. Sin red ni DB.
+// Cursores firmados: firma, canonicidad, kid, tamaño, claves del entorno. Sin red ni DB.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');

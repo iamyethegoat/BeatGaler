@@ -5,7 +5,7 @@ const { CatalogQueryError } = require('./cursor');
 const { SEARCH_TEXT_SEP } = require('./beat-projection');
 
 const NAME_COLLATION = 'catalog_name_icu_und_v1';
-// ---------- tuplas de orden (C12 §4.3): todas ASC para comparar filas; rating como 255 - rating_display ----------
+// ---------- tuplas de orden: todas ASC para comparar filas; rating como 255 - rating_display ----------
 const TUPLES = Object.freeze({
   manual: ['b.manual_rank', 'b.beat_id COLLATE "C"'],
   rating: ['(255 - b.rating_display)', 'b.manual_rank', 'b.beat_id COLLATE "C"'],
@@ -138,7 +138,7 @@ function filterSql(f, params, mode = f.q ? (searchMode(f.q) === 'GRAMS' ? 'FIELD
           AND t.label = ANY(${p}::text[]))`,
     );
   }
-  // Ola 4: la fila de compartir del beat (sin fila: suelto y PRIVATE). La carpeta usa su índice parcial (dueño, carpeta).
+  // La fila de compartir del beat (sin fila: suelto y PRIVATE). La carpeta usa su índice parcial (dueño, carpeta).
   const sharing = (cond) =>
     `EXISTS (SELECT 1 FROM catalog_beat_sharing s WHERE s.owner_user_id = b.user_id AND s.beat_id = b.beat_id AND ${cond})`;
   if (f.folder) {
@@ -178,7 +178,7 @@ function tupleSelect(sort) {
   return TUPLE_TEXT[sort].map((c, i) => `${c} AS k${i}`).join(', ');
 }
 
-// ---------- Ola 6 · galería mixta: la tupla de una fila compartida y la unión de las dos ramas ----------
+// ---------- galería mixta: la tupla de una fila compartida y la unión de las dos ramas ----------
 // Una fila compartida ordena con la misma tupla que las mías: en el conjunto compartido (cowork-gallery.sharedSetSql) rating_display es MI
 // puntuación personal del beat (0094), nunca la del dueño. El desempate final es el dueño (COLLATE "C"), así (tupla, dueño) es un orden
 // total estricto entre bibliotecas y los cursores no repiten ni saltan filas. MIX_CURSOR marca la tupla: un cursor mixto de antes de las

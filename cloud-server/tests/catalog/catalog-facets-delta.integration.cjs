@@ -1,5 +1,5 @@
 'use strict';
-// T20-N — Facetas por delta (cloud-server/catalog/facets.js) contra PostgreSQL real aislado.
+// Facetas por delta (cloud-server/catalog/facets.js) contra PostgreSQL real aislado.
 //  1. Secuencia aleatoria con semilla fija (patch de tags, trash, restore, bulk add/remove de tags, bulk trash, rename con fusión,
 //     import/replace de operations si aplica) sobre una biblioteca pequeña con colisiones de norm_key y empates de representante:
 //     igualdad EXACTA de catalog_facets frente al recómputo completo (oráculo) y de los grupos frente a tags+beats tras CADA paso.

@@ -6,7 +6,7 @@ const { notFound } = require('./cursor');
 const { CREATED, CREATED_UNLESS_REPLAY, ifMatchVersion } = require('./http');
 
 function sharingBlocks({ doors, social, copies, cowork }) {
-  // Ola 6: {grantId} pide el acceso como colaborador de ese permiso (sin token); sin Cowork, el mismo 404 que una ruta inexistente.
+  // {grantId} pide el acceso como colaborador de ese permiso (sin token); sin Cowork, el mismo 404 que una ruta inexistente.
   const grantOf = (b) => {
     const grantId = b.grantId ?? null;
     if (grantId !== null && !cowork) throw notFound('route');
@@ -38,7 +38,7 @@ function sharingBlocks({ doors, social, copies, cowork }) {
       rows: [['post', '/inbox/send', ({ order, b }) => social.send({ ...order(), beatIds: b.beatIds, toUserIds: b.toUserIds }), CREATED]],
     },
     {
-      // Quick Packs y enlaces de un beat (Ola 3, §3.2): las mismas reglas de órdenes; el token nunca viaja, solo su ruta (/p/…, /l/…).
+      // Quick Packs y enlaces de un beat: las mismas reglas de órdenes; el token nunca viaja, solo su ruta (/p/…, /l/…).
       openIf: Boolean(doors),
       rows: [
         ['get', '/shares', ({ userId }) => doors.shares.summary({ userId })],
@@ -69,7 +69,7 @@ function sharingBlocks({ doors, social, copies, cowork }) {
       ],
     },
     {
-      // Copias guardadas (Ola 5): sin amigos ni Inbox (copies = null), 404.
+      // Copias guardadas: sin amigos ni Inbox (copies = null), 404.
       openIf: Boolean(copies),
       rows: [
         [

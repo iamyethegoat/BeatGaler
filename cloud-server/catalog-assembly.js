@@ -19,10 +19,10 @@ const { createPublicGallery } = require('./catalog/public-gallery');
 const { createModeration } = require('./catalog/moderation');
 const { enabled: coworkOn } = require('./catalog/cowork-access');
 
-// Ola 2: lo que las operaciones y el MAIN necesitan de los cajones es solo SQL (a qué cajón escribir y qué se guardó en él).
+// Lo que las operaciones y el MAIN necesitan de los cajones es solo SQL (a qué cajón escribir y qué se guardó en él).
 const DRAWER_SQL = Object.freeze({ writeDrawerFor, recordStored });
 
-// Ola 6 · S8: lo que una operación delegada a un colaborador necesita para volver a comprobar su permiso: los hechos de las puertas (solo
+// Lo que una operación delegada a un colaborador necesita para volver a comprobar su permiso: los hechos de las puertas (solo
 // SQL, sin tokens) y los cerrojos sociales. Solo con Cowork encendido (historial, amigos y la bandera); si no, null y operations.cowork
 // también: ninguna consulta nombra Cowork. Lo usan el Cloud y el worker, que instala las operaciones delegadas ya verificadas.
 function coworkOperationPorts(config, catalogConfig) {
@@ -34,17 +34,17 @@ function coworkOperationPorts(config, catalogConfig) {
 
 // fileKeys: claves de archivo envueltas con el anillo del servidor; null en el worker (sin anillo: crear operaciones → 503).
 function configureCatalogServices(config, catalogConfig, fileKeys) {
-  // Ola 6: con Cowork, la galería mixta resuelve el plan de cada dueño que me compartió algo (sin bandera no se usa).
+  // Con Cowork, la galería mixta resuelve el plan de cada dueño que me compartió algo (sin bandera no se usa).
   const queries = catalogQueries.buildCatalogQueries(config ? { ...config, catalogConfig, resolveAccess: accessRuntime.catalogAccess } : null);
-  // Ola 8: con BEATGALER_LOOKS_ENABLED, nada se hace público sin «Create profile» (también en el worker, que corre los lotes).
+  // Con BEATGALER_LOOKS_ENABLED, nada se hace público sin «Create profile» (también en el worker, que corre los lotes).
   const commands = catalogCommands.buildCatalogCommands(config ? { ...config, catalogConfig, lookGate: require('./looks/public-gate').lookGateOf(catalogConfig) } : null);
-  // T09: la cuota usa Access (quotas.max_beats; null = sin límite comercial, con tope de uso razonable).
+  // La cuota usa Access (quotas.max_beats; null = sin límite comercial, con tope de uso razonable).
   const operations = catalogOperations.buildCatalogOperations(config ? { ...config, catalogConfig, resolveAccess: accessRuntime.catalogAccess, drawers: DRAWER_SQL, fileKeys,
     cowork: coworkOperationPorts(config, catalogConfig) } : null);
   return { queries, commands, operations };
 }
 
-// Ola 6 (ADR 0009): historial de versiones (BEATGALER_HISTORY_ENABLED) y Cowork (además BEATGALER_COWORK_ENABLED, que exige historial y
+// Historial de versiones (BEATGALER_HISTORY_ENABLED) y Cowork (además BEATGALER_COWORK_ENABLED, que exige historial y
 // amigos). Apagados: null y sus rutas responden 404. El historial del dueño va por su sesión (su biblioteca); Cowork reúne los permisos
 // (invitar, enlace, aceptar, cerrar), las ediciones del colaborador, sus lecturas, el historial que lee (sin restaurar) y sus estrellas
 // personales, todo en la biblioteca del dueño validado.
@@ -73,7 +73,7 @@ function assembleOla6({ pool, authority, catalogConfig, fileKeys, keyring, queri
 }
 
 function configurePurge(config, gateway, journalDir) {
-  // C9: el journal externo es obligatorio para cualquier borrado físico.
+  // El journal externo es obligatorio para cualquier borrado físico.
   return catalogPurge.buildCatalogPurge(config ? {
     ...config,
     gateway,
@@ -81,9 +81,9 @@ function configurePurge(config, gateway, journalDir) {
   } : null);
 }
 
-// Ola 4: perfiles, carpetas, galería pública y denuncias. Solo existen con las puertas (BEATGALER_DOORS_ENABLED): sin ellas,
+// Perfiles, carpetas, galería pública y denuncias. Solo existen con las puertas (BEATGALER_DOORS_ENABLED): sin ellas,
 // null y sus rutas responden 404. Las lecturas públicas van en la instantánea del dueño con un tope total (API_TIMEOUT_MS).
-// lookGate: «nada público sin perfil» (Ola 8, looks/public-gate.js) o null; looks: la foto del dueño en la página pública (o null);
+// lookGate: «nada público sin perfil» (looks/public-gate.js) o null; looks: la foto del dueño en la página pública (o null);
 // planTagOf: el nombre del plan del dueño en su página pública (o null: no se dice).
 function assemblePublicSide({ pool, authority, doors, queries, lookGate = null, looks = null, planTagOf = null, store = false }) {
   if (!doors) return null;
@@ -146,7 +146,7 @@ async function assembleServerCatalog({ ctx, env, onGatewayConfigured, keyring = 
     console.warn('[catalog] OWNER_RISK_ACCEPTED: unrotated Telegram tokens reused; G2 NOT_PROVEN; E8 residual risk');
   }
 
-  // T16: sin gateway de medios, transferencias 503 y jobs en reintento.
+  // Sin gateway de medios, transferencias 503 y jobs en reintento.
   const gatewayRuntime = catalogGateway.gatewayFromEnv({ pool: authority ? pool : null, env, catalogConfig, log: console });
   // El cierre PostgreSQL debe conocer el gateway aun si falla una configuración posterior.
   onGatewayConfigured(gatewayRuntime);
@@ -155,13 +155,13 @@ async function assembleServerCatalog({ ctx, env, onGatewayConfigured, keyring = 
   const media = catalogMedia.buildCatalogMedia(config && { ...config, fileKeys });
   const purge = configurePurge(config, mediaGateway, journalDir);
 
-  // Direct B (E70): apagado por defecto. En producción exige el dictamen G2 o riesgo aceptado.
+  // Direct B: apagado por defecto. En producción exige el dictamen G2 o riesgo aceptado.
   if (directFlag && catalogConfig.production && !catalogConfig.g2Approved && !reusedBotRiskAccepted) {
     throw new Error('STOP-GATE: BEATGALER_CATALOG_DIRECT_ENABLED=true in production requires proven G2 or owner-accepted unrotated-bot risk; refusing to start.');
   }
-  // Ola 2: los arriendos de bots de los cajones (solo con Direct B; sin ellos, sesiones, tickets y MAIN responden 503 DRAWERS_NOT_READY).
+  // Los arriendos de bots de los cajones (solo con Direct B; sin ellos, sesiones, tickets y MAIN responden 503 DRAWERS_NOT_READY).
   const drawers = directFlag && authority ? createDrawers({ pool, log: console.warn }) : null;
-  // E75: el gateway solo comprueba el mensaje publicado por el navegador.
+  // El gateway solo comprueba el mensaje publicado por el navegador.
   const prefixPacks = catalogPrefixPacks.buildPrefixPacks(authority ? {
     pool, authority, gateway: mediaGateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, log: console.warn,
   } : null);
@@ -173,31 +173,31 @@ async function assembleServerCatalog({ ctx, env, onGatewayConfigured, keyring = 
   const direct = catalogDirect.buildCatalogDirect(drawers && operations ? {
     pool, authority, operations, drawers, resolveProjectAccess: accessRuntime.projectAccess, sessionSource, bindBuilder, log: console.warn,
   } : null);
-  // Ola 3: los visitantes sin cuenta de un pack o enlace arriendan bots VISITOR (solo leen los cajones); solo con puertas y Direct B.
+  // Los visitantes sin cuenta de un pack o enlace arriendan bots VISITOR (solo leen los cajones); solo con puertas y Direct B.
   const visitorDirect = catalogConfig.doorsEnabled && drawers
     ? createVisitorDirect({ drawers: createDrawers({ pool, principal: 'VISITOR', log: console.warn }), sessionSource, bindBuilder, log: console.warn })
     : null;
-  // Puertas de acceso compartido (Ola 2) y packs y enlaces (Ola 3): solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
+  // Puertas de acceso compartido y packs y enlaces: solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
   const doors = require('./catalog/shared-media').buildDoors({
     catalogConfig, enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: accessRuntime.catalogAccess, visitorDirect, ownerNameOf, log: console.warn,
   });
-  // Ola 5: amigos, Inbox, Send to friend (con las puertas) y copias guardadas (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null: /social/v1 y POST /copies responden 404.
+  // Amigos, Inbox, Send to friend (con las puertas) y copias guardadas (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null: /social/v1 y POST /copies responden 404.
   // El catálogo no importa social/: guardar una copia recibe aquí el Inbox para avisar al autor.
   const social = catalogConfig.socialEnabled && authority ? require('./social/routes').buildSocial({ pool, profiles: require('./catalog/social-profiles'), ...(doors?.doorStore && { doorStore: doors.doorStore }) }) : null;
   const copies = social ? require('./catalog/saved-copies').createSavedCopies({ pool, authority, catalogConfig, fileKeys, resolveAccess: accessRuntime.catalogAccess, inbox: social.inbox }) : null;
   const stopInboxSweep = social
     ? require('./social/inbox-sweep').startInboxSweep({ inbox: social.inbox, log: (event, fields) => console.warn(`[social] ${event} ${JSON.stringify(fields)}`) })
     : null;
-  // Ola 8: la foto de perfil por capas (BEATGALER_LOOKS_ENABLED, con PostgreSQL); si no, null y /looks/v1 responde 404. Con el Inbox (Ola 5)
+  // La foto de perfil por capas (BEATGALER_LOOKS_ENABLED, con PostgreSQL); si no, null y /looks/v1 responde 404. Con el Inbox
   // avisa de las piezas desbloqueadas (0113); sin él, la pantalla de desbloqueo de la Web basta.
   const looks = catalogConfig.looksEnabled && authority
     ? require('./looks/routes').buildLooks({ pool, store: require('./auth-durable-abuse-controls').createDurableRateLimitStore(pool), inbox: social ? social.inbox : null })
     : null;
-  // Ola 8 en el lado público: la foto del dueño en su página y, con la bandera, nada público sin «Create profile».
+  // El lado público: la foto del dueño en su página y, con la bandera, nada público sin «Create profile».
   const publicSide = assemblePublicSide({ pool, authority, doors, queries, lookGate: looks ? require('./looks/public-gate').lookGateOf(catalogConfig) : null,
     looks: looks ? Object.freeze({ looksInTx: require('./looks/looks').looksInTx, hasInTx: require('./looks/public-gate').hasLookProfileInTx }) : null,
     planTagOf: (userId) => accessRuntime.publicPlanTag(pool, userId), store: Boolean(catalogConfig.storeEnabled && authority) });
-  // Ola 7: la tienda de beats (BEATGALER_STORE_ENABLED, con las puertas); si no, null y sus rutas responden 404.
+  // La tienda de beats (BEATGALER_STORE_ENABLED, con las puertas); si no, null y sus rutas responden 404.
   const store = catalogConfig.storeEnabled && authority && doors
     ? require('./store').buildStoreServices({ pool, authority, keyring, fileKeys, env, webOrigin: require('./billing-web-checkout-runtime').callbackOrigin(env),
       sharePublic: doors.sharePublic ?? null, inbox: social ? social.inbox : null, sendMail, log: console.warn })
@@ -209,7 +209,7 @@ async function assembleServerCatalog({ ctx, env, onGatewayConfigured, keyring = 
     ? require('./drawer-operator').startMembershipMonitor({ operator: membershipMonitorOperator({ pool, log: monitorLog }), log: monitorLog })
     : null;
 
-  // E73: precalentamiento en segundo plano, sin bloquear el arranque ni /readyz. Ola 3: después, los bots VISITOR (con la misma bandera; 0
+  // Precalentamiento en segundo plano, sin bloquear el arranque ni /readyz. Después, los bots VISITOR (con la misma bandera; 0
   // apaga los dos), para que ningún visitante pague el login del bot.
   if (direct && maxBots > 0) {
     const timer = setTimeout(() => {
@@ -221,8 +221,8 @@ async function assembleServerCatalog({ ctx, env, onGatewayConfigured, keyring = 
   return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, publicSide, social, copies, history, cowork, stopMembershipMonitor, stopInboxSweep, looks, store };
 }
 
-// E5 · P10: the worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact
-// schema and the live Cloud before calling this; here only the catalog is assembled. Ola 2: no keyring (fileKeys null).
+// The worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact
+// schema and the live Cloud before calling this; here only the catalog is assembled. No keyring (fileKeys null).
 async function assembleWorkerCatalog({ ctx, env }) {
   const { pool, config: catalogConfig } = ctx;
   const authority = createCatalogAuthority({ pool });

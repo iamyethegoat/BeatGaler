@@ -1,5 +1,5 @@
 'use strict';
-// T10 — Unidad del worker con operaciones/transporte falsos: concurrencia acotada, clasificación transitorio/permanente, lease fenced,
+// Unidad del worker con operaciones/transporte falsos: concurrencia acotada, clasificación transitorio/permanente, lease fenced,
 // reglas de reconciliación (0 → incierto sin reenvío, 1 → adopta, >1 → BLOCKED), shutdown sin borrar jobs. Sin red ni DB.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -145,7 +145,7 @@ test('reconciliación: 0 coincidencias → incierto (retry 60 s, sin reenvío), 
   assert.ok(f.jobs.some((j) => j.kind === 'TRANSFER_COMMIT' && j.operationId === 'top-2'));
   assert.equal(w.metrics.reconcileUncertain, 1);
   assert.equal(f.log.filter((l) => l[0] === 'receipt' && l[1] === 'c').length, 0, 'ambiguo: no se elige ni se borra');
-  // E5 opción A: sin prueba de unicidad (gateway real de búsqueda) una sola coincidencia NO se adopta: bloqueo para revisión, sin recibo/commit/borrado.
+  // Sin prueba de unicidad (gateway real de búsqueda) una sola coincidencia NO se adopta: bloqueo para revisión, sin recibo/commit/borrado.
   const h = fakeOps({ jobs: [job('n0', 'TRANSFER_RECONCILE', { partKey: 'a' }), job('n1', 'TRANSFER_RECONCILE', { partKey: 'b' }, { userId: 'u2', operationId: 'top-2' })] });
   h.setPart('top-1', 'a', { part_key: 'a', random_id: '11', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'DISPATCHED', receipt_json: null });
   h.setPart('top-2', 'b', { part_key: 'b', random_id: '11', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'DISPATCHED', receipt_json: null });
@@ -319,7 +319,7 @@ test('subida masiva: mientras avanza no espera la pausa entera, y nunca pasa de 
   assert.deepEqual((await run(verifies(['u1']), down)).slice(0, 3), [1000, 1000, 1000]);
 });
 
-// ---------- Ola 6 · S8: instalación de la operación de un colaborador ----------
+// ---------- instalación de la operación de un colaborador ----------
 test('S8 el commit de una operación delegada usa el actor y el permiso persistidos y no recurre al dueño; apagado, ni consulta ni colaborador', async () => {
   for (const [cowork, delegated] of [[true, true], [true, false], [false, true]]) {
     const f = fakeOps({ jobs: [job('commit', 'TRANSFER_COMMIT', { actorId: 'intruder', grantId: 'other' })] });
