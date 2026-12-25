@@ -1,6 +1,7 @@
 "use strict";
 
 require('dotenv').config({ quiet: true });
+const { setTimeout: delay } = require('node:timers/promises');
 const { getRuntimeEnv, serverEnv } = require('./runtime-env');
 const express = require("express");
 const { prepareCloudBoot, prepareCloudCatalog } = require("./cloud-boot");
@@ -31,6 +32,8 @@ const { createPurchaseReporter } = require("./billing-purchase-analytics");
 const reconciliationRuntime = require("./billing-reconciliation-runtime");
 const { installRuntimeOperability, configureRuntimeDependencies } = require("./runtime-operability");
 const { operationsRuntime } = require('./operations-runtime');
+const { recordError } = require('./error-log');
+const { installProcessGuards } = require('./process-guards');
 
 const { assembleServerCatalog } = require("./catalog-assembly");
 const { readCatalogConfig } = require("./catalog/config");
@@ -62,6 +65,14 @@ async function start(boot) {
   // tombstones → compose the PostgreSQL account authority. Only a test may inject the P8-A memory authority, explicitly
   // (takeAccountAuthorityBoot refuses it in production).
   const runtime = guardContext.entries.runtime;
+  // Any stop that is not a signal: drain HTTP, close PostgreSQL and exit with code 1.
+  boot.stop = reason => {
+    process.exitCode = 1;
+    if (runtime.shutdown) runtime.shutdown(reason);
+    // Durante el arranque todavía no existe un servidor HTTP que pueda drenar.
+    else setTimeout(() => process.exit(1), runtime.config.shutdownGraceMs + 5000).unref();
+    return closePostgres?.();
+  };
   const portAlerts = createPortAlerts({ sink: event => console.error(`[identity] ${JSON.stringify(event)}`) });
   const bootAuthority = authorityBoot.takeAccountAuthorityBoot(env);
   const booted = await bootAuthority({
@@ -89,14 +100,7 @@ async function start(boot) {
     // The authority is already closed (P5 empty, no new transaction) when this runs: drain HTTP and exit.
     onLost: () => {
       console.error('[control-plane] STOP-ENV CLOUD_AUTHORITY_LOCK_LOST');
-      process.exitCode = 1;
-      if (runtime.shutdown) {
-        runtime.shutdown('CLOUD_AUTHORITY_LOCK_LOST');
-      } else {
-        // Durante el arranque todavía no existe un servidor HTTP que pueda drenar.
-        setTimeout(() => process.exit(1), runtime.config.shutdownGraceMs + 5000).unref();
-      }
-      void closePostgres?.();
+      void boot.stop('CLOUD_AUTHORITY_LOCK_LOST');
     },
     log: message => console.log(message),
   });
@@ -108,8 +112,9 @@ async function start(boot) {
     if (!externalWaitPool || externalWaitPool === pool) throw new Error("Distinct PostgreSQL external wait pool is required.");
     closePostgres = installPostgresShutdown(pool, process, { externalWaitPool, beforeClose: async () => {
       stopping = true;
+      // The mail in flight reports to the authority: it ends first (5 s at most), or a sent mail would go out again.
+      await Promise.race([account?.stopWorker(), delay(5000, null, { ref: false })]);
       identity?.close('SHUTDOWN');
-      await account?.stopWorker();
       await moderationMail?.stop();
       await stopCatalogTimers?.();
       await catalogGatewayRuntime?.close?.();
@@ -201,10 +206,13 @@ async function start(boot) {
   }
 }
 
-const boot = { serving: false, closePools: null };
+const boot = { serving: false, closePools: null, stop: () => process.exit(1) };
+if (require.main === module) installProcessGuards({ stop: reason => boot.stop(reason) });
 start(boot).catch(async (error) => {
+  recordError('startup', error);
   console.error("[control-plane] startup failed; cloud-server will not start:", error?.message || String(error));
   process.exitCode = 1;
-  // As in `main`: until the core may answer requests, a failed start closes its pools; afterwards the usual shutdown does.
-  if (!boot.serving) await boot.closePools?.().catch(() => {});
+  // Until the core may answer requests, a failed start closes its pools; afterwards it stops like any running Cloud.
+  if (boot.serving) await boot.stop('STARTUP_FAILED');
+  else await boot.closePools?.().catch(() => {});
 });

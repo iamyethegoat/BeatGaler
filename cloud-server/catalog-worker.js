@@ -11,6 +11,8 @@ const { postgresConfig } = require('./postgres-runtime-config');
 const { assembleWorkerCatalog } = require('./catalog-assembly');
 const { assertAccountAuthorityConfig, assertExactSchema } = require('./cloud-authority-boot');
 const { guardEpoch } = require('./identity-accounts');
+const { recordError } = require('./error-log');
+const { installProcessGuards } = require('./process-guards');
 
 // E5 · P10 (§10.3): the worker starts AFTER the Cloud, on the exact schema, without migrating or decrypting accounts.
 // A live Cloud is the single holder of the authority lock with a published epoch; without it the worker refuses.
@@ -39,19 +41,20 @@ async function main() {
   if (!catalog) return 2;
   const { worker, gatewayRuntime, mediaGateway } = catalog;
   let shuttingDown = false;
-  const shutdown = async (signal) => {
+  const shutdown = async (signal, code = 0) => {
     if (shuttingDown) return; shuttingDown = true;
     console.log(`[catalog-worker] ${signal}: stopping (leases and checkpoints stay durable)`);
     await worker.stop();
     await gatewayRuntime?.close?.();
     await pool.end().catch(() => {});
-    process.exit(0);
+    process.exit(code);
   };
+  installProcessGuards({ stop: (reason) => shutdown(reason, 1) });
   process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
   process.on('SIGINT', () => { void shutdown('SIGINT'); });
   worker.start();
   console.log(`[catalog-worker] started owner=${worker.owner} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} claimMax=${worker.options.claimMax} lease=${worker.options.leaseMs}ms concurrency=${worker.options.globalConcurrency}/${worker.options.perLibraryConcurrency}`);
-  setInterval(() => { worker.health().then((h) => console.log('[catalog-worker] health', JSON.stringify(h))).catch(() => {}); }, config.workerHealthMs).unref();
+  setInterval(() => { worker.health().then((h) => console.log('[catalog-worker] health', JSON.stringify(h))).catch((error) => recordError('catalog-worker', error)); }, config.workerHealthMs).unref();
   return null;
 }
 
