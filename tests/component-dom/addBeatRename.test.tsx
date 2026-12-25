@@ -17,7 +17,7 @@ import type { Beat } from "../../src/types";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root; let host: HTMLDivElement;
-const onAdd = vi.fn(); const onClose = vi.fn(); const hydrated = vi.fn();
+const onAdd = vi.fn(); const onClose = vi.fn();
 const flush = async () => { for (let i = 0; i < 4; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
 
 function candidateFor(fileName: string) {
@@ -29,7 +29,7 @@ function candidateFor(fileName: string) {
 }
 function mount(maxNameChars: number | null = 50) {
   host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
-  act(() => { root.render(<AddBeatModal onClose={onClose} onAdd={onAdd} onCandidateHydrated={hydrated} onSeveral={vi.fn()} maxNameChars={maxNameChars ?? undefined} />); });
+  act(() => { root.render(<AddBeatModal onClose={onClose} onAdd={onAdd} onSeveral={vi.fn()} maxNameChars={maxNameChars ?? undefined} />); });
 }
 const q = (sel: string) => host.querySelector(sel) as HTMLElement | null;
 async function pick() { const btn = Array.from(host.querySelectorAll("button")).find((b) => /Choose MP3 or WAV/.test(b.textContent || ""))!; await act(async () => { btn.click(); }); await flush(); }
@@ -51,6 +51,18 @@ describe("Add beat: nombre ≤ 50 caracteres", () => {
     expect(onAdd).toHaveBeenCalledTimes(1); expect(onAdd.mock.calls[0][0]).toEqual([beat]); expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("si el archivo no se puede preparar, lo dice quien abrió la revisión: esta ventana no añade un segundo aviso", async () => {
+    const { beat } = candidateFor("Galer Beat.wav");
+    const failing = Promise.reject(new Error("The WAV must contain mono or stereo audio."));
+    failing.catch(() => {});
+    port.pickBeat.mockResolvedValue({ beat, hydrated: failing });
+    mount(); await pick();
+    expect(onAdd.mock.calls[0][1]).toEqual([failing]);
+    await expect(failing).rejects.toThrow("mono or stereo");
+    await flush();
+    expect(document.querySelector("[data-beatgaler-dialog]")).toBeNull();
+  });
+
   it("nombre > 50: paso de edición con el archivo original visible; no sube hasta que sea válido; Enter/clic confirma con el nombre editado y el archivo intacto", async () => {
     const { beat, file } = candidateFor("Mi beat larguísimo de prueba v2 con un título aún más extenso para superar el límite.mp3");
     mount(); await pick();
@@ -69,7 +81,7 @@ describe("Add beat: nombre ≤ 50 caracteres", () => {
     expect(added.id).toBe(beat.id); // identidad y archivo originales intactos
     expect(port.fileForBeat(beat.id)).toBe(file); expect(file.name).toBe("Mi beat larguísimo de prueba v2 con un título aún más extenso para superar el límite.mp3");
     expect(onClose).toHaveBeenCalledTimes(1); expect(port.releaseBeat).not.toHaveBeenCalled();
-    expect(hydrated).toHaveBeenCalledTimes(1);
+    expect(onAdd.mock.calls[0][1]).toHaveLength(1); // lo que se lee del archivo llega después, a quien recibe el beat
   });
 
   it("Enter con nombre inválido no sube; con válido sí", async () => {

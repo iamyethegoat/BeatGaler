@@ -59,9 +59,10 @@ function setup(result: "committed" | "uncertain" | "blocked" | "timeout" | "reje
   const importBeat = vi.fn(mutations.importBeat);
   const onImported = vi.fn();
   const onBeatLimit = vi.fn();
+  const alert = vi.fn(async () => {});
   const session = createImportSession({
     mutations: { ...mutations, importBeat }, importer: importer.port, landsProbe: () => true,
-    clock: { setTimeout }, setBusy, refreshLibrary, onImported, onBeatLimit, alert: async () => {},
+    clock: { setTimeout }, setBusy, refreshLibrary, onImported, onBeatLimit, alert,
   });
   const trace: unknown[] = [];
   session.subscribe(() => {
@@ -72,7 +73,7 @@ function setup(result: "committed" | "uncertain" | "blocked" | "timeout" | "reje
   importer.retain(beat.id, new File([new Uint8Array(16)], "beat.mp3", { type: "audio/mpeg" }));
   session.open([beat]);
   return {
-    beat, importer, importBeat, session, trace, setBusy, refreshLibrary, onImported, onBeatLimit, server, persistedAtSend, requests, sendEntered,
+    alert, beat, importer, importBeat, session, trace, setBusy, refreshLibrary, onImported, onBeatLimit, server, persistedAtSend, requests, sendEntered,
     async settle(attempt = 0) {
       sendGate.release();
       const outcome = await importBeat.mock.results[attempt].value;
@@ -83,6 +84,20 @@ function setup(result: "committed" | "uncertain" | "blocked" | "timeout" | "reje
     },
   };
 }
+
+it("avisa una vez si el archivo en revisión no se puede preparar, y nada si ya se había descartado", async () => {
+  const h = setup();
+  h.session.cancelReview();
+  const wav = reviewBeat("Wav");
+  h.importer.retain(wav.id, new File([new Uint8Array(16)], "wav.wav", { type: "audio/wav" }));
+  h.session.open([wav], [Promise.reject(new Error("mono or stereo"))]);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(h.alert.mock.calls).toEqual([[{ title: "Import failed", message: "Error: mono or stereo", danger: true }]]);
+  h.session.open([wav], [Promise.reject(new Error("mono or stereo"))]);
+  h.session.cancelReview();
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(h.alert).toHaveBeenCalledTimes(1);
+});
 
 it("publica revisión, tarjeta provisional y real, y confirma el traspaso una sola vez", async () => {
   const h = setup();
