@@ -3,7 +3,7 @@
 // reintento, sin pager ni re-sort local, estados de error/vacío, bgPage legacy → bloque + ancla, A→B.
 import React, { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CatalogVirtualGallery } from "../../src/features/library/catalog/CatalogVirtualGallery";
 import { createCatalogQueryStore, type CatalogQueryStore } from "../../src/features/library/catalog/catalogQueryStore";
 import type { CatalogBeatDto } from "../../src/features/library/catalog/catalogApi";
@@ -57,6 +57,18 @@ describe("CatalogVirtualGallery", () => {
     expect(f.host.querySelector('[data-catalog-placeholder="before"]')).toBeNull();
     expect(f.host.textContent).not.toMatch(/Previous|Next|Página|Page \d/);
     expect(f.cards()).toEqual(api.fake.sorted("rating").slice(0, f.cards().length));
+  });
+
+  it("la Gallery escucha el scroll una sola vez, por muchas filas que cambien", async () => {
+    const store = createCatalogQueryStore({ api: createCatalogFakeApi({ n: 1000 }), accountId: "A" });
+    await store.resolve(); await store.loadFirst();
+    const f = await mount(store);
+    const listen = vi.spyOn(f.scroller, "addEventListener");
+    const before = f.cards()[0];
+    await f.scrollTo(G.padTop + 20 * P);
+    await f.scrollTo(G.padTop + 30 * P);
+    expect(f.cards()[0]).not.toBe(before);
+    expect(listen.mock.calls.filter(([type]) => type === "scroll")).toEqual([]);
   });
 
   it("al hacer scroll las tarjetas que salen del overscan se desmontan de verdad y las nuevas se montan; el orden sigue siendo el del servidor (sin re-sort local)", async () => {

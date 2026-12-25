@@ -65,13 +65,13 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
   const P = rowPitch(geometry);
 
   // Listener de scroll pasivo sobre el scroller externo (único).
+  const { onScroll } = rows;
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    const handler = () => rows.onScroll();
-    el.addEventListener("scroll", handler, { passive: true });
-    return () => el.removeEventListener("scroll", handler);
-  }, [scrollerRef, rows.onScroll]);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scrollerRef, onScroll]);
 
   const residentRows = Math.max(0, lastResidentRow - firstResidentRow + 1);
   const before = snapshot.hasBefore || snapshot.loadingBackward;

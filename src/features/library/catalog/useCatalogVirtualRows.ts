@@ -1,6 +1,6 @@
 // T08 / V05 — Hook de filas virtuales: un ResizeObserver de geometría, listener de scroll pasivo + rAF, rango de filas por V03,
 // compensación de ancla en layout effect (antes de paint, sin smooth) y aviso de viewport al store para protección/prefetch.
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { CatalogQueryStore, CatalogStoreSnapshot } from "./catalogQueryStore";
 import {
   DECLARED_TILE_HEIGHT, DEFAULT_ROW_GAP, assertGeometry, captureAnchor, estimateColumnsForViewportWidth,
@@ -69,8 +69,10 @@ export function useCatalogVirtualRows(o: UseCatalogVirtualRowsOptions): VirtualR
   const originRow = firstResidentRow;
   const scrollTop = scrollerRef.current?.scrollTop ?? 0;
   const range = visibleRowRange({ scrollTop, viewportHeight, originRow, geometry, firstResidentRow, lastResidentRow });
-  const rangeRef = useRef(range); // último rango pintado: el scroll solo vuelve a renderizar cuando cambian las filas visibles
-  rangeRef.current = range;
+  // Lo último pintado, para el scroll: solo vuelve a renderizar cuando cambian las filas visibles, y nunca mide con datos anteriores.
+  const painted = { viewportHeight, originRow, geometry, firstResidentRow, lastResidentRow, firstOrdinal: snapshot.firstOrdinal, endOrdinal: snapshot.endOrdinal, lead, range };
+  const paintedRef = useRef(painted);
+  paintedRef.current = painted;
 
   // Medición: un ResizeObserver sobre scroller/track/tarjeta patrón. Se monta una vez; cuando la tarjeta patrón cambia (otra fila arriba)
   // solo se cambia lo observado. Antes se rehacía en cada cambio de filas: un getComputedStyle + getBoundingClientRect justo después de
@@ -126,21 +128,24 @@ export function useCatalogVirtualRows(o: UseCatalogVirtualRowsOptions): VirtualR
   }, [snapshot.previous, scrollerRef]);
 
   // Scroll pasivo + rAF: recalcular rango, capturar ancla y avisar al store (protección + prefetch).
-  const onScroll = () => {
+  const onScroll = useCallback(() => {
     if (rafRef.current !== null) return;
     const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn: FrameRequestCallback) => setTimeout(() => fn(0), 16) as unknown as number;
     rafRef.current = raf(() => {
       rafRef.current = null;
       const scroller = scrollerRef.current;
       if (!scroller) return;
-      anchorRef.current = captureAnchor({ scrollTop: scroller.scrollTop, originRow, geometry, ordinalAt: (i) => store.itemAt(i)?.id ?? null, firstResidentOrdinal: snapshot.firstOrdinal, lastResidentOrdinal: snapshot.endOrdinal - 1, lead });
+      const { viewportHeight, originRow, geometry, firstResidentRow, lastResidentRow, firstOrdinal, endOrdinal, lead, range } = paintedRef.current;
+      anchorRef.current = captureAnchor({
+        scrollTop: scroller.scrollTop, originRow, geometry, lead, ordinalAt: (i) => store.itemAt(i)?.id ?? null, firstResidentOrdinal: firstOrdinal, lastResidentOrdinal: endOrdinal - 1,
+      });
       const r = visibleRowRange({ scrollTop: scroller.scrollTop, viewportHeight, originRow, geometry, firstResidentRow, lastResidentRow });
       const perViewport = Math.max(1, Math.ceil(viewportHeight / rowPitch(geometry))) * geometry.columns;
       const firstO = Math.max(0, r.start * geometry.columns - lead);
       store.observeViewport({ firstOrdinal: firstO, lastOrdinal: Math.max(firstO, r.end * geometry.columns - 1 - lead), perViewport });
-      if (r.start !== rangeRef.current.start || r.end !== rangeRef.current.end) setTick((t) => t + 1);
+      if (r.start !== range.start || r.end !== range.end) setTick((t) => t + 1);
     });
-  };
+  }, [store, scrollerRef]);
 
   return { geometry, viewportHeight, originRow, range, firstResidentRow, lastResidentRow, rowsResident: Math.max(0, lastResidentRow - firstResidentRow + 1), onScroll };
 }
