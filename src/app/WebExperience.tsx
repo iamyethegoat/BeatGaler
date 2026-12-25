@@ -6,8 +6,6 @@ import { galleryLocation } from "./galleryLocation";
 import { PublicProfileUnavailable } from "./PublicProfileUnavailable";
 import { captureInviteLink } from "../features/looks/inviteLink";
 import { captureBetaLink } from "../features/billing/betaLink";
-import "../design-system/tokens.css";
-import "../design-system/system.css";
 const PublicProfilePage = lazy(() => import("../features/profile/PublicProfilePage"));
 const LandingPage = lazy(() => import("../features/design/LANDING/LandingPage"));
 const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));

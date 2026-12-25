@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openInApp } from "../../../app/inAppNavigation";
 import { useAppTheme } from "../../../components/appTheme";
 import { BetaTag } from "../../../design-system/BetaTag";
+import { SCREENS } from "../../../design-system/screens";
 import { campaignProps, track } from "../../analytics/analytics";
-import "../shared/tokens.css";
 import "./landing.css";
 import { Orbit } from "./Orbit";
 import { PlanLines } from "./PlanLines";
@@ -94,7 +94,7 @@ function Landing() {
         <div className="lab-landing-stage">
           <Orbit stopped={stopped} />
           <picture>
-            <source media="(max-width: 720px)" srcSet={shot("gallery-phone")} width={780} height={1688} />
+            <source media={`(max-width: ${SCREENS.landing}px)`} srcSet={shot("gallery-phone")} width={780} height={1688} />
             <img className="lab-landing-device" src={shot("gallery")} width={1840} height={1185} alt="A producer’s gallery in BeatGaler, with a beat playing" {...FIRST} />
           </picture>
           <button className="lab-orbit-pause" type="button" aria-label={stopped ? "Resume motion" : "Pause motion"} onClick={() => setStopped(value => !value)}>

@@ -1,0 +1,9 @@
+/* Drop hint: floats over the gallery while a file is dragged. */
+.bgo-drop { position: fixed; z-index: var(--bg-z-drop-hint); left: 50%; transform: translateX(-50%); pointer-events: none; max-width: calc(100vw - 48px);
+  padding: 12px 22px; border-radius: var(--bg-r-24); display: flex; align-items: center; gap: 12px; background: var(--bg-glass-menu);
+  backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu);
+  animation: bgo-rise var(--bg-slow) var(--bg-ease) backwards; }
+.bgo-drop > .bg-icon { color: var(--bg-green); }
+.bgo-drop b { display: block; font-size: 13px; font-weight: 600; }
+.bgo-drop small { display: block; font-size: 12px; font-weight: 500; color: var(--bg-text-3); }
+@keyframes bgo-rise { from { opacity: 0; transform: translateX(-50%) translateY(10px); } }

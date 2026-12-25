@@ -4,8 +4,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Overlay } from "../design-system/components";
-import "../design-system/tokens.css";
-import "../design-system/system.css";
 import "./objects.css";
 
 export type ObjectLayerKind = "beat" | "meta" | "add" | "rename" | "download" | "share" | "social" | "player" | "over";

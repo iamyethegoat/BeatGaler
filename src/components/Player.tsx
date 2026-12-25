@@ -20,8 +20,6 @@ import { Menu, type MenuItem } from "../design-system/components";
 import PlaybarMaterial from "../features/playback/playbar/PlaybarMaterial";
 import type { AudioClock } from "../hooks/useAudio";
 
-import "../design-system/tokens.css";
-import "../design-system/system.css";
 import "./player.css";
 
 // The playbar: the approved capsule of Studio's Gallery 2 (glass that refracts the covers behind it) on the real

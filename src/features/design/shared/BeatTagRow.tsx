@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { Chip } from "../../../design-system/components";
 import { cardTags } from "./beatCardTags";
+import "./beatCard.css"; // every card has this row, with a player (BeatCard) or without (PublicBeatGrid)
 
 /** The tag row of a card (the Gallery's and a public profile's): the names that fit and a dot for each colour that did not, which the shared
  *  tag peek (BeatTagPeek) reveals by name. `colors`: by normalised name (lib/tagColors). */

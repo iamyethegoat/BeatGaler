@@ -4,7 +4,7 @@ import { CatalogApiError } from "../library/catalog/catalogHttp";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { evidenceFrom, REASONS, type AppealResult, type ModerationHold, type ReportApi } from "./reportApi";
 import type { ReportSubject } from "./ReportObject";
-import "./moderation.css";
+import "./moderationNotice.css";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
@@ -39,8 +39,8 @@ export function ModerationNotice({ hold, onAppeal, inbox, unread }: {
   if (inbox) return <Row image={inbox.image} unread={unread} title={<span style={{ fontWeight: 500 }}><b>{inbox.title}</b> is hidden from others</span>}
     note={[note, status].filter(Boolean).join(" · ")} end={end} />;
   return <List style={{ marginBottom: 16 }}>
-    <Row hover={false} title={<span className="o45-hint" data-tone="bad">Hidden from others</span>}
-      note={<span className="moderation-detail-note">{note}{status && <><br />{status}</>}</span>} end={end} />
+    <Row hover={false} title={<span className="bgr-hidden">Hidden from others</span>}
+      note={<span className="bgr-detail">{note}{status && <><br />{status}</>}</span>} end={end} />
   </List>;
 }
 
@@ -89,16 +89,16 @@ export function AppealObject({ api, hold, subject, onResult, onClose }: {
   return (
     <GlassObject size="medium" title="Appeal" onClose={onClose}>
       <List style={{ marginBottom: 12 }}><Row hover={false} image={subject.image} title={subject.title} note={`${hiddenAfter(hold, true)} · ${day(hold.since)}`} /></List>
-      <div className="o45-stack">
-        <span className="o45-label">Why should it come back?</span>
-        <label className="bg-field o45-area"><textarea aria-label="Your answer" placeholder="Tell us what the report gets wrong" value={text} maxLength={2000}
+      <div className="bgo-answers">
+        <span className="bgo-question">Why should it come back?</span>
+        <label className="bg-field bgo-area"><textarea aria-label="Your answer" placeholder="Tell us what the report gets wrong" value={text} maxLength={2000}
           onChange={(event) => setText(event.target.value)} /></label>
         <Field label="Link" icon="link" inputMode="url" placeholder="A link that proves it (optional)" value={link} onChange={setLink} style={{ width: "100%" }} />
       </div>
-      <Button className="vx-wide" variant="primary" size={48} disabled={busy || terminal || !text.trim()}
+      <Button className="bgo-wide" variant="primary" size={48} disabled={busy || terminal || !text.trim()}
         onClick={() => void submit()}>{busy ? "Sending…" : "Send appeal"}</Button>
-      <p className="vx-note">One appeal per report, within 30 days. We'll email you the answer.</p>
-      {problem && <p className="vx-note" role="alert">{problem}</p>}
+      <p className="bgo-note">One appeal per report, within 30 days. We'll email you the answer.</p>
+      {problem && <p className="bgo-note" role="alert">{problem}</p>}
     </GlassObject>
   );
 }

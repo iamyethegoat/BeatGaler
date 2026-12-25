@@ -1,11 +1,13 @@
 /* Quick Packs: the row above the Gallery and the owner's page of a pack, ported from Studio (visual.css .vx-packs, .vx-pack). */
 
 /* The row lines up with the grid's covers (the same columns as the header and the track) and sits above the header's veil
-   (z 75) but under the header (z 80): the veil never darkens it, and its own fade (PacksRow) hides it before it reaches
+   but under the header: the veil never darkens it, and its own fade (PacksRow) hides it before it reaches
    the buttons. It follows the header without a gap (p22, p25/p29). */
-.bgs-packs { position: relative; z-index: 76; width: var(--gallery-page-width); margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); column-gap: var(--gallery-grid-column-gap); justify-content: center; }
+.bgs-packs { position: relative; z-index: var(--bg-z-rows); width: var(--gallery-page-width); margin: 0 auto; display: grid;
+  grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); column-gap: var(--gallery-grid-column-gap); justify-content: center; }
 .bgs-packs-row { grid-column: 1 / -1; min-width: 0; display: flex; gap: 40px; padding: 14px 0 36px; overflow: hidden; }
-.bgs-packs-row > button { flex: none; display: flex; align-items: center; gap: 16px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.bgs-packs-row > button { flex: none; display: flex; align-items: center; gap: 16px; padding: 0; border: 0; background: none; font: inherit; color: inherit;
+  text-align: left; cursor: pointer; }
 .bgs-packs .bg-pile { width: 64px; height: 64px; aspect-ratio: auto; flex: none; }
 /* Every pile on whole pixels. At rest the browser paints a pile's covers snapped to the pixel grid; while they turn (the hover) it
    moves them as layers at their exact position, and back. A pile at a fractional x — each label's text width adds its fraction to
@@ -34,7 +36,5 @@
 /* The title is text until it is clicked; then the same text, editable. */
 .bgs-pack-title { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: inherit; text-align: center; cursor: text; }
 input.bgs-pack-title { width: 440px; max-width: 100%; outline: none; box-shadow: 0 1.5px 0 var(--bg-fill-2); }
-.bgs-pack-add { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.bgs-pack-addbox { width: 56px; height: 56px; border-radius: var(--bg-r-12); background: var(--bg-fill-1); display: grid; place-items: center; flex: none; }
 /* A beat whose cover is still on its way keeps its place. */
 .bgs-pack .bg-row > img { background: var(--bg-fill-1); }

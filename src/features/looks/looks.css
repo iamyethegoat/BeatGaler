@@ -1,5 +1,5 @@
-/* Ola 8 · the BeatGaler picture, its editor and «Create profile». Every value comes from the design system's tokens; the editor keeps
-   the Edit grid of Ola 6 (cover 380 · gutter 32 · fields 432); the row that slides is the uploader's (publisher-v3 .pv3-flow-row). */
+/* The BeatGaler picture, its editor and «Create profile». Every value comes from the design system's tokens; the editor keeps
+   the Edit grid (cover 380 · gutter 32 · fields 432); the row that slides is the uploader's (publisher-v3 .pv3-flow-row). */
 .bgl-look { display: block; flex: none; border-radius: 50%; overflow: hidden; }
 .bgl-look[data-ring] { box-shadow: 0 0 0 2px var(--bg-page), 0 0 0 3.5px var(--bg-text-1); }
 .bgl-look .bgl-look-blank { fill: var(--bg-fill-2); }
@@ -14,7 +14,8 @@
 .bgl-editor-right { display: flex; flex-direction: column; min-width: 0; padding-top: 4px; }
 /* The layer tabs: pills in one line that slides like the rows when they do not fit (the Segmented pill cannot take six labels in 432). */
 .bgl-row.bgl-tabs { --gap: 6px; margin-bottom: 18px; padding: 2px; animation: none; }
-.bgl-tab { flex: none; height: var(--bg-h-36); padding: 0 14px 1px; border: 0; border-radius: var(--bg-r-pill); background: var(--bg-fill-1); color: var(--bg-text-3); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+.bgl-tab { flex: none; height: var(--bg-h-36); padding: 0 14px 1px; border: 0; border-radius: var(--bg-r-pill); background: var(--bg-fill-1);
+  color: var(--bg-text-3); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
   transition: background-color var(--bg-fast) var(--bg-ease), color var(--bg-fast) var(--bg-ease); }
 .bgl-tab:hover { color: var(--bg-text-1); }
 .bgl-tab[aria-pressed="true"] { background: var(--bg-primary); color: var(--bg-on-primary); }
@@ -23,7 +24,8 @@
 .bgl-editor .bgo-foot { margin-top: auto; padding-top: 24px; }
 .bgl-editor .bgo-error { margin: 12px 0 0; }
 
-.bgl-row { --gap: 12px; --fade-left: 0px; --fade-right: 0px; display: flex; gap: var(--gap); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; touch-action: pan-x; overscroll-behavior-x: contain;
+.bgl-row { --gap: 12px; --fade-left: 0px; --fade-right: 0px; display: flex; gap: var(--gap); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  touch-action: pan-x; overscroll-behavior-x: contain;
   padding: 4px 2px 6px; margin: 0 -2px 20px; cursor: grab;
   mask-image: linear-gradient(to right, transparent 0, black var(--fade-left), black calc(100% - var(--fade-right)), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--fade-left), black calc(100% - var(--fade-right)), transparent 100%);
@@ -33,40 +35,30 @@
 .bgl-row[data-fade-right] { --fade-right: 32px; }
 @keyframes bgl-slide-in { from { opacity: 0; transform: translateX(18px); } }
 
-.bgl-thumb { position: relative; flex: none; width: 96px; height: 96px; padding: 4px; border: 0; border-radius: 50%; background: none; cursor: pointer; display: grid; place-items: center;
+.bgl-thumb { position: relative; flex: none; width: 96px; height: 96px; padding: 4px; border: 0; border-radius: 50%; background: none; cursor: pointer;
+  display: grid; place-items: center;
   box-shadow: inset 0 0 0 2px transparent; transition: box-shadow var(--bg-fast) var(--bg-ease), transform var(--bg-fast) var(--bg-ease); }
 .bgl-thumb:hover { transform: scale(1.03); }
 .bgl-thumb[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--bg-text-1); }
 .bgl-thumb:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; }
 .bgl-thumb-none { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-1); color: var(--bg-text-3); }
-.bgl-new { position: absolute; top: 6px; right: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg-blue); box-shadow: 0 0 0 2px var(--bg-page); }
+.bgl-new { position: absolute; top: 6px; right: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg-blue);
+  box-shadow: 0 0 0 2px var(--bg-page); }
 
-.bgl-goal { flex: none; width: 188px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; padding: 14px; border-radius: var(--bg-r-24); background: var(--bg-fill-1); cursor: default; }
+.bgl-goal { flex: none; width: 188px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; padding: 14px;
+  border-radius: var(--bg-r-24); background: var(--bg-fill-1); cursor: default; }
 .bgl-goal-face { grid-column: 1 / -1; position: relative; width: 56px; height: 56px; margin-bottom: 8px; }
 .bgl-goal-face > .bgl-look { width: 56px; height: 56px; opacity: .85; }
-.bgl-goal-face > i { position: absolute; right: -6px; bottom: -4px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-page); color: var(--bg-text-1); }
+.bgl-goal-face > i { position: absolute; right: -6px; bottom: -4px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--bg-page); color: var(--bg-text-1); }
 .bgl-goal-face > i > .bg-icon { width: 12px; height: 12px; }
-.bgl-goal > b { grid-column: 1 / -1; font-size: 13px; font-weight: 600; color: var(--bg-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgl-goal > b { grid-column: 1 / -1; font-size: 13px; font-weight: 600; color: var(--bg-text-1); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
 .bgl-goal > small { grid-column: 1 / -1; font-size: 12px; color: var(--bg-text-3); margin-bottom: 8px; }
 .bgl-goal-bar { height: 4px; border-radius: 2px; background: var(--bg-fill-2); overflow: hidden; }
 .bgl-goal-bar > i { display: block; height: 100%; width: calc(var(--p) * 100%); border-radius: 2px; background: var(--bg-text-1); }
 .bgl-goal > em { font-style: normal; font-size: 12px; font-weight: 500; color: var(--bg-text-3); font-variant-numeric: tabular-nums; }
 
-/* Inviting, in «My profile», in little room: its name and, under it, what was earned in one line; what inviting gives, side by side;
-   the link and the one button that sends it. */
-.bgl-inv { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.bgl-inv-head { display: grid; gap: 2px; }
-.bgl-inv h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.2px; line-height: 1.2; color: var(--bg-text-1); }
-.bgl-inv-numbers { font-size: 13px; color: var(--bg-text-2); }
-.bgl-inv-hows { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.bgl-inv-how { display: flex; align-items: center; gap: 10px; min-width: 0; text-align: left; }
-.bgl-inv-how > span { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-2); color: var(--bg-text-1); flex: none; }
-.bgl-inv-how > div { display: grid; gap: 1px; min-width: 0; }
-.bgl-inv-how b { font-size: 13px; font-weight: 600; color: var(--bg-text-1); }
-.bgl-inv-how small { font-size: 12px; color: var(--bg-text-2); }
-.bgl-inv-send { display: flex; align-items: center; gap: 8px; }
-.bgl-inv-send > .bgl-inv-link { flex: 0 1 280px; min-width: 0; display: block; line-height: var(--bg-h-44); font-size: 14px; color: var(--bg-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bgl-inv-send > .bg-btn { flex: none; }
 /* A goal as a short row: the piece, what it asks and how far along it is. */
 .bgl-goal-row { width: 280px; grid-template-columns: 40px 1fr auto; gap: 2px 12px; padding: 10px 14px; border-radius: var(--bg-r-16); }
 .bgl-goal-row > .bgl-goal-face { grid-column: 1; grid-row: 1 / span 3; align-self: center; width: 40px; height: 40px; margin: 0; }
@@ -75,8 +67,10 @@
 .bgl-goal-row > small { margin-bottom: 4px; }
 
 /* «Create profile»: a large solid window, almost the whole page, over everything. */
-.bgl-flow-layer { position: fixed; inset: 0; z-index: 320; background: var(--bg-scrim); display: grid; place-items: stretch; padding: 24px; animation: bg-fade var(--bg-normal) var(--bg-ease) backwards; }
-.bgl-flow { position: relative; overflow: hidden; border-radius: var(--bg-r-40); background: #141416; box-shadow: var(--bg-edge-object), var(--bg-shadow-object); display: grid; place-items: center; color: var(--bg-text-1); }
+.bgl-flow-layer { position: fixed; inset: 0; z-index: var(--bg-z-flow); background: var(--bg-scrim); display: grid; place-items: stretch; padding: 24px;
+  animation: bg-fade var(--bg-normal) var(--bg-ease) backwards; }
+.bgl-flow { position: relative; overflow: hidden; border-radius: var(--bg-r-40); background: #141416;
+  box-shadow: var(--bg-edge-object), var(--bg-shadow-object); display: grid; place-items: center; color: var(--bg-text-1); }
 :root[data-theme="light"] .bgl-flow { background: #fbfbfc; }
 .bgl-flow-center { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .bgl-flow-center > .bgo-error { margin: 0; }
@@ -84,15 +78,19 @@
 .bgl-flow-editor { width: min(908px, 100%); }
 
 .bgl-wall { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 0; pointer-events: none; }
-.bgl-wall::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 34% 38% at 50% 50%, rgba(20, 20, 22, .92) 0, rgba(20, 20, 22, .55) 55%, rgba(20, 20, 22, 0) 100%); }
-:root[data-theme="light"] .bgl-wall::after { background: radial-gradient(ellipse 34% 38% at 50% 50%, rgba(251, 251, 252, .94) 0, rgba(251, 251, 252, .55) 55%, rgba(251, 251, 252, 0) 100%); }
+.bgl-wall::after { content: ""; position: absolute; inset: 0;
+  background: radial-gradient(ellipse 34% 38% at 50% 50%, rgba(20, 20, 22, .92) 0, rgba(20, 20, 22, .55) 55%, rgba(20, 20, 22, 0) 100%); }
+:root[data-theme="light"] .bgl-wall::after { background: radial-gradient(ellipse 34% 38% at 50% 50%, rgba(251, 251, 252, .94) 0, rgba(251, 251, 252, .55) 55%,
+  rgba(251, 251, 252, 0) 100%); }
 .bgl-wall-row { display: flex; gap: 16px; width: max-content; animation: bgl-wall var(--speed) linear infinite; }
 .bgl-wall-row[data-dir="right"] { animation-direction: reverse; }
 @keyframes bgl-wall { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 
 .bgl-wheel { position: relative; width: min(1160px, calc(100vw - 120px)); height: 280px; overflow: hidden;
-  mask-image: linear-gradient(to right, transparent 0, black 22%, black 78%, transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, black 22%, black 78%, transparent 100%); }
-.bgl-wheel-mark { position: absolute; left: 50%; top: 0; z-index: 2; width: 0; height: 0; transform: translateX(-50%); border: 11px solid transparent; border-top: 14px solid var(--bg-text-1); }
+  mask-image: linear-gradient(to right, transparent 0, black 22%, black 78%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, transparent 0, black 22%, black 78%, transparent 100%); }
+.bgl-wheel-mark { position: absolute; left: 50%; top: 0; z-index: 2; width: 0; height: 0; transform: translateX(-50%); border: 11px solid transparent;
+  border-top: 14px solid var(--bg-text-1); }
 .bgl-wheel-strip { position: absolute; top: 40px; left: calc(50% - 116px); display: flex; will-change: transform; }
 .bgl-wheel-cell { width: 232px; display: grid; place-items: center; }
 
@@ -106,7 +104,8 @@
 .bgl-reveal-under { opacity: 0; transform: scale(.9); transition: opacity var(--bg-slow) var(--bg-ease), transform var(--bg-slow) var(--bg-ease); }
 .bgl-reveal-alone { animation: bgl-pop 700ms cubic-bezier(.2, 1.4, .4, 1) backwards; transition: transform 560ms var(--bg-ease); }
 .bgl-reveal-stage[data-on] .bgl-reveal-under { opacity: 1; transform: none; }
-.bgl-reveal-stage[data-on] .bgl-reveal-alone { transform: translateY(-40px) scale(.4); opacity: 0; transition: transform 420ms var(--bg-ease), opacity 420ms var(--bg-ease); }
+.bgl-reveal-stage[data-on] .bgl-reveal-alone { transform: translateY(-40px) scale(.4); opacity: 0;
+  transition: transform 420ms var(--bg-ease), opacity 420ms var(--bg-ease); }
 .bgl-reveal-title { font-size: 20px; font-weight: 600; letter-spacing: -.2px; text-align: center; }
 .bgl-reveal-note { font-size: 13px; color: var(--bg-text-3); margin-bottom: 16px; text-align: center; }
 .bgl-reveal-choices { display: flex; gap: 8px; margin: -4px 0 16px; }
@@ -120,7 +119,8 @@
 .bgl-unlock { width: min(400px, 100%); padding: 28px 24px 24px; display: flex; flex-direction: column; align-items: center; gap: 20px; }
 .bgl-unlock > .bgl-unlock-kicker { margin: 0; color: var(--bg-text-3); }
 /* Around the picture, never over it. */
-.bgl-sparkle { position: absolute; left: -10px; top: 12%; width: 14px; height: 14px; background: var(--bg-text-1); clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); animation: bgl-twinkle 1.6s var(--bg-ease) infinite; }
+.bgl-sparkle { position: absolute; left: -10px; top: 12%; width: 14px; height: 14px; background: var(--bg-text-1);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); animation: bgl-twinkle 1.6s var(--bg-ease) infinite; }
 .bgl-sparkle:nth-of-type(2) { left: auto; right: -14px; top: 30%; animation-delay: .5s; width: 10px; height: 10px; }
 .bgl-sparkle:nth-of-type(3) { left: 2%; top: 88%; animation-delay: 1s; }
 @keyframes bgl-twinkle { 0%, 100% { opacity: 0; transform: scale(.4); } 50% { opacity: .9; transform: scale(1); } }
@@ -132,7 +132,8 @@
 .bgl-line-step > .bg-btn { min-width: 240px; }
 
 /* The picture in the account button and in a menu. */
-.bgs-account .bgl-look-button { position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; display: grid; place-items: center; }
+.bgs-account .bgl-look-button { position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer;
+  display: grid; place-items: center; }
 .bgs-account .bgl-look-button:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {

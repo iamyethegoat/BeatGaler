@@ -11,7 +11,6 @@ import { AcceptTerms, TermsBox } from "./AcceptTerms";
 import { LicenseRows } from "./LicenseRows";
 import { keepMyPrices, readMyPrices } from "./prices";
 import { countryOf, paidBy, providerOf, sellerErrorText, type Seller, type SellerApi, type SellerStatus } from "./sellerApi";
-import "./selling.css";
 
 export type SellingView = "setup" | "sales";
 

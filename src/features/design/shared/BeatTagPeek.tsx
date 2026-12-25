@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FocusEvent as ReactFocusEvent, PointerEvent as ReactPointerEvent } from "react";
 import { Chip } from "../../../design-system/components";
-import "../../../design-system/tokens.css";
-import "../../../design-system/system.css";
-import "./beatCard.css";
+import "./beatTagPeek.css";
 
 type Peek = {
   colors: Record<string, string>;

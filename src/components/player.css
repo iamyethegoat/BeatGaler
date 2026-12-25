@@ -9,7 +9,7 @@
   --playbar-symbol: brightness(0) saturate(100%) invert(100%);
   /* What the glass refracts where there is no cover: the page. */
   --studio-glass-scene: var(--bg-page);
-  position: fixed; left: 50%; bottom: 24px; z-index: 90;
+  position: fixed; left: 50%; bottom: 24px; z-index: var(--bg-z-playbar);
   transform: translateX(-50%);
   width: min(1100px, max(480px, calc(100vw - 256px)));
   max-width: calc(100vw - 24px);
@@ -49,7 +49,8 @@
   box-shadow: var(--bg-edge), var(--bg-shadow-float);
 }
 @media (prefers-reduced-transparency: reduce) {
-  .bg-playbar, .bg-playbar-volume-popover { background: var(--bg-page); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: inset 0 0 0 1px var(--bg-fill-2); }
+  .bg-playbar, .bg-playbar-volume-popover { background: var(--bg-page); backdrop-filter: none; -webkit-backdrop-filter: none;
+    box-shadow: inset 0 0 0 1px var(--bg-fill-2); }
 }
 
 /* Controls: ordinary neutral discs on top of the single glass capsule. Flexbox may only compress the text and the seek. */
@@ -78,7 +79,8 @@
 
 /* Shuffle and repeat: a dot under the symbol while on; repeat-one carries a small 1. */
 .bg-playbar-mode { position: relative; display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; }
-.bg-playbar-mode > i { position: absolute; bottom: -2px; left: 50%; width: 2.3px; height: 2.3px; border-radius: var(--bg-r-pill); background: rgb(var(--playbar-ink)); transform: translateX(-50%); }
+.bg-playbar-mode > i { position: absolute; bottom: -2px; left: 50%; width: 2.3px; height: 2.3px; border-radius: var(--bg-r-pill);
+  background: rgb(var(--playbar-ink)); transform: translateX(-50%); }
 .bg-playbar-mode > b { position: absolute; right: -.5px; top: -1.5px; font-size: 8px; line-height: 1; font-weight: 700; color: rgb(var(--playbar-ink)); }
 
 .bg-playbar-transport { display: flex; align-items: center; gap: 7px; flex: none; }
@@ -157,15 +159,17 @@
 }
 /* A larger target than the 24px symbol. */
 .bg-playbar-volume-button > span:first-child { position: absolute; inset: -14px; }
-.bg-playbar-volume-icon { position: relative; width: 28px; height: 20px; display: inline-block; flex: none; overflow: visible; pointer-events: none; opacity: .88; }
+.bg-playbar-volume-icon { position: relative; width: 28px; height: 20px; display: inline-block; flex: none; overflow: visible; pointer-events: none;
+  opacity: .88; }
 .bg-playbar-volume-icon[data-silent] { opacity: .36; }
 /* The PNGs are drawn at twice their size; all stay mounted and only one shows. */
-.bg-playbar-volume-icon > img { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.5); filter: var(--playbar-symbol); visibility: hidden; pointer-events: none; -webkit-user-drag: none; }
+.bg-playbar-volume-icon > img { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.5); filter: var(--playbar-symbol);
+  visibility: hidden; pointer-events: none; -webkit-user-drag: none; }
 .bg-playbar-volume-icon > img[data-shown] { visibility: visible; }
 
 /* Volume: a small capsule of the same glass, 6px over the bar. */
 .bg-playbar-volume-popover {
-  position: absolute; z-index: 91; left: 50%; bottom: 52px; transform: translateX(-50%); isolation: isolate;
+  position: absolute; z-index: var(--bg-z-playbar-pop); left: 50%; bottom: 52px; transform: translateX(-50%); isolation: isolate;
   width: 36px; height: 168px; padding: 14px 0; border: 1px solid transparent; border-radius: var(--bg-r-pill);
   display: flex; align-items: center; justify-content: center;
 }
@@ -185,20 +189,22 @@
 }
 
 /* Queue: a menu of the system over the bar, one row per beat. */
-.bg-playbar .bg-playbar-queue { position: absolute; z-index: 91; right: 40px; bottom: calc(100% + 25px); width: 320px; max-height: 360px; overflow-y: auto; }
+.bg-playbar .bg-playbar-queue { position: absolute; z-index: var(--bg-z-playbar-pop); right: 40px; bottom: calc(100% + 25px); width: 320px; max-height: 360px;
+  overflow-y: auto; }
 .bg-playbar .bg-playbar-queue > button { height: 48px; gap: 10px; padding: 0 8px; }
 .bg-playbar-queue > button > span { min-width: 0; display: flex; flex-direction: column; }
 .bg-playbar-queue > button b, .bg-playbar-queue > button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bg-playbar-queue > button b { font-size: 13px; font-weight: 600; }
 .bg-playbar-queue > button small { font-size: 11px; font-weight: 500; color: var(--bg-text-3); }
 .bg-playbar-hint {
-  position: absolute; z-index: 91; right: 40px; bottom: calc(100% + 25px); height: var(--bg-h-28); padding: 0 12px; border-radius: var(--bg-r-pill);
+  position: absolute; z-index: var(--bg-z-playbar-pop); right: 40px; bottom: calc(100% + 25px); height: var(--bg-h-28); padding: 0 12px;
+    border-radius: var(--bg-r-pill);
   display: flex; align-items: center; font-size: 12px; color: var(--bg-text-2); white-space: nowrap;
   background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur);
   box-shadow: var(--bg-edge), var(--bg-shadow-float);
 }
 /* The current beat's menu ("More"): a fixed anchor for the system's menu. */
-.bg-playbar-menu { position: fixed; z-index: 9999; }
+.bg-playbar-menu { position: fixed; z-index: var(--bg-z-card-menu); }
 .bg-playbar-menu > .bg-menu { --origin: bottom right; }
 
 @media (prefers-reduced-motion: reduce) {

@@ -2,8 +2,6 @@
 // único scroller, BeatCard, Drawer, Player, menús de tags y TagPeek) con las filas virtualizadas de V05.
 // Diseño de escritorio aprobado (2026-12-07): cabecera y dock flotan sobre la galería (estilos en ../shell/shell.css);
 // añadir beats se hace desde el «+» de la playbar (que flota solo cuando no suena nada) o arrastrando archivos.
-// Hojas: las del diseño aprobado llegan con GalleryChrome; aquí la geometría de filas virtuales (selectores bajo data-catalog-mode="postgres").
-import "./catalog-gallery.css";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import GalleryChrome, { type GalleryChromeScope } from "../../design/GALLERY/GalleryChrome";
 import { dismissBeatGalerStartupLoader } from "../../startup/startupLoader";

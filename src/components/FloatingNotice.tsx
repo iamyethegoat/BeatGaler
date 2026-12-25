@@ -5,8 +5,6 @@
 import { useEffect, useRef } from "react";
 import type { Notice, NoticeTone } from "../lib/notice";
 import { Close, Icon } from "../design-system/components";
-import "../design-system/tokens.css";
-import "../design-system/system.css";
 import "./floatingNotice.css";
 
 export const NOTICE_DURATION_MS: Record<NoticeTone, number | null> = { success: 4000, info: 6000, error: 30000, progress: null };

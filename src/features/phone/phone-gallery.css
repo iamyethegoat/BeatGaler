@@ -9,7 +9,8 @@
   --bgs-top: calc(10px + var(--safe-top));
   --bgp-head: calc(70px + var(--safe-top)); /* the header's band: the page starts under it */
 }
-:root[data-phone] .bgs-page > .lab-gallery-main { padding-top: var(--bgp-head); padding-bottom: calc(110px + var(--safe-bottom)); scrollbar-width: none; overscroll-behavior: contain; }
+:root[data-phone] .bgs-page > .lab-gallery-main { padding-top: var(--bgp-head); padding-bottom: calc(110px + var(--safe-bottom)); scrollbar-width: none;
+  overscroll-behavior: contain; }
 :root[data-phone] .bgs-page > .lab-gallery-main::-webkit-scrollbar { display: none; }
 /* A row is as tall as its cards say, never the other way round: the grid and the search's list measure differently (useCatalogVirtualRows). */
 :root[data-phone] .bg-catalog-row { align-content: start; }
@@ -17,7 +18,8 @@
 /* BeatCard: as wide as its column; no play symbol and no tag row; BPM and key always in sight (there is no pointer to hover with). */
 :root[data-phone] .bg-catalog-track .bg-card { width: 100%; }
 :root[data-phone] .bg-card:hover .bg-card-cover { transform: none; } /* a tap leaves :hover behind */
-:root[data-phone] .bg-card:not([data-playing]) .bg-card-cover::after, :root[data-phone] .bg-card:not([data-playing]) .bg-card-cover > .bg-icon { display: none; }
+:root[data-phone] .bg-card:not([data-playing]) .bg-card-cover::after, :root[data-phone] .bg-card:not([data-playing]) .bg-card-cover > .bg-icon { display: none;
+  }
 :root[data-phone] .bg-card .bg-card-meta { opacity: 1; }
 :root[data-phone] .bg-card .bg-card-tags { display: none; }
 :root[data-phone] .bg-card .bg-card-more::before { content: ""; position: absolute; inset: -12px -10px; }
@@ -30,11 +32,13 @@
 
 /* The rows above the grid: tags, folders, Quick Packs. Each scrolls sideways from edge to edge; together they fade as they leave
    (PhoneTopRows). Above the header's veil, as the Quick Packs row is on a computer. */
-:root[data-phone] .bgp-rows { position: relative; z-index: 76; transform-origin: 50% 0; }
-:root[data-phone] :is(.bgp-tags, .bgp-folders, .bgs-packs-row) { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding-inline: calc(16px + var(--safe-left)) calc(16px + var(--safe-right)); }
+:root[data-phone] .bgp-rows { position: relative; z-index: var(--bg-z-rows); transform-origin: 50% 0; }
+:root[data-phone] :is(.bgp-tags, .bgp-folders, .bgs-packs-row) { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+  padding-inline: calc(16px + var(--safe-left)) calc(16px + var(--safe-right)); }
 :root[data-phone] :is(.bgp-folders, .bgs-packs-row)::-webkit-scrollbar { display: none; }
 :root[data-phone] .bgp-tags { padding-inline: 0; margin-bottom: 8px; }
-:root[data-phone] .bgp-tags > .bgs-tags { justify-content: flex-start; padding-inline: calc(16px + var(--safe-left)) calc(16px + var(--safe-right)); --fade-left: 16px; --fade-right: 16px; }
+:root[data-phone] .bgp-tags > .bgs-tags { justify-content: flex-start; padding-inline: calc(16px + var(--safe-left)) calc(16px + var(--safe-right));
+  --fade-left: 16px; --fade-right: 16px; }
 :root[data-phone] .bgp-folders { gap: 12px; padding-bottom: 20px; }
 :root[data-phone] .bgp-folders .bg-card { width: 112px; }
 :root[data-phone] .bgs-packs { display: block; width: auto; }
@@ -47,8 +51,10 @@
 :root[data-phone-search] .bgp-rows { position: sticky; top: calc(0px - var(--bgp-head)); opacity: 1 !important; transform: none !important;
   margin-top: calc(0px - var(--bgp-head)); padding-top: calc(var(--bgp-head) - 8px); background: var(--bg-page); }
 :root[data-phone-search] .bgp-rows > :not(.bgp-tags), :root[data-phone-search] .bgs-veil { display: none; }
-:root[data-phone-search] .lab-gallery-page { --gallery-tile-width: var(--gallery-page-width); --gallery-page-width: calc(100vw - 32px - var(--safe-left) - var(--safe-right)); --gallery-grid-row-gap: 0px; }
-:root[data-phone-search] .bg-catalog-track .bg-card { height: 62px; display: grid; grid-template-columns: 46px minmax(0, 1fr); grid-template-rows: 1fr 1fr; column-gap: 12px; align-items: center; }
+:root[data-phone-search] .lab-gallery-page { --gallery-tile-width: var(--gallery-page-width);
+  --gallery-page-width: calc(100vw - 32px - var(--safe-left) - var(--safe-right)); --gallery-grid-row-gap: 0px; }
+:root[data-phone-search] .bg-catalog-track .bg-card { height: 62px; display: grid; grid-template-columns: 46px minmax(0, 1fr); grid-template-rows: 1fr 1fr;
+  column-gap: 12px; align-items: center; }
 :root[data-phone-search] .bg-catalog-track .bg-card-cover { grid-row: 1 / 3; border-radius: 8px; }
 :root[data-phone-search] .bg-catalog-track .bg-card-cover > .bg-icon { width: 20px; height: 20px; margin: -10px; }
 :root[data-phone-search] .bg-catalog-track .bg-card-name { margin: 0; align-self: end; font-size: 14px; }
@@ -58,16 +64,15 @@
 
 /* Selection: «N selected» in the middle of the header, beside «Done»; the dock is a bar of three actions and «···», each a symbol
    over its name, across the bottom. */
-:root[data-phone] .bgs-dock-count { position: fixed; z-index: 80; top: var(--bgs-top); left: 0; right: 0; height: 44px; display: grid; place-items: center; pointer-events: none; }
+:root[data-phone] .bgs-dock-count { position: fixed; z-index: var(--bg-z-header); top: var(--bgs-top); left: 0; right: 0; height: 44px; display: grid;
+  place-items: center; pointer-events: none; }
 :root[data-phone] .bgs-dock-count > b { font-weight: 600; }
-:root[data-phone] .bgs-dock[data-compact] { left: calc(12px + var(--safe-left)); right: calc(12px + var(--safe-right)); bottom: calc(10px + var(--safe-bottom)); transform: none; max-width: none;
+:root[data-phone] .bgs-dock[data-compact] { left: calc(12px + var(--safe-left)); right: calc(12px + var(--safe-right));
+  bottom: calc(10px + var(--safe-bottom)); transform: none; max-width: none;
   height: 64px; padding: 0 6px; gap: 0; border-radius: 32px; animation-name: bgp-rise; }
 @keyframes bgp-rise { from { opacity: 0; transform: translateY(14px); } }
 :root[data-phone] .bgs-dock[data-compact] > .bg-btn, :root[data-phone] .bgs-dock[data-compact] > .bgs-soon { flex: 1; }
-:root[data-phone] .bgs-dock[data-compact] .bg-btn { height: 52px; padding: 0; border-radius: 26px; flex-direction: column; gap: 3px; font-size: 11px; color: var(--bg-text-2); }
+:root[data-phone] .bgs-dock[data-compact] .bg-btn { height: 52px; padding: 0; border-radius: 26px; flex-direction: column; gap: 3px; font-size: 11px;
+  color: var(--bg-text-2); }
 :root[data-phone] .bgs-dock[data-compact] .bg-btn > .bg-icon { color: var(--bg-text-1); }
 :root[data-phone] .bgs-dock[data-compact] > .bg-btn[data-icon-only] { flex: none; width: 56px; }
-
-/* A menu in a sheet (☰, the selection's «···»): the system's menu, as wide as the sheet, without its own glass. */
-:root[data-phone] .bgp-sheet-menu > .bg-menu { width: auto; padding: 6px; background: var(--bg-well-soft); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; font-size: 16px; }
-:root[data-phone] .bgp-sheet-menu > .bg-menu > button { height: 52px; }

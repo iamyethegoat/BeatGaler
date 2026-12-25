@@ -8,8 +8,6 @@ import type { Beat } from "../../../types";
 import { beatsOf, folderNote } from "./CatalogFolderHeader";
 import type { CatalogFolder } from "./catalogFoldersApi";
 import { profileAddress } from "../../profile/myProfileApi";
-import "../../../components/objects.css";
-import "./folders.css";
 
 /** A row's place while its cover is still on its way, so the rows do not move when it arrives. */
 const NO_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -39,7 +37,7 @@ export function FolderPickerObject({ showVisibility, create = false, beats, coun
                   <Button type="submit" size={36} variant="primary" disabled={!title || busy}>Create</Button>
                 </Field>
               </form>
-            : <button type="button" className="bg-row bgf-new" data-size="large" data-hover="" onClick={() => setCreating(true)}>
+            : <button type="button" className="bg-row" data-size="large" data-hover="" onClick={() => setCreating(true)}>
                 <span className="bgo-addbox"><Icon name="plus" /></span><span className="bg-row-text"><b>New folder</b></span>
               </button>}
           {folders.map((folder) => {
