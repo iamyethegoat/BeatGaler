@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Beat } from "../../../types";
 import { OverLayer } from "../../../components/ObjectLayer";
 import { appConfirm } from "../../../lib/dialog";
+import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
 import { Button, List, Row, Switch } from "../../../design-system/components";
 import { money, type FileClass } from "../licenses";
 import { listingTiers, pricesOf, type Prices } from "./prices";
@@ -14,7 +15,7 @@ import { sellerErrorText, sellerStep, type BeatListing, type Provider, type Sale
 export interface BeatSaleEdit { beat: Beat; dirty: boolean; pending: Partial<Record<"MASTER" | "WAV" | "STEMS" | "PROJECT", File>>; onPickFile: (kind: "MASTER" | "WAV" | "STEMS" | "PROJECT") => void }
 export interface BeatSalePorts {
   api: Pick<SellerApi, "listing" | "sell">; provider: Provider | null; prices: () => Prices; /** Where the producer's public beats show. */ address: string; /** Makes the beat public; false if it could not (it says why itself). */ makePublic: (beat: Beat) => Promise<boolean>;
-  /** Leaves Edit for Settings → Selling. */ onConnect: () => void; notify: (text: string) => void;
+  /** Leaves Edit for Settings → Selling. */ onConnect: () => void; notify: (notice: Notice) => void;
 }
 const SLOT = { MP3: "MASTER", WAV: "WAV", STEMS: "STEMS", PROJECT: "PROJECT" } as const;
 
@@ -45,9 +46,9 @@ export function BeatSale({ beat, dirty, pending, onPickFile, api, provider, pric
       const next = await api.sell(beat.id, tiers, options);
       setRead(next); setOpen(false);
       const left = sellerStep(next.sellerState, provider);
-      notify(!sells ? "Not for sale" : left ? `Prices saved. ${left.todo} to start selling` : onSale ? "Prices saved" : "On sale");
+      notify(successNotice(!sells ? "Not for sale" : left ? `Prices saved. ${left.todo} to start selling` : onSale ? "Prices saved" : "On sale"));
     } catch (cause) {
-      if (open) setError(sellerErrorText(cause)); else notify(sellerErrorText(cause));
+      if (open) setError(sellerErrorText(cause)); else notify(errorNotice(sellerErrorText(cause)));
     } finally { setBusy(false); }
   };
 

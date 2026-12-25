@@ -64,11 +64,10 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
 
   const provider = status && providerOf(status, countryOf(status));
   const address = handle ? profileAddress(handle) : "your public profile";
-  const say = useCallback((text: string) => notify(successNotice(text)), [notify]);
   const connect = useCallback(() => { closeEdit(); openSelling("setup"); }, [closeEdit, openSelling]);
   const renderSale = useMemo(() => service && on ? (edit: BeatSaleEdit) => (
-    <BeatSale key={edit.beat.id} {...edit} api={service} provider={provider} prices={() => readMyPrices(accountId)} address={address} makePublic={makePublic} onConnect={connect} notify={say} />
-  ) : undefined, [service, on, provider, accountId, address, makePublic, connect, say]);
+    <BeatSale key={edit.beat.id} {...edit} api={service} provider={provider} prices={() => readMyPrices(accountId)} address={address} makePublic={makePublic} onConnect={connect} notify={notify} />
+  ) : undefined, [service, on, provider, accountId, address, makePublic, connect, notify]);
   const onBulkSell = useMemo(() => on ? () => { if (!rejectOffline("Selling beats")) setBulk(true); } : undefined, [on, rejectOffline]);
   if (!service || !status || !on) return { layer: null };
 
@@ -83,7 +82,7 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
       onChooseBeats={() => { show(false); startSelecting(); }} /> },
     layer: terms ? <ObjectLayer kind="meta" onClose={() => setTermsLater(true)}>
       <GlassObject size="small" title="Your store is paused" onClose={() => setTermsLater(true)}>
-        <div className="bgsl-window"><AcceptTerms api={service} status={status} seller={seller} onStatus={(next) => { setStatus(next); say("Your store is open again"); }} go={(url) => window.location.assign(url)} /></div>
+        <div className="bgsl-window"><AcceptTerms api={service} status={status} seller={seller} onStatus={(next) => { setStatus(next); notify(successNotice("Your store is open again")); }} go={(url) => window.location.assign(url)} /></div>
       </GlassObject>
     </ObjectLayer> : bulk && <BulkSell service={service} mutations={mutations} accountId={accountId} requireProfile={requireProfile} connect={step && { ...step, run: connect }}
       onClose={() => setBulk(false)} onDone={(notice) => { setBulk(false); finishSelection(); refresh(); notify(notice); }} />,

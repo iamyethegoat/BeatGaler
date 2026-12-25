@@ -325,6 +325,17 @@ describe("«For sale» in Edit", () => {
     expect(g.puts().at(-1)).toEqual(["/beats/g0/listing", { tiers: {}, includeProject: false }]);
     expect(toggle("For sale")!.getAttribute("aria-checked")).toBe("false");
   });
+  it("when it can't be taken off the store, that is said as the error it is", async () => {
+    let gone = false;
+    const g = await mountGallery({ beats: () => (gone ? null : { public: true, classes: ["MP3"] }) });
+    await g.openEdit("g0");
+    await press(toggle("For sale"));
+    await press(byText("Put on sale"));
+    gone = true;
+    await press(toggle("For sale"));
+    expect(document.querySelector("[data-notice-tone]")?.getAttribute("data-notice-tone")).toBe("error");
+    expect(toggle("For sale")!.getAttribute("aria-checked")).toBe("true");
+  });
   it("only the MP3: what can't be sold is off and blocked, says what it needs, and is not sent", async () => {
     const g = await mountGallery();
     await g.openEdit("g1");
