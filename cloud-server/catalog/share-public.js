@@ -37,18 +37,27 @@ const DOOR_SQL = `SELECT d.kind, d.expires_at, p.title
   LEFT JOIN access_door_packs p ON p.owner_user_id = d.owner_user_id AND p.door_id = d.door_id
   WHERE d.owner_user_id = $1 AND d.door_id = $2 AND d.state = 'ACTIVE'
     AND (d.starts_at IS NULL OR d.starts_at <= $3::timestamptz) AND (d.expires_at IS NULL OR d.expires_at > $3::timestamptz)`;
-// Beats ACTIVE y sin retirada de la puerta en su orden, con su portada y el MASTER verificado (nombre, tipo y tamaño en claro, si todas las partes lo saben).
+// Beats ACTIVE y sin retirada de la puerta en su orden, con su portada y el MASTER verificado (nombre, tipo y tamaño en claro, si todas las partes lo
+// saben).
 const BEATS_SQL = `SELECT b.beat_id, b.name_display AS name, b.bpm_display AS bpm, b.key_display AS key, b.color, b.color2,
-    (b.has_artwork OR EXISTS (SELECT 1 FROM catalog_current_files a WHERE a.user_id = b.user_id AND a.generation_id = b.generation_id
-      AND a.beat_id = b.beat_id AND a.slot_key = 'ARTWORK')) AS has_artwork,
-    m.filename, m.mime, m.plain_size
+  (b.has_artwork
+    OR EXISTS (SELECT 1 FROM catalog_current_files a
+      WHERE a.user_id = b.user_id AND a.generation_id = b.generation_id AND a.beat_id = b.beat_id
+        AND a.slot_key = 'ARTWORK')) AS has_artwork,
+  m.filename, m.mime, m.plain_size
   FROM access_door_beats db
-  JOIN catalog_beats b ON b.user_id = db.owner_user_id AND b.generation_id = $3 AND b.beat_id = db.beat_id AND b.state = 'ACTIVE'
+  JOIN catalog_beats b ON b.user_id = db.owner_user_id AND b.generation_id = $3 AND b.beat_id = db.beat_id
+    AND b.state = 'ACTIVE'
   LEFT JOIN LATERAL (SELECT fv.filename, fv.mime,
-      (SELECT CASE WHEN count(*) > 0 AND count(*) = count(p.plain_size) THEN sum(p.plain_size) END FROM catalog_file_parts p
-        WHERE p.user_id = fv.user_id AND p.generation_id = fv.generation_id AND p.file_id = fv.file_id)::text AS plain_size
-    FROM catalog_current_files cf JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
-    WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id AND cf.slot_key = 'MASTER' AND fv.status = 'VERIFIED') m ON true
+    (SELECT CASE WHEN count(*) > 0 AND count(*) = count(p.plain_size) THEN sum(p.plain_size) END
+      FROM catalog_file_parts p
+      WHERE p.user_id = fv.user_id AND p.generation_id = fv.generation_id
+        AND p.file_id = fv.file_id)::text AS plain_size
+    FROM catalog_current_files cf
+    JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id
+      AND fv.file_id = cf.file_id
+    WHERE cf.user_id = b.user_id AND cf.generation_id = b.generation_id AND cf.beat_id = b.beat_id
+      AND cf.slot_key = 'MASTER' AND fv.status = 'VERIFIED') m ON true
   WHERE db.owner_user_id = $1 AND db.door_id = $2 AND NOT ${heldSql('BEAT', 'b.user_id', 'b.beat_id')}
   ORDER BY db.position, db.beat_id LIMIT ${BEATS_MAX}`;
 // El beat está en la puerta, ACTIVE y sin retirada.
@@ -58,22 +67,37 @@ const MEMBER_SQL = `SELECT 1 FROM access_door_beats db
 // Contadores anónimos de la puerta (decisión del propietario, 16-dic): reproducciones y descargas.
 const COUNT_SQL = Object.freeze({
   plays: `INSERT INTO access_door_stats(owner_user_id, door_id, plays, last_played_at) VALUES ($1, $2, 1, $3::timestamptz)
-  ON CONFLICT (owner_user_id, door_id) DO UPDATE SET plays = access_door_stats.plays + 1,
-    last_played_at = greatest(access_door_stats.last_played_at, EXCLUDED.last_played_at)`,
+    ON CONFLICT (owner_user_id, door_id) DO UPDATE SET plays = access_door_stats.plays + 1,
+      last_played_at = greatest(access_door_stats.last_played_at, EXCLUDED.last_played_at)`,
   downloads: `INSERT INTO access_door_stats(owner_user_id, door_id, downloads) VALUES ($1, $2, 1)
-  ON CONFLICT (owner_user_id, door_id) DO UPDATE SET downloads = access_door_stats.downloads + 1`,
+    ON CONFLICT (owner_user_id, door_id) DO UPDATE SET downloads = access_door_stats.downloads + 1`,
 });
 
 // doorStore: { resolveToken(queryable, tokenHash) → { ownerId, doorId, kind } | null } (door-store), consultado sobre `pool`.
 // sharedMedia: shared-media (issueSharedAccessMany). libraryTx: la de las puertas. visitorDirect: visitor-direct.
-// ownerNameOf(userId) → nombre público | null (identity-authority.publicName; hoy users.username). keyring: el anillo del servidor (deriva K_origin). limits: createShareLimits() o null.
-function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDirect, ownerNameOf = () => null, limits = null, keyring, now = () => new Date(), log = () => {} } = {}) {
+// ownerNameOf(userId) → nombre público | null (identity-authority.publicName; hoy users.username). keyring: el anillo del servidor (deriva K_origin).
+// limits: createShareLimits() o null.
+function createSharePublic({
+  doorStore,
+  pool,
+  sharedMedia,
+  libraryTx,
+  visitorDirect,
+  ownerNameOf = () => null,
+  limits = null,
+  keyring,
+  now = () => new Date(),
+  log = () => {},
+} = {}) {
   if (!doorStore || typeof doorStore.resolveToken !== 'function') throw new Error('createSharePublic requires doorStore.resolveToken');
   if (!pool || typeof pool.query !== 'function') throw new Error('createSharePublic requires the pool');
-  if (!sharedMedia || typeof sharedMedia.issueSharedAccessMany !== 'function') throw new Error('createSharePublic requires sharedMedia.issueSharedAccessMany');
-  if (!libraryTx || typeof libraryTx.read !== 'function' || typeof libraryTx.deriveWrite !== 'function') throw new Error('createSharePublic requires the library transaction');
+  if (!sharedMedia || typeof sharedMedia.issueSharedAccessMany !== 'function')
+    throw new Error('createSharePublic requires sharedMedia.issueSharedAccessMany');
+  if (!libraryTx || typeof libraryTx.read !== 'function' || typeof libraryTx.deriveWrite !== 'function')
+    throw new Error('createSharePublic requires the library transaction');
   if (!visitorDirect || typeof visitorDirect.session !== 'function') throw new Error('createSharePublic requires the visitor Direct B');
-  if (!keyring || typeof keyring.resolveKey !== 'function' || !Number.isInteger(keyring.activeKeyVersion)) throw new Error('createSharePublic requires the server keyring');
+  if (!keyring || typeof keyring.resolveKey !== 'function' || !Number.isInteger(keyring.activeKeyVersion))
+    throw new Error('createSharePublic requires the server keyring');
   const lim = limits || createShareLimits({ now: () => new Date(now()).getTime() });
   const originKeys = new Map(); // día UTC → K_origin (solo el día en curso)
 
@@ -81,11 +105,16 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     const day = new Date(now()).toISOString().slice(0, 10);
     let key = originKeys.get(day);
     if (!key) {
-      key = Buffer.from(crypto.hkdfSync('sha256', keyring.resolveKey(keyring.activeKeyVersion), Buffer.alloc(0), `bg-share-origin:v1|${day}`, 32));
+      key = Buffer.from(
+        crypto.hkdfSync('sha256', keyring.resolveKey(keyring.activeKeyVersion), Buffer.alloc(0), `bg-share-origin:v1|${day}`, 32),
+      );
       originKeys.clear();
       originKeys.set(day, key);
     }
-    return crypto.createHmac('sha256', key).update(String(ip ?? '')).digest('hex');
+    return crypto
+      .createHmac('sha256', key)
+      .update(String(ip ?? ''))
+      .digest('hex');
   }
 
   // Envoltura de cada operación: el bloqueo por fallos 404 del origen va primero y cada 404 cuenta para él.
@@ -97,12 +126,18 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
       try {
         return await fn(input, originHash);
       } catch (error) {
-        if (error instanceof CatalogAuthorityError && error.status === 404) { lim.failed(originHash); throw hidden(); }
+        if (error instanceof CatalogAuthorityError && error.status === 404) {
+          lim.failed(originHash);
+          throw hidden();
+        }
         throw error;
       }
     };
   }
-  const limit = (name, key, n = 1) => { const ms = lim.take(name, key, n); if (ms) throw rateLimited(ms); };
+  const limit = (name, key, n = 1) => {
+    const ms = lim.take(name, key, n);
+    if (ms) throw rateLimited(ms);
+  };
 
   function visitorHashOf(visitor) {
     if (typeof visitor !== 'string' || !VISITOR_RE.test(visitor)) throw hidden();
@@ -144,14 +179,29 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
       return { page: pageOf(door, rows), handle: profile ? profile.handle : null };
     });
     const firstArt = page.beats.filter((b) => b.hasArtwork).slice(0, PREFETCH_ARTWORK);
-    const wanted = [{ beatId: page.beats[0].beatId, slotKey: 'MASTER' }, ...firstArt.map((b) => ({ beatId: b.beatId, slotKey: 'ARTWORK' }))];
+    const wanted = [
+      { beatId: page.beats[0].beatId, slotKey: 'MASTER' },
+      ...firstArt.map((b) => ({ beatId: b.beatId, slotKey: 'ARTWORK' })),
+    ];
     const [session, ownerName, prefetch] = await Promise.all([
-      visitorDirect.reserve({ visitorHash, doorId: ref.doorId, originHash }).then((body) => ({ body }), (error) => ({ error })),
-      Promise.resolve().then(() => handle || ownerNameOf(ref.ownerId)).catch(() => null),
+      visitorDirect.reserve({ visitorHash, doorId: ref.doorId, originHash }).then(
+        (body) => ({ body }),
+        (error) => ({ error }),
+      ),
+      Promise.resolve()
+        .then(() => handle || ownerNameOf(ref.ownerId))
+        .catch(() => null),
       sharedMedia.issueSharedAccessMany({ ownerId: ref.ownerId, doorToken: token, items: wanted }),
     ]);
-    const out = { page: { ...page, ownerId: shareOwnerRef(tokenHashOf(token), ref.ownerId), ownerName: typeof ownerName === 'string' && ownerName ? ownerName : null }, session: session.body ?? null,
-      prefetch: prefetch.filter((i) => i.access).map((i) => ({ beatId: i.beatId, slot: i.slotKey, access: i.access })) };
+    const out = {
+      page: {
+        ...page,
+        ownerId: shareOwnerRef(tokenHashOf(token), ref.ownerId),
+        ownerName: typeof ownerName === 'string' && ownerName ? ownerName : null,
+      },
+      session: session.body ?? null,
+      prefetch: prefetch.filter((i) => i.access).map((i) => ({ beatId: i.beatId, slot: i.slotKey, access: i.access })),
+    };
     if (session.error) {
       // Sin arriendo la página se ve igual; el cliente vuelve a pedir la sesión pasado sessionRetryAfterMs.
       const e = session.error;
@@ -167,16 +217,23 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     const beats = rows.map((r) => {
       const hasMasterInfo = r.filename && r.plain_size !== null;
       return {
-        beatId: r.beat_id, name: r.name, bpm: r.bpm, key: r.key, color: r.color, color2: r.color2, hasArtwork: r.has_artwork === true,
+        beatId: r.beat_id,
+        name: r.name,
+        bpm: r.bpm,
+        key: r.key,
+        color: r.color,
+        color2: r.color2,
+        hasArtwork: r.has_artwork === true,
         files: hasMasterInfo ? [{ slot: 'MASTER', filename: r.filename, mime: r.mime, plainSize: Number(r.plain_size) }] : [],
       };
     });
     return {
-      kind: door.kind, title: door.kind === 'PACK' ? door.title : beats[0].name, expiresAt: iso(door.expires_at),
+      kind: door.kind,
+      title: door.kind === 'PACK' ? door.title : beats[0].name,
+      expiresAt: iso(door.expires_at),
       beats,
     };
   }
-
 
   // Ambos puntos de entrada comparten origen, cupos y secreto. Solo cambia cómo se valida la puerta.
   function sessionsFor(resolveDoor) {
@@ -210,41 +267,50 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
   // ---------- POST /share/v1/access {token, visitor, items: [{beatId, slot}] (1..24)} ----------
   const access = op(async ({ token, visitor, items }) => {
     const visitorHash = visitorHashOf(visitor);
-    if (!Array.isArray(items) || items.length < 1 || items.length > ITEMS_MAX
-      || !items.every((i) => i && typeof i === 'object' && isText(i.beatId) && typeof i.slot === 'string' && SLOT_RE.test(i.slot))) {
+    if (
+      !Array.isArray(items) ||
+      items.length < 1 ||
+      items.length > ITEMS_MAX ||
+      !items.every((i) => i && typeof i === 'object' && isText(i.beatId) && typeof i.slot === 'string' && SLOT_RE.test(i.slot))
+    ) {
       throw inputInvalid('ITEMS', { max: ITEMS_MAX });
     }
     limit('accessVisitor', visitorHash, items.length);
     const ref = await resolve(token);
     limit('accessDoor', ref.doorId, items.length);
     const asked = items.filter((i) => PUBLIC_SLOTS.has(i.slot));
-    const got = await sharedMedia.issueSharedAccessMany({ ownerId: ref.ownerId, doorToken: token, items: asked.map((i) => ({ beatId: i.beatId, slotKey: i.slot })) });
+    const got = await sharedMedia.issueSharedAccessMany({
+      ownerId: ref.ownerId,
+      doorToken: token,
+      items: asked.map((i) => ({ beatId: i.beatId, slotKey: i.slot })),
+    });
     let n = 0;
     return { items: items.map((i) => ({ beatId: i.beatId, slot: i.slot, access: PUBLIC_SLOTS.has(i.slot) ? got[n++].access : null })) };
   });
 
   // ---------- POST /share/v1/played y /share/v1/downloaded {token, visitor, beatId} ----------
   // Cuenta una reproducción (o una descarga) del beat en la puerta: una por visitante, beat y playedMs. La precarga de open no cuenta.
-  const counter = (column) => op(async ({ token, visitor, beatId }) => {
-    const visitorHash = visitorHashOf(visitor);
-    if (!isText(beatId)) throw inputInvalid('BEAT_ID');
-    const ref = await resolve(token);
-    const seenKey = `${column}|${visitorHash}|${ref.doorId}|${beatId}`;
-    let first = false;
-    try {
-      return await asOwner('deriveWrite', ref.ownerId, async ({ client, uid, ctx }) => {
-        await liveDoor(client, { ownerId: uid, doorId: ref.doorId });
-        const member = (await client.query(MEMBER_SQL, [uid, ref.doorId, beatId, ctx.active_generation_id])).rows[0];
-        if (!member) throw hidden();
-        first = lim.once(seenKey);
-        if (first) await client.query(COUNT_SQL[column], column === 'plays' ? [uid, ref.doorId, new Date(now())] : [uid, ref.doorId]);
-        return { counted: first };
-      });
-    } catch (error) {
-      if (first) lim.forget(seenKey); // no se contó: el siguiente intento sí cuenta
-      throw error;
-    }
-  });
+  const counter = (column) =>
+    op(async ({ token, visitor, beatId }) => {
+      const visitorHash = visitorHashOf(visitor);
+      if (!isText(beatId)) throw inputInvalid('BEAT_ID');
+      const ref = await resolve(token);
+      const seenKey = `${column}|${visitorHash}|${ref.doorId}|${beatId}`;
+      let first = false;
+      try {
+        return await asOwner('deriveWrite', ref.ownerId, async ({ client, uid, ctx }) => {
+          await liveDoor(client, { ownerId: uid, doorId: ref.doorId });
+          const member = (await client.query(MEMBER_SQL, [uid, ref.doorId, beatId, ctx.active_generation_id])).rows[0];
+          if (!member) throw hidden();
+          first = lim.once(seenKey);
+          if (first) await client.query(COUNT_SQL[column], column === 'plays' ? [uid, ref.doorId, new Date(now())] : [uid, ref.doorId]);
+          return { counted: first };
+        });
+      } catch (error) {
+        if (first) lim.forget(seenKey); // no se contó: el siguiente intento sí cuenta
+        throw error;
+      }
+    });
   const played = counter('plays');
   const downloaded = counter('downloads');
 
