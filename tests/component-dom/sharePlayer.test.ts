@@ -1,7 +1,7 @@
 // @vitest-environment node
-// Ola 3 (W3) — Reproductor del visitante: ManagedMediaSource (iPhone), arranque por tramos sin MSE, play() síncrono dentro del toque y Media
+// Reproductor del visitante: ManagedMediaSource (iPhone), arranque por tramos sin MSE, play() síncrono dentro del toque y Media
 // Session. Dobles: audio, MediaSource/ManagedMediaSource y Media Session en memoria (sin navegador); la concesión y el lector de bytes en claro,
-// inyectados. Un iPhone real queda para la puerta G-SHARE.
+// inyectados. No sustituye a un iPhone real.
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 vi.setConfig({ testTimeout: 30_000 });

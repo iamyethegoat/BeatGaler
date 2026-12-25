@@ -9,7 +9,7 @@ import { socialView, useSocialView } from "../../social/socialView";
 import { ProfileLook } from "../../looks/ProfileLook";
 import type { LookLayer } from "../../looks/looksApi";
 
-/** Ola 8: the account's BeatGaler picture in the account button and what the menu offers about it. */
+/** The account's BeatGaler picture in the account button and what the menu offers about it. */
 export interface AccountLook {
   layers: readonly LookLayer[];
   /** No profile yet (or left halfway): the dot on the button and «Create profile» in the menu. */ needsProfile: boolean;
@@ -41,7 +41,7 @@ export function AccountMenu({ onUpgrade, notices = false, moderationUnread = 0, 
   /** «My profile»: the window with the picture, the name, the line and the invites. */ onProfile?: () => void;
   /** Phone: the picture opens the profile page; no menu and no «Upgrade» here (both are on that page). */ onOpen?: () => void;
   onAction: (action: AccountAction) => void;
-  /** Ola 8, with the server's pictures. */ look?: AccountLook | null;
+  /** The account's picture, where the server has pictures. */ look?: AccountLook | null;
 }) {
   const summary = useInboxSummary();
   const social = summary.status === "on";

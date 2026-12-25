@@ -1,8 +1,8 @@
-// M3.1 — Ayudante de caracterización de las secuencias de edición del catálogo Web (S1–S5).
+// Ayudante de caracterización de las secuencias de edición del catálogo Web (S1–S5).
 // Monta el hook REAL `useCatalogGalleryScope` sobre servicios reales (`createCatalogServices`) cuyo único «exterior» son los dobles
 // ya existentes: `catalogFakeApi` (lecturas) y `catalogFakeCommands` (fetch + Puerto Direct falso). Solo observa desde fuera:
 // peticiones al Cloud falso, llamadas al Puerto Direct falso, avisos, evento de tarjeta ocupada y refrescos (listBeats).
-// Requiere `vi.useFakeTimers()` activo en la prueba (el commit sondea cada 1,5 s y agota a los 10 min). Ola 2: AES-GCM resuelve en microtareas
+// Requiere `vi.useFakeTimers()` activo en la prueba (el commit sondea cada 1,5 s y agota a los 10 min). AES-GCM resuelve en microtareas
 // (syncAesGcm) para que cifrar al subir avance con el reloj falso igual en cualquier máquina.
 import React, { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";

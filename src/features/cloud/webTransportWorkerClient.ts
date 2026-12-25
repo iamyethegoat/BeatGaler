@@ -54,11 +54,11 @@ type RequestOptions = Pick<PendingRequest, "onProgress" | "onReadProgress" | "id
   timeoutMs?: number;
 };
 
-/** Ola 3: aviso del Worker de que Telegram pidió esperar más de 5 s al bot del arriendo `sessionId` (solo en sesiones de visitante). */
+/** Aviso del Worker de que Telegram pidió esperar más de 5 s al bot del arriendo `sessionId` (solo en sesiones de visitante). */
 export interface WebTransportFlood { sessionId: string; botId: string; retryAfterMs: number }
 
 export class WebTransportWorkerClient implements WebTransportRuntime {
-  /** Ola 3: recibe los avisos de FLOOD del Worker (el transporte del visitante los informa y pide relevo). */
+  /** Recibe los avisos de FLOOD del Worker (el transporte del visitante los informa y pide relevo). */
   onFlood: ((flood: WebTransportFlood) => void) | null = null;
   private worker: Worker | null = null;
   private pending = new Map<string, PendingRequest>();
@@ -67,7 +67,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   private peerCacheScope: { botId: string; chatIds: string[] } | null = null;
 
   /**
-   * `visitor` (Ola 3, página de un enlace): sesiones de solo lectura en el Worker y sin rastro en el navegador: los peers de los cajones no se
+   * `visitor` (página de un enlace): sesiones de solo lectura en el Worker y sin rastro en el navegador: los peers de los cajones no se
    * leen ni se guardan en `localStorage` (el Worker los resuelve en la primera lectura).
    */
   constructor(
@@ -278,7 +278,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
   }
 
   /**
-   * E70: lectura de un rango de un cajón (datos en claro; el Worker descifra). Cancelable con `cancel` (aborta la descarga en el Worker). Sin ningún latido del Worker durante
+   * Lectura de un rango de un cajón (datos en claro; el Worker descifra). Cancelable con `cancel` (aborta la descarga en el Worker). Sin ningún latido del Worker durante
    * WEB_CATALOG_READ_IDLE_TIMEOUT_MS se cancela y falla sin tocar el Worker (el resto de lecturas y la sesión siguen).
    * `onProgress`: bytes de este rango ya recibidos en el Worker. Con `input.hash`, el Worker devuelve el SHA-256 (fuera del hilo de la página).
    */
@@ -314,7 +314,7 @@ export class WebTransportWorkerClient implements WebTransportRuntime {
     };
   }
 
-  /** E70: envío directo de una parte del catálogo con la identidad del ticket. Un error lleva `failure` (clasificación fail-closed). */
+  /** Envío directo de una parte del catálogo con la identidad del ticket. Un error lleva `failure` (clasificación fail-closed). */
   catalogSend(input: WebTransportCatalogSendInput, onProgress?: (progress: WebTransportProgress) => void): Promise<WebTransportCatalogSendResult> {
     return this.request<WebTransportCatalogSendResult>({ op: "catalog_send", input }, { onProgress });
   }

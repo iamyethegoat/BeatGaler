@@ -1,4 +1,4 @@
-// E80 — Pulido final de Gallery: progreso real de subida (bytes de Direct B, total ponderado por bytes, monótono), almacenamiento local en
+// Pulido final de Gallery: progreso real de subida (bytes de Direct B, total ponderado por bytes, monótono), almacenamiento local en
 // Settings (uso y limpieza por cuenta de metadatos/prefijos/portadas, sin red), carátula de un beat cuya portada aún carga (sin fondo
 // procedural ni iniciales) y fallo de portada → fondo de «sin portada».
 import React, { act } from "react";

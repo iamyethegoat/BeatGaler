@@ -36,7 +36,7 @@ export function createCatalogTrashSource({ api, mutations, sleep = wait, pollMs 
       }
       known.delete(id); return beatFromCatalogDetail(dto, null);
     },
-    // §6.1-4 / E81: «eliminado» = los beats salieron de la biblioteca PostgreSQL (purga PURGED). La limpieza de sus archivos en Telegram sigue
+    // «Eliminado» = los beats salieron de la biblioteca PostgreSQL (purga PURGED). La limpieza de sus archivos en Telegram sigue
     // en segundo plano en el servidor y no bloquea nada (ni depende de restore_hold/cleanup). Pendiente/bloqueada/parcial → mensaje veraz.
     async purgeBeats() {
       const before = known.size || (await list()).length;

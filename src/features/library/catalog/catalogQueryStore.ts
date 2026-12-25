@@ -1,4 +1,4 @@
-// T08 / V04 — Store acotado de bloques del catálogo (plan B §§3, 5, 7; r4 §3). Un store por Workspace/cuenta.
+// Store acotado de bloques del catálogo. Un store por Workspace/cuenta.
 //  - Bloques contiguos de hasta 240 DTO; máximo 6 residentes (1.440 DTO) y ≤ 12 MiB serializados; evicción solo en extremos
 //    fuera de la protección (viewport + overscan); evicción ≠ eliminación (no emite eventos de borrado).
 //  - Máximo 2 peticiones en vuelo (una por dirección); una promesa por cursor; queryGeneration/requestGeneration descartan
@@ -211,7 +211,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     publish({});
     return p;
   }
-  // Una recuperación automática por generación; conserva filtros y vuelve al primer bloque con aviso (plan B §7).
+  // Una recuperación automática por generación; conserva filtros y vuelve al primer bloque con aviso.
   async function recoverFromStale(gen: number): Promise<void> {
     if (gen !== generation) return;
     if (staleRecoveredInGeneration) {
@@ -345,7 +345,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     publish({ status: "loading", blocks: [], revision: null, totalMatched: null, legacy: null, previous: false });
     return run("first", gen, (signal) => api.listBeats(listRequest({ cursor }), signal), (page) => applyFirst(page));
   }
-  // bgPage legacy → resolver §5.2 → bloque + ancla (una sola resolución por llegada). El resolver solo conoce el orden propio de cada sort ("asc").
+  // bgPage (enlace antiguo) → GET /navigation/legacy → bloque + ancla (una sola resolución por llegada). El resolver solo conoce el orden propio de cada sort ("asc").
   async function loadLegacy(offset: number): Promise<void> {
     newGeneration();
     const gen = generation;
@@ -431,7 +431,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     controller?.abort(); controller = null; inflight = {};
     publish({ queryGeneration: generation, staleReset: false, edgeError: null });
   }
-  // Cambio confirmado en la biblioteca (mutación propia o aviso del servidor). E79: actualización EN EL SITIO — los bloques residentes se vuelven a
+  // Cambio confirmado en la biblioteca (mutación propia o aviso del servidor). Actualización EN EL SITIO — los bloques residentes se vuelven a
   // pedir a PostgreSQL desde el inicio de la consulta vigente y se sustituyen de una vez al llegar. La Gallery no se vacía ni pierde el scroll: las
   // tarjetas que siguen existiendo permanecen y las nuevas aparecen ya en su posición según el orden y los filtros vigentes. Los cursores
   // anteriores se descartan con sus bloques. Un cambio que llega durante una actualización provoca otra al terminar (ninguno se pierde).

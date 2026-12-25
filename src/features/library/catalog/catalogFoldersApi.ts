@@ -1,4 +1,4 @@
-// Ola 4 · W2: client of the owner's folders (/catalog/v1/folders, DISENO-OLA4 §2.4 and §2.8). A beat lives in one folder:
+// Client of the owner's folders (/catalog/v1/folders). A beat lives in one folder:
 // adding it to a folder takes it out of the one it was in. A folder's visibility is the visibility of all its beats.
 // Write policy as the other catalog clients: session CSRF, era/epoch of the context and an Idempotency-Key on every
 // command; a change to the folder itself (name, visibility, delete) also carries its version in If-Match (`W/"f-<v>"`).

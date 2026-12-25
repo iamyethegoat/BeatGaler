@@ -7,7 +7,7 @@ const noop = () => {};
 /** BeatCard viva de la Gallery del catalogo (interactiva). */
 export const CatalogBeatCard = BeatCard;
 
-/** BeatCard original de una subida en curso (E83): sin interaccion ni reproduccion; ocupa el primer hueco de la rejilla. */
+/** BeatCard original de una subida en curso: sin interaccion ni reproduccion; ocupa el primer hueco de la rejilla. */
 export function ProvisionalBeatCard({ beat }: { beat: Beat }) {
   return (
     <BeatCard beat={beat} interactive={false} playing={false} selected={false} selectedCount={0} selectMode={false}

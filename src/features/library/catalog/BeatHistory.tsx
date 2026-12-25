@@ -1,4 +1,4 @@
-// Ola 6 · version history inside Edit (owner's decision, 2026-12-19: option 1, under the cover): one compact row in Edit's left column,
+// Version history inside Edit (owner's decision, 2026-12-19: option 1, under the cover): one compact row in Edit's left column,
 // «Version history · last change · N versions ›», where Galer Cloud announces `capabilities.history`; Edit's height doesn't grow with
 // the versions. On the owner's own beats, and (owner's decisions, 2026-12-19) on a collaborator's shared beat, through the grant: the
 // same row and window, listen, details, files, downloads and «Restore this version» (`shared`: the confirmation says the owner's rating

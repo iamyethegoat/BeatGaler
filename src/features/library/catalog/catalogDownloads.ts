@@ -1,7 +1,7 @@
 import type { Beat } from "../../../types";
 import type { CatalogMutations } from "./catalogMutations";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
-// «Download» de una BeatCard de la Gallery POSTGRES (MP3 / WAV / PROJECT / todo): lista los archivos actuales del beat y los baja por el
+// «Download» de una BeatCard de la Gallery (MP3 / WAV / PROJECT / todo): lista los archivos actuales del beat y los baja por el
 // cliente de medios del catálogo (concesión + partes + verificación de tamaño/hash) guardándolos con el navegador. Copias independientes.
 import type { CatalogBeatFile } from "./catalogCommandsApi";
 import { readBlobAsArrayBuffer, withBeatGalerId3, type Mp3TagSource } from "../../audio/mp3Metadata";
@@ -28,8 +28,8 @@ export function safeDownloadName(file: Pick<CatalogBeatFile, "filename" | "role"
 
 export type DownloadResult = { status: "done"; saved: string[] } | { status: "empty" } | { status: "failed"; saved: string[]; message: string };
 
-// Metadatos ID3 del MP3 descargado (E82): salen de PostgreSQL (nombre, BPM, tonalidad, tags, rating), de la portada vigente (withBeatGalerId3) y,
-// como autor (TPE1), del nombre público actual del dueño con sesión (Ola 3).
+// Metadatos ID3 del MP3 descargado: salen de PostgreSQL (nombre, BPM, tonalidad, tags, rating), de la portada vigente (withBeatGalerId3) y,
+// como autor (TPE1), del nombre público actual del dueño con sesión.
 
 export async function downloadBeatFiles({ files, kind, beatName, download, save, mp3Tags }: {
   files: CatalogBeatFile[]; kind: DownloadKind; beatName: string;

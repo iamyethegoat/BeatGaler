@@ -1,4 +1,4 @@
-// T08 — Cliente /catalog/v1: resolución de contexto (404 → provision una vez, RESET/QUARANTINE/401/503/offline), query string,
+// Cliente /catalog/v1: resolución de contexto (404 → provision una vez, RESET/QUARANTINE/401/503/offline), query string,
 // cabeceras y mapeo de errores estables. Sin red: fetch inyectado.
 import { describe, expect, it } from "vitest";
 import { CatalogApiError, createCatalogApi } from "../../src/features/library/catalog/catalogApi";

@@ -1,4 +1,4 @@
-// Ola 4 · W6 — the owner's side of moderation: the notice inside a hidden beat, the rows of the one Inbox (social/inbox) and the appeal.
+// The owner's side of moderation: the notice inside a hidden beat, the rows of the one Inbox (social/inbox) and the appeal.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";

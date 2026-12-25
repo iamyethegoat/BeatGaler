@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 3 · W5: la página del visitante sin cuenta (pack y enlace de un beat) con dobles del audio y de los archivos del enlace (`shareMedia`).
+// La página del visitante sin cuenta (pack y enlace de un beat) con dobles del audio y de los archivos del enlace (`shareMedia`).
 // Play y una fila suenan dentro del toque; descarga de cada beat, con el dueño como autor (ID3); «Download all» en un ZIP con sus
 // nombres; ocupado → aviso y reintento; ningún texto nombra al proveedor. A 390 y 1440 px de ancho: la misma página, otra hoja de estilo.
 import { act } from "react";

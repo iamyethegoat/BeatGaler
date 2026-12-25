@@ -83,7 +83,7 @@ describe("SettingsPanel Web · credenciales de cuenta", () => {
     sessionStorage.clear();
     expect(unexpected).toEqual([]);
     for (const write of writes) {
-      // E5: when the session ends the browser starts a new installation id, and marks the session ended here.
+      // When the session ends the browser starts a new installation id, and marks the session ended here.
       if (write[0] === clientIdKey) expect(write[1]).toMatch(/^beatgaler-web-/);
       else expect([[apiKey, apiBase], [csrfKey, rotatedCsrf], [markerKey, "0"]]).toContainEqual(write);
     }
@@ -306,7 +306,7 @@ describe("SettingsPanel Web · credenciales de cuenta", () => {
     await click("Confirm new email");
     expect(payloads("/auth/email/change/confirm")).toEqual([{ code: "135790", password: nextPassword }]);
   });
-  // E1/E4: every account form says why it does not go ahead, inside the form itself (not at the bottom of the page).
+  // Every account form says why it does not go ahead, inside the form itself (not at the bottom of the page).
   it("muestra junto a cada formulario por qué no avanza", async () => {
     currentAccount = { ...account, mfa_enabled: false };
     routes["/auth/reauth"] = () => reply({ reauth_token: reauth });

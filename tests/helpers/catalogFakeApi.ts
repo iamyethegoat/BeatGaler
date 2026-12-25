@@ -1,6 +1,6 @@
-// T08 — Doble del cliente /catalog/v1 para fixtures (V04/V05, C(T08)). Implementa la misma interfaz que createCatalogApi con un
+// Doble del cliente /catalog/v1 para fixtures. Implementa la misma interfaz que createCatalogApi con un
 // servidor SQL simulado en memoria: filtros globales (q search-js-v1, tags exactos ANY/ALL, exclusión), orden por tupla, keyset
-// con cursores opacos, edge=last, resolver legacy §5.2, contexto/provisión, revisión y feed. Cuenta cada llamada y permite
+// con cursores opacos, edge=last, enlaces antiguos por página, contexto/provisión, revisión y feed. Cuenta cada llamada y permite
 // fallos programados (offline, 401, 503, stale), latencia controlada y bloqueos de respuesta para probar respuestas tardías.
 import type { CatalogApi, CatalogBeatDto, CatalogContext, CatalogLegacyPage, CatalogListRequest, CatalogPage, CatalogSort } from "../../src/features/library/catalog/catalogApi";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";

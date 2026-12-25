@@ -1,4 +1,4 @@
-// E85 — el rating elegido en la revisión de un beat nuevo llega íntegro al guardar, aunque la hidratación del ID3 (que reemplaza `beat` por
+// El rating elegido en la revisión de un beat nuevo llega íntegro al guardar, aunque la hidratación del ID3 (que reemplaza `beat` por
 // otro con el mismo id) llegue antes o después de marcar las estrellas.
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";

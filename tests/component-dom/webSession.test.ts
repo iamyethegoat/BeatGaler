@@ -134,7 +134,7 @@ describe("Web session", () => {
     expect(localStorage.getItem(TOKEN_KEY)).toBe("legacy-web-token");
   });
 
-  // E5: the server keeps an installation bound to its account; a browser whose session ended must not offer that
+  // The server keeps an installation bound to its account; a browser whose session ended must not offer that
   // installation to the next account (INSTALLATION_CONFLICT), so it starts a new one, as clearing the cache does.
   function installationRecorder(sessionAnswer: () => Response) {
     const sent: Array<[string, string]> = [];

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 7 · the producer's side of the store, on the signed-in Gallery with the store's contract in memory (tests/helpers/storeFakeServer):
+// The producer's side of the store, on the signed-in Gallery with the store's contract in memory (tests/helpers/storeFakeServer):
 // with the store off nothing shows; Settings → Selling connects Stripe and keeps the prices; «For sale» in Edit; «Sell» on a selection,
 // more than fits on screen included; the sales, also from the Inbox.
 import { createRequire } from "node:module";

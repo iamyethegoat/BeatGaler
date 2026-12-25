@@ -9,7 +9,7 @@ export interface PublicProfile {
   xVerified: boolean;
   publicBeats: number;
   publicFolders: number;
-  /** Ola 8: the owner's BeatGaler picture, where the server has pictures. */
+  /** The owner's BeatGaler picture, where the server has pictures. */
   look?: { layers: LookLayer[] } | null;
   /** The owner's plan by name, where the server says it. */
   plan?: PlanTag | null;

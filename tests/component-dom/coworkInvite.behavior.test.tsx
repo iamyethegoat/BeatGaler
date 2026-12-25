@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 6 · Cowork on the Web: «Invite to collaborate» (a folder: only folders are shared since 19-dic-2026; the invite link, who is in), the Inbox invitation (Accept / Decline on the
+// Cowork on the Web: «Invite to collaborate» (a folder: only folders are shared since 19-dic-2026; the invite link, who is in), the Inbox invitation (Accept / Decline on the
 // grant with its If-Match, a grant that changed meanwhile, one that is gone, Open), the /collab page and the capability switch. Against the
 // doubles of /catalog/v1/cowork (tests/helpers/ola6FakeServer.ts) and /social/v1 (tests/helpers/socialFakeApi.ts).
 import React, { act } from "react";

@@ -1,4 +1,4 @@
-// Ola 6 · Cowork — answering an invitation from the Inbox. The notice says which grant; the grant itself (its version, the owner's
+// Answering an invitation from the Inbox. The notice says which grant; the grant itself (its version, the owner's
 // era/epoch) is read from /cowork?side=received&grantId= right before answering, so Accept and Decline carry its If-Match. A grant that
 // changed meanwhile (409 VERSION_CONFLICT) is read again and answered once more if it still waits; one that closed, expired or was
 // cancelled (404, or no longer listed) is "gone". After Accept the grant is read again for what Open needs (its target's id).

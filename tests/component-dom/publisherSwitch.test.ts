@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// O2-5: en un teléfono el Publisher no se abre; la galería dice que está disponible en un ordenador.
+// En un teléfono el Publisher no se abre; la galería dice que está disponible en un ordenador.
 import { afterEach, expect, it, vi } from "vitest";
 import { publisherFitsScreen } from "../../src/features/publishing/publisherSwitch";
 import { stubPhoneMedia } from "./phoneMedia";

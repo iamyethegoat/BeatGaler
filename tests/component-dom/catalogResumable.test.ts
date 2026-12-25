@@ -1,8 +1,8 @@
 // @vitest-environment node
-// E78 — Subida por partes REANUDABLE entre claves temporales. Dobles: sin Telegram ni Worker. La evidencia de que el proveedor acepta partes
-// subidas con claves distintas del mismo bot es REAL (E77, sandbox); aquí se prueba la lógica: progreso conservado, repetición solo de la parte
+// Subida por partes REANUDABLE entre claves temporales. Dobles: sin Telegram ni Worker. La evidencia de que el proveedor acepta partes
+// subidas con claves distintas del mismo bot es real (se probó contra Telegram); aquí se prueba la lógica: progreso conservado, repetición solo de la parte
 // en curso, ningún hueco ni duplicado, sin reenvío tras un envío incierto (C7.8) y sin cargar el archivo entero en memoria.
-// Ola 2 (BGE1): cada parte de 512 KiB que llega a Telegram son 8 trozos cifrados del archivo. Antes de cifrar cada parte se compara su SHA en
+// Cada parte de 512 KiB que llega a Telegram son 8 trozos cifrados del archivo. Antes de cifrar cada parte se compara su SHA en
 // claro con el de la pasada que fijó lo declarado (si el archivo cambió, no se cifra ni se sube: PART_BYTES_MISMATCH, sin efecto); el SHA de lo
 // cifrado se encadena en orden (con como mucho 8 partes por delante) y se compara con el declarado antes de enviar.
 import { createHash } from "node:crypto";

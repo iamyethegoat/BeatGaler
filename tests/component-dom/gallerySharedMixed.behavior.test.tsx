@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 6 · mixed Gallery in the page (owner's decisions, 19-dic-2026): only folders are shared. A folder shared with me sits next to mine
+// Mixed Gallery in the page (owner's decisions, 19-dic-2026): only folders are shared. A folder shared with me sits next to mine
 // with its owner's face and opens to its beats; in the plain Gallery (with folders) its beats never show loose. Searching, filtering by
 // tags or the fixed green «Shared» tag (not removable, renamable or recolourable) show them among mine with MY own stars (owner's decision,
 // 19-dic: everyone rates for themselves, right on the card) and the owner's face after them; their menu is Play, Download, Save a copy, Edit and Leave (with «Leave <name>?»); what they reach goes through the grant. Without

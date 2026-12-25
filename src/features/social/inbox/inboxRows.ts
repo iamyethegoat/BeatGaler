@@ -1,4 +1,4 @@
-// Ola 5 · W2 — what each Inbox notice shows, by kind (pure). A kind the Web does not know gives null and is left out, so later
+// What each Inbox notice shows, by kind (pure). A kind the Web does not know gives null and is left out, so later
 // waves add kinds without breaking the Web. Words follow the approved Inbox (Studio, Gallery2 Visual).
 import type { Notification, UserCard } from "../socialApi";
 import { coworkInviteNote } from "../cowork/coworkText";
@@ -25,13 +25,13 @@ export interface InboxRowModel {
   /** BEAT_RECEIVED: what its download is tagged with. */
   beatBpm?: string;
   beatKey?: string;
-  /** PURCHASE_READY (Ola 7): the order whose beat «Open» shows in the Gallery. */
+  /** PURCHASE_READY: the order whose beat «Open» shows in the Gallery. */
   orderId?: string;
   canSave?: boolean;
   saved?: boolean;
-  /** SALE (Ola 7): it opens Settings → Selling, on the sales. */
+  /** SALE: it opens Settings → Selling, on the sales. */
   sale?: boolean;
-  /** LOOK_UNLOCK / LOOK_GIFT (Ola 8): the piece's own drawing, in place of a person's picture. */
+  /** LOOK_UNLOCK / LOOK_GIFT: the piece's own drawing, in place of a person's picture. */
   image?: string;
 }
 
@@ -106,7 +106,7 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
     }
     case "LOOK_UNLOCK":
     case "LOOK_GIFT": {
-      // Ola 8 (0113): a piece for your picture: unlocked (a goal, the month's piece) or given by BeatGaler.
+      // A piece for your picture: unlocked (a goal, the month's piece) or given by BeatGaler.
       const name = text(notice.subject.name);
       if (!name) return null;
       const asset = notice.subject.asset as { kind?: unknown; src?: unknown } | undefined;
@@ -115,13 +115,13 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
       return { ...base, actor: null, title, note: "New for your picture", image };
     }
     case "PURCHASE_READY": {
-      // Ola 7: a beat I bought with this account: paid, with its files ready.
+      // A beat I bought with this account: paid, with its files ready.
       const orderId = text(notice.subject.orderId), tier = text(notice.subject.tier);
       if (!orderId) return null;
       return { ...base, actor: null, title: ["You bought ", { bold: text(notice.subject.name) || "a beat" }], note: [tier && licenseTitle(tier), "Your files are ready"].filter(Boolean).join(" · "), orderId };
     }
     case "SALE": {
-      // Ola 7 (0120): someone bought a license from me.
+      // Someone bought a license from me.
       const buyer = text(notice.subject.buyerName);
       // A sale paid with PayPal that couldn't be completed: only the seller can return the money.
       if (notice.subject.refund === true) return { ...base, actor: null, sale: true, title: ["Refund ", buyer ? { bold: buyer } : "the buyer", " in PayPal"],

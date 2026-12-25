@@ -1,8 +1,8 @@
-// Ola 5 · W2 — the Inbox: the approved glass object (Studio, Gallery2 Visual), with an internally scrolling list when it fills.
+// The Inbox: the approved glass object (Studio, Gallery2 Visual), with an internally scrolling list when it fills.
 // Each notice has its X (removed at once, put back if Galer Cloud refuses). A friend request answers with Accept / Decline.
-// Closing marks everything shown as read. The one Inbox of the product: moderation notices (Ola 4) come first as rows built by their
+// Closing marks everything shown as read. The one Inbox of the product: moderation notices come first as rows built by their
 // owner (`notices`); where friends are off (`social` false) it shows only those.
-// Ola 6: a Cowork invitation answers with Accept / Decline on its grant; accepted, it says the item is in your gallery and «Open» goes there.
+// A Cowork invitation answers with Accept / Decline on its grant; accepted, it says the item is in your gallery and «Open» goes there.
 // Without the server's cowork capability (`cowork` null) invitations are not shown: nothing here could answer them.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -40,8 +40,8 @@ export type InboxPorts = {
   pauseGallery?: () => void;
   onSaveCopy?: (target: CatalogCopyTarget) => Promise<SaveCopyResult>;
   /** Rows that are not social notices (hidden content and its appeal). */ notices?: ReactNode[];
-  /** Ola 6: answers Cowork invitations; null or absent without the server's cowork capability. */ cowork?: CatalogCoworkApi | null;
-  /** Ola 6: an invitation was accepted here: the Gallery asks again for its beats and tags (the shared item and «Shared» show up now). */
+  /** Answers Cowork invitations; null or absent without the server's cowork capability. */ cowork?: CatalogCoworkApi | null;
+  /** An invitation was accepted here: the Gallery asks again for its beats and tags (the shared item and «Shared» show up now). */
   onCoworkAccepted?: () => void;
 };
 

@@ -1,5 +1,5 @@
-// BGE1 (Ola 2, en construcción): cifrado por archivo de los bytes que guarda Galer Cloud. Módulo puro (solo WebCrypto, sin DOM ni imports):
-// lo usan la página y el Worker de datos. Diseño: BeatGaler-arq/plan-v2-20261214/DISENO-OLA2-borrador.md §2 y docs/adr/0005-cajones-cifrado-puertas.md.
+// BGE1: cifrado por archivo de los bytes que guarda Galer Cloud. Módulo puro (solo WebCrypto, sin DOM ni imports):
+// lo usan la página y el Worker de datos. Decisión: docs/adr/0005-cajones-cifrado-puertas.md.
 //
 // - AES-256-GCM por trozos: cada trozo cifrado ocupa 65.536 bytes (65.520 de datos + 16 de etiqueta); el último de cada parte es más corto.
 //   Tamaño cifrado = datos + 16·⌈datos/65.520⌉. Sin cabecera: los parámetros viven en PostgreSQL y llegan con el acceso, así el trozo i empieza en

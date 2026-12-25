@@ -23,7 +23,7 @@ export interface GalleryChromeScope {
   inboxFile?: import("../../social/inbox/useInboxPlayer").InboxFile;
   onSaveCopy?: (target: import("../../library/catalog/catalogCommandsApi").CatalogCopyTarget) => Promise<import("../../library/catalog/catalogCopies").SaveCopyResult>;
   pauseGallery?: () => void;
-  /** Ola 6: answers Cowork invitations in the Inbox; null without the server's cowork capability. */
+  /** Answers Cowork invitations in the Inbox; null without the server's cowork capability. */
   cowork?: import("../../library/catalog/catalogCoworkApi").CatalogCoworkApi | null;
   /** Asks the Gallery again for its beats and tags (an invitation accepted in the Inbox). */
   refreshShared?: () => void;
@@ -45,12 +45,12 @@ export interface GalleryChromeScope {
   displayedBeats: Beat[];
   /** The account's corner (AccountMenu: «Upgrade», the picture and its menu), the same one the pack page shows. */
   account: ReactNode;
-  /** Ola 4: the owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
+  /** The owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
   inboxNotices?: ReactNode[];
   onPublicGallery?: () => void;
-  /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
+  /** An open folder. Back to the Gallery takes the place of the Places menu. */
   onBack?: () => void;
-  /** Ola 6: the fixed «Shared» tag of the mixed Gallery; absent without shared beats (or without Cowork). */
+  /** The fixed «Shared» tag of the mixed Gallery; absent without shared beats (or without Cowork). */
   sharedTag?: FixedTag | null;
 }
 

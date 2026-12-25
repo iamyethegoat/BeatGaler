@@ -1,10 +1,10 @@
-// Ola 6 · Cowork — the words of the invite window, the Inbox rows and the /collab page, and of a refusal.
+// The words of the invite window, the Inbox rows and the /collab page, and of a refusal.
 import { codeOf } from "../../../lib/errorCode";
 import { socialErrorText } from "../socialApi";
 
 export type CoworkTargetKind = "BEAT" | "FOLDER";
 
-/** What a collaborator may do (DISENO-OLA6 §2.3): everything on the current beat but what stays the owner's. */
+/** What a collaborator may do: everything on the current beat but what stays the owner's. */
 export const COWORK_CAN = [
   "Change the name, BPM, key, tags, colours and crop",
   "Replace the audio, WAV, project and cover",

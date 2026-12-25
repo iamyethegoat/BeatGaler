@@ -1,4 +1,4 @@
-// Ola 8: the screen of a piece you just got, the same everywhere (owner, 19-dic): in «Create profile» after the Beta Hat, for each piece
+// The screen of a piece you just got, the same everywhere (owner, 19-dic): in «Create profile» after the Beta Hat, for each piece
 // the account already had (the headphones of its first beat, a gift…), and over the Gallery whenever a piece is unlocked later (a goal,
 // the month's piece). The piece shows whole, worn on your picture, in the same round frame as the editor and its
 // previews, always at the same size (LOOK_PX), with its name and why you got it; «Put it on» wears it.

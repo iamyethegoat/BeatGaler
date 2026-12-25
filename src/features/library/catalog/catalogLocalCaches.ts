@@ -1,5 +1,5 @@
-// E80 — Almacenamiento local del catálogo en este dispositivo, para Settings: las tres cachés existentes (metadatos de arranque E66,
-// prefijos MP3 E71 y portadas originales E79), con su uso para la cuenta activa y su limpieza. Todas son copias prescindibles: limpiarlas solo
+// Almacenamiento local del catálogo en este dispositivo, para Settings: las tres cachés existentes (metadatos de arranque,
+// prefijos MP3 y portadas originales), con su uso para la cuenta activa y su limpieza. Todas son copias prescindibles: limpiarlas solo
 // libera espacio aquí; jamás toca PostgreSQL ni Telegram (no hay ninguna petición de red en este módulo). Los límites mostrados son los que
 // las cachés ya aplican; este módulo no define ninguno nuevo.
 import { safe } from "./catalogIdb";

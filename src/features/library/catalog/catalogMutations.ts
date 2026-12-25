@@ -1,9 +1,9 @@
-// T13 — Cliente de mutaciones sin INDEX (TAREAS §T13; MATRIZ-T §T13; CONTRATO C5–C7; NATIVO r2.1 §10 T13 simplificada).
-//  - Metadata-only → PATCH con expectedVersion; 409 → resultado `conflict` tipado (la UI conserva el draft; nunca PATCH automático).
-//  - Import/reemplazo → operación C7 (catalogTransfer): strip ID3 del MASTER, ZIP del PROJECT y progreso se conservan como
-//    preparación de archivos, separados de la autoridad del catálogo; detalle SQL (GET /beats/:id) para versión y archivos; cero INDEX.
+// Cambios de la biblioteca desde el navegador: metadatos, subida y reemplazo de archivos, papelera y borrado definitivo.
+//  - Metadata-only → PATCH con expectedVersion; 409 → resultado `conflict` tipado (la pantalla conserva lo escrito; nunca PATCH automático).
+//  - Import/reemplazo → operación de transferencia (catalogTransfer): strip ID3 del MASTER, ZIP del PROJECT y progreso se conservan como
+//    preparación de archivos, separados de la autoridad del catálogo; detalle SQL (GET /beats/:id) para versión y archivos.
 //  - Trash/restore en lotes ≤50 con versiones; un conflicto detiene los lotes siguientes y se reporta (sin éxito global falso).
-//  - Purge ("vaciar la papelera"): job server-side (PURGE → T15 → estado `pending`, nunca éxito ficticio).
+//  - Purge ("vaciar la papelera"): job server-side (PURGE → estado `pending`, nunca éxito ficticio).
 //  - Referencias de operación por cuenta persistidas (sin tokens ni secretos) para consultar el resultado tras recargar; un checkpoint
 //    en memoria nunca marca una subida como exitosa.
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
@@ -39,7 +39,7 @@ export type TransferOutcome =
 /**
  * Importar con una clave fija, para poder repetir el intento tras un corte sin duplicar el beat ni reenviar lo ya recibido. La misma operación
  * se cifra con las mismas claves de archivo: las que traiga `keys` y, para los slots sin clave, unas nuevas que `persistKeys` guarda ANTES de
- * crear la operación (D11: el invitado las guarda con su beat). Una clave de idempotencia nueva va con claves nuevas.
+ * crear la operación (el invitado las guarda con su beat). Una clave de idempotencia nueva va con claves nuevas.
  */
 export interface ImportResume {
   idempotencyKey: string;
@@ -61,9 +61,9 @@ export interface CatalogMutationsOptions {
   now?: () => number;
   /** Preparación de archivos del cliente (strip ID3 del MASTER, ZIP del PROJECT); inyectable para pruebas. */
   prepareFiles?: (files: TransferFiles, beatName: string) => Promise<PreparedTransferFiles>;
-  /** E71: el MASTER preparado (bytes originales sin ID3) y su especificación (`plainSha256` lo identifica), para guardar el prefijo local sin red. */
+  /** El MASTER preparado (bytes originales sin ID3) y su especificación (`plainSha256` lo identifica), para guardar el prefijo local sin red. */
   onMasterPrepared?: (file: Blob, spec: TransferPartSpec) => void;
-  /** E75: inicio/fin de cada transferencia (importación o reemplazo); `committedMasterMp3` = confirmada en PostgreSQL con un MASTER MP3. */
+  /** Inicio/fin de cada transferencia (importación o reemplazo); `committedMasterMp3` = confirmada en PostgreSQL con un MASTER MP3. */
   onTransferActivity?: (event: { phase: "start" } | { phase: "end"; committedMasterMp3: boolean }) => void;
   signal?: AbortSignal;
 }
@@ -79,7 +79,7 @@ export function createLocalOperationRefStore(storage: Pick<Storage, "getItem" | 
   };
 }
 
-/** Beat del modelo compartido a partir del detalle SQL (sin INDEX). Artwork/bytes se resuelven por referencias en T14. */
+/** Beat del modelo compartido a partir del detalle SQL. Portada y archivos se resuelven por referencias (catalogMediaClient). */
 /** `artworkFailed`: la portada no pudo cargarse → la carátula vuelve al fondo de «sin portada» en vez de quedarse esperando. */
 export function beatFromCatalogDetail(d: CatalogBeatDto & Partial<CatalogBeatDetail>, artworkDataUrl: string | null = null, artworkFailed = false): Beat {
   const ref = (r: { fileId: string; revision: string } | null, filename: string | null = null): GalerCloudObjectRef | null => (r ? { object_id: `catalog:${r.fileId}`, revision: r.revision, filename } : null);
@@ -178,7 +178,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
   const trashBeats = (items: CatalogVersionedItem[], o?: { idempotencyKey?: string }) => batched("trash", items, o);
   const restoreBeats = (items: CatalogVersionedItem[], o?: { idempotencyKey?: string }) => batched("restore", items, o);
 
-  /** Purge (T15, C9): intención durable en el servidor; la UI muestra «pendiente» hasta que el estado sea PURGED/PARTIAL/BLOCKED. Nunca éxito inmediato ni delete desde el cliente. */
+  /** Purge: intención durable en el servidor; la UI muestra «pendiente» hasta que el estado sea PURGED/PARTIAL/BLOCKED. Nunca éxito inmediato ni delete desde el cliente. */
   async function purgeTrash({ beatIds = null, idempotencyKey = newKey() }: { beatIds?: string[] | null; idempotencyKey?: string } = {}): Promise<{ status: "pending" | "purged" | "partial" | "blocked" | "cancelled"; operationId: string; durable: true; operation: CatalogPurgeOperation }> {
     const op = await commands.requestPurge({ beatIds, idempotencyKey }, options.signal);
     rememberOperation({ operationId: op.operationId, kind: "PURGE", beatId: null, label: beatIds ? `Delete ${beatIds.length} beat(s) permanently` : "Empty trash" });
@@ -204,7 +204,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     return true;
   }
 
-  // §6.1-7: antes de crear una transferencia nueva, una anterior del MISMO beat (REPLACE: mismo beatId; IMPORT: mismo nombre) que aún pueda
+  // Antes de crear una transferencia nueva, una anterior del MISMO beat (REPLACE: mismo beatId; IMPORT: mismo nombre) que aún pueda
   // confirmarse (en curso, RECONCILE o sin respuesta) bloquea el reenvío; las terminadas sin efecto (FAILED/CANCELED/CONFLICT) o confirmadas se
   // olvidan, y una que el servidor demuestra sin nada enviado se descarta (esta la sustituye: nunca puede haber dos copias).
   async function assertNoUnresolvedTransfer(match: (r: OperationRef) => boolean): Promise<void> {
@@ -219,7 +219,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
       throw new CatalogApiError(409, "OPERATION_PENDING", OPERATION_PENDING_MESSAGE, { operationId: ref.operationId, status: op?.status ?? null, label: ref.label });
     }
   }
-  // C7.1: la plaza de una importación se reserva 15 min; mientras la subida sigue viva se renueva (el servidor la limita a 24 h). Es la señal
+  // La plaza de una importación se reserva 15 min; mientras la subida sigue viva se renueva (el servidor la limita a 24 h). Es la señal
   // de vida frente al barrido: en una espera entre reintentos (FLOOD_WAIT hasta 1 h) ningún ticket está vivo y, sin renovar, el barrido la
   // cancelaría. Un fallo de renovación no detiene la subida: el commit no exige la reserva vigente (vuelve a comprobar la cuota).
   function renewWhileRunning(op: TransferOperationDto): () => void {
@@ -228,7 +228,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     return () => clearInterval(timer);
   }
 
-  // ---- import / reemplazo por operaciones C7 ----
+  // ---- import / reemplazo por operaciones de transferencia ----
   interface UploadSlot { file: File; stage: MutationStage; role: TransferRole; slotKey: string; partKey: string; mime: string }
   interface SealedSlot extends UploadSlot { spec: TransferPartSpec; cipher: PartCipher }
   function uploadSlots(prepared: PreparedTransferFiles, stemsSlot = FIRST_STEMS_SLOT): UploadSlot[] {
@@ -248,7 +248,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
   const wipe = (keys: readonly SlotKey[]) => { for (const k of keys) k.raw.fill(0); };
   /**
    * BGE1: antes de crear la operación cada slot se cifra una vez con su clave —la de la reanudación o una nueva: una clave cifra un solo
-   * contenido— y la intención declara los tamaños y SHA-256 resultantes. Las claves nuevas de una reanudación se guardan antes (D11). Devuelve
+   * contenido— y la intención declara los tamaños y SHA-256 resultantes. Las claves nuevas de una reanudación se guardan antes. Devuelve
    * copias propias de las claves, que runTransfer pone a cero tras crear la operación.
    */
   async function sealSlots(slots: UploadSlot[], resume?: ImportResume): Promise<{ sealed: SealedSlot[]; keys: SlotKey[]; wire: Pick<TransferIntent, "parts"> }> {
@@ -316,10 +316,10 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     for (const p of parts) {
       if (received.has(p.spec.partKey)) { uploaded += p.file.size; continue; }
       onProgress?.({ stage: p.stage, uploadedBytes: uploaded, totalBytes });
-      // E80: avance real DENTRO de cada parte (eventos de bytes de Direct B), monótono: un reintento de la misma parte no hace retroceder el aviso.
+      // Avance real DENTRO de cada parte (eventos de bytes de Direct B), monótono: un reintento de la misma parte no hace retroceder el aviso.
       let partBest = 0; const before = uploaded;
       const onPartProgress = onProgress ? (bytes: number) => { if (bytes <= partBest) return; partBest = Math.min(p.file.size, bytes); onProgress({ stage: p.stage, uploadedBytes: before + partBest, totalBytes }); } : undefined;
-      // E77: todas las partes (PROJECT incluido) van navegador → Telegram por Direct B; el Cloud no recibe bytes.
+      // Todas las partes (PROJECT incluido) van navegador → Telegram por Direct B; el Cloud no recibe bytes.
       const r: UploadPartResult = await transfer.uploadPart({ operationId, partKey: p.spec.partKey, blob: p.file, cipher: p.cipher, signal: options.signal, onProgress: onPartProgress });
       if (r.state === "UNCERTAIN") uncertain.push(p.spec.partKey);
       uploaded += p.file.size;
@@ -327,7 +327,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     }
     return uncertain;
   }
-  // E75: el coordinador del MAIN de prefijos necesita saber cuándo hay transferencias en curso y cuáles confirmaron un MASTER MP3.
+  // El coordinador del MAIN de prefijos necesita saber cuándo hay transferencias en curso y cuáles confirmaron un MASTER MP3.
   const runTransfer: typeof runTransferInner = async (intent, parts, meta) => {
     const masterMp3 = parts.some((p) => p.role === "MASTER" && (/^audio\/(mpeg|mp3)$/i.test(p.spec.mime ?? "") || /\.mp3$/i.test(p.spec.filename ?? "")));
     const notify = (event: Parameters<NonNullable<CatalogMutationsOptions["onTransferActivity"]>>[0]) => { try { options.onTransferActivity?.(event); } catch { /* optimización opcional */ } };

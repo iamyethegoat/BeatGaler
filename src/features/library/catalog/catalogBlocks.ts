@@ -30,7 +30,7 @@ export const errorOf = (error: unknown, direction: CatalogEdgeError["direction"]
       message: messageOf(error), direction
     };
 
-// Validación de una página contra el contexto vigente antes de publicarla (V04 §11).
+// Validación de una página contra el contexto vigente antes de publicarla.
 export function validatePage(
   page: CatalogPage, { context: ctx, provisional, revision, blocks }: Pick<CatalogStoreSnapshot, "context" | "provisional" | "revision" | "blocks">,
   { expectStart, direction, blockSize }: { expectStart: number | null; direction: CatalogEdgeError["direction"]; blockSize: number },
@@ -68,7 +68,7 @@ export function toBlock(page: CatalogPage, residentBlocks: readonly CatalogBlock
     resumeCursor: page.resumeCursor, bytes: bytesOf(page.items)
   };
 }
-// Evicción solo en extremos, nunca dentro de la protección; libera referencias al confirmar (plan B §5).
+// Evicción solo en extremos, nunca dentro de la protección; libera referencias al confirmar.
 export function evict(
   blocks: readonly CatalogBlock[], protectedRange: { start: number; end: number }, { maxBlocks, maxBytes }: { maxBlocks: number; maxBytes: number },
 ): CatalogBlock[] {

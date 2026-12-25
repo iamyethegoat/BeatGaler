@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 3 (W2): archivos del visitante de un enlace. El transporte es un doble que hace de Worker: devuelve en claro los trozos BGE1 que se le piden.
+// Archivos del visitante de un enlace. El transporte es un doble que hace de Worker: devuelve en claro los trozos BGE1 que se le piden.
 import { describe, expect, it, vi } from "vitest";
 import { cipherSizeOf, fileKeyToText, generateFileKey } from "../../src/features/library/catalog/catalogFileCipher";
 import type { WebTransportCatalogReadInput } from "../../src/features/cloud/webTransportWorkerProtocol";
@@ -8,7 +8,7 @@ import type { ShareAccessItem, ShareMediaAccess, ShareSlot } from "../../src/sha
 import { readBlobAsArrayBuffer } from "../../src/lib/readBlob";
 import { P, plainBytes, sameBytes } from "../helpers/bge1Fixture";
 
-/** Un archivo de varias partes en claro, con su concesión pública (§3.3). */
+/** Un archivo de varias partes en claro, con su concesión pública. */
 function file(beatId: string, slot: ShareSlot, partSizes: number[], { ttlMs = 900_000, seed = 3 } = {}) {
   const plain = plainBytes(partSizes.reduce((n, size) => n + size, 0), seed);
   const access: ShareMediaAccess = {

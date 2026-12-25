@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// F3: the player on a phone. A small capsule (cover, title, play/pause, «+») that opens the large player on a tap; the beat changes
+// The player on a phone. A small capsule (cover, title, play/pause, «+») that opens the large player on a tap; the beat changes
 // with a sideways swipe, never with buttons; the large one seeks, shuffles, repeats, shows the queue and closes when pulled down.
 import { act, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";

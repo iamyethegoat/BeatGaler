@@ -185,7 +185,7 @@ export interface SettingsProfile { handle: string; layers?: readonly LookLayer[]
 export const ProfileButton = ({ profile }: { profile: SettingsProfile }) => <Button size={36} onClick={profile.onOpen}>{profile.needsProfile ? "Create profile" : "My profile"}</Button>;
 
 export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
-  model: AccountSettings; plans: Plans; /** Ola 4: the owner's profile link, where the server has profiles. */ profile?: SettingsProfile;
+  model: AccountSettings; plans: Plans; /** The owner's profile link, where the server has profiles. */ profile?: SettingsProfile;
   onViewPlans: () => void; /** Absent on a phone: «Log out» is a row of the profile page. */ onLogOut?: () => void;
 }) {
   const m = model;

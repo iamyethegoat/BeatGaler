@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// Ola 3 · W4a — sharing from the Gallery (contract §3.2/§4.3): Quick Pack from the dock and the card menus, Copy link from
+// Sharing from the Gallery: Quick Pack from the dock and the card menus, Copy link from
 // the beat object and the card menu, and the yellow dot of the beats a link opens. Everything stays "Coming soon" unless
-// the server announces capabilities.sharing. The owner's /catalog/v1 sharing routes are a fake that follows §3.2.
+// the server announces capabilities.sharing. The owner's /catalog/v1 sharing routes are a fake that answers like the server.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,7 @@ const BASE = "https://cloud.invalid/api";
 type Call = { method: string; path: string; headers: Record<string, string>; body: Record<string, unknown> | undefined };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-/** The owner's sharing routes (§3.2) in front of the catalog fake: everything else goes on to `inner`. */
+/** The owner's sharing routes in front of the catalog fake: everything else goes on to `inner`. */
 function sharesServer(inner: typeof fetch = async () => json(404, {}), { sharedBeatIds = [] as string[], createError = null as { status: number; body: unknown } | null } = {}) {
   const calls: Call[] = [];
   const state = { sharedBeatIds: [...sharedBeatIds], packs: [] as PackSummary[], links: [] as ShareLink[] };

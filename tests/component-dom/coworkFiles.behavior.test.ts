@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 6 · Edit on a friend's beat (coworkBeatEdit): files and a new cover go as the same REPLACE as the owner's, but on the grant
+// Edit on a friend's beat (coworkBeatEdit): files and a new cover go as the same REPLACE as the owner's, but on the grant
 // (/cowork/:grantId/operations): the OWNER's era/epoch, If-Match of the version read, the grant's version, my own Direct session; its
 // pending operation is kept apart from mine and nothing reaches my library's routes. Removing the cover goes in the grant's PATCH; the
 // rating never travels. The grant routes are ola6FakeServer; behind them, the operations of a catalog double stand in for the owner's.

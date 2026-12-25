@@ -1,5 +1,4 @@
-// M7.7b: el módulo instala un único límite de fetch por ventana.
-// un único nivel de envoltorio sobre el fetch nativo).
+// El módulo instala un único límite de fetch por ventana (un solo nivel de envoltorio sobre el fetch nativo).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let native: ReturnType<typeof vi.fn>;

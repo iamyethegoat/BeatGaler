@@ -38,7 +38,7 @@ export interface GuestBeat {
   /** The same key on every try of this beat's import, so that it is never imported twice. */
   readonly idempotencyKey: string;
   /**
-   * The keys its files are encrypted with on that import, kept before the import starts so that every try encrypts the same way (D11). They
+   * The keys its files are encrypted with on that import, kept before the import starts so that every try encrypts the same way. They
    * sit next to the beat's own unencrypted files, so keeping them here exposes nothing more. A new import key goes with new file keys (null).
    * Beats kept before encryption have none (undefined).
    */

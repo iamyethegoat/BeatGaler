@@ -1,4 +1,4 @@
-// Ola 6 · what Edit adds (CatalogAppShell): on the owner's own beats, the conflict port (read the beat as it is now, with its version) and
+// What Edit adds (CatalogAppShell): on the owner's own beats, the conflict port (read the beat as it is now, with its version) and
 // the version history (a row under the cover, its own window) when Galer Cloud announces it. On a shared beat (someone else's, edited
 // through a grant) the conflict port and the save are createCoworkBeatEdit's (coworkBeatEdit.ts); here, only the same history row and
 // window, through the grant (`shared`), «Restore this version» included (owner's decision, 2026-12-19: who edits also restores).

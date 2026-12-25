@@ -1,4 +1,4 @@
-// Piloto F1 — núcleo HTTP privado de los clientes /catalog/v1 del navegador (catalogApi, catalogCommandsApi, catalogMediaClient,
+// Núcleo HTTP privado de los clientes /catalog/v1 del navegador (catalogApi, catalogCommandsApi, catalogMediaClient,
 // catalogTransfer). Una sola definición de lo que antes se copiaba en cada uno: credenciales y base por defecto, timeout enlazado
 // al AbortSignal del llamador (y su limpieza), error de red tipado y traducción de errores HTTP a CatalogApiError.
 // `json` es la petición firmada que usan casi todos: CSRF, Content-Type y era/época en las escrituras. Lo propio de cada comando

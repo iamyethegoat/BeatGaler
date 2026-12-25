@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 4 · W2 — folders in the Gallery (DISENO-OLA4 §3 with the owner's decisions of §8): the piles first in the grid and
+// Folders in the Gallery: the piles first in the grid and
 // the loose beats after them, an open folder as the same Gallery, «Add to folder» with one tap, and the one confirmation
 // before a folder (and all its beats) becomes public. Nothing is drawn and nothing is asked unless the server announces
 // capabilities.folders. The owner's folder and profile routes are a double that follows the contract.

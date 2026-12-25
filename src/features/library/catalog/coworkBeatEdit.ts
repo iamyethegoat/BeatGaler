@@ -1,4 +1,4 @@
-// Ola 6 · Edit on someone else's beat through a Cowork grant: what Edit takes for it (Drawer props `onWebSave`, `conflict`,
+// Edit on someone else's beat through a Cowork grant: what Edit takes for it (Drawer props `onWebSave`, `conflict`,
 // `expectedVersion`). Same conflict window as the owner's own beats (EditConflict.tsx); the version history comes through the grant
 // (useOwnerBeatEdit `shared`, restore included). Metadata: a PATCH on the grant with the owner's era/epoch, If-Match of the version read and a key
 // repeated on a retry (catalogCoworkApi). The stars are MINE (owner's decision, 2026-12-19: everyone rates for themselves): they never go

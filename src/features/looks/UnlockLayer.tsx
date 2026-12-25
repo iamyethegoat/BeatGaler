@@ -1,4 +1,4 @@
-// Ola 8: a piece unlocked at any time (a goal, the month's piece, a gift; owner, 19-dic) gets its screen over the Gallery: one after
+// A piece unlocked at any time (a goal, the month's piece, a gift; owner, 19-dic) gets its screen over the Gallery: one after
 // another if several came, each with «Put it on» or «Not now». The Inbox has its notice too (LOOK_UNLOCK, 0113). Escape sets them all
 // aside; either way they stop being new (the caller tells the server).
 import { useState } from "react";

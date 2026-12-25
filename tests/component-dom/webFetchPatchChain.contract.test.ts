@@ -1,5 +1,4 @@
-// Caracterización M7.7b (fijada en 1357aab con los DOS parches antiguos; desde M7.7b los instala uno solo,
-// webFetchBoundary.installWebFetchBoundary). Cadena: coordinador CSRF -> frontera de credenciales (solo Web) -> fetch nativo.
+// Contrato del `fetch` del cliente, que instala webFetchBoundary.installWebFetchBoundary. Cadena: coordinador CSRF -> frontera de credenciales (solo Web) -> fetch nativo.
 // Las aserciones son el contrato: no se cambian al refactorizar.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WEB_CSRF_SESSION_KEY } from "../../src/lib/webCsrfToken";

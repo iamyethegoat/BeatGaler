@@ -1,9 +1,9 @@
-// E77 — SOLO LABORATORIO (desarrollo): doble del puerto Direct B para el LAB de navegador con Telegram SIMULADO.
+// SOLO LABORATORIO (desarrollo): doble del puerto Direct B para el LAB de navegador con Telegram SIMULADO.
 // El navegador real no puede hablar MTProto con un Telegram falso, así que en `vite dev` con VITE_CATALOG_LAB_DIRECT el puerto habla HTTP con el
-// «Telegram» en memoria que levanta scripts/catalog-lab/lab-preload.cjs (un proceso de pruebas, no el Cloud). Mismo contrato que el puerto real:
+// «Telegram» en memoria que levanta scripts/prueba-manual/cloud.cjs (la prueba manual, no el Cloud). Mismo contrato que el puerto real:
 // el Cloud sigue sin ver bytes. Nunca entra en un build de producción (la rama que lo carga exige import.meta.env.DEV).
-// Ola 2 (BGE1): el «Telegram» del LAB guarda bytes cifrados; como aquí no hay Worker, este doble cifra y descifra en la página con W1.
-// Ola 2 (arriendos): la sesión es un arriendo real del Cloud (reserva y vínculo por /catalog/v1/direct/session); solo la clave temporal
+// El «Telegram» del LAB guarda bytes cifrados; como aquí no hay Worker, este doble cifra y descifra en la página con catalogFileCipher.
+// La sesión es un arriendo real del Cloud (reserva y vínculo por /catalog/v1/direct/session); solo la clave temporal
 // MTProto es simulada (el Cloud del LAB no la construye), así que los tickets nombran la sesión igual que con el puerto real.
 import { readBlobAsArrayBuffer } from "../../../lib/readBlob";
 import { catalogDirectControlRequest } from "../../cloud/webTransportSession";

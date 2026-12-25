@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Ola 6 · W1 — history and Cowork clients against doubles of their routes (tests/helpers/ola6FakeServer.ts): each write names its
+// History and Cowork clients against doubles of their routes (tests/helpers/ola6FakeServer.ts): each write names its
 // library (own era/epoch for the owner's commands, the OWNER's for anything on a grant), carries CSRF, Idempotency-Key and If-Match,
 // a retry with the same key gets the same effect once, cursors page, a refusal on a grant is a 404 and a stale context is a 409. Plus
 // the explicit target: a collaborator's REPLACE runs the same mutations on /cowork/:grantId/operations, and a grant's file is read by

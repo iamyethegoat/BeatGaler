@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 0 — Rendimiento de la Gallery: mientras suena un beat, su avance (timeupdate, ~4 por segundo) no vuelve a dibujar la página (Shell),
+// Rendimiento de la Gallery: mientras suena un beat, su avance (timeupdate, ~4 por segundo) no vuelve a dibujar la página (Shell),
 // las BeatCards ni el cuerpo de la Playbar: solo su barra de progreso, que sí avanza. Un desplazamiento que no cambia las filas visibles
 // tampoco redibuja las tarjetas. Se cuentan renders reales: el Shell (su hook de scope), la portada de cada tarjeta (`Artwork gallery`) y la
 // de la Playbar (`Artwork` de 48 px), sobre el Shell y los servicios reales con los dobles del catálogo. Etiqueta: FAKES.

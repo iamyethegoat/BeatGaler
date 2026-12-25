@@ -1,7 +1,7 @@
-// T13 — Cliente tipado de los comandos /catalog/v1 (CONTRATO C5/C6; T07 `delivered`; r4 §4/§6; api-manifest v5).
+// Cliente tipado de los comandos /catalog/v1 (las rutas, en cloud-server/catalog/api-manifest.json).
 // Solo metadata y estado por HTTP: PATCH, trash/restore por lote ≤50, conjuntos de consulta, selección server-side (token/count/
 // flags, CAS por selectionVersion), operaciones bulk/rename (crear, consultar) y detalle SQL de un beat.
-// Nunca carga INDEX ni toca Telegram; las credenciales son la sesión Cloud existente. Errores estables como CatalogApiError.
+// Nunca toca Telegram; las credenciales son la sesión Cloud existente. Errores estables como CatalogApiError.
 import { CatalogApiError, type CatalogBeatDto, type CatalogSort, type CatalogState } from "./catalogApi";
 import { validateBeatName } from "../../../lib/metadataValidation";
 import { createCatalogHttp, type LibraryEra } from "./catalogHttp";
@@ -20,7 +20,7 @@ export interface CatalogBeatFile {
 }
 export interface CatalogBeatDetail extends CatalogBeatDto {
   manualRank: string | null;
-  /** Ola 4: the folder the beat is in (a beat lives in one), where the server has folders. */
+  /** The folder the beat is in (a beat lives in one), where the server has folders. */
   folder?: { folderId: string; name: string } | null;
   trash: { trashId: string; trashedAt: string; purgeAfter: string } | null;
   updatedAt: string;
@@ -45,7 +45,7 @@ export interface CatalogPatchResult {
   operationId: string; replay: boolean;
 }
 export interface CatalogVersionedItem { beatId: string; expectedVersion: string }
-/** The shared beat to save: whose it is and, when it was opened from a link or a pack, that door's token; Ola 6: from a Cowork grant, its id. */
+/** The shared beat to save: whose it is and, when it was opened from a link or a pack, that door's token; from a Cowork grant, its id. */
 export interface CatalogCopyTarget { ownerId: string; beatId: string; doorToken?: string | null; grantId?: string | null }
 export interface CatalogSavedCopy { beatId: string; copy: { sourceOwnerId: string; sourceBeatId: string; savedAt: string }; slots: string[]; replay: boolean }
 /** Presets de metadatos del Publisher: un documento por biblioteca; `version` es la condición para guardar. */
@@ -59,7 +59,7 @@ export interface CatalogQuerySet {
 }
 export interface CatalogQuerySetQuery {
   state?: CatalogState; q?: string; includeTags?: string[]; excludeTags?: string[]; includeMode?: "any" | "all"; sort?: CatalogSort;
-  /** Ola 4 */ folder?: string; loose?: "true";
+  /** Only one of the two: the beats of a folder, or those outside every folder. */ folder?: string; loose?: "true";
 }
 export type CatalogSelectionStatus = "ACTIVE" | "FROZEN" | "CONFLICT" | "RELEASED";
 export interface CatalogSelection {
@@ -92,7 +92,7 @@ export interface CatalogPurgeItem {
 export interface CatalogPurgeOperation {
   operationId: string; purgeId: string; kind: "PURGE"; status: CatalogPurgeStatus; scope: "ALL_TRASH" | "ITEMS"; baseRevision: string;
   progress: { total: number; purged: number; blocked: number; pending: number; objects: Record<string, number> };
-  /** E81: limpieza física en Telegram, en segundo plano (no afecta a la biblioteca). */
+  /** Limpieza física en Telegram, en segundo plano (no afecta a la biblioteca). */
   cleanup?: { deleted: number; kept: number; rejected: number; uncertain: number; pending: number };
   items: CatalogPurgeItem[]; lastError: string | null; durable: true; created?: boolean; replay?: boolean;
 }
@@ -131,7 +131,7 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
     /** Un permiso por beat, todos o ninguno; si el plan no da más, 409 PUBLISH_LIMIT. */
     grantPublishPermits: async (beatIds: string[], signal?: AbortSignal) =>
       request<CatalogPublishPermits>("POST", "/catalog/v1/publisher/permits", { body: { beatIds }, signal }),
-    /** Ola 5: saves a copy of a beat someone shared with download allowed. `doorToken`: the link or pack it was opened from; `grantId`: the Cowork grant. */
+    /** Saves a copy of a beat someone shared with download allowed. `doorToken`: the link or pack it was opened from; `grantId`: the Cowork grant. */
     saveCopy: async ({ ownerId, beatId, doorToken, grantId }: CatalogCopyTarget, idempotencyKey: string, signal?: AbortSignal) =>
       request<CatalogSavedCopy>("POST", "/catalog/v1/copies", {
         body: { ownerId, beatId, ...(grantId ? { grantId } : doorToken ? { doorToken } : {}) }, idempotencyKey, signal,
@@ -176,7 +176,7 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
     getOperation: async (operationId: string, detailsAfter: string | null = null, signal?: AbortSignal) =>
       request<CatalogBulkOperation>("GET", `/catalog/v1/operations/${enc(operationId)}${detailsAfter ? `?detailsAfter=${enc(detailsAfter)}` : ""}`,
         { signal }),
-    /** T15: purge durable (C9). 202 = intención aceptada; el estado se observa en GET /operations/:id; nunca es un éxito inmediato. */
+    /** Purge durable. 202 = intención aceptada; el estado se observa en GET /operations/:id; nunca es un éxito inmediato. */
     requestPurge: async ({ beatIds = null, idempotencyKey }: { beatIds?: string[] | null; idempotencyKey: string }, signal?: AbortSignal) =>
       request<CatalogPurgeOperation>("POST", "/catalog/v1/operations", {
         body: { kind: "PURGE", ...(beatIds ? { beatIds } : { scope: "ALL_TRASH" }) }, idempotencyKey, signal,
@@ -187,7 +187,7 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
       request<CatalogRenamePreview>("POST", "/catalog/v1/tags/rename/preview", { body: { from, to }, signal }),
     renameTag: async (from: string, to: string, idempotencyKey: string, signal?: AbortSignal) =>
       request<CatalogBulkOperation>("POST", "/catalog/v1/tags/rename", { body: { from, to }, idempotencyKey, signal }),
-    // Comandos musicales del servidor (T14): rondas Shuffle y vecinos de orden, con el mismo transporte que el resto de comandos
+    // Comandos musicales del servidor: rondas Shuffle y vecinos de orden, con el mismo transporte que el resto de comandos
     // (timeout, CatalogNetworkError, 401 → UNAUTHENTICATED). La idempotencia de next/consume viaja en el CUERPO (contrato de routes.js).
     startRound: async (input: Parameters<PlaybackApi["startRound"]>[0]) =>
       request<Awaited<ReturnType<PlaybackApi["startRound"]>>>("POST", "/catalog/v1/playback/rounds", { body: input }),
@@ -206,5 +206,5 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
 }
 export type CatalogCommandsApi = ReturnType<typeof createCatalogCommandsApi>;
 
-/** Normalización visual de tags (trim+lower, versionada en Web; r4 §6). No cambia el filtro exacto de la Gallery. */
+/** Normalización visual de tags (trim+lower, versionada en Web). No cambia el filtro exacto de la Gallery. */
 export const normalizeTagKey = (tag: string): string => tag.trim().toLowerCase();

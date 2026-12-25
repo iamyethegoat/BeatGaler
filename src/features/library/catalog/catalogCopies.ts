@@ -1,4 +1,4 @@
-// Ola 5 · W5 — saved copies in the Web (POST /catalog/v1/copies; cloud-server/catalog/saved-copies.js). A copy is a beat of whoever
+// Saved copies in the Web (POST /catalog/v1/copies; cloud-server/catalog/saved-copies.js). A copy is a beat of whoever
 // saves it that keeps the author's files: it can be played and downloaded, never shared, and its files are never replaced.
 import { CatalogApiError } from "./catalogHttp";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";

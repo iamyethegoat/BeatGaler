@@ -1,5 +1,5 @@
-// Ola 4 — doubles of the owner's folder and profile routes of /catalog/v1, following the frozen contract (DISENO-OLA4 §2.2,
-// §2.4 and §2.8 with the owner's decisions of §8; the server's own modules are cloud-server/catalog/folders.js and
+// Doubles of the owner's folder and profile routes of /catalog/v1, answering like the server
+// (cloud-server/catalog/folders.js and
 // profiles.js). Every other path goes on to `inner`. A beat lives in one folder; a folder's visibility is its beats'.
 import type { CatalogApi, CatalogListRequest } from "../../src/features/library/catalog/catalogApi";
 import type { CatalogFolder } from "../../src/features/library/catalog/catalogFoldersApi";

@@ -222,7 +222,7 @@ describe("F2 11.2 complete Auth UI", () => {
     host.remove();
   });
 
-  // E5: a provider sign-in started right after "Sign out" waits for the sign-out to end, so it neither carries the old
+  // A provider sign-in started right after "Sign out" waits for the sign-out to end, so it neither carries the old
   // session cookie ("Session invalid") nor offers the old account's installation.
   it("starts provider sign-in after an in-flight sign-out ends, on a new installation", async () => {
     localStorage.setItem("beatgaler:web-session-present:v1", "1");

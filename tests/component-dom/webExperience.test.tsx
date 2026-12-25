@@ -117,7 +117,7 @@ describe("public and authenticated entry routes", () => {
       vi.unstubAllGlobals();
     }
   });
-  // Ola 4: a public profile lives at /<handle>. No profile may take the first word of a route of the Web as its @: the Cloud keeps them reserved.
+  // A public profile lives at /<handle>. No profile may take the first word of a route of the Web as its @: the Cloud keeps them reserved.
   it("keeps every route of the Web out of reach of a profile handle", async () => {
     const rules = await import("../../cloud-server/catalog/handle-rules.js" as string) as { normalizeHandle: (raw: string) => string | null; isReserved: (handle: string) => boolean };
     const words = Object.keys(WEB_ROUTES).map(path => path.split("/")[1]).filter(Boolean);

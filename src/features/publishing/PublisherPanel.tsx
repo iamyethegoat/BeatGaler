@@ -1,5 +1,5 @@
 // Joins the gallery with the Publisher: the beats chosen there, the library's presets and the queue that generates
-// and uploads. Loaded only in a development build (publisherSwitch) until the Publisher is released.
+// and uploads. In production too: it is downloaded when it is opened, in any build that names its Google client (publisherSwitch).
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { Beat } from "../../types";

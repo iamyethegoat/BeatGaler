@@ -1,4 +1,4 @@
-// Ola 6 · mixed Gallery (owner's decision, 19-dic-2026): the beats friends share with me through an ACTIVE Cowork grant come in
+// Mixed Gallery (owner's decision, 19-dic-2026): the beats friends share with me through an ACTIVE Cowork grant come in
 // GET /beats MIXED with mine, each with `owner` and `grant` (cloud-server/catalog/cowork-gallery.js; api-manifest v22). A shared item's
 // `id` is the OWNER's beatId and can equal one of mine, so here, where the page arrives, a shared item takes its key in this Gallery:
 // `sharedItemKey(owner, beatId)`. Every place that keys by id (virtual rows, selection, caches, the playback queue) then keeps mine and

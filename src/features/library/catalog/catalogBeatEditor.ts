@@ -40,7 +40,7 @@ export interface DrawerSaveInput {
   files: PlatformBeatEditFiles;
   artworkRemoved: boolean;
   onProgress?: (p: PlatformCloudCommitProgress) => void;
-  /** Ola 6 · conflict B: «Save mine» after a conflict saves on top of the version read again, never on the one the gallery still holds. */
+  /** Conflict B: «Save mine» after a conflict saves on top of the version read again, never on the one the gallery still holds. */
   expectedVersion?: string;
 }
 export interface DrawerSaveDeps {

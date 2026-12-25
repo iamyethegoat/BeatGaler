@@ -19,7 +19,7 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
   notify: (notice: Notice) => void;
   refresh: () => void;
   onSaved: (id: string, change: Pick<Beat, "visibility">) => void;
-  /** Ola 8: nothing is public without a profile; true when it opened «Create profile» instead. */
+  /** Nothing is public without a profile; true when it opened «Create profile» instead. */
   requireProfile?: () => boolean;
 }) {
   const [confirming, setConfirming] = useState<Beat | null>(null);

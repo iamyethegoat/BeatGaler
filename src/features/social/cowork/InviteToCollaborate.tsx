@@ -1,4 +1,4 @@
-// Ola 6 · Cowork — «Invite to collaborate» on one of my own folders (Studio sketch o6-invite-folder, DISENO-OLA6 §3 and §7; owner's decision
+// «Invite to collaborate» on one of my own folders (owner's decision
 // 19-dic-2026: only folders are shared, never a single beat). One object invites and shows who is already in, so removing someone needs no other screen:
 //  - «Copy invite link» on top: a one-time link (/collab#…) for one person, seven days, needs signing in; accepting makes you friends.
 //  - pick one friend (search) and «Invite <name>»; it waits in their Inbox for seven days.

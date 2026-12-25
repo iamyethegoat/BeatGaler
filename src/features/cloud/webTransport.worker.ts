@@ -78,7 +78,7 @@ type ClientSlot = { client: TelegramClient; primaryDcId: number; pingRecovery: (
 type DrawerEntry = { chat: number; writable: boolean; peer: WebVaultPeerRef | null; ready: Promise<void> | null };
 /**
  * Arriendo de un bot: `transportId` es su `transport_bots.id` (el de los tickets), `botId` su id de Telegram; cajones por chatId en texto.
- * `readOnly` (Ola 3, visitante de un enlace): ningún cajón admite envíos y cada peer se resuelve en la primera lectura de su cajón.
+ * `readOnly` (visitante de un enlace): ningún cajón admite envíos y cada peer se resuelve en la primera lectura de su cajón.
  */
 type SessionLease = { sessionId: string; transportId: string; botId: string; drawers: Map<string, DrawerEntry>; readOnly: boolean };
 /**
@@ -99,7 +99,7 @@ function releaseSlot(slot: ClientSlot | null | undefined): Promise<void> {
   return slot ? slot.client.destroy().catch(() => {}) : Promise.resolve();
 }
 
-// ---- Renovación sin cortes de la clave temporal (E78) ----
+// ---- Renovación sin cortes de la clave temporal ----
 const RENEWAL_WINDOW_MS = 30_000;
 const RETIRED_CLIENT_GRACE_MS = 20_000;
 
@@ -112,7 +112,7 @@ const RETIRED_CLIENT_GRACE_MS = 20_000;
  *    se destruye pasado un margen. Un fallo (`abandon`) cierra la ventana y sigue el vigente (la página decide si reabre).
  * La ventana está acotada: nadie espera más que ella. Si el vínculo invalida al cliente anterior en el proveedor, una lectura que falla espera
  * al relevo (`after`) y sigue en el cliente nuevo desde donde iba.
- * Relevo a otro bot (`handover`, Ola 2): el mismo camino con el arriendo nuevo y una memoria de peers nueva; el cliente anterior sigue sirviendo
+ * Relevo a otro bot (`handover`): el mismo camino con el arriendo nuevo y una memoria de peers nueva; el cliente anterior sigue sirviendo
  * las lecturas en curso durante el margen (su clave es de otro bot: el vínculo nuevo no la invalida) y una lectura que falla vuelve a resolver
  * su medio en el bot nuevo (las referencias de archivo son por bot).
  */
@@ -540,7 +540,7 @@ const FLOOD_WAIT_RE = /^FLOOD(?:_PREMIUM)?_WAIT_([0-9]+)$/;
 type RpcMiddleware = (ctx: unknown, next: (ctx: unknown) => Promise<unknown>) => Promise<unknown>;
 
 /**
- * Ola 3: middleware de red de una sesión de solo lectura, el más interno (ve cada respuesta de Telegram antes de que mtcute decida esperar):
+ * Middleware de red de una sesión de solo lectura, el más interno (ve cada respuesta de Telegram antes de que mtcute decida esperar):
  * avisa con el evento `flood` de cada FLOOD_WAIT de más de 5 s. Las descargas lo esperan en silencio dentro de mtcute; así la página se entera.
  */
 function floodWatch(lease: SessionLease): RpcMiddleware {
@@ -800,9 +800,9 @@ function cancelRead(targetRequestId: string): { cancelled: boolean } {
   return { cancelled: Boolean(controller) };
 }
 
-// E70 (Direct B): envío de una parte del catálogo. La identidad (random_id) y el caption los fijó el servidor ANTES del efecto (ticket);
+// Envío de una parte del catálogo. La identidad (random_id) y el caption los fijó el servidor ANTES del efecto (ticket);
 // la subida y el envío están separados para distinguir «sin efecto» (subida) de «efecto posible» (envío). Nunca reintenta por su cuenta.
-// E78: progreso de las subidas por partes en curso (bot y random_id → file_id, partes confirmadas y SHA de lo cifrado). Vive en la memoria del Worker: sobrevive a la
+// Progreso de las subidas por partes en curso (bot y random_id → file_id, partes confirmadas y SHA de lo cifrado). Vive en la memoria del Worker: sobrevive a la
 // sustitución del cliente MTProto por renovación de clave y a un reintento del mismo envío; se pierde al recargar la página (entonces se empieza de nuevo).
 const resumableUploads = new Map<string, ResumableUploadState>();
 async function waitClientReady(timeoutMs = 90_000): Promise<void> {
@@ -906,7 +906,7 @@ function readHashSessionFor(input: WebTransportCatalogReadInput, object: string,
 // Para seguir una lectura tras la sustitución del cliente (renovación de la clave temporal o relevo de bot) sin devolver un error a la página.
 const READ_REPLACEMENT_WAIT_MS = 20_000;
 const MAX_READ_CLIENT_SWITCHES = 2;
-// Sub-lecturas (getFile) de una lectura en vuelo a la vez (Ola 2, puerta G-ENC B-2; se revisa tras B-3).
+// Sub-lecturas (getFile) de una lectura en vuelo a la vez.
 const READ_SUBREADS_INFLIGHT = 8;
 const SUBREAD_MAX_BYTES = 512 * 1024;
 const MIB = 1024 * 1024;
@@ -914,7 +914,7 @@ const DOCUMENT_ID_RE = /^-?[0-9]{1,20}$/;
 
 type SubRead = { pos: number; chunk: number; sub: number };
 /**
- * Hallazgo E72 (proveedor real): upload.getFile exige que cada petición (limit) sea múltiplo de 4096, divisor de 1 MiB y no cruce un límite de
+ * Comprobado con Telegram real: upload.getFile exige que cada petición (limit) sea múltiplo de 4096, divisor de 1 MiB y no cruce un límite de
  * 1 MiB; mtcute además usa `limit` como posición final, no como longitud. Cada sub-lectura es UNA petición de tamaño potencia de dos (≤ 512 KiB)
  * que no cruza el límite; se acota con `fileSize = fin` (sin `limit`) para que mtcute no pida más trozos.
  */
@@ -975,7 +975,7 @@ async function readSourceFor(lease: SessionLease, client: TelegramClient, input:
   return { client, botId: lease.botId, resolved };
 }
 
-// E70 (Direct B) + Ola 2 (BGE1): lectura de un rango EN CLARO de una parte cifrada. El rango se lleva a trozos enteros, sus bytes cifrados se
+// Lectura de un rango EN CLARO de una parte cifrada. El rango se lleva a trozos enteros, sus bytes cifrados se
 // piden con sub-lecturas en paralelo (hasta READ_SUBREADS_INFLIGHT) y cada respuesta entra EN ORDEN en el descifrador en una microtarea, después
 // de pedir la siguiente (subtle.decrypt trabaja en el hilo que llama: solo descifra el Worker). El llamador (catalogDirectPort) encadena rangos.
 // Con `hash`, el SHA-256 de los bytes cifrados recibidos se calcula aquí según llegan, en una sesión encadenada entre llamadas.

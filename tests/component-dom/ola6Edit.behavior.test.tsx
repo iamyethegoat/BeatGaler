@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 6 · «Edit» (owner's decisions of 2026-12-18/19): the entry and the window are called «Edit»; the version history lives inside Edit
+// «Edit» (owner's decisions of 2026-12-18/19): the entry and the window are called «Edit»; the version history lives inside Edit
 // as one row under the cover that opens its own window, where Galer Cloud announces it (the owner's; and, owner's decision of 2026-12-19, a
 // collaborator's through the grant, without «Restore this version»); the collaborator's Edit is the same window with MY stars (personal,
 // never the owner's) and no price; and conflict B: when someone else saved

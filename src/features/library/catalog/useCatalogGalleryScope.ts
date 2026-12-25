@@ -131,7 +131,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   }, [snapshot.blocks, interactionStore, toBeat]);
   const selectedBeats = useMemo(() => (interaction.selection.count > 0 ? residentSelectedBeats() : []), [interaction.selection, residentSelectedBeats]);
 
-  // ---- importación (T12) desde «Add beat» del navegador ----
+  // ---- importación desde «Add beat» del navegador ----
   const [showAdd, setShowAdd] = useState(false);
   const { open: addBeatsAndReview, cancelReview, cancelImport, save: saveReview } = importSession;
   useEffect(() => { importSession.advanceReview(); }, [importSession, review]);

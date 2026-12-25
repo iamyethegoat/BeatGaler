@@ -1,4 +1,4 @@
-// T08 / V05 — Hook de filas virtuales: un ResizeObserver de geometría, listener de scroll pasivo + rAF, rango de filas por V03,
+// Hook de filas virtuales: un ResizeObserver de geometría, listener de scroll pasivo + rAF, rango de filas por catalogRowGeometry,
 // compensación de ancla en layout effect (antes de paint, sin smooth) y aviso de viewport al store para protección/prefetch.
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { CatalogQueryStore, CatalogStoreSnapshot } from "./catalogQueryStore";
@@ -17,7 +17,7 @@ interface UseCatalogVirtualRowsOptions {
   measure?: () => VirtualRowsMeasure;          // inyectable para fixtures sin layout
   geometryOverride?: Partial<RowGeometry>;
   viewportHeightFallback?: number;
-  /** E83: tarjetas provisionales (subidas en curso) que ocupan los primeros huecos de la MISMA rejilla; posición = ordinal + lead. */
+  /** Tarjetas provisionales (subidas en curso) que ocupan los primeros huecos de la MISMA rejilla; posición = ordinal + lead. */
   lead?: number;
 }
 interface VirtualRowsState {

@@ -1,11 +1,11 @@
-// T16 / V08-A — Puerta de composición por autoridad (plan B §3; NATIVO r2.1 §2/§3.3; C12-r4 §2).
-// POSTGRES monta el workspace del catálogo (Gallery virtualizada, sin pager ni cache global de beats); un contexto bloqueado o
-// desconocido muestra el estado con el copy de plan B §7 (fail-closed). El cambio de autoridad/cuenta remonta de forma controlada mediante la clave de composición.
+// Puerta de la galería, según diga catalogComposition: si la biblioteca se puede abrir
+// monta el workspace del catálogo (Gallery virtualizada, sin pager ni cache global de beats); un contexto bloqueado o
+// desconocido muestra el estado con su texto (fail-closed). El cambio de autoridad/cuenta remonta de forma controlada mediante la clave de composición.
 import { useEffect, type ReactNode } from "react";
 import { compositionMessage, type LibraryComposition } from "./catalogComposition";
 import { dismissBeatGalerStartupLoader } from "../../startup/startupLoader";
 
-// Estado bloqueado visible: también retira el overlay de arranque (solo el pipeline LEGACY lo hacía; hallazgo V09).
+// Estado bloqueado visible: también retira el overlay de arranque.
 function BlockedState({ composition }: { composition: Extract<LibraryComposition, { mode: "blocked" }> }) {
   useEffect(() => { dismissBeatGalerStartupLoader(); }, []);
   return (
@@ -19,7 +19,7 @@ export type LibraryCompositionState = { status: "resolving" } | { status: "resol
 
 export interface LibraryCompositionGateProps {
   state: LibraryCompositionState;
-  /** Workspace POSTGRES (V05–V07). Solo se monta con `mode: catalog`. */
+  /** La galería. Solo se monta con `mode: catalog`. */
   catalog: (composition: Extract<LibraryComposition, { mode: "catalog" }>) => ReactNode;
 }
 

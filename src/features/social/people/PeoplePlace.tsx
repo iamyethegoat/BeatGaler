@@ -1,4 +1,4 @@
-// Ola 5 · W3 — People (Studio, Gallery2 Visual): title, search, Requests (opens the Inbox) and Everyone / Friends over the sphere.
+// People (Studio, Gallery2 Visual): title, search, Requests (opens the Inbox) and Everyone / Friends over the sphere.
 // The sphere stops while something is open over it. Everyone lists discoverable profiles.
 // The page covers the Gallery and its playbar: People never shows a player.
 import { useEffect, useMemo, useState } from "react";

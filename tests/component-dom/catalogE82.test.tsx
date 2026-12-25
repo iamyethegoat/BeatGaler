@@ -1,4 +1,4 @@
-// E82: regresiones de la prueba del propietario — logo giratorio en avisos de progreso, estrellas distinguibles por forma y ID3 en MP3 descargados.
+// Regresiones de la prueba del propietario — logo giratorio en avisos de progreso, estrellas distinguibles por forma y ID3 en MP3 descargados.
 import { describe, expect, it } from "vitest";
 import { readBlobAsArrayBuffer, withBeatGalerId3 } from "../../src/features/audio/mp3Metadata";
 import { downloadBeatFiles } from "../../src/features/library/catalog/catalogDownloads";

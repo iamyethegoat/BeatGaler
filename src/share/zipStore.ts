@@ -1,4 +1,4 @@
-// Ola 3 (W5) — ZIP sin compresión para «Download all» de un pack (§4.2): los MP3 ya están comprimidos, así que basta con guardarlos uno tras
+// ZIP sin compresión para «Download all» de un pack: los MP3 ya están comprimidos, así que basta con guardarlos uno tras
 // otro con su CRC-32. Nombres en UTF-8 (bit 11). ZIP32: el tope de la página (2 GB) queda por debajo de sus 4 GiB. Los bytes van en Blobs:
 // el navegador decide si los guarda en memoria o en disco; aquí solo se leen una vez, para el CRC.
 import { readBlobAsArrayBuffer } from "../lib/readBlob";

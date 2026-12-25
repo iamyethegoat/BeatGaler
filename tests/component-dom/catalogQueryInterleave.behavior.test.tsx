@@ -8,7 +8,7 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 
 type Scope = ReturnType<typeof useCatalogGalleryScope>;
-// Ola 2: el audio llega cifrado (BGE1) y el acceso y el descifrado usan WebCrypto, que termina fuera de la cola de microtareas. Para que la
+// El audio llega cifrado (BGE1) y el acceso y el descifrado usan WebCrypto, que termina fuera de la cola de microtareas. Para que la
 // reproducción arranque se deja pasar tiempo REAL (los temporizadores falsos de la prueba no se mueven) hasta que el estado sea «playing».
 const realSetTimeout = globalThis.setTimeout;
 const untilPlaying = async (status: () => string) => { for (let i = 0; i < 500 && status() !== "playing"; i++) await act(() => new Promise<void>((r) => { realSetTimeout(r, 2); })); };

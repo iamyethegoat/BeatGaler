@@ -1,7 +1,7 @@
 // @vitest-environment node
-// E75/Ola 2 — MAIN de prefijos construido por el navegador. Dobles: un «Cloud» en memoria que solo guarda METADATOS (con las mismas reglas que
+// MAIN de prefijos construido por el navegador. Dobles: un «Cloud» en memoria que solo guarda METADATOS (con las mismas reglas que
 // catalog/prefix-packs.js: umbral, ticket único con la clave del MAIN, compare-and-swap) y un «Telegram» en memoria que guarda objetos CIFRADOS
-// (BGE1) y descifra como el Worker (tests/helpers/bge1Telegram.ts). El MAIN es un objeto BGE1 con su propia clave en cada construcción (D9).
+// (BGE1) y descifra como el Worker (tests/helpers/bge1Telegram.ts). El MAIN es un objeto BGE1 con su propia clave en cada construcción.
 // La implementación real del servidor se prueba contra PostgreSQL en catalog-prefix-packs.integration.cjs.
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
@@ -184,7 +184,7 @@ describe("umbral y lotes: cuándo se reconstruye el MAIN", () => {
     // el documento viajó SOLO por el puerto directo; al Cloud llegó un ticket JSON pequeño (sin bytes de audio)
     expect(b.sent).toHaveLength(1); expect(b.sent[0].size).toBeGreaterThan(5 * PREFIX_BYTES); expect(b.sent[0].caption).toBe(`catalog:v1 pack=${w.main!.packId}`);
     expect(w.cloud.bodyBytes).toBeLessThan(5 * 400); expect(b.reads).toHaveLength(0); // todos los prefijos eran locales: ninguna lectura de Telegram
-    // D9: el MAIN es un objeto BGE1 con su propia clave. El ticket fijó tamaño en claro, tamaño y SHA-256 de lo CIFRADO y la clave; en «Telegram»
+    // El MAIN es un objeto BGE1 con su propia clave. El ticket fijó tamaño en claro, tamaño y SHA-256 de lo CIFRADO y la clave; en «Telegram»
     // está exactamente eso (el Worker compara el SHA antes de enviar) y no el documento en claro.
     const begin = w.cloud.begins[0] as { plainSize: number; sizeBytes: number; sha256: string; keyId: string; key: string; sessionId: string };
     const sealed = w.tg.objects.get(w.main!.messageId)!.sealed;

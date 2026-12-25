@@ -25,7 +25,7 @@ const PALETTE = [
 // to the front. Right-click (long-press, Shift+F10) opens the tag's menu: colour and rename.
 // DOM order follows visual order for focus and assistive technology.
 // FLIP preserves the current pixel position and velocity when interrupted.
-/** Ola 6: a tag the system draws (the «Shared» of the mixed Gallery): first after All, in its own colour; it can't be renamed, recoloured
+/** A tag the system draws (the «Shared» of the mixed Gallery): first after All, in its own colour; it can't be renamed, recoloured
  *  or removed. Click shows only its beats or everything again. */
 export interface FixedTag { label: string; count: number; color: string; icon?: IconName | null; active: boolean; onToggle: () => void }
 /** A system tag's mark before its name, in the "icon" style (systemTags.ts). */
@@ -53,7 +53,7 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
   const lastFrame = useRef(0);
   const menu = useContextMenu();
   const preserveScroll = useRef<number | null>(null);
-  // T16/V09: `tags` también es dependencia; en la rama POSTGRES llegan de forma asíncrona (facetas globales) y antes quedaban fuera del memo.
+  // `tags` también es dependencia; llegan de forma asíncrona (facetas globales) y antes quedaban fuera del memo.
   // BeatGaler's own tags first (after «Shared»), then alphabetical, whatever the case; the chosen ones go first, in the same order.
   const ordered = useMemo(() => {
     const sorted = [...tags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));

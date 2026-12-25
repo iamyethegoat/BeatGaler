@@ -1,4 +1,4 @@
-// T13 / V07-A — InteractionStore: Select All server-side con count exacto; individual/Shift por extremos (nunca índices de ventana);
+// InteractionStore: Select All server-side con count exacto; individual/Shift por extremos (nunca índices de ventana);
 // seleccionado evictado sigue seleccionado; cambiar filtros borra con aviso solo si había count; sort conserva y reinicia ancla;
 // revisión externa → conflicto y comandos deshabilitados (stale bloquea);
 // bulk desde Drawer con reporte por lote y conflicto tras el lote 2;

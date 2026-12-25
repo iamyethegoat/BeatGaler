@@ -1,6 +1,6 @@
-// T12 — Cliente de transferencias por capacidad: SHA-256 incremental, capacidad → PUT con reintento solo ante rechazo sin efecto
+// Cliente de transferencias por capacidad: SHA-256 incremental, capacidad → PUT con reintento solo ante rechazo sin efecto
 // (Retry-After, nueva capacidad, misma parte), nunca reenvío tras 202/PART_UNCERTAIN, reselección distinta → error, commit con
-// observación hasta estado terminal. Ola 2 (BGE1): sellado de un contenido antes de declararlo. Sin red: fetch inyectado.
+// observación hasta estado terminal. Sellado de un contenido antes de declararlo. Sin red: fetch inyectado.
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogApi";

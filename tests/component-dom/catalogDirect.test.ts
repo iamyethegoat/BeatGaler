@@ -1,6 +1,6 @@
 // @vitest-environment node
-// E70 — Direct B (Web): núcleo de envío/clasificación, flujo de transferencia con ticket/informe/recibo, lectura directa (objetos BGE1, hash de
-// lo cifrado) y puerto de sesión. TODO con dobles (sin Telegram real, sin red): no prueba el aislamiento entre usuarios que comparten un bot ni G2.
+// Direct B (Web): núcleo de envío/clasificación, flujo de transferencia con ticket/informe/recibo, lectura directa (objetos BGE1, hash de
+// lo cifrado) y puerto de sesión. TODO con dobles (sin Telegram real, sin red): no prueba el aislamiento entre usuarios que comparten un bot.
 import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { P, plainBytes, sameBytes, sealedPart, sendCipher, type SealedPart } from "../helpers/bge1Fixture";
@@ -31,7 +31,7 @@ describe("catalogDirectCore: clasificación fail-closed y orden subida → enví
   });
 
   const caption = "catalog:v1 op=top-1 part=m0";
-  // Ola 2: lo que se sube es la parte cifrada (BGE1); el tamaño del envío es el cifrado (3 + 16 de la etiqueta).
+  // Lo que se sube es la parte cifrada (BGE1); el tamaño del envío es el cifrado (3 + 16 de la etiqueta).
   let abc: SealedPart;
   beforeAll(async () => { abc = await sealedPart(new TextEncoder().encode("abc")); });
   function deps(over: { upload?: () => Promise<unknown>; send?: (media: unknown, p: { randomId: unknown }) => Promise<unknown> } = {}) {
@@ -181,7 +181,7 @@ describe("catalogTransfer Direct B", () => {
     port = fakePort();
     await expect(mk(s.fetchImpl, port).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ code: "PART_BYTES_MISMATCH" });
     expect(port.sent).toHaveLength(0); expect(s.calls.find((c) => c.url.endsWith("/send-report"))!.body).toMatchObject({ outcome: "UPLOAD_FAILED", code: "BYTES_MISMATCH" });
-    // E77: sin sesión directa (o sin puerto) la subida falla ANTES de cualquier efecto y nunca se usa el Cloud para los bytes
+    // Sin sesión directa (o sin puerto) la subida falla ANTES de cualquier efecto y nunca se usa el Cloud para los bytes
     for (const direct of [fakePort({ ready: async () => false }), null]) {
       s = server(() => ({ status: 500, body: {} }));
       await expect(mk(s.fetchImpl, direct).uploadPart({ operationId: "top-1", partKey: "m0", blob: blob(), cipher: partCipher })).rejects.toMatchObject({ status: 503, code: "DIRECT_UNAVAILABLE" });
@@ -272,7 +272,7 @@ describe("catalogTransfer Direct B: arriendo y bytes cifrados (Ola 2)", () => {
 });
 
 // ---------- lectura directa ----------
-// Ola 2: el archivo está en el «Telegram» doble como objeto BGE1 (tests/helpers/bge1Telegram.ts); el acceso trae la clave y los tamaños en
+// El archivo está en el «Telegram» doble como objeto BGE1 (tests/helpers/bge1Telegram.ts); el acceso trae la clave y los tamaños en
 // claro y cifrado; el puerto doble descifra como el Worker y, con `hash`, da el SHA-256 de lo CIFRADO de la parte entera.
 const bytes = (() => { const b = new Uint8Array(5000); for (let i = 0; i < b.length; i++) b[i] = (i * 13 + 5) & 0xff; return b; })();
 let media: Bge1Telegram; let mediaEnc: WireEncryption;
@@ -439,7 +439,7 @@ describe("catalogDirectPort", () => {
   });
 });
 
-// ---------- E73/E77: espera acotada, apertura compartida y preconexión (sin respaldo por el Cloud) ----------
+// ---------- Espera acotada, apertura compartida y preconexión (sin respaldo por el Cloud) ----------
 import { vi } from "vitest";
 import { DIRECT_WAIT, createLazyDirectPort } from "../../src/features/library/catalog/catalogDirectTypes";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
@@ -469,7 +469,7 @@ describe("E73/E77 Direct B: espera acotada, preconexión y error claro sin respa
       const background = lazy.ready(); // preconexión (sin plazo)
       expect(await lazy.ready(undefined, { maxWaitMs: 30 })).toBe(false); // vence esta espera, no la apertura
       setTimeout(() => gate.resolve(), 150);
-      // Antes (E73) esta segunda espera devolvía false en el acto mientras la misma apertura siguiera pendiente; ahora espera lo que
+      // Antes esta segunda espera devolvía false en el acto mientras la misma apertura siguiera pendiente; ahora espera lo que
       // queda de la apertura (dentro de su propio plazo) y la lectura sale bien.
       const t0 = Date.now(); expect(await lazy.ready(undefined, { maxWaitMs: 5000 })).toBe(true); expect(Date.now() - t0).toBeLessThan(2000);
       expect(await background).toBe(true);
@@ -529,7 +529,7 @@ describe("E73/E77 Direct B: espera acotada, preconexión y error claro sin respa
   });
 });
 
-// ---------- E77: la renovación de la clave temporal nunca corta una transferencia ----------
+// ---------- La renovación de la clave temporal nunca corta una transferencia ----------
 import { createCatalogControlApi } from "../../src/features/library/catalog/catalogDirectPort";
 
 describe("E77/E78 Direct B: renovación de clave y transferencias", () => {
@@ -540,7 +540,7 @@ describe("E77/E78 Direct B: renovación de clave y transferencias", () => {
     vi.stubGlobal("localStorage", { getItem: () => "1", setItem: () => {}, removeItem: () => {} });
     vi.stubGlobal("fetch", (async (_url: unknown, init?: RequestInit) => { bodies.push(JSON.parse(String(init?.body))); throw new Error("offline"); }) as typeof fetch);
     try {
-      // Ola 2: el primer paso de una renovación es comprobar el arriendo (`{sessionId}`; el servidor puede dar un relevo); después, el handshake
+      // El primer paso de una renovación es comprobar el arriendo (`{sessionId}`; el servidor puede dar un relevo); después, el handshake
       // de la clave nueva. Aquí la comprobación falla en el acto, sin cargar el transporte real.
       const api = createCatalogControlApi({ busy: () => busy, prepareTempAuth: async () => { handshakes++; throw new Error("offline"); } });
       expect(await api.renew(soon(30))).toBeNull(); expect(handshakes + bodies.length).toBe(0); // aplazada: ni un intento
@@ -567,7 +567,7 @@ describe("E77/E78 Direct B: renovación de clave y transferencias", () => {
 
 describe("Direct B al salir de la página", () => {
   const leave = (target: EventTarget, persisted: boolean) => target.dispatchEvent(Object.assign(new Event("pagehide"), { persisted }));
-  // Arriendos del servidor: como mucho ocho vivos por usuario (drawers.USER_LEASES_MAX); el noveno es el 429 del fallo F6.
+  // Arriendos del servidor: como mucho ocho vivos por usuario (drawers.USER_LEASES_MAX); el noveno recibe un 429.
   function leaseServer() {
     const live = new Set<string>(); let n = 0;
     const api = () => fakeApi({

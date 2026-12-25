@@ -1,4 +1,4 @@
-// Ola 2 (BGE1, W2): cálculo de `prepareEncryptedPart` (catalogCipherPrep.ts), que la página lanza en este Worker propio: cifrar y resumir una
+// Cálculo de `prepareEncryptedPart` (catalogCipherPrep.ts), que la página lanza en este Worker propio: cifrar y resumir una
 // parte grande (un PROJECT de 1 GB) no ocupa el hilo de la página. El módulo no importa catalogCipherPrep.ts (Vite no admite un Worker que se
 // importa a sí mismo); la página lo importa para el mismo cálculo cuando no hay Worker (pruebas).
 import { readBlobAsArrayBuffer } from "../../../lib/readBlob";
@@ -7,7 +7,7 @@ import { CHUNKS_PER_UPLOAD_PART, CatalogCipherError, UPLOAD_PART_PLAIN_BYTES, ci
 import { Sha256 } from "./catalogSha256";
 
 /**
- * Lo que el servidor fija con la clave al crear la operación (S3): tamaños y SHA-256 en claro y cifrado de la parte. `plainPartSha256s` queda en
+ * Lo que el servidor fija con la clave al crear la operación: tamaños y SHA-256 en claro y cifrado de la parte. `plainPartSha256s` queda en
  * el navegador: el SHA-256 en claro de cada parte de subida, que el Worker de transporte compara antes de cifrar cada una (DirectSendCipher).
  */
 export interface EncryptedPartPrep { plainSize: number; plainSha256: string; cipherSize: number; cipherSha256: string; plainPartSha256s: string[] }

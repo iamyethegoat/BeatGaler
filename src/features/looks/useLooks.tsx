@@ -1,4 +1,4 @@
-// Ola 8: the account's BeatGaler picture where the Gallery needs it: the account button and its menu («Create profile» until it is made,
+// The account's BeatGaler picture where the Gallery needs it: the account button and its menu («Create profile» until it is made,
 // then the picture; «Invite friends», which copies the link), «Create profile» (also when something is about to be public without a profile),
 // what «My profile» edits of it, and the invite this device kept from a link. Without the server's `looks` capability (`api` null) there is
 // none of it and nothing is asked.

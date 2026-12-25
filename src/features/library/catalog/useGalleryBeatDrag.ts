@@ -25,7 +25,7 @@ interface FolderPlaces extends Places {
 export function useGalleryBeatDrag({ scrollerRef, enabled, phone = false, known, selection, isShared, folders, packs, notify, rejectOffline }: {
   scrollerRef: RefObject<HTMLElement | null>;
   enabled: boolean;
-  /** Phone: holding a beat opens its menu, and its folders come down in the tray (F4). */ phone?: boolean;
+  /** Phone: holding a beat opens its menu, and its folders come down in the tray. */ phone?: boolean;
   /** The beat is one of the Gallery's cards (not an upload in progress). */
   known(beatId: string): boolean;
   selection: { count: number; isSelected(beatId: string): boolean; beatIds: readonly string[] };

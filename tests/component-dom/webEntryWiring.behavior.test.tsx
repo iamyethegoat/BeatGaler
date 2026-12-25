@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// M10: sustituye la inspección de texto de appStartupBootstrapExtraction («public startup isolated...»).
+// Lo que hace la entrada de la Web: la galería no se monta hasta que la puerta confirma la cuenta, y la dirección la acompaña.
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

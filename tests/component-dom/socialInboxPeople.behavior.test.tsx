@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 5 · W2/W3 — the Inbox, the header's entry and People, on the /social/v1 manifest's double.
+// The Inbox, the header's entry and People, on the /social/v1 manifest's double.
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";

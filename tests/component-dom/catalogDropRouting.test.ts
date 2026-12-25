@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Drag & drop de la Gallery POSTGRES: la ACCIÓN depende del tipo de archivo; la tarjeta solo decide el destino. Portada por imagen.
+// Drag & drop de la Gallery: la ACCIÓN depende del tipo de archivo; la tarjeta solo decide el destino. Portada por imagen.
 import { describe, expect, it, vi } from "vitest";
 import { classifyDroppedFile } from "../../src/features/library/catalog/catalogDropKinds";
 import { routeDrop } from "../../src/features/library/catalog/catalogDropRouting";

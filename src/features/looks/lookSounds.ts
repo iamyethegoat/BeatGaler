@@ -1,4 +1,4 @@
-// Ola 8: the sounds of «Create profile» (owner, 19-dic): a soft click for each colour of the wheel (and one when it stops), the chimes
+// The sounds of «Create profile» (owner, 19-dic): a soft click for each colour of the wheel (and one when it stops), the chimes
 // and the fireworks together and quiet when your picture appears, and «Mirror In», quiet, for the Beta Hat. No notification sound yet,
 // and no volume button. The files live in /looks/sounds/; a file that is not there plays nothing (the flow works the same).
 type SoundName = "click" | "chimes" | "fireworks" | "reveal";

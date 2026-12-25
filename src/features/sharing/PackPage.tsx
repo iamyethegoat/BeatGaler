@@ -30,7 +30,7 @@ export function usePack(api: SharesApi | null, packId: string | null, { notify, 
     if (!api || !packId) return;
     const abort = new AbortController();
     api.getPack(packId, abort.signal).then(
-      // D5: an expired pack is gone; it cannot be turned on again.
+      // An expired pack is gone; it cannot be turned on again.
       (read) => { if (read.state === "EXPIRED") ports.current.onGone(infoNotice("This Quick Pack has expired.")); else setPack(read); },
       (error) => { if (!abort.signal.aborted) ports.current.onGone(errorNotice(codeOf(error) === "NOT_FOUND" ? "This Quick Pack no longer exists." : "Couldn't open the Quick Pack.")); });
     return () => abort.abort();

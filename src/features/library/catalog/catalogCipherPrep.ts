@@ -1,4 +1,4 @@
-// Ola 2 (BGE1, W2): preparación de una parte cifrada antes de crear la operación de subida. La clave es nueva para cada operación y el
+// Preparación de una parte cifrada antes de crear la operación de subida. La clave es nueva para cada operación y el
 // servidor fija con ella los tamaños y los SHA-256 que devuelve esta función; al subir, el Worker de transporte compara el SHA en claro de cada
 // parte con el de esta pasada antes de cifrarla con los mismos nonces, y no sube nada si no coincide (PART_BYTES_MISMATCH). El cálculo corre en
 // un Worker propio (catalogCipherPrep.worker.ts).

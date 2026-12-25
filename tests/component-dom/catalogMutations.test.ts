@@ -1,7 +1,7 @@
-// T13 — Cliente de mutaciones sin INDEX: PATCH con conflicto tipado (sin PATCH automático) y retry con la misma operación; trash/restore
-// por lotes ≤50 con conflicto que detiene lo siguiente; import/reemplazo por operaciones C7 con preparación de archivos conservada
+// Cliente de mutaciones: PATCH con conflicto tipado (sin PATCH automático) y retry con la misma operación; trash/restore
+// por lotes ≤50 con conflicto que detiene lo siguiente; import/reemplazo por operaciones de transferencia con preparación de archivos conservada
 // (strip ID3 / ZIP inyectados), referencias de operación por cuenta (reload, cambio de cuenta), cuota, archivos retenidos tras conflicto;
-// purge pendiente hasta T15; get_index/replace_index = 0 en todas las mutaciones POSTGRES.
+// purge pendiente hasta que el servidor confirma; ninguna mutación llama a get_index/replace_index.
 import { createHash, randomUUID } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -35,7 +35,7 @@ describe("catalogMutations", () => {
     const h = harness();
     const r1 = await h.mutations.patchBeat({ beatId: "g1", expectedVersion: "1", patch: { name: "Renamed" } });
     expect(r1.status).toBe("ok"); if (r1.status === "ok") expect(r1.beat?.version).toBe("2");
-    // otro dispositivo edita; nuestro draft sigue siendo con versión 2 esperada → conflicto tipado
+    // otro dispositivo edita; nuestro borrador sigue siendo con versión 2 esperada → conflicto tipado
     h.server.externalEdit("g1");
     const r2 = await h.mutations.patchBeat({ beatId: "g1", expectedVersion: "2", patch: { bpm: "140" } });
     expect(r2.status).toBe("conflict"); if (r2.status === "conflict") { expect(r2.currentVersion).toBe("3"); expect(r2.expectedVersion).toBe("2"); }
@@ -68,7 +68,7 @@ describe("catalogMutations", () => {
     const r3 = await h.mutations.restoreBeats(restoreItems, { idempotencyKey: "restore-1" });
     expect(r3.status).toBe("COMPLETED"); // replay por clave (sin segundo efecto)
     expect(h.server.beats.get("g0")!.version).toBe(3);
-    // purge durable (T15): 202 → pendiente con referencia por cuenta; el estado final solo llega del servidor (PURGED) y entonces se olvida la referencia
+    // purge durable: 202 → pendiente con referencia por cuenta; el estado final solo llega del servidor (PURGED) y entonces se olvida la referencia
     const toTrash = [...h.server.beats.values()].slice(0, 3).map((b) => ({ beatId: b.id, expectedVersion: String(b.version) }));
     await h.mutations.trashBeats(toTrash, { idempotencyKey: "trash-for-purge" });
     const pg = await h.mutations.purgeTrash();

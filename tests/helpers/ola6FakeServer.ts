@@ -1,4 +1,4 @@
-// Ola 6 — doubles of the history and Cowork routes of /catalog/v1, as the server answers them (routes.js mountOla6, history-media.js,
+// Doubles of the history and Cowork routes of /catalog/v1, as the server answers them (routes.js mountOla6, history-media.js,
 // history.js, cowork.js, cowork-reads.js, cowork-edits.js, cowork-ratings.js; api-manifest v24). Every other path goes on to `inner`; the operations of a
 // grant (/cowork/:grantId/operations…) are checked here (grant, owner's era/epoch, If-Match, grantVersion) and then answered by `inner`
 // as the owner's own /operations (pass createCatalogFakeCommands().fetchImpl to run a whole REPLACE).
@@ -240,7 +240,7 @@ export function ola6Server(inner: typeof fetch = async () => notFound(), { viewe
         return { result: { beatId: beat.beatId, version: String(beat.version), revision: String(++state.revision), noop: false }, etag: beat.version };
       });
     }
-    // The grant's operations: checked here, then answered by `inner` as the owner's /operations (its own idempotency and C7 rules).
+    // The grant's operations: checked here, then answered by `inner` as the owner's /operations (its own idempotency and sending rules).
     if (/^operations(\/|$)/.test(action)) {
       const refused = inLibrary(g.ownerId); if (refused) return refused;
       if (action === "operations" && method === "POST") {

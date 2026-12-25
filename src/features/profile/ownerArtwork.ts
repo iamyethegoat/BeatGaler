@@ -1,4 +1,4 @@
-// El dueño en su propio perfil público: sus portadas ya están en la caché de la Gallery de este navegador (E79, IndexedDB), porque son los
+// El dueño en su propio perfil público: sus portadas ya están en la caché de la Gallery de este navegador (IndexedDB), porque son los
 // mismos beats. El perfil las lee con la pila del visitante (concesiones públicas, bytes de Telegram solo en memoria); con esto, antes de ir a
 // Telegram se usa la copia local, y solo si:
 //  - el servidor dice que mira el dueño (lo decide quien llama) y la sesión restaurada es esa misma cuenta, la activa ahora;

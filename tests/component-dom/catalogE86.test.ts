@@ -1,4 +1,4 @@
-// E86 — rating del MP3 (POPM de ID3v2) → estrellas 0–5 al importar.
+// Rating del MP3 (POPM de ID3v2) → estrellas 0–5 al importar.
 import { describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { id3v2TagSize, readId3Rating, readMp3Rating, starsFromPopmByte } from "../../src/features/audio/id3Rating";

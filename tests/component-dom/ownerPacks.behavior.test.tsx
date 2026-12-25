@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// Ola 3 · W4b — the Quick Packs row above the Gallery and the owner's page of a pack (contract §3.2/§4.3, D5): the row
+// The Quick Packs row above the Gallery and the owner's page of a pack: the row
 // shows the live packs (on and off, never an expired one) and stays on top for a search or a tag (owner's decision, 2026-12-19); the
 // page renames with If-Match, takes beats out (never below two), turns the link off and on, deletes after a confirmation, opens the visitor's
-// page, adds beats from the Gallery in Select and comes back with a reload. The owner's routes are a fake that follows §3.2.
+// page, adds beats from the Gallery in Select and comes back with a reload. The owner's routes are a fake that answers like the server.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,7 +30,7 @@ const id = (n: number) => `door-00000000-0000-4000-8000-00000000000${n}`;
 type FakePack = { packId: string; title: string; state: "ON" | "OFF"; expiresAt: string | null; plays: number; counts?: { downloads: number; saves: number }; beats: string[]; version: number; deleted?: boolean; meta?: Record<string, { bpm: string; key: string }> };
 type Call = { method: string; path: string; headers: Record<string, string>; body: Record<string, unknown> | undefined };
 
-/** The owner's pack routes (§3.2) in front of the catalog fake. */
+/** The owner's pack routes in front of the catalog fake. */
 function packsServer(inner: typeof fetch, packs: FakePack[], gate: Promise<void> = Promise.resolve()) {
   const calls: Call[] = [];
   const beats = new Map(fakeBeats(6).map((beat) => [beat.id, beat]));
@@ -85,7 +85,7 @@ const packsOf = (): FakePack[] => [
   { packId: id(1), title: "Dark pack", state: "ON", expiresAt: new Date(Date.now() + 6.5 * DAY).toISOString(), plays: 12, counts: { downloads: 3, saves: 1 }, beats: ["g0", "g2", "g4"], version: 3 },
   { packId: id(2), title: "For nine", state: "OFF", expiresAt: null, plays: 0, beats: ["g1"], version: 1 },
   { packId: id(3), title: "Rage ideas", state: "ON", expiresAt: null, plays: 1, beats: ["g3", "g5"], version: 1 },
-  // Expired since the last read of the shares (D5): it is gone from the row.
+  // Expired since the last read of the shares: it is gone from the row.
   { packId: id(4), title: "Old pack", state: "ON", expiresAt: new Date(Date.now() - 1000).toISOString(), plays: 4, beats: ["g5"], version: 1 },
 ];
 

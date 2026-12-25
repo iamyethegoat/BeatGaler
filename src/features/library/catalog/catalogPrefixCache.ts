@@ -1,4 +1,4 @@
-// E71/Ola 2 — Caché local de prefijos de audio (los 2 primeros trozos BGE1 de cada MP3, 131.040 bytes), Documento Maestro §7.3.
+// Caché local de prefijos de audio (los 2 primeros trozos BGE1 de cada MP3, 131.040 bytes).
 // Guarda datos YA DESCIFRADOS (regla del propietario): el prefijo es la primera lectura del streaming, así que un acierto ahorra exactamente
 // esa lectura y la siguiente empieza en un límite de trozo. Una entrada de otro tamaño (las de 128 KiB de antes) no se valida y se descarta.
 // Clave = (cuenta, SHA-256 del archivo COMPLETO EN CLARO): direccionada por contenido, una versión nueva de un MP3 tiene otro hash y por tanto
@@ -26,7 +26,7 @@ export interface PrefixCache {
   drop(account: string, fileSha256: string): Promise<void>;
   dropAccount(account: string): Promise<void>;
   keys(account: string): Promise<Set<string>>;
-  /** Uso en este dispositivo de la cuenta (Settings, E80). */
+  /** Uso en este dispositivo de la cuenta (Settings). */
   usage(account: string): Promise<{ entries: number; bytes: number }>;
   metrics: PrefixCacheMetrics;
   available: boolean;

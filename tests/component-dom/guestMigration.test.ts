@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// O2-3: los beats del invitado entran en la cuenta por la importación normal (servidor y Telegram de mentira). Cada
-// caso de la sección 8.1 del plan: corte y reanudación sin duplicar ni reenviar, límite + 1, otra cuenta, varias
+// Los beats del invitado entran en la cuenta por la importación normal (servidor y Telegram de mentira). Casos:
+// corte y reanudación sin duplicar ni reenviar, límite + 1, otra cuenta, varias
 // pestañas, nombre repetido y reintentos.
 import { describe, expect, it, vi } from "vitest";
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";
@@ -133,7 +133,7 @@ describe("migración del invitado", () => {
   it("si el beat ya quedó confirmado y la caja no llegó a borrarlo, no se sube otra vez ni se duplica", async () => {
     const h = harness();
     const beat = await h.box.add({ file: mp3(100), fileName: "uno.mp3", meta: meta("Uno") });
-    // Como en la migración, las claves de archivo quedan con el beat antes de crear la operación (D11).
+    // Como en la migración, las claves de archivo quedan con el beat antes de crear la operación.
     const first = await h.mutations.importBeat({ beat: { ...beat.meta, tags: ["trap"], image_base64: null }, files: { master: new File([beat.file], beat.fileName, { type: "audio/mpeg" }), wav: null }, resume: { idempotencyKey: beat.idempotencyKey, guest: true, persistKeys: async (keys) => { await h.box.update(beat.id, { fileKeys: keys }); } } });
     expect(first.status).toBe("committed");
     expect(await migrateGuestBeats(h.ports)).toEqual({ imported: ["Uno"], waiting: 0, limit: false });

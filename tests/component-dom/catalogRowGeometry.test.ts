@@ -1,4 +1,4 @@
-// T08 / V03-C — Geometría pura (plan B §4): filas/columnas/top/rango/overscan/DOM máximo/ancla; coste independiente de N.
+// Geometría pura: filas/columnas/top/rango/overscan/DOM máximo/ancla; coste independiente de N.
 import { describe, expect, it } from "vitest";
 import {
   assertGeometry, captureAnchor, estimateColumnsForViewportWidth, ordinalsOfRow, overscanRows, readColumnsFromTemplate,

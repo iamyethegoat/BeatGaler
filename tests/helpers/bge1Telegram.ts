@@ -1,4 +1,4 @@
-// Ola 2 (BGE1) — «Telegram» en memoria para las pruebas de lectura y del MAIN: guarda objetos CIFRADOS, como el real. Su puerto Direct B hace
+// «Telegram» en memoria para las pruebas de lectura y del MAIN: guarda objetos CIFRADOS, como el real. Su puerto Direct B hace
 // lo que el puerto y el Worker de transporte: comprueba que el mensaje es el documento y el tamaño cifrado que fija PostgreSQL (MEDIA_MISMATCH),
 // lee trozos BGE1 enteros, descifra (DECRYPT_FAILED si no pasa) y, con la parte leída entera desde 0, da el SHA-256 de lo cifrado. Al enviar
 // cifra con la clave de quien llama y compara el SHA de lo cifrado con el declarado (PART_BYTES_MISMATCH), como el Worker.
@@ -8,7 +8,7 @@ import { CatalogCipherError, CipherStreamDecryptor, cipherSizeOf, encryptPart, f
 import { sha256Hex } from "./bge1Fixture";
 
 export interface StoredObject { chatId: string; documentId: string; sealed: Uint8Array; caption: string }
-/** Parte tal como la describe el acceso del Cloud (§2.4). */
+/** Parte tal como la describe el acceso del Cloud. */
 interface WirePart { partIndex: number; plainSize: number; cipherSize: number; cipherSha256: string; documentId: string; chatId: string; messageId: number; bytesVerified: boolean }
 export interface WireEncryption { scheme: "BGE1"; keyId: string; key: string; parts: WirePart[] }
 interface ReadLog { messageId: number; offset: number; length: number; cipherOffset: number; cipherLength: number; priority?: string; hash?: boolean }

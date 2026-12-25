@@ -1,4 +1,4 @@
-// Ola 6 · Cowork — "Open" an accepted invitation: the shared beat or folder is in the Gallery (owner's decision, 19-dic: no separate
+// "Open" an accepted invitation: the shared beat or folder is in the Gallery (owner's decision, 19-dic: no separate
 // "Shared with me" place). Two ways in, one hook:
 //  - from the Inbox (same page): `openCoworkInGallery(request)` sends a window event;
 //  - from the /collab page (another page): it goes to `coworkGalleryLocation(grantId)` and the Gallery reads `#cowork=<grantId>` once.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Documento maestro 2026-11-17 §6.1 — defectos con riesgo de pérdida de trabajo, éxito falso u operaciones duplicadas (Gallery POSTGRES).
-// Cada caso describe el comportamiento CORRECTO; sobre el código anterior fallaban (reproducción, ver EVIDENCIA E67).
+// Nada de trabajo perdido, éxito falso ni operaciones duplicadas en la galería: guardar y reemplazar archivos, quitar la portada,
+// vaciar la papelera, repetir una subida, subidas interrumpidas y cola de revisiones. Cada caso fue un fallo real.
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,7 @@ import Drawer from "../../src/components/Drawer";
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => { await cleanup?.(); cleanup = null; pickFile.mockReset(); document.body.innerHTML = ""; });
 
-// Beat tal como lo produce beatFromCatalogDetail (Gallery POSTGRES).
+// Beat tal como lo produce beatFromCatalogDetail.
 function catalogBeat(over: Partial<Beat> = {}): Beat {
   return {
     id: "b1", name: "Before", bpm: "120", key: "Cm", tags: [], rating: 1,

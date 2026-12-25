@@ -50,7 +50,7 @@ async function transportRequest<T>(path: string, body: Record<string, unknown>, 
 }
 
 /**
- * E70: solicitud de control del plano directo del catálogo (mismo bearer, CSRF y tiempo de espera que las rutas de sesión). `keepalive`: la
+ * Solicitud de control del plano directo del catálogo (mismo bearer, CSRF y tiempo de espera que las rutas de sesión). `keepalive`: la
  * petición llega aunque la página se cierre (soltar el arriendo al salir).
  */
 export function catalogDirectControlRequest<T>(path: string, body: Record<string, unknown>, { keepalive = false }: { keepalive?: boolean } = {}): Promise<T> { return transportRequest<T>(path, body, keepalive); }
@@ -60,7 +60,7 @@ export function webTransportRequestBody(body: Record<string, unknown>): Record<s
 }
 
 /**
- * E70 (Direct B): el catálogo vincula una clave temporal propia a la sesión reservada en `startPath` (sin lease legacy ni INDEX).
+ * El catálogo vincula una clave temporal propia a la sesión reservada en `startPath`.
  * `prepareTempAuth`: dónde corre el handshake de la clave temporal (el Worker de datos, para no bloquear la página).
  */
 export interface TemporarySessionOptions {

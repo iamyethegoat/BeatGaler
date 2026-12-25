@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// F4 — a beat under a finger on a phone: holding it lifts the card and opens its menu (the desktop's entries plus «Select»); moving
+// A beat under a finger on a phone: holding it lifts the card and opens its menu (the desktop's entries plus «Select»); moving
 // after that closes the menu and carries the card to a folder of the tray, to «New folder» or onto another beat; «···» opens the same
 // menu with nothing lifted. A finger that scrolls or starts at the screen's edge never lifts a card, and on a computer there is neither
 // that menu nor the tray, nor is the name asked first. The catalog and the folders are doubles that follow the contract.

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// E83 — tarjeta de subida estable: la BeatCard provisional ocupa el primer hueco de la MISMA rejilla virtual (sin bloque aparte, sin duplicar,
+// Tarjeta de subida estable: la BeatCard provisional ocupa el primer hueco de la MISMA rejilla virtual (sin bloque aparte, sin duplicar,
 // sin saltos de fila al llegar la real) y las cinco estrellas siempre visibles con el rating real.
 import React, { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";

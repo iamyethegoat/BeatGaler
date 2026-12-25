@@ -1,4 +1,4 @@
-// Arrastrar y soltar archivos del sistema (o una imagen de una página) sobre la Gallery POSTGRES. No reacciona a reordenar tarjetas ni a texto.
+// Arrastrar y soltar archivos del sistema (o una imagen de una página) sobre la Gallery. No reacciona a reordenar tarjetas ni a texto.
 // Indicadores: se reutilizan los eventos y visuales aprobados del BeatGaler anterior que pinta BeatCard:
 //   «beatgaler:artwork-drag»     → anillo verde + «Drop image» sobre la PORTADA (imagen sobre cualquier zona de la tarjeta);
 //   «beatgaler:beat-update-drag» → contorno verde de la tarjeta (audio/archivo → reemplazo de audio);

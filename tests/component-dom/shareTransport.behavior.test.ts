@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 3 (W2): transporte del visitante de un enlace contra un doble del servidor `/share/v1` (§3.3) y un doble del Worker de datos.
+// Transporte del visitante de un enlace contra un doble del servidor `/share/v1` y un doble del Worker de datos.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createShareApi, ShareApiError } from "../../src/share/shareApi";
 import { createShareTransport, type ShareTransportRuntime } from "../../src/share/shareTransport";

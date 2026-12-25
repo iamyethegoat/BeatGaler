@@ -1,4 +1,4 @@
-// C11: las BeatCards del catálogo. La viva es la BeatCard misma; la de una subida en curso (E83) produce el MISMO DOM que BeatCard
+// Las BeatCards del catálogo. La viva es la BeatCard misma; la de una subida en curso produce el MISMO DOM que BeatCard
 // con sus props inertes explícitas y no reacciona: sin reproducción, sin menú y sin selección.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

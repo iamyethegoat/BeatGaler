@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Ola 0 — Cola de portadas de la Gallery: concurrencia acotada; en cuanto queda un turno libre pasan antes las tarjetas montadas más
+// Cola de portadas de la Gallery: concurrencia acotada; en cuanto queda un turno libre pasan antes las tarjetas montadas más
 // recientemente (las que se ven tras un desplazamiento) y se descartan, con AbortError y sin contar como fallo, las que ya no espera nadie
 // (la señal de cada tarjeta se aborta al desmontarla). Sin red: doble del catálogo (fetch + puerto Direct). Etiqueta: FAKES.
 import { describe, expect, it } from "vitest";

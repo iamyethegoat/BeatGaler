@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createServer } from 'vite';
 
 test('real Vite watcher policy excludes packaged runtime trees and permits Web sources', { timeout: 30000 }, async () => {
-  // El espacio de la prueba no va bajo tmp/: la política ignora **/tmp/** (M1) y dentro de tmp/ todo saldría ignorado, también src.
+  // El espacio de la prueba no va bajo tmp/: la política ignora **/tmp/** y dentro de tmp/ todo saldría ignorado, también src.
   const root = await fs.mkdtemp(path.resolve('.vite-watch-'));
   await fs.mkdir(path.join(root, 'tmp', 'lab-profile'), { recursive: true });
   await fs.mkdir(path.join(root, 'runtime', 'nested'), { recursive: true });

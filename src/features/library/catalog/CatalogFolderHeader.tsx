@@ -1,4 +1,4 @@
-// Ola 4 · W2: the head of an open folder, ported from Studio (Visual.tsx `.vx-head`): its name (one click edits it; Enter
+// The head of an open folder, ported from Studio (Visual.tsx `.vx-head`): its name (one click edits it; Enter
 // saves) and «Public · N beats», the Private/Public pill, the link of a public folder and «···» (delete). The folder's
 // visibility is the visibility of all its beats: Public asks once before it happens, Private happens at once.
 import type { ReactNode } from "react";

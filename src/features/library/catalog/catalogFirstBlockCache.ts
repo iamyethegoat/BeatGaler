@@ -164,7 +164,7 @@ export function createFirstBlockCache(options: { backend: FirstBlockBackend | nu
     } catch { return 0; }
   }
 
-  /** Settings (E80): copias de la cuenta en este dispositivo (número y bytes de metadatos guardados). */
+  /** Settings: copias de la cuenta en este dispositivo (número y bytes de metadatos guardados). */
   async function usage(accountId: string): Promise<{ entries: number; bytes: number }> {
     if (!backend) return { entries: 0, bytes: 0 };
     try {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// «My profile» (owner, 23-dic; DISENO-OLA4 §2.2/§2.8, D8): one window for the picture and its pieces, the name as Discord shows
+// «My profile» (owner, 23-dic): one window for the picture and its pieces, the name as Discord shows
 // it (the 4 numbers are the account's and are never written), the line, inviting and the way to the public gallery, with one
 // Save that shows only once something changed; the row in Settings → Account opens it. The @ is checked while it is written,
 // is written with its precondition (If-None-Match: * the first time, If-Match W/"p-<v>" afterwards) and every refusal of the

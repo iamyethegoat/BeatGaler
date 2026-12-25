@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// T16 / V08 — Composición por autoridad: /context antes de
-// montar: POSTGRES monta el workspace del catálogo (sin pager, sin INDEX, servicios por cuenta); bloqueado/desconocido → estado visible,
-// nunca LEGACY; cambio de cuenta → teardown de los servicios anteriores y remontaje con clave nueva. Workspace POSTGRES: tarjetas
+// Qué monta la galería: /context antes de
+// montar; listo → el workspace del catálogo (sin páginas, servicios por cuenta); bloqueado/desconocido → estado visible;
+// cambio de cuenta → teardown de los servicios anteriores y remontaje con clave nueva. En el workspace: tarjetas
 // virtualizadas desde el store acotado, selección por toggle y aviso condicional.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -162,7 +162,7 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     const dockButtons = [...dock.querySelectorAll("button")];
     expect(dockButtons.map((b) => b.textContent)).toEqual(["Select All", "Quick Pack", "Edit", "Download", "Move to Trash"]);
     expect(dockButtons.map((b) => b.disabled)).toEqual([false, true, false, true, false]);
-    // aviso condicional r4 al cambiar filtros
+    // aviso condicional al cambiar filtros
     await act(async () => { await services.interaction.onFiltersChanged({ filters: { state: "ACTIVE", q: "Beat 1", includeTags: [], excludeTags: [], includeMode: "any" }, sort: "rating", revision: server.revision() }); }); await flush(2);
     expect(el.querySelector(".bg-catalog-notice")?.textContent).toContain("Selection cleared because the filters changed");
     // reproducción: la sesión decide y la tarjeta refleja el beat actual

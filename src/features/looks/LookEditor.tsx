@@ -1,4 +1,4 @@
-// Ola 8: the picture editor (DISENO-OLA8 §14, approved «A»): the picture large on the left, as the cover in Edit (Ola 6); on the
+// The picture editor (approved by the owner): the picture large on the left, as the cover in Edit; on the
 // right one tab per layer, only the layers the account has pieces for; the row «Yours» slides sideways with a soft edge; «Unlock»
 // shows, with a lock, what a goal gives and how far along it is. Touching a piece changes the picture at once.
 // Two places use it: «My profile» (its pieces, kept by that window's one Save) and the last step of «Create profile» (LookEditor,

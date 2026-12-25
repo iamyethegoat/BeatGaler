@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 3 (W2): sesión de solo lectura del visitante de un enlace en el Worker de datos real, a través de WebTransportWorkerClient({ visitor }).
+// Sesión de solo lectura del visitante de un enlace en el Worker de datos real, a través de WebTransportWorkerClient({ visitor }).
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebTransportWorkerClient } from "../../src/features/cloud/webTransportWorkerClient";
 import type { WebTransportSession } from "../../src/features/cloud/webTransportSession";

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Ola 3 · W1: the page of a shared link starts the data Worker and `open` together, paints the skeleton before the answer and turns
-// a 404 into the error page. The API client speaks §3.3: no cookies or session headers; the token and visitor travel in the body.
+// The page of a shared link starts the data Worker and `open` together, paints the skeleton before the answer and turns
+// a 404 into the error page. The API client sends no cookies or session headers; the token and visitor travel in the body.
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

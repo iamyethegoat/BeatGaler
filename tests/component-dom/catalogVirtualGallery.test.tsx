@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// T08 / V05 — Grid virtualizado en fixture: solo filas del rango montadas, desmontaje real contado, placeholders de frontera con
+// Grid virtualizado en fixture: solo filas del rango montadas, desmontaje real contado, placeholders de frontera con
 // reintento, sin pager ni re-sort local, estados de error/vacío, bgPage legacy → bloque + ancla, A→B.
 import React, { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";

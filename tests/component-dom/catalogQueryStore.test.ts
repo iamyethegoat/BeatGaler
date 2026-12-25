@@ -1,4 +1,4 @@
-// T08 / V04 + C(T08) — Store acotado contra el doble de /catalog/v1: bloques contiguos, budgets, singleflight, generaciones,
+// Store acotado contra el doble de /catalog/v1: bloques contiguos, budgets, singleflight, generaciones,
 // respuestas tardías, evicción en extremos, stale con una recuperación, errores offline/401/503/empty/no-results, A→B, integridad.
 import { describe, expect, it } from "vitest";
 import { createCatalogQueryStore, MAX_BLOCKS, MAX_INFLIGHT } from "../../src/features/library/catalog/catalogQueryStore";
@@ -256,7 +256,7 @@ describe("catalogQueryStore", () => {
   });
 });
 
-// E79 — Estado único de la Gallery: un cambio confirmado (beat nuevo, reemplazo, papelera…) actualiza los bloques residentes EN EL SITIO.
+// Estado único de la Gallery: un cambio confirmado (beat nuevo, reemplazo, papelera…) actualiza los bloques residentes EN EL SITIO.
 describe("catalogQueryStore: actualización en el sitio (E79)", () => {
   const newBeat = (id: string, rating: number) => ({ id, name: `Nuevo ${id}`, bpm: "120", key: "Cm", tags: ["even"], rating, manualRank: -1, state: "ACTIVE" as const });
   const watch = (store: ReturnType<typeof createCatalogQueryStore>) => { const seen: Array<{ status: string; items: number; gen: number }> = []; store.subscribe(() => { const s = store.getSnapshot(); seen.push({ status: s.status, items: s.endOrdinal - s.firstOrdinal, gen: s.queryGeneration }); }); return seen; };
