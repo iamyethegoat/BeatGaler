@@ -1,10 +1,8 @@
 import { it } from "vitest";
 import { assert } from "../helpers/testHarness";
 import {
-  artworkSourceFromDataTransfer,
   artworkSourcesFromDataTransfer,
   captureArtworkSourcesFromDataTransfer,
-  chooseArtworkSource,
   chooseArtworkSources,
   internetImageUrlFromRawEntries,
   isDirectInternetArtworkUrl,
@@ -27,7 +25,7 @@ it("Pinterest and Chromium drops keep every usable source of the cover, the file
   assert(pinterestSources.length === 2, "Pinterest regression: keep BOTH pinimg URL and Chromium virtual File as fallbacks.");
   assert(pinterestSources[0]?.kind === "file", "Pinterest regression: Chromium image File should be attempted first (known-working path).");
   assert(pinterestSources[1]?.kind === "remote", "Pinterest regression: direct pinimg URL must remain as fallback.");
-  const pinterest = artworkSourceFromDataTransfer(pinterestDataTransfer);
+  const pinterest = artworkSourcesFromDataTransfer(pinterestDataTransfer)[0];
   assert(pinterest?.kind === "file", "Compatibility regression: the primary Pinterest source uses the known-working Chromium File path.");
 
   const explicitFallbacks = chooseArtworkSources("https://i.pinimg.com/736x/a/b/c.jpg", virtualPinterestFile);
@@ -128,17 +126,17 @@ it("Pinterest and Chromium drops keep every usable source of the cover, the file
     types: ["Files"],
     getData() { return ""; },
   } as unknown as DataTransfer;
-  const noMime = artworkSourceFromDataTransfer(noMimeDataTransfer);
+  const noMime = artworkSourcesFromDataTransfer(noMimeDataTransfer)[0];
   assert(noMime?.kind === "file", "Local artwork regression: image extension must work even when Chromium omits MIME type.");
 
   const localFile = { name: "cover.png", type: "image/png", size: 100 } as File;
-  const localOnly = chooseArtworkSource(null, localFile);
+  const localOnly = chooseArtworkSources(null, localFile)[0];
   assert(localOnly?.kind === "file", "Local artwork regression: a real local image must still be accepted.");
 
-  const pageUrlWithFile = chooseArtworkSource("https://www.pinterest.com/pin/123456/", localFile);
+  const pageUrlWithFile = chooseArtworkSources("https://www.pinterest.com/pin/123456/", localFile)[0];
   assert(pageUrlWithFile?.kind === "file", "Safety regression: a normal webpage URL must not replace a valid local image File.");
 
-  const pageUrlOnly = chooseArtworkSource("https://www.pinterest.com/pin/123456/", null);
+  const pageUrlOnly = chooseArtworkSources("https://www.pinterest.com/pin/123456/", null)[0];
   assert(pageUrlOnly?.kind === "remote", "Browser artwork regression: a page URL should remain usable when no File is available.");
 
   assert(isDirectInternetArtworkUrl("https://i.pinimg.com/originals/aa/bb/cc/image.webp"), "pinimg CDN URLs must be recognized as direct artwork.");
