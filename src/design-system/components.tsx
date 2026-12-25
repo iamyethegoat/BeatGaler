@@ -2,7 +2,7 @@ import { useContextMenu } from "./useContextMenu";
 import { inFront, usePhoneSheet } from "./phoneLayers";
 import { useCoverThumb } from "../lib/coverThumbs";
 import { createPortal } from "react-dom";
-// BeatGaler — base components of the unified design system (experimental; they live in Studio until approved).
+// BeatGaler — base components of the unified design system.
 // One component per function. Looks come from system.css; here is only structure and behaviour.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from "react";
@@ -269,7 +269,7 @@ export function Field({ value, onChange, placeholder, icon, pill, float, clearab
   );
 }
 /** Price: green, and when the price is confirmed (Enter or leaving) the field shrinks to the size of the price. */
-export const PRICE_LIMIT = 10000;
+const PRICE_LIMIT = 10000;
 export function PriceField({ value, onChange, label = "Price", disabled }: { value: number; onChange: (value: number) => void; label?: string; disabled?: boolean }) {
   const format = (amount: number) => (amount ? amount.toLocaleString("en-US") : "");
   const [text, setText] = useState(() => format(value));

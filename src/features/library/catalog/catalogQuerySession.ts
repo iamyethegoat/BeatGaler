@@ -3,10 +3,14 @@ import type { CatalogInteractionStore, InteractionQuery, SelectionStatus } from 
 import { LEGACY_UNRESOLVABLE_COPY, createHistoryWriter, parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
 import { playbackFiltersKey, withFolderScope } from "./catalogQueryIdentity";
 import { infoNotice, type Notice } from "../../../lib/notice";
+import { reportError } from "../../analytics/analytics";
 import type { CatalogPlaybackSession, PlaybackQuery } from "./catalogPlaybackSession";
 import type { CatalogQueryStore, CatalogStoreSnapshot } from "./catalogQueryStore";
 
 const SEARCH_DEBOUNCE_MS = 250;
+/** The tags did not arrive: asked again after 2, 4 and 8 s. */
+const FACETS_RETRIES = 3;
+const FACETS_RETRY_MS = 2_000;
 
 interface FilterDraft {
   search: string;
@@ -17,7 +21,6 @@ interface FilterDraft {
 interface QueryFacets {
   revision: string;
   tags: string[];
-  freq: Map<string, number>;
   /** Ola 6: the fixed «Shared» tag (only with Cowork): how many shared beats I see. */
   shared?: { count: number } | null;
 }
@@ -137,11 +140,19 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
     const { revision, provisional, status } = snapshot;
     if (!revision || provisional || !["ready", "empty", "no-results"].includes(status)) return;
     let cancelled = false;
-    void interaction.loadFacets({ scope: "ACTIVE", q: "", revision, limit: 240 }).then((page) => {
-      if (cancelled) return;
-      receive({ revision, tags: page.items.map((f) => f.label || f.key), freq: new Map(page.items.map((f) => [f.label || f.key, f.count])), shared: page.sharedFacet ? { count: page.sharedFacet.count } : null });
-    }).catch(() => {});
-    return () => { cancelled = true; };
+    let cancelRetry: (() => void) | undefined;
+    const read = (failures: number) => {
+      void interaction.loadFacets({ scope: "ACTIVE", q: "", revision, limit: 240 }).then((page) => {
+        if (cancelled) return;
+        receive({ revision, tags: page.items.map((f) => f.label || f.key), shared: page.sharedFacet ? { count: page.sharedFacet.count } : null });
+      }).catch((error) => {
+        if (cancelled) return;
+        if (failures < FACETS_RETRIES) cancelRetry = schedule(() => read(failures + 1), FACETS_RETRY_MS * 2 ** failures);
+        else reportError(error);
+      });
+    };
+    read(0);
+    return () => { cancelled = true; cancelRetry?.(); };
   }
 
   function syncResidentFlags(blocks: CatalogStoreSnapshot["blocks"]): void {
@@ -170,11 +181,30 @@ interface GalleryQueryView {
   facets: QueryFacets;
 }
 
+/** What the header and the folders show of the query: its search, its tags, its order and where the Gallery is. */
+export function queryFilters({ catalog, draft, facets }: GalleryQueryView) {
+  const { filters, shownFilters } = catalog;
+  return {
+    ...draft, sortBy: catalog.sort, sortOrder: catalog.order, allTags: facets.tags,
+    /** The tags of this revision came back (the header's row is complete). */
+    tagsKnown: facets.revision !== "",
+    /** The open folder, the one of the cards on show (head, piles and cards change together). */
+    folderId: shownFilters.folder ?? null,
+    /** The fixed «Shared» tag. */
+    sharedFacet: facets.shared ?? null,
+    sharedOnly: filters.shared === "only" && !filters.grant,
+    /** The open shared folder (its grant). */
+    sharedFolderGrant: (shownFilters.shared && shownFilters.grant) || null,
+    /** Another query is loading behind the cards on show: the open folder is on its way out. */
+    changing: catalog.previous,
+  };
+}
+
 export function createGalleryQuerySession(initialFilters: CatalogQueryFilters, { folders = false }: { /** Ola 4: the server has folders. */ folders?: boolean } = {}) {
   const history = createHistoryWriter();
   const listeners = new Set<() => void>();
   let draft = toDraft(initialFilters);
-  let facets: QueryFacets = { revision: "", tags: [], freq: new Map() };
+  let facets: QueryFacets = { revision: "", tags: [] };
   let started = false;
   let lastQueryKey: string | null = null;
   let cancelFilters: (() => void) | undefined;

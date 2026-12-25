@@ -17,7 +17,7 @@ import type { Beat } from "../../src/types";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const IDS = Array.from({ length: 12 }, (_, i) => `g${i}`);
-const beatOf = (id: string) => ({ id, name: `Beat ${id}`, bpm: "120", key: "Cm", tags: [], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 }) as unknown as Beat;
+const beatOf = (id: string) => ({ id, name: `Beat ${id}`, bpm: "120", key: "Cm", tags: [], rating: 3, path: "", added_at: 1 }) as unknown as Beat;
 const noop = () => undefined;
 
 function harness() {

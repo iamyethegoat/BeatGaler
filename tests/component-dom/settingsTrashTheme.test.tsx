@@ -19,9 +19,7 @@ import { getAppTheme, setAppTheme } from "../../src/components/appTheme";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const THEME_KEY = "beatgaler:web-theme:v1";
-const base = { currentFolder: null, customCursorEnabled: true,
-  onCustomCursorChanged: () => {}, telegramConnected: true, networkOnline: true, telegramUsername: null,
-  onDisconnectTelegram: async () => {}, onFolderChanged: () => {}, hideCustomCursor: true };
+const base = { networkOnline: true, onLogOut: async () => {} };
 
 async function mount(extra: Partial<React.ComponentProps<typeof SettingsPanel>> = {}) {
   const host = document.createElement("div"); document.body.appendChild(host);
@@ -99,8 +97,8 @@ describe("Settings object", () => {
 
   it("lists the Trash, restores one beat and empties the rest", async () => {
     let items = [
-      { id: "b1", beat_name: "Vanta", trashed_at: Date.now(), is_cloud: true },
-      { id: "b2", beat_name: "", trashed_at: Date.now() - 3 * 86_400_000, is_cloud: true },
+      { id: "b1", beat_name: "Vanta", trashed_at: Date.now() },
+      { id: "b2", beat_name: "", trashed_at: Date.now() - 3 * 86_400_000 },
     ];
     const restored = vi.fn();
     const emptied = vi.fn();
@@ -134,7 +132,7 @@ describe("Settings object", () => {
   });
 
   it("does not empty the Trash without a connection", async () => {
-    const trashSource = { listBeats: vi.fn(async () => [{ id: "b1", beat_name: "Vanta", trashed_at: Date.now(), is_cloud: true }]), restoreBeat: vi.fn(), purgeBeats: vi.fn() };
+    const trashSource = { listBeats: vi.fn(async () => [{ id: "b1", beat_name: "Vanta", trashed_at: Date.now() }]), restoreBeat: vi.fn(), purgeBeats: vi.fn() };
     const view = await mount({ trashSource, networkOnline: false });
     await view.click("Trash");
     expect(view.button("Empty Trash")?.disabled).toBe(true);

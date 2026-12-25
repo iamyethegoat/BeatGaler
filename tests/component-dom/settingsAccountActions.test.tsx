@@ -11,10 +11,8 @@ const password = "fake-current-password";
 const permit = "fake-reauth-permit";
 const codes = ["rcv_0011223344556677", "rcv_8899aabbccddeeff"];
 const props = {
-  currentFolder: null,
-  customCursorEnabled: true, onCustomCursorChanged() {}, telegramConnected: false,
-  networkOnline: true, telegramUsername: null, async onDisconnectTelegram() {},
-  onClose() {}, onFolderChanged() {},
+  networkOnline: true, async onLogOut() {},
+  onClose() {},
   trashSource: {
     async listBeats() { return []; },
     async restoreBeat() { throw new Error("Unexpected restore"); },

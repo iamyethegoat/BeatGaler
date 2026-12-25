@@ -1,4 +1,5 @@
 import { isPhone } from "../lib/phone";
+import { emptyBeat } from "../domain/beat";
 import type { Beat } from "../types";
 import { parseId3FromFile } from "../features/import/webAudioMetadata";
 import { heardFacts, writtenFacts, type Facts } from "../features/import/beatFacts";
@@ -6,7 +7,7 @@ import { createWebWavMaster } from "../features/import/webWavMaster";
 import type { PlatformImportCandidate, PlatformBeatEditSlotKind, PlatformImportPort, PlatformImportSlotFiles } from "./contracts";
 import { PROJECT_DAW_ACCEPT } from "../features/projects/projectFileTypes";
 
-const webFiles = new Map<string, { file: File; objectUrl: string; slots: PlatformImportSlotFiles; ready: Promise<void>; failure: Error | null; controller: AbortController; hearing: Promise<Facts> | null }>();
+const webFiles = new Map<string, { file: File; slots: PlatformImportSlotFiles; ready: Promise<void>; failure: Error | null; controller: AbortController; hearing: Promise<Facts> | null }>();
 
 function createId(): string {
   const suffix = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -26,40 +27,11 @@ export function createWebImportCandidate(file: File): PlatformImportCandidate {
 
   const id = createId();
   const isWav = /\.wav$/i.test(file.name) || /wav/i.test(file.type);
-  const objectUrl = isWav ? "" : URL.createObjectURL(file);
   const name = file.name.replace(/\.[^.]+$/, "");
-  const beat: Beat = {
-    id,
-    name,
-    folder_path: `web-file://${id}`,
-    mp3_path: isWav ? "" : file.name,
-    wav_path: isWav ? file.name : null,
-    playback_path: objectUrl,
-    ...writtenFacts(name),
-    needs_resolution: false,
-    tags: [],
-    rating: 0,
-    image_base64: null,
-    has_wav: isWav,
-    has_stems: false,
-    has_samples: false,
-    samples_path: null,
-    has_flp: false,
-    has_als: false,
-    stems_path: null,
-    flp_path: null,
-    als_path: null,
-    other_files: [],
-    color: "#7a7a7a",
-    color2: "#a0a0a0",
-    has_loop: false,
-    loop_path: null,
-    cloud_status: "PENDING_UPLOAD",
-  };
+  const beat: Beat = { ...emptyBeat(id, name), ...writtenFacts(name), has_wav: isWav };
 
   const entry = {
     file,
-    objectUrl,
     slots: (isWav ? { WAV: file } : { MASTER: file }) as PlatformImportSlotFiles,
     ready: Promise.resolve(),
     failure: null as Error | null,
@@ -70,7 +42,6 @@ export function createWebImportCandidate(file: File): PlatformImportCandidate {
   if (isWav) {
     entry.ready = createWebWavMaster(file, entry.controller.signal).then(master => {
       if (webFiles.get(id) !== entry) throw new Error("The import was cancelled.");
-      entry.objectUrl = URL.createObjectURL(master);
       entry.slots.MASTER = master;
     }, (error: unknown) => {
       entry.failure = error instanceof Error ? error : new Error(String(error));
@@ -78,8 +49,7 @@ export function createWebImportCandidate(file: File): PlatformImportCandidate {
     });
   }
   const hydrated = Promise.all([parseId3FromFile(file), entry.ready]).then(([metadata]) => ({
-    ...beat, mp3_path: entry.slots.MASTER?.name || "", playback_path: entry.objectUrl,
-    ...writtenFacts(name, metadata), tags: metadata.tags, rating: metadata.rating, image_base64: metadata.image_base64,
+    ...beat, ...writtenFacts(name, metadata), tags: metadata.tags, rating: metadata.rating, image_base64: metadata.image_base64,
   }));
   // Review opens immediately. Save still observes preparation failures via entry.ready.
   void hydrated.catch(() => {});
@@ -194,7 +164,6 @@ export const webImportPort: PlatformImportPort = {
     const entry = webFiles.get(id);
     if (!entry) return;
     entry.controller.abort();
-    if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
     webFiles.delete(id);
   },
 };

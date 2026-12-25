@@ -16,7 +16,7 @@ async function mount(el: React.ReactElement): Promise<HTMLElement> {
   await act(async () => { root!.render(el); });
   return host;
 }
-const beat = { id: "beat-1", name: "Mi Beat", bpm: "120", key: "Cm", tags: ["trap", "dark"], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
+const beat = { id: "beat-1", name: "Mi Beat", bpm: "120", key: "Cm", tags: ["trap", "dark"], rating: 3, path: "", added_at: 1 } as unknown as Beat;
 const fn = () => undefined;
 const actions = () => ({ onBulkEdit: vi.fn(), onBulkDelete: vi.fn(), onPlay: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), onAddToQueue: vi.fn(), onCloudFiles: vi.fn(), onToggleSelect: vi.fn() });
 

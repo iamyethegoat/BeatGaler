@@ -196,3 +196,16 @@ it("grande: se abre en la capa de los objetos, que tapa la cabecera de la galerÃ
   click(button("More"));
   expect(layer(".bgp-sheet-menu")).toBe("over");
 });
+
+it("al cerrarse el reproductor, la pantalla de bloqueo del telÃ©fono queda sin beat ni botones", () => {
+  const handlers = new Map<string, unknown>();
+  const session = { metadata: null as unknown, playbackState: "none", setActionHandler: (action: string, run: unknown) => { if (run) handlers.set(action, run); else handlers.delete(action); } };
+  vi.stubGlobal("MediaMetadata", class { constructor(readonly init: { title: string }) {} });
+  Object.defineProperty(navigator, "mediaSession", { configurable: true, value: session });
+  try {
+    const view = player();
+    expect([...handlers.keys()].sort()).toEqual(["nexttrack", "pause", "play", "previoustrack"]);
+    view.unmount();
+    expect([handlers.size, session.metadata, session.playbackState]).toEqual([0, null, "none"]);
+  } finally { Reflect.deleteProperty(navigator, "mediaSession"); }
+});

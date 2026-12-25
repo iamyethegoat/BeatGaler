@@ -369,7 +369,6 @@ export function restoreBeatGalerSession(): Promise<BeatGalerAccount | null> {
       clearLocalSessionState();
       setActiveWebAccountId(null);
       void discardSignInPrewarm()?.catch(() => {});
-      void platform.cloudData.disconnect().catch(() => {});
       return null;
     }
   })();
@@ -628,8 +627,7 @@ export function logoutBeatGalerAccount(): Promise<void> {
     const remote = (async () => {
       try { if (token) await authRequest("/auth/logout", { beatgalerUserId: await getBeatGalerInstallationId() }, token); } catch {}
     })();
-    const disconnect = platform.cloudData.disconnect().catch(() => {});
-    await Promise.all([remote, disconnect, discardSignInPrewarm()?.catch(() => {})]);
+    await Promise.all([remote, discardSignInPrewarm()?.catch(() => {})]);
     clearLocalSessionState();
   })();
   logoutBeatGalerAccountInFlight = pending;

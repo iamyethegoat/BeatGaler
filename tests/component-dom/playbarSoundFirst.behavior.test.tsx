@@ -182,11 +182,9 @@ describe("PlaybarMaterial", () => {
 });
 
 describe("useAudio and the first sound", () => {
-  it("marks the first sound for a playing beat, not for the silent gesture that unlocks audio", async () => {
+  it("marks the first sound when a beat plays, not before", async () => {
     vi.stubGlobal("Audio", FakeAudio);
-    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: () => "blob:silent-gesture" });
     FakeAudio.instances = [];
-    vi.doMock("../../src/platform", () => ({ platform: { media: { resolveUrl: (path: string) => path, releasePlayback: () => {} } } }));
     const firstSound = await import("../../src/features/playback/firstSound");
     const { useAudio } = await import("../../src/hooks/useAudio");
     let engine!: ReturnType<typeof useAudio>;
@@ -197,7 +195,6 @@ describe("useAudio and the first sound", () => {
     const ran = vi.fn();
     firstSound.afterFirstSound(ran, 60_000);
 
-    await act(async () => { await engine.armPlaybackGesture(); });
     expect(ran).not.toHaveBeenCalled();
 
     await act(async () => { engine.play("beat-1", ["blob:beat-1"]); });

@@ -54,7 +54,7 @@
 :root[data-phone-search] .bg-catalog-track .bg-card-name { margin: 0; align-self: end; font-size: 14px; }
 :root[data-phone-search] .bg-catalog-track .bg-card-line { margin: 0; align-self: start; }
 :root[data-phone-search] .bg-catalog-track .bg-card-meta { margin-left: 10px; }
-:root[data-phone-search] .bg-catalog-track :is(.bg-card-hq, .bg-card-flag) { display: none; }
+:root[data-phone-search] .bg-catalog-track .bg-card-hq { display: none; }
 
 /* Selection: «N selected» in the middle of the header, beside «Done»; the dock is a bar of three actions and «···», each a symbol
    over its name, across the bottom. */

@@ -26,25 +26,24 @@ afterEach(async () => { await cleanup?.(); cleanup = null; pickFile.mockReset();
 // Beat tal como lo produce beatFromCatalogDetail (Gallery POSTGRES).
 function catalogBeat(over: Partial<Beat> = {}): Beat {
   return {
-    id: "b1", name: "Before", folder_path: "", mp3_path: "", wav_path: null, playback_path: "", bpm: "120", key: "Cm", needs_resolution: false, tags: [], rating: 1,
-    image_base64: null, image_preview_base64: null, image_crop: null, has_wav: false, has_stems: false, has_samples: false, samples_path: null, has_flp: false, has_als: false,
-    stems_path: null, flp_path: null, als_path: null, other_files: [], color: "#777777", color2: "#999999", has_loop: false, loop_path: null, cloud_status: "SYNCED",
-    telegram_file_id: "catalog:f-master", telegram_message_id: null, offline_available: false,
-    assets: { master: { object_id: "catalog:f-master", revision: "1", filename: null }, wav: null, artwork: null, project: null, samples: null, stems: null, loop: null },
+    id: "b1", name: "Before", bpm: "120", key: "Cm", tags: [], rating: 1,
+    image_base64: null, image_preview_base64: null, image_crop: null, has_wav: false, has_stems: false, has_project: false, 
+    color: "#777777", color2: "#999999", 
+    assets: { master: { object_id: "catalog:f-master", revision: "1", filename: null }, wav: null, artwork: null, project: null, stems: null },
     ...over,
   } as Beat;
 }
 type CatalogSave = (input: { original: Beat; updated: Beat; files: Partial<Record<"MASTER" | "WAV" | "PROJECT", File>>; artworkRemoved: boolean }) => Promise<void>;
 async function mountDrawer(beat: Beat, { catalogSave }: { catalogSave: CatalogSave }) {
-  const onSaved = vi.fn(); const onClose = vi.fn();
+  const onClose = vi.fn();
   const host = document.createElement("div"); document.body.appendChild(host); const root = createRoot(host);
   cleanup = async () => act(async () => root.unmount());
   // mismas props que pasa CatalogAppShell
-  await act(async () => { root.render(<Drawer beat={beat} mode="edit" onClose={onClose} onSaved={onSaved} onReleaseAudio={() => {}} mutationAllowed
+  await act(async () => { root.render(<Drawer beat={beat} mode="edit" onClose={onClose} mutationAllowed
     onWebSave={(request) => { if (request.kind === "edit") return catalogSave(request); }} />); });
   const button = (text: string) => Array.from(host.querySelectorAll("button")).filter((b) => b.textContent?.trim() === text);
   const save = async () => { await act(async () => { Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim().startsWith("Save changes"))!.click(); }); await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
-  return { host, onSaved, onClose, button, save };
+  return { host, onClose, button, save };
 }
 
 describe("§6.1-1 Drawer: reemplazo de MASTER / WAV / PROJECT", () => {
@@ -69,7 +68,7 @@ describe("§6.1-1 Drawer: reemplazo de MASTER / WAV / PROJECT", () => {
     const d = await mountDrawer(catalogBeat(), { catalogSave });
     await act(async () => { d.button("Add").find((b) => b.parentElement?.textContent?.startsWith("WAV"))!.click(); });
     await d.save();
-    expect(d.onClose).not.toHaveBeenCalled(); expect(d.onSaved).not.toHaveBeenCalled();
+    expect(d.onClose).not.toHaveBeenCalled();
     expect(d.host.textContent).toContain("Pending: hq.wav"); expect(d.host.textContent).toContain("La subida no se pudo confirmar");
   });
 });
@@ -77,7 +76,7 @@ describe("§6.1-1 Drawer: reemplazo de MASTER / WAV / PROJECT", () => {
 describe("§6.1-2 Edición de un beat sin MASTER", () => {
   it("cambiar metadatos de un beat sin MASTER llega al guardado del catálogo (antes: cierre con éxito sin persistir)", async () => {
     const catalogSave = vi.fn<CatalogSave>(async () => {});
-    const d = await mountDrawer(catalogBeat({ telegram_file_id: null, assets: { master: null, wav: { object_id: "catalog:b1:WAV", revision: "1" }, artwork: null, project: null, samples: null, stems: null, loop: null } as Beat["assets"] }), { catalogSave });
+    const d = await mountDrawer(catalogBeat({ assets: { master: null, wav: { object_id: "catalog:b1:WAV", revision: "1" }, artwork: null, project: null, stems: null } as Beat["assets"] }), { catalogSave });
     const name = d.host.querySelector("input[value='Before']") as HTMLInputElement;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(name, "After"); name.dispatchEvent(new Event("input", { bubbles: true })); });
     await d.save();
@@ -211,7 +210,7 @@ describe("saveDrawerChanges (Drawer → catálogo)", () => {
   });
   it("sin archivos, solo metadatos (beat sin MASTER incluido) → PATCH persistido", async () => {
     const h = mutationsHarness(); const shown = await shownOf(h, "g2");
-    const r = await saveDrawerChanges(h.deps, { original: shown, updated: { ...shown, bpm: "141", telegram_file_id: null }, files: {}, artworkRemoved: false });
+    const r = await saveDrawerChanges(h.deps, { original: shown, updated: { ...shown, bpm: "141" }, files: {}, artworkRemoved: false });
     expect(r.status).toBe("patched"); expect((await h.mutations.getBeat("g2")).bpm).toBe("141");
   });
   it("portada quitada → UN PATCH con `artwork: null` + metadatos editados y la versión esperada; sin subir nada", async () => {

@@ -17,7 +17,6 @@ import { setActiveWebAccountId } from "../../src/features/auth/activeWebAccount"
 import { loginBeatGalerAccount } from "../../src/features/auth/webSignIn";
 import { logoutBeatGalerAccount, restoreBeatGalerSession } from "../../src/features/auth/webSession";
 import { createWebDirectPort, discardPrewarmedDirectRuntime, prewarmDirectRuntime } from "../../src/features/library/catalog/catalogDirectPort";
-import { webAdapter } from "../../src/platform/webAdapter";
 
 const { prepareTempAuth } = vi.hoisted(() => ({ prepareTempAuth: vi.fn(async () => { throw new Error("unexpected MTProto handshake"); }) }));
 // The entry floats over the Landing; here the Landing is a marker (its ring needs a real browser).
@@ -182,7 +181,6 @@ afterEach(async () => {
   host?.remove();
   host = null; root = null;
   await discardPrewarmedDirectRuntime();
-  await webAdapter.cloudData.disconnect();
   setActiveWebAccountId(null);
   delete (document as any).cookie;
   setOnline(true);

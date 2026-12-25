@@ -46,6 +46,12 @@
 .bgo-wide { width: 100%; margin-top: 12px; }
 /* Cancel and the confirmation, side by side (Studio: .o45-pair). */
 .bgo-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+/* The cover's crop square (ImageCropModal), and its zoom. */
+.bgo-crop { position: relative; width: 340px; max-width: 100%; aspect-ratio: 1; margin: 0 auto; border-radius: var(--bg-r-16); overflow: hidden; background: var(--bg-well); cursor: grab; touch-action: none; }
+.bgo-crop[data-dragging] { cursor: grabbing; }
+.bgo-crop > img { position: absolute; left: 50%; top: 50%; max-width: none; transform-origin: center; user-select: none; pointer-events: none; }
+.bgo-crop-zoom { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 12px; font-size: 12px; color: var(--bg-text-3); }
+.bgo-crop-zoom > input { grid-column: 1 / -1; width: 100%; accent-color: var(--bg-primary); }
 /* A link to copy (Quick Pack). */
 .bgo-url { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px 0 18px; border-radius: var(--bg-r-16); background: var(--bg-well); box-shadow: var(--bg-sunk); color: var(--bg-yellow); font-weight: 600; margin-bottom: 12px; }
 .bgo-url > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -93,7 +99,6 @@
 /* Small objects: text, a row that is a button, a field with its hint. */
 .bgo-text { margin: 0 12px 14px; font-size: 13px; line-height: 1.5; color: var(--bg-text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bgo-text > b { color: var(--bg-text-1); font-weight: 600; }
-.bgo-text[data-tone="warn"] { color: var(--bg-yellow); }
 .bgo-block { padding: 10px 12px; font-size: 13px; line-height: 1.6; color: var(--bg-text-2); }
 .bgo-block > p { margin: 0; }
 .bgo-block > p + p { margin-top: 8px; }

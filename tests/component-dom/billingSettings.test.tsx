@@ -34,9 +34,7 @@ function plan(id = "free", initialCheckoutAllowed = true) {
     access: { commercialPlanId: id, commercialAccessPlanId: id === "free" ? null : id, commercialAccessState: id === "free" ? "none" : "paid",
       billing: { paidThrough: null, graceUntil: null, cancelAtPeriodEnd: false, nextPlanId: null, nextPlanEffectiveAt: null } } };
 }
-const props = { currentFolder: null, customCursorEnabled: true,
-  onCustomCursorChanged: () => {}, telegramConnected: true, networkOnline: true, telegramUsername: null,
-  onDisconnectTelegram: async () => {}, onClose: () => {}, onFolderChanged: () => {} };
+const props = { networkOnline: true, onLogOut: async () => {}, onClose: () => {} };
 
 // A plan that can be bought offers itself by name: "Get Producer", "Get Studio".
 const isChoice = (button: HTMLButtonElement) => /^Get \S/.test(button.textContent?.trim() ?? "");

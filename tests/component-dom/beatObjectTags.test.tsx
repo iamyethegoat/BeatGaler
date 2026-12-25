@@ -57,12 +57,12 @@ describe("TagField: tags are written", () => {
   });
 });
 
-const beat = (id: string, tags: string[]): Beat => ({ id, name: id, folder_path: "", mp3_path: "", wav_path: null, playback_path: "", bpm: "", key: "", needs_resolution: false, tags, rating: 0, image_base64: null, has_wav: false, has_stems: false, has_samples: false, samples_path: null, has_flp: false, has_als: false, stems_path: null, flp_path: null, als_path: null, other_files: [], color: "#111", color2: "#222", has_loop: false, loop_path: null });
+const beat = (id: string, tags: string[]): Beat => ({ id, name: id, bpm: "", key: "", tags, rating: 0, image_base64: null, has_wav: false, has_stems: false, has_project: false, color: "#111", color2: "#222", loop_path: null });
 
 describe("Edit N beats", () => {
   const open = (onWebSave = vi.fn(async () => {})) => {
     const onClose = vi.fn(); const selected = [beat("a", ["shared", "one"]), beat("b", ["shared", "two"])];
-    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} onClose={onClose} onReleaseAudio={() => {}} onWebSave={onWebSave} />);
+    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} onClose={onClose} onWebSave={onWebSave} />);
     return { onWebSave, onClose };
   };
 
@@ -78,7 +78,7 @@ describe("Edit N beats", () => {
 
   it("with the visibility capability, the bulk row offers Keep and sends the privacy with the save", async () => {
     const onWebSave = vi.fn(async () => {}); const selected = [beat("a", []), beat("b", [])];
-    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} bulkVisibility onClose={() => {}} onReleaseAudio={() => {}} onWebSave={onWebSave} />);
+    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} bulkVisibility onClose={() => {}} onWebSave={onWebSave} />);
     const group = host.querySelector('[role="group"][aria-label="Visibility"]')!;
     expect(group.closest("[inert]")).toBeNull();
     expect(button("Save").disabled).toBe(true);

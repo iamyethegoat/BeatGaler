@@ -18,7 +18,7 @@ import { type CatalogBeatSharing, type CatalogBulkKind, type CatalogBulkOperatio
 
 export interface InteractionQuery { filters: CatalogQueryFilters; sort: CatalogSort; revision: string }
 export type SelectionStatus = "none" | "preparing" | "active" | "pending" | "conflict" | "frozen";
-export interface SelectionState {
+interface SelectionState {
   status: SelectionStatus;
   selectionId: string | null;
   selectionVersion: string | null;
@@ -36,9 +36,9 @@ interface BulkReport { total: number; confirmed: number; notExecuted: number; ca
 export interface BulkState { operationId: string; kind: CatalogBulkKind; status: CatalogBulkStatus; report: BulkReport; expectedRevision: string | null; error: string | null }
 type RenameStage = "name" | "preview" | "running" | "done" | "partial" | "error";
 interface RenameState { from: string; to: string; stage: RenameStage; preview: CatalogRenamePreview | null; operation: BulkState | null; error: string | null }
-export interface InteractionSnapshot { selection: SelectionState; bulk: BulkState | null; rename: RenameState | null; facetsCacheSize: number; accountId: string }
+interface InteractionSnapshot { selection: SelectionState; bulk: BulkState | null; rename: RenameState | null; facetsCacheSize: number; accountId: string }
 
-export interface InteractionStoreOptions {
+interface InteractionStoreOptions {
   commands: CatalogCommandsApi;
   api: Pick<CatalogApi, "facets">;
   accountId: () => string;
@@ -58,6 +58,8 @@ const BLOCKED_NOTICE = "The operation was blocked and did not finish. Check your
 const emptySelection = (): SelectionState => ({ status: "none", selectionId: null, selectionVersion: null, setId: null, sort: null, defaultSelected: false, count: 0, baseRevision: null, flags: {}, anchor: null, notice: null, error: null });
 const reportOf = (op: CatalogBulkOperation): BulkReport => ({ total: op.progress.total, confirmed: op.progress.confirmed, notExecuted: op.progress.notExecuted, cancelled: op.progress.cancelled, conflictBatchSeq: op.progress.conflictBatchSeq, completed: op.status === "COMPLETED" && op.progress.confirmed === op.progress.total });
 const bulkOf = (op: CatalogBulkOperation): BulkState => ({ operationId: op.operationId, kind: op.kind, status: op.status, report: reportOf(op), expectedRevision: op.expectedRevision, error: op.status === "BLOCKED" ? BLOCKED_NOTICE : null });
+/** Tope del servidor por lectura (cloud-server/catalog/commands.js). */
+const FLAGS_PER_READ = 240;
 const messageOf = (error: unknown): string => (error instanceof CatalogApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error));
 
 export function createCatalogInteractionStore(options: InteractionStoreOptions) {
@@ -76,11 +78,16 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
   const emit = () => { for (const l of listeners) l(); };
   const set = (patch: Partial<InteractionSnapshot>) => { snapshot = { ...snapshot, ...patch }; emit(); };
   const setSelection = (patch: Partial<SelectionState>) => set({ selection: { ...snapshot.selection, ...patch } });
-  let generation = 0; // invalida respuestas tardías tras teardown/limpieza
+  let generation = 0; // invalida respuestas tardías tras teardown (cambio de cuenta)
+  let selectionGeneration = 0; // además, las de la selección: limpiarla o cambiar los filtros no corta operaciones ni tags en marcha
   const facets = new Map<string, { page: CatalogFacetsPage; at: number }>();
   let currentQuery: InteractionQuery | null = null;
 
-  const assertAccount = (gen: number) => { if (gen !== generation || snapshot.accountId !== options.accountId()) throw Object.assign(new Error("interaction store was torn down"), { code: "STORE_TORN_DOWN" }); };
+  const assertCurrent = (current: boolean) => {
+    if (!current || snapshot.accountId !== options.accountId()) throw Object.assign(new Error("interaction store was torn down"), { code: "STORE_TORN_DOWN" });
+  };
+  const assertAccount = (gen: number) => assertCurrent(gen === generation);
+  const assertSelection = (gen: number) => assertCurrent(gen === selectionGeneration);
   const requireCommandsEnabled = () => {
     const s = snapshot.selection;
     if (s.status === "conflict") throw new CatalogApiError(409, "SELECTION_CONFLICT", "Your library changed: review the selection before running a command.", { base_revision: s.baseRevision });
@@ -93,12 +100,12 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     // Ola 6: the sets are only mine; the «Shared» view selects nothing (it would select my beats with the same search and tags).
     if (query.filters.shared) throw new CatalogApiError(409, "SHARED_NOT_SELECTABLE", "Shared beats can't be selected.", {});
     const created = await commands.createQuerySet(querySetQueryOf(query.filters, query.sort), { id: consumerId, kind: "SELECTION" });
-    assertAccount(gen);
+    assertSelection(gen);
     let setState = created; const started = now();
     while (setState.status === "BUILDING") {
       if (now() - started > setReadyTimeoutMs) throw new CatalogApiError(503, "QUERY_SET_BUILDING_BUSY", "Preparing the selection is taking too long; try again.", { setId: setState.setId });
-      await sleep(pollIntervalMs); assertAccount(gen);
-      setState = await commands.getQuerySet(setState.setId); assertAccount(gen);
+      await sleep(pollIntervalMs); assertSelection(gen);
+      setState = await commands.getQuerySet(setState.setId); assertSelection(gen);
     }
     if (setState.status !== "READY") throw new CatalogApiError(409, "CURSOR_STALE", `The selection set ended as ${setState.status}; select again.`, { status: setState.status, setId: setState.setId });
     return { setId: setState.setId, memberCount: setState.memberCount };
@@ -111,7 +118,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     setSelection({ status: "pending" });
     try {
       const sel = await commands.applySelectionOp(selectionId, { selectionVersion, op, idempotencyKey: newKey() });
-      assertAccount(gen); adoptSelection(sel);
+      assertSelection(gen); adoptSelection(sel);
     } catch (error) {
       if ((error as { code?: string }).code === "STORE_TORN_DOWN") return;
       if (error instanceof CatalogApiError && error.code === "SELECTION_CONFLICT") { setSelection({ status: "conflict", error: error.message }); return; }
@@ -121,12 +128,12 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
   }
 
   async function selectAll(query: InteractionQuery): Promise<void> {
-    const gen = generation; currentQuery = query;
+    const gen = selectionGeneration; currentQuery = query;
     if (snapshot.selection.selectionId) await releaseQuietly(snapshot.selection.selectionId);
     setSelection({ ...emptySelection(), status: "preparing", notice: null });
     try {
       const { setId } = await ensureReadySet(query, gen);
-      const sel = await commands.createSelection({ setId, sort: query.sort, defaultSelected: true, consumerId }); assertAccount(gen);
+      const sel = await commands.createSelection({ setId, sort: query.sort, defaultSelected: true, consumerId }); assertSelection(gen);
       adoptSelection(sel, { anchor: null });
     } catch (error) {
       if ((error as { code?: string }).code === "STORE_TORN_DOWN") return;
@@ -140,7 +147,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     setSelection({ status: "preparing", notice: null });
     try {
       const { setId } = await ensureReadySet(query, gen);
-      const sel = await commands.createSelection({ setId, sort: query.sort, defaultSelected: false, consumerId }); assertAccount(gen);
+      const sel = await commands.createSelection({ setId, sort: query.sort, defaultSelected: false, consumerId }); assertSelection(gen);
       adoptSelection(sel);
     } catch (error) { if ((error as { code?: string }).code !== "STORE_TORN_DOWN") setSelection({ ...emptySelection(), error: messageOf(error) }); throw error; }
   }
@@ -149,26 +156,26 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
    *  `residentIds` are the cards on screen, whose marks are read again after a range. */
   function toggle(beatId: string, { shiftKey = false, ordinal = null, query, residentIds }: { shiftKey?: boolean; ordinal?: number | null; query: InteractionQuery; residentIds?: () => string[] }): Promise<void> {
     if (isSharedKey(beatId)) return Promise.resolve(); // Ola 6: a friend's beat is not in my selection
-    const gen = generation; currentQuery = query;
+    const gen = selectionGeneration; currentQuery = query;
     const before = snapshot.selection;
     const range = shiftKey && before.anchor && before.anchor.beatId !== beatId ? before.anchor : null; // el ancla permanece fija hasta un clic sin Shift (semántica Windows conservada)
     const selected = isSelected(beatId);
     const mark = (value: boolean) => setSelection({ flags: { ...snapshot.selection.flags, [beatId]: value } });
     if (!range) setSelection({ anchor: { beatId, ordinal }, flags: { ...before.flags, [beatId]: !selected }, ...(before.status === "none" ? { status: "preparing" as const, notice: null } : {}) });
     const run = async () => {
-      if (gen !== generation) return;
+      if (gen !== selectionGeneration) return;
       try {
         await ensureSelection(query, gen);
         if (range) {
           await applyOp({ kind: "INCLUDE_RANGE", fromBeatId: range.beatId, toBeatId: beatId }, gen);
-          if (residentIds && gen === generation && snapshot.selection.status === "active") await refreshFlags(residentIds());
+          if (residentIds && gen === selectionGeneration && snapshot.selection.status === "active") await refreshFlags(residentIds());
           return;
         }
         await applyOp(selected ? { kind: "EXCLUDE_IDS", beatIds: [beatId] } : { kind: "INCLUDE_IDS", beatIds: [beatId] }, gen);
-        if (gen === generation) mark(snapshot.selection.status === "conflict" ? selected : !selected);
+        if (gen === selectionGeneration) mark(snapshot.selection.status === "conflict" ? selected : !selected);
       } catch (error) {
         if ((error as { code?: string }).code === "STORE_TORN_DOWN") return;
-        if (!range && gen === generation && snapshot.selection.status !== "none") mark(selected);
+        if (!range && gen === selectionGeneration && snapshot.selection.status !== "none") mark(selected);
         throw error;
       }
     };
@@ -179,7 +186,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
   async function releaseQuietly(selectionId: string) { try { await commands.releaseSelection(selectionId); } catch { /* ya liberada / congelada */ } }
   async function clearSelection(): Promise<void> {
     const s = snapshot.selection;
-    generation++; // los clics de selección aún en cola no vuelven a crear una selección
+    selectionGeneration++; // los clics de selección aún en cola no vuelven a crear una selección
     setSelection({ ...emptySelection() }); // count 0 inmediato, sin enumerar IDs
     if (s.selectionId && s.status !== "frozen") await releaseQuietly(s.selectionId);
   }
@@ -188,7 +195,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     currentQuery = query;
     const had = snapshot.selection.count > 0 && snapshot.selection.status !== "none";
     const prev = snapshot.selection.selectionId;
-    generation++; // cancela preparaciones en vuelo
+    selectionGeneration++; // cancela preparaciones en vuelo
     setSelection({ ...emptySelection(), notice: had ? SELECTION_CLEARED_NOTICE : null });
     if (prev) await releaseQuietly(prev);
   }
@@ -203,12 +210,18 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
   function dismissNotice(): void { setSelection({ notice: null }); }
   /** Flags para los DTO residentes (RV4): el store de ventana solo transporta `selected` de solo lectura; aquí viven token/count. */
   async function refreshFlags(residentIds: string[]): Promise<void> {
-    const gen = generation; const s = snapshot.selection;
+    const gen = selectionGeneration; const s = snapshot.selection;
     if (!s.selectionId || s.status === "none" || s.status === "preparing") return;
     const mine = residentIds.filter((id) => !isSharedKey(id));
-    const sel = await commands.getSelection(s.selectionId, mine.slice(0, 240)); assertAccount(gen);
     const flags: Record<string, boolean> = {};
-    for (const id of mine) flags[id] = sel.flags?.[id] ?? sel.defaultSelected; // acotado a residentes: un seleccionado evictado sigue seleccionado en el servidor
+    let sel: CatalogSelection;
+    let asked = 0;
+    do {
+      const batch = mine.slice(asked, asked + FLAGS_PER_READ); asked += FLAGS_PER_READ;
+      sel = await commands.getSelection(s.selectionId, batch); assertSelection(gen);
+      for (const id of batch) flags[id] = sel.flags?.[id] ?? sel.defaultSelected;
+    } while (asked < mine.length);
+    // Acotado a residentes: un seleccionado evictado sigue seleccionado en el servidor
     setSelection({ flags, count: sel.count, status: sel.stale || sel.status === "CONFLICT" ? "conflict" : s.status === "frozen" ? "frozen" : "active", selectionVersion: sel.selectionVersion });
   }
   const isSelected = (beatId: string): boolean => (snapshot.selection.status === "none" || isSharedKey(beatId) ? false : snapshot.selection.flags[beatId] ?? snapshot.selection.defaultSelected);
@@ -225,16 +238,19 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
       await sleep(pollIntervalMs); assertAccount(gen);
     }
   }
-  async function startBulk(kind: Exclude<CatalogBulkKind, "TAG_RENAME">, patch?: CatalogMetadataPatch, tagsOp?: CatalogBulkTagsOp, sharing?: CatalogBeatSharing): Promise<BulkState> {
+  /** `onAccepted`: el servidor ya tiene la operación; lo que sigue es esperar a que la termine. */
+  async function startBulk(kind: Exclude<CatalogBulkKind, "TAG_RENAME">, patch?: CatalogMetadataPatch, tagsOp?: CatalogBulkTagsOp, sharing?: CatalogBeatSharing, onAccepted?: () => void): Promise<BulkState> {
     const gen = generation;
     const { selectionId, selectionVersion } = requireCommandsEnabled();
     if (kind === "BULK_PATCH" && !sharing && !tagsOp && (!patch || Object.keys(patch).length === 0)) throw new CatalogApiError(400, "INPUT_INVALID", "There are no changes to apply.", { reason: "EMPTY_PATCH" });
     const op = await commands.createBulkOperation({ kind, selectionId, selectionVersion, patch, tagsOp, sharing, idempotencyKey: newKey() }); assertAccount(gen);
-    setSelection({ status: "frozen" });
+    const stillSelected = () => snapshot.selection.selectionId === selectionId; // no, si mientras tanto se limpió o se empezó otra
+    if (stillSelected()) setSelection({ status: "frozen" });
     set({ bulk: bulkOf(op) });
+    onAccepted?.();
     const final = await pollBulk(op.operationId, gen);
     // la selección fue consumida por la operación: el servidor la dejó FROZEN; la UI vuelve a «sin selección» tras el reporte
-    setSelection({ ...emptySelection() });
+    if (stillSelected()) setSelection({ ...emptySelection() });
     return final;
   }
 
@@ -259,7 +275,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     const r = snapshot.rename; if (!r) return null; const gen = generation;
     const to = normalizeTagKey(r.to);
     if (!to || to === r.from) { set({ rename: { ...r, error: "Enter a different name." } }); return null; }
-    try { const preview = await commands.renamePreview(r.from, to); assertAccount(gen); set({ rename: { ...snapshot.rename!, to, stage: "preview", preview, error: null } }); return preview; } catch (error) { if ((error as { code?: string }).code === "STORE_TORN_DOWN") return null; set({ rename: { ...snapshot.rename!, error: messageOf(error) } }); return null; }
+    try { const preview = await commands.renamePreview(r.from, to); assertAccount(gen); if (!snapshot.rename) return null; set({ rename: { ...snapshot.rename, to, stage: "preview", preview, error: null } }); return preview; } catch (error) { if ((error as { code?: string }).code === "STORE_TORN_DOWN") return null; if (snapshot.rename) set({ rename: { ...snapshot.rename, error: messageOf(error) } }); return null; }
   }
   async function confirmRename(): Promise<BulkState | null> {
     const r = snapshot.rename; if (!r || r.stage !== "preview" || !r.preview) return null; const gen = generation;
@@ -278,6 +294,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
   // ---- ciclo de vida por cuenta ----
   async function teardown(): Promise<void> {
     generation++;
+    selectionGeneration++;
     const sel = snapshot.selection.selectionId;
     facets.clear();
     snapshot = { selection: emptySelection(), bulk: null, rename: null, facetsCacheSize: 0, accountId: options.accountId() };
@@ -335,7 +352,8 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
   }
   function clearSelection() { void interactionStore.clearSelection(); }
   function finishSelection() { setSelectMode(false); void interactionStore.clearSelection(); }
-  function applyBulkUpdate(updates: Partial<Beat>, options?: { tagsMode?: "add" | "replace" | "remove"; privacy?: CatalogBeatSharing["privacy"] }) {
+  /** Se cumple cuando el servidor acepta el cambio (la ventana ya puede cerrarse) y falla si no lo acepta (lo escrito sigue en ella). */
+  function applyBulkUpdate(updates: Partial<Beat>, options?: { tagsMode?: "add" | "replace" | "remove"; privacy?: CatalogBeatSharing["privacy"] }): Promise<void> {
     // r4 T16/V09: "añadir"/"quitar" tags en lote es BULK_PATCH con tagsOp (add/remove), nunca un reemplazo del set; "reemplazar"
     // sigue siendo un patch.tags normal (ya validado por el servidor, un solo lote con reporte).
     const tagsMode = updates.tags && options?.tagsMode ? options.tagsMode : null;
@@ -348,14 +366,18 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
     if (updates.tags && tagsMode === "replace") patch.tags = [...updates.tags];
     const tagsOp = updates.tags && (tagsMode === "add" || tagsMode === "remove") ? { op: tagsMode, tags: [...updates.tags] } : undefined;
     const sharing = options?.privacy ? { privacy: options.privacy } : undefined;
-    void interactionStore.startBulk("BULK_PATCH", patch, tagsOp, sharing).then((r) => {
-      const report = bulkNotice("Bulk edit", r);
-      setNotice(sharing && r.report.notExecuted > 0 && report
-        ? errorNotice(report.text + " Visibility is set by the folder for beats in folders.")
-        : report);
-      setSelectMode(false);
-      refreshAfterMutation();
-    }).catch((e) => setNotice(errorNotice(String(e?.message ?? e))));
+    return new Promise((resolve, reject) => {
+      let accepted = false;
+      const onAccepted = () => { accepted = true; resolve(); };
+      void interactionStore.startBulk("BULK_PATCH", patch, tagsOp, sharing, onAccepted).then((r) => {
+        const report = bulkNotice("Bulk edit", r);
+        setNotice(sharing && r.report.notExecuted > 0 && report
+          ? errorNotice(report.text + " Visibility is set by the folder for beats in folders.")
+          : report);
+        setSelectMode(false);
+        refreshAfterMutation();
+      }).catch((e) => { if (accepted) setNotice(errorNotice(String(e?.message ?? e))); else reject(e); });
+    });
   }
   function handleRemoveBulk() {
     void interactionStore.startBulk("BULK_TRASH").then((r) => {

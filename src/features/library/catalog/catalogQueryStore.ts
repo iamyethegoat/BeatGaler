@@ -9,20 +9,23 @@
 //  - Snapshots inmutables estables para useSyncExternalStore. Nunca toda la biblioteca; nunca re-sort/filtro local.
 import type { CatalogApi, CatalogBeatDto, CatalogContext, CatalogContextResolution, CatalogLegacyPage, CatalogOrder, CatalogPage, CatalogQueryFilters, CatalogSort } from "./catalogApi";
 import { DEFAULT_FILTERS, filtersKey, isCatalogApiError } from "./catalogApi";
+import { sleep } from "../../../lib/async";
 
-export const BLOCK_SIZE = 240;
+const BLOCK_SIZE = 240;
 export const MAX_BLOCKS = 6;
-export const MAX_RESIDENT_BYTES = 12 * 1024 * 1024;
+const MAX_RESIDENT_BYTES = 12 * 1024 * 1024;
 export const MAX_INFLIGHT = 2;
-export const PREFETCH_VIEWPORTS_MIN = 1;
-export const PREFETCH_VIEWPORTS_MAX = 3;
-export const PREFETCH_VIEWPORTS_DEFAULT = 2;
+const PREFETCH_VIEWPORTS_MIN = 1;
+const PREFETCH_VIEWPORTS_MAX = 3;
+const PREFETCH_VIEWPORTS_DEFAULT = 2;
+const REFRESH_PAUSE_MS = 250;
+const REFRESH_PAUSE_MAX_MS = 8_000;
 
-export type CatalogStoreStatus =
+type CatalogStoreStatus =
   | "idle" | "resolving" | "loading" | "ready" | "empty" | "no-results"
   | "reset_required" | "quarantined" | "unavailable" | "unauthenticated" | "offline" | "error" | "integrity";
 
-export interface CatalogBlock {
+interface CatalogBlock {
   startOrdinal: number;
   items: readonly CatalogBeatDto[];
   nextCursor: string | null;
@@ -30,8 +33,8 @@ export interface CatalogBlock {
   resumeCursor: string;
   bytes: number;
 }
-export interface CatalogEdgeError { code: string; status: number | null; message: string; direction: "forward" | "backward" | "first" }
-export interface CatalogStoreMetrics {
+interface CatalogEdgeError { code: string; status: number | null; message: string; direction: "forward" | "backward" | "first" }
+interface CatalogStoreMetrics {
   residentBlocks: number; residentItems: number; residentBytes: number;
   maxResidentBlocks: number; maxResidentItems: number; maxResidentBytes: number;
   inflight: number; maxInflight: number; requests: number; discardedLate: number; evictions: number; staleRecoveries: number; integrityStops: number;
@@ -70,7 +73,7 @@ export interface CatalogStoreSnapshot {
   metrics: CatalogStoreMetrics;
 }
 
-export interface CatalogQueryStoreOptions {
+interface CatalogQueryStoreOptions {
   api: CatalogApi;
   accountId: string;
   initialFilters?: CatalogQueryFilters;
@@ -84,7 +87,7 @@ export interface CatalogQueryStoreOptions {
 }
 
 /** Copia local del primer bloque ya validada contra la identidad (cuenta/vault/era/época/generación) y la consulta. */
-export interface CatalogSeed {
+interface CatalogSeed {
   filters: CatalogQueryFilters;
   sort: CatalogSort;
   order: CatalogOrder;
@@ -103,6 +106,8 @@ function sameData(a: unknown, b: unknown): boolean {
   const ka = Object.keys(a); const ob = b as Record<string, unknown>;
   return ka.length === Object.keys(ob).length && ka.every((k) => sameData((a as Record<string, unknown>)[k], ob[k]));
 }
+/** El estado de una Gallery sin tarjetas cuya petición falló. */
+const failureStatus = (e: CatalogEdgeError | null): CatalogStoreStatus => (e?.code === "OFFLINE" ? "offline" : e?.status === 503 ? "unavailable" : "error");
 const errorOf = (error: unknown, direction: CatalogEdgeError["direction"]): CatalogEdgeError =>
   isCatalogApiError(error) ? { code: error.code, status: error.status, message: error.message, direction }
     : { code: (error as { name?: string })?.name === "CatalogNetworkError" ? "OFFLINE" : "ERROR", status: null, message: error instanceof Error ? error.message : String(error), direction };
@@ -228,7 +233,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
         if (isCatalogApiError(error) && error.code === "CURSOR_STALE") { await recoverFromStale(gen); return; }
         if (isCatalogApiError(error) && error.status === 401) { publish({ status: "unauthenticated", edgeError: errorOf(error, direction) }); return; }
         const e = errorOf(error, direction);
-        publish({ status: snapshot.blocks.length ? snapshot.status : (e.code === "OFFLINE" ? "offline" : e.status === 503 ? "unavailable" : "error"), edgeError: e });
+        publish({ status: snapshot.blocks.length ? snapshot.status : failureStatus(e), edgeError: e });
       } finally {
         if (inflight[direction] === self) delete inflight[direction]; // una petición descartada no borra la marca de otra posterior
         if (!destroyed && gen === generation) publish({});
@@ -288,8 +293,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     await run("first", gen, (signal) => api.listBeats(listRequest({}), signal), (page) => applyFirst(page, null, true));
     // Still showing the previous query's cards after the request: it failed (an update in place that took over keeps them until it lands).
     if (!destroyed && gen === generation && snapshot.previous && snapshot.edgeError) {
-      const e = snapshot.edgeError;
-      publish({ blocks: [], revision: null, totalMatched: null, previous: false, status: snapshot.status === "unauthenticated" || snapshot.status === "integrity" ? snapshot.status : e?.code === "OFFLINE" ? "offline" : e?.status === 503 ? "unavailable" : "error" });
+      publish({ blocks: [], revision: null, totalMatched: null, previous: false, status: snapshot.status === "unauthenticated" || snapshot.status === "integrity" ? snapshot.status : failureStatus(snapshot.edgeError) });
     }
   }
   // Siembra la copia local (solo con el store recién creado y vacío). Queda `provisional` hasta `revalidate()`.
@@ -314,8 +318,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     const gen = generation;
     await run("first", gen, (signal) => api.listBeats(listRequest({}), signal), (page) => applyFirst(page, null, true));
     if (!destroyed && gen === generation && snapshot.provisional) {
-      const e = snapshot.edgeError;
-      publish({ blocks: [], revision: null, totalMatched: null, totalLibrary: null, provisional: false, status: snapshot.status === "unauthenticated" || snapshot.status === "integrity" ? snapshot.status : e?.code === "OFFLINE" ? "offline" : e?.status === 503 ? "unavailable" : "error" });
+      publish({ blocks: [], revision: null, totalMatched: null, totalLibrary: null, provisional: false, status: snapshot.status === "unauthenticated" || snapshot.status === "integrity" ? snapshot.status : failureStatus(snapshot.edgeError) });
     }
   }
   async function loadLast(): Promise<void> {
@@ -409,9 +412,18 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     if (snapshot.provisional) { void revalidate(); return; } // la copia local ya se está sustituyendo por el primer bloque de PostgreSQL
     if (refreshing) { refreshAgain = true; return; }
     refreshing = true;
-    void refreshResident().finally(() => { refreshing = false; if (refreshAgain) { refreshAgain = false; notifyLibraryChanged(); } });
+    void refreshUntilSettled().finally(() => { refreshing = false; });
   }
-  async function refreshResident(): Promise<void> {
+  // Otro cambio a mitad obliga a repetir entera: la primera vez enseguida; si se repite, con pausas cada vez más largas.
+  async function refreshUntilSettled(): Promise<void> {
+    let interrupted = 0;
+    do {
+      refreshAgain = false;
+      interrupted = (await refreshResident()) === "interrupted" ? interrupted + 1 : 0;
+      if (interrupted > 1) await sleep(Math.min(REFRESH_PAUSE_MAX_MS, REFRESH_PAUSE_MS * 2 ** (interrupted - 2)));
+    } while ((interrupted > 0 || refreshAgain) && !destroyed);
+  }
+  async function refreshResident(): Promise<"interrupted" | void> {
     const gen = generation;
     // Hasta dónde llegaba lo residente; si el inicio de la consulta ya no es residente (scroll muy profundo), solo el primer bloque.
     const targetEnd = snapshot.firstOrdinal === 0 ? snapshot.endOrdinal : 0;
@@ -424,16 +436,18 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
         metrics.requests++;
         const page: CatalogPage = await api.listBeats(listRequest({ cursor, includeTotal: cursor === null }), ctrl.signal);
         if (destroyed || gen !== generation) { metrics.discardedLate++; return; }
-        if (pages.length && page.revision !== pages[0].revision) { refreshAgain = true; return; } // otro cambio a mitad: se repite entera
+        if (pages.length && page.revision !== pages[0].revision) return "interrupted";
         pages.push(page); cursor = page.nextCursor;
       } while (cursor && pages.length < maxBlocks && pages[pages.length - 1].startOrdinal + pages[pages.length - 1].items.length < targetEnd);
     } catch (error) {
       if (destroyed || gen !== generation || ctrl.signal.aborted) { metrics.discardedLate++; return; }
-      if (isCatalogApiError(error) && error.code === "CURSOR_STALE") { refreshAgain = true; return; } // otro cambio a mitad: se repite entera
+      if (isCatalogApiError(error) && error.code === "CURSOR_STALE") return "interrupted";
       if (isCatalogApiError(error) && error.status === 401) { publish({ status: "unauthenticated", edgeError: errorOf(error, "first") }); return; }
+      // Las tarjetas de esta consulta se conservan (siguen siendo lo último confirmado). Sin ellas, o si son de la consulta anterior
+      // (esta actualización había tomado el relevo de su carga), el estado de error normal.
+      if (snapshot.blocks.length && !snapshot.previous) return;
       const e = errorOf(error, "first");
-      // Con tarjetas a la vista se conservan (siguen siendo lo último confirmado); sin ellas, el estado de error normal.
-      publish({ status: snapshot.blocks.length ? snapshot.status : (e.code === "OFFLINE" ? "offline" : e.status === 503 ? "unavailable" : "error"), edgeError: snapshot.blocks.length ? snapshot.edgeError : e });
+      publish({ blocks: [], revision: null, totalMatched: null, previous: false, status: failureStatus(e), edgeError: e });
       return;
     }
     applyFirst(pages[0], null, true, pages.slice(1));

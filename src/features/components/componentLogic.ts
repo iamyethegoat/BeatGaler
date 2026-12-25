@@ -1,13 +1,4 @@
-import { isBeatPlaybackBlocked } from "../playback/playbackReadiness.js";
-
-export function beatCardPlaybackBlocked(
-  beat: { cloud_status?: string | null },
-  slotUpdating: boolean,
-): boolean {
-  return isBeatPlaybackBlocked(beat) || slotUpdating;
-}
-
-export type ReviewFooterInput = {
+type ReviewFooterInput = {
   mutationAllowed: boolean;
   saving: boolean;
   isBulk: boolean;
@@ -17,14 +8,12 @@ export type ReviewFooterInput = {
   keyValid: boolean;
   reviewCurrent?: number;
   reviewTotal?: number | null;
-  hasOnSaveAll: boolean;
   pendingFileCount: number;
 };
 
 export function getReviewFooterState(input: ReviewFooterInput): {
   disabled: boolean;
   label: string;
-  canSaveAll: boolean;
 } {
   const hasReview = input.reviewCurrent !== undefined;
   const disabled =
@@ -48,14 +37,7 @@ export function getReviewFooterState(input: ReviewFooterInput): {
             ? `Save changes (${input.pendingFileCount} file${input.pendingFileCount > 1 ? "s" : ""} pending)`
             : "Save changes";
 
-  const canSaveAll =
-    hasReview &&
-    input.reviewTotal !== null &&
-    input.reviewTotal !== undefined &&
-    input.reviewCurrent! < input.reviewTotal &&
-    input.hasOnSaveAll;
-
-  return { disabled, label, canSaveAll };
+  return { disabled, label };
 }
 
 export function reviewHeaderLabel(input: {

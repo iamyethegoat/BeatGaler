@@ -157,6 +157,11 @@ describe("Settings → Selling", () => {
     expect([sent.method, sent.path, sent.body]).toEqual(["POST", "/seller/onboarding", { country: "MX", legalName: "Alex Rivera", termsVersion: "v2", accept: true }]);
     expect(sent.headers.get("X-BeatGaler-CSRF")).toBe("csrf-1");
     expect(h.go).toHaveBeenCalledWith("https://connect.stripe.com/setup/s/test");
+    // Back with the browser's own Back, the same page is shown again: it can go on.
+    const submit = () => document.querySelector<HTMLButtonElement>('.bgsl-setup button[type="submit"]')!;
+    expect(submit().disabled).toBe(true);
+    act(() => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
+    expect(submit().disabled).toBe(false);
   });
   it("a country where the store is not open cannot go on", async () => {
     await pane();
@@ -324,6 +329,17 @@ describe("«For sale» in Edit", () => {
     await press(toggle("For sale"));
     expect(g.puts().at(-1)).toEqual(["/beats/g0/listing", { tiers: {}, includeProject: false }]);
     expect(toggle("For sale")!.getAttribute("aria-checked")).toBe("false");
+  });
+  it("when it can't be taken off the store, that is said as the error it is", async () => {
+    let gone = false;
+    const g = await mountGallery({ beats: () => (gone ? null : { public: true, classes: ["MP3"] }) });
+    await g.openEdit("g0");
+    await press(toggle("For sale"));
+    await press(byText("Put on sale"));
+    gone = true;
+    await press(toggle("For sale"));
+    expect(document.querySelector("[data-notice-tone]")?.getAttribute("data-notice-tone")).toBe("error");
+    expect(toggle("For sale")!.getAttribute("aria-checked")).toBe("true");
   });
   it("only the MP3: what can't be sold is off and blocked, says what it needs, and is not sent", async () => {
     const g = await mountGallery();

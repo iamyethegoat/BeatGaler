@@ -66,12 +66,14 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   const beats = useMemo(() => {
     const kept = new Set((stored ?? []).flatMap((guest) => [guest.file, guest.wav?.file]));
     for (const [file, url] of urls.current) if (!kept.has(file)) { URL.revokeObjectURL(url); urls.current.delete(file); }
-    return (stored ?? []).map((guest) => {
-      const { file } = guestPlayback(guest);
-      if (!urls.current.has(file)) urls.current.set(file, URL.createObjectURL(file));
-      return guestAsBeat(guest, urls.current.get(file)!);
-    });
+    return (stored ?? []).map(guestAsBeat);
   }, [stored]);
+  /** The file a beat plays and downloads, with its address. */
+  const fileOf = (beatId: string) => {
+    const { file, fileName } = guestPlayback(stored!.find((guest) => guest.id === beatId)!);
+    if (!urls.current.has(file)) urls.current.set(file, URL.createObjectURL(file));
+    return { url: urls.current.get(file)!, fileName };
+  };
   useEffect(() => () => { for (const url of urls.current.values()) URL.revokeObjectURL(url); }, []);
   // A beat that leaves the gallery stops playing.
   const { playingId } = audio.state; const { releaseFile } = audio;
@@ -88,7 +90,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
     converting.current.add(importId);
     const prepared = await platform.importer.preparedFiles(importId).catch(() => null);
     if (prepared?.MASTER) await box.keepMaster(guestId, prepared.MASTER);
-    // A WAV that cannot be converted cannot go into an account either: it leaves (Add beat's "Import failed" says why).
+    // A WAV that cannot be converted cannot go into an account either: it leaves (`accept` says why).
     else if (!prepared && converting.current.has(importId)) await box.remove(guestId);
     if (converting.current.delete(importId)) { platform.importer.releaseBeat(importId); await refresh(); }
   };
@@ -108,7 +110,18 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   // A phone's picker gives several files at once: the first is this gallery's beat and wanting the others is wanting an account.
   const wantsMore = useRef(false);
   const acceptFirst = ([file]: File[]) => { wantsMore.current = true; setDropped(file); };
-  const accept = ([beat]: Beat[]) => { closeAdd(); setReview(beat); };
+  const accept = ([beat]: Beat[], [hydrated]: Promise<Beat>[]) => {
+    closeAdd();
+    setReview(beat);
+    const show = (next: (review: Beat) => Beat) => setReview((now) => (now && now.id === beat.id ? next(now) : now));
+    void hydrated.then((read) => {
+      show(() => read);
+      // The BPM and key its audio says arrive later.
+      void platform.importer.hearing(beat.id)?.then((heard) => show((now) => withHeard(now, heard)));
+    }).catch((error) => {
+      if (platform.importer.fileForBeat(beat.id)) void appAlert({ title: "Import failed", message: String(error), danger: true });
+    });
+  };
   const closeAdd = () => { setDropped(null); setShowAdd(false); };
   // An MP3 or WAV dropped anywhere away from a beat starts the same "Add beat" as the button.
   const drop = useCatalogFileDrop({
@@ -124,7 +137,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   const play = (beat: Beat) => {
     if (audio.state.playingId === beat.id) { audio.togglePause(); return; }
     setCurrentId(beat.id);
-    audio.play(beat.id, [beat.playback_path]);
+    audio.play(beat.id, [fileOf(beat.id).url]);
   };
   const remove = async (beat: Beat) => {
     if (!window.confirm(`Remove ${beat.name}? It only exists in this browser.`)) return;
@@ -133,7 +146,8 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   };
   const download = (beat: Beat) => {
     const link = document.createElement("a");
-    link.href = beat.playback_path; link.download = beat.mp3_path;
+    const { url, fileName } = fileOf(beat.id);
+    link.href = url; link.download = fileName;
     link.click();
   };
   const cancelReview = () => { wantsMore.current = false; if (review) platform.importer.releaseBeat(review.id); setReview(null); };
@@ -213,19 +227,13 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
       {!current && beats.length > 0 && <Button className="bgs-add" float icon="plus" onClick={openAdd}>Add beat</Button>}
       {drop.active && !drop.targetId && <CatalogDropHint bottom={current ? 86 : 24} onBeats={false} />}
       {showAdd && <AddBeatModal key={dropped ? "drop" : "pick"} initialFile={dropped ?? undefined} onClose={closeAdd} maxNameChars={BEAT_NAME_MAX}
-        onAdd={accept} onSeveral={acceptFirst}
-        onCandidateHydrated={(beat) => {
-          const show = (next: (review: Beat) => Beat) => setReview((now) => (now && now.id === beat.id ? next(now) : now));
-          show(() => beat);
-          // The BPM and key its audio says arrive later.
-          void platform.importer.hearing(beat.id)?.then((heard) => show((now) => withHeard(now, heard)));
-        }} />}
+        onAdd={accept} onSeveral={acceptFirst} />}
       {review && (
-        <Drawer beat={review} mode="edit" tagSuggestions={[...tagFrequency.keys()]} reviewInfo={{ current: 1, total: 1 }} closeAfterSave={false}
-          onClose={cancelReview} onSkipCurrent={cancelReview} onSkipAll={cancelReview} isReviewNameTaken={() => false} maxNameChars={BEAT_NAME_MAX} onWebSave={save} onReleaseAudio={noop} />
+        <Drawer beat={review} mode="edit" tagSuggestions={[...tagFrequency.keys()]} reviewInfo={{ current: 1, total: 1 }}
+          onClose={cancelReview} onSkipCurrent={cancelReview} onSkipAll={cancelReview} maxNameChars={BEAT_NAME_MAX} onWebSave={save} />
       )}
       {opened && drawer && (
-        <Drawer beat={opened} mode={drawer.mode} tagSuggestions={[...tagFrequency.keys()]} onClose={() => setDrawer(null)} maxNameChars={BEAT_NAME_MAX} onWebSave={save} onReleaseAudio={noop}
+        <Drawer beat={opened} mode={drawer.mode} tagSuggestions={[...tagFrequency.keys()]} onClose={() => setDrawer(null)} maxNameChars={BEAT_NAME_MAX} onWebSave={save}
           playing={audio.state.playingId === opened.id && audio.state.isPlaying} onPlay={play} onDownload={download} />
       )}
       {current && (

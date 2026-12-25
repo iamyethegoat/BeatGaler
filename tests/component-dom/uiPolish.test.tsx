@@ -14,7 +14,7 @@ beforeEach(() => { if (!window.matchMedia) (window as unknown as { matchMedia: u
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
 
 describe("FloatingNotice", () => {
-  const mount = (notice: Notice | null, onDismiss = vi.fn(), lifted = false) => { act(() => { root.render(<FloatingNotice notice={notice} onDismiss={onDismiss} lifted={lifted} />); }); return onDismiss; };
+  const mount = (notice: Notice | null, onDismiss = vi.fn()) => { act(() => { root.render(<FloatingNotice notice={notice} onDismiss={onDismiss} />); }); return onDismiss; };
   it("es un overlay fijo, fuera del flujo: el contenedor no captura clics y usa position fixed (no altera el layout)", () => {
     mount(successNotice("Artwork updated."));
     const box = host.querySelector(".bg-floating-notices") as HTMLElement; expect(box).toBeTruthy();
@@ -28,10 +28,9 @@ describe("FloatingNotice", () => {
     const prog = mount(progressNotice("Replacing audio: master 40%")); act(() => { vi.advanceTimersByTime(60000); }); expect(prog).not.toHaveBeenCalled();
     const info = mount(infoNotice("Selection cleared")); act(() => { vi.advanceTimersByTime(NOTICE_DURATION_MS.info! - 1); }); expect(info).not.toHaveBeenCalled(); act(() => { vi.advanceTimersByTime(2); }); expect(info).toHaveBeenCalledTimes(1);
   });
-  it("cerrar con la X, sin aviso no renderiza nada, y «lifted» sube sobre la Playbar", () => {
+  it("cerrar con la X, y sin aviso no renderiza nada", () => {
     const d = mount(successNotice("Artwork updated.")); act(() => { (host.querySelector(".bg-floating-notice-close") as HTMLButtonElement).click(); }); expect(d).toHaveBeenCalledTimes(1);
     mount(null); expect(host.querySelector(".bg-floating-notices")).toBeNull();
-    mount(infoNotice("Hello"), vi.fn(), true); expect(host.querySelector(".bg-floating-notices")?.className).toContain("is-lifted");
   });
 });
 

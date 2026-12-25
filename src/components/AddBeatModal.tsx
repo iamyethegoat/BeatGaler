@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, GlassObject, Icon, List, Row } from "../design-system/components";
 import { ObjectLayer } from "./ObjectLayer";
-import { appAlert } from "../lib/dialog";
 import type { Beat } from "../types";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";
 import { platform } from "../platform";
@@ -12,9 +11,8 @@ import { usePhone } from "../lib/phone";
 
 interface Props {
   onClose: () => void;
-  /** `hydrated` (flujo web de un archivo): ID3 / WAV→MP3 listos; el catálogo los espera antes de importar. */
-  onAdd: (beats: Beat[], hydrated?: Promise<Beat>[]) => void;
-  onCandidateHydrated?: (beat: Beat) => void;
+  /** `hydrated`: el beat con lo leído del archivo y, de un WAV, su MP3 ya hecho. Quien lo recibe dice si falla. */
+  onAdd: (beats: Beat[], hydrated: Promise<Beat>[]) => void;
   /** Si se define, el nombre del beat no puede superarlo (code points): se pide editarlo antes de subir. Sin definir = flujo actual sin cambios. */
   maxNameChars?: number;
   /** Archivo soltado (arrastrar y soltar): entra por el MISMO flujo que «Choose MP3 or WAV» (validación de nombre incluida). */
@@ -25,7 +23,7 @@ interface Props {
   onChooseFolder?: () => void;
 }
 
-export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxNameChars, initialFile, onSeveral, onChooseFolder }: Props) {
+export default function AddBeatModal({ onClose, onAdd, maxNameChars, initialFile, onSeveral, onChooseFolder }: Props) {
   const phone = usePhone();
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -47,11 +45,6 @@ export default function AddBeatModal({ onClose, onAdd, onCandidateHydrated, maxN
     handedOff.current = true;
     onAdd([beat], [candidate.hydrated]);
     onClose();
-    void candidate.hydrated.then(onCandidateHydrated).catch(error => {
-      if (platform.importer.fileForBeat(candidate.beat.id)) {
-        void appAlert({ title: "Import failed", message: String(error), danger: true });
-      }
-    });
   };
   // Cancelar o cerrar con un candidato pendiente libera el archivo elegido (el original nunca se modifica).
   const closeModal = () => {

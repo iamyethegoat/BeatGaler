@@ -82,6 +82,9 @@ function Times({ clock }: { clock: AudioClock }) {
   return <div className="bgp-times"><span>{minutes(progress * duration)}</span><span>-{minutes(duration * (1 - progress))}</span></div>;
 }
 
+const setAction = (session: MediaSession, action: MediaSessionAction, run: (() => void) | null) => {
+  try { session.setActionHandler(action, run); } catch { /* an action this browser does not know */ }
+};
 /** The lock screen and the headphones: the beat's name, and their play, pause, next and previous. */
 function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisabled }: PlayerProps, on: boolean) {
   const latest = useRef({ onToggle, onNext, onPrev });
@@ -90,13 +93,17 @@ function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisa
   useEffect(() => {
     if (!session) return;
     session.metadata = new MediaMetadata({ title: beat.name, artist: playerMetaLabel(beat.key, beat.bpm) });
-    const set = (action: MediaSessionAction, run: (() => void) | null) => { try { session.setActionHandler(action, run); } catch { /* an action this browser does not know */ } };
-    set("play", () => latest.current.onToggle());
-    set("pause", () => latest.current.onToggle());
-    set("nexttrack", controlsDisabled ? null : () => latest.current.onNext());
-    set("previoustrack", controlsDisabled ? null : () => latest.current.onPrev());
+    setAction(session, "play", () => latest.current.onToggle());
+    setAction(session, "pause", () => latest.current.onToggle());
+    setAction(session, "nexttrack", controlsDisabled ? null : () => latest.current.onNext());
+    setAction(session, "previoustrack", controlsDisabled ? null : () => latest.current.onPrev());
   }, [session, beat.name, beat.key, beat.bpm, controlsDisabled]);
   useEffect(() => { if (session) session.playbackState = playing ? "playing" : "paused"; }, [session, playing]);
+  useEffect(() => session ? () => { // the player is gone: nothing left to show or to press
+    for (const action of ["play", "pause", "nexttrack", "previoustrack"] as const) setAction(session, action, null);
+    session.metadata = null;
+    session.playbackState = "none";
+  } : undefined, [session]);
 }
 
 export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /** Off where the audio's own engine tells the lock screen (VisitorPlayer). */ lockScreen?: boolean }) {

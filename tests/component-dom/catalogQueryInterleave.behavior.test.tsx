@@ -56,8 +56,6 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
       ({ state: "ACTIVE", q, includeTags, excludeTags, includeMode, sort, order: "asc", limit: 240, includeTotal: true, cursor: null, edge: null });
     const checkFacets = (entries: [string, number][]) => {
       expect(scope.filters.allTags).toEqual(entries.map(([tag]) => tag));
-      expect(scope.filters.tagSuggestions).toEqual(scope.filters.allTags);
-      expect([...scope.filters.tagFrequency]).toEqual(entries);
     };
 
     try {
@@ -81,7 +79,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
       expect(list).toHaveBeenCalledTimes(2);
       checkFacets(originalFacets);
 
-      await act(async () => { await services.store.setQuery({ ...scope.filters.query.filters, includeMode: "all" }, scope.filters.sortBy); });
+      await act(async () => { await services.store.setQuery({ ...scope.snapshot.filters, includeMode: "all" }, scope.filters.sortBy); });
       await act(async () => {
         scope.filters.handleTagClick("odd", {});
         scope.filters.handleTagClick("even", { altKey: true });
@@ -296,7 +294,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
         expect(scope.snapshot.status).toBe("ready");
         const dto = scope.snapshot.blocks.flatMap((block) => block.items).find((item) => item.id === "g0")!;
         const beat = scope.toBeat(dto);
-        await act(async () => { scope.selection.toggleSelection(beat, false); scope.transport.handlePlay(beat); });
+        await act(async () => { scope.actions.toggleSelection(beat, false); scope.actions.onPlay(beat); });
         await untilPlaying(() => scope.playback.status);
         expect(scope.isSelected(beat.id)).toBe(true);
         const selectionId = scope.interaction.selection.selectionId;

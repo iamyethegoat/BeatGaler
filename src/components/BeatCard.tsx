@@ -1,6 +1,6 @@
 // The real BeatCard. Markup and classes are the design system's card (`.bg-card*`, src/design-system), so one set of
 // rules styles the prototype and the product; here live the real behaviours: playback, selection, file drop targets,
-// upload states, warnings and the card menus.
+// upload states and the card menus.
 import "../design-system/tokens.css";
 import "../design-system/system.css";
 import "../features/design/shared/beatCard.css";
@@ -11,7 +11,6 @@ import type { Beat } from "../types";
 import { Artwork } from "./ui";
 import { CardMenu, closeCardMenus } from "./CardMenu";
 import { useTagColors } from "../lib/tagColors";
-import { beatCardPlaybackBlocked } from "../features/components/componentLogic";
 import { playTrace } from "../features/playback/playTrace";
 import { soonItem, type SoonFeature } from "../features/comingSoon";
 import { OwnerFace } from "../features/social/ownerAvatar";
@@ -99,7 +98,6 @@ function BeatCard({
   const closeMenu = useCallback(() => setMenu(null), []);
   const [imageDragOver, setImageDragOver] = useState(false);
   const [folderUpdateDragOver, setFolderUpdateDragOver] = useState(false);
-  const [uploadErrorOpen, setUploadErrorOpen] = useState(false);
   // Una tarjeta que se monta con el beat ya «ocupado» (p. ej. importación en segundo plano tras «Save and finish») nace con el overlay de carga.
   const [slotUpdating, setSlotUpdating] = useState(() => isBeatCloudUpdateBusy(beat.id));
   const [slotUpdateComplete, setSlotUpdateComplete] = useState(false);
@@ -170,14 +168,6 @@ function BeatCard({
   }, [beat.id]);
 
   const tagColors = useTagColors();
-
-  const cloudUploading = beat.cloud_status === "UPLOADING";
-  const playbackPreparing = beat.cloud_status === "PLAYBACK_PREPARING";
-  const cloudUploadComplete = beat.cloud_status === "UPLOAD_COMPLETE";
-  const visualUploadComplete = cloudUploadComplete || slotUpdateComplete;
-  const cloudUploadError = beat.cloud_status === "ERROR";
-  const playbackBlocked = beatCardPlaybackBlocked(beat, slotUpdating);
-  const working = cloudUploading || playbackPreparing || slotUpdating;
 
   const openMenu = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -267,10 +257,8 @@ function BeatCard({
       data-playing={playing ? "" : undefined}
       data-selectable={selectMode ? "" : undefined}
       data-selected={selectMode && selected ? "" : undefined}
-      data-busy={working || visualUploadComplete ? "" : undefined}
+      data-busy={slotUpdating || slotUpdateComplete ? "" : undefined}
       data-drop={imageDragOver ? "image" : folderUpdateDragOver ? "audio" : undefined}
-      // Raise the whole card while the diagnostic is open so neighbouring covers never paint over it.
-      data-raised={uploadErrorOpen ? "" : undefined}
       onClick={e => { if (interactive && selectMode) onToggleSelect(beat, e); }}
       onContextMenu={handleContextMenu}
       // The browser never drags a ghost of the cover (or of the card's text) out of the card.
@@ -285,7 +273,7 @@ function BeatCard({
         role={selectMode ? "checkbox" : undefined}
         aria-checked={selectMode ? selected : undefined}
         aria-label={selectMode ? `Select ${beat.name}` : `${playing ? "Pause" : "Play"} ${beat.name}`}
-        aria-disabled={selectMode ? !interactive : playbackBlocked || !playbackInteractive}
+        aria-disabled={selectMode ? !interactive : slotUpdating || !playbackInteractive}
         onClick={e => {
           if (selectMode) {
             if (!interactive) return;
@@ -295,11 +283,10 @@ function BeatCard({
           playTrace("CARD_PLAY_CLICK", {
             beat_id: beat.id,
             playback_interactive: playbackInteractive,
-            playback_blocked: playbackBlocked,
+            playback_blocked: slotUpdating,
             interactive,
-            cloud_status: beat.cloud_status || null,
           });
-          if (!playbackInteractive || playbackBlocked) {
+          if (!playbackInteractive || slotUpdating) {
             playTrace("CARD_PLAY_REJECTED", { beat_id: beat.id });
             return;
           }
@@ -309,36 +296,16 @@ function BeatCard({
       >
         <Artwork beat={beat} size={150} gallery fill={phone} />
         <Icon name={playing ? "pause" : "play"} />
-        {(working || visualUploadComplete) && (
-          <span className="bg-card-busy" data-state={working ? "busy" : "done"}
-            aria-label={working ? "Updating beat in Galer Cloud" : "Update complete"}>
-            {visualUploadComplete && <i className="bg-card-busy-glow" />}
-            <i className="bg-card-busy-mark" data-done={visualUploadComplete ? "" : undefined} />
+        {(slotUpdating || slotUpdateComplete) && (
+          <span className="bg-card-busy" data-state={slotUpdating ? "busy" : "done"}
+            aria-label={slotUpdating ? "Updating beat in Galer Cloud" : "Update complete"}>
+            {slotUpdateComplete && <i className="bg-card-busy-glow" />}
+            <i className="bg-card-busy-mark" data-done={slotUpdateComplete ? "" : undefined} />
           </span>
         )}
         {imageDragOver && <span className="bg-card-drop">Drop image</span>}
       </button>
       {beat.has_wav && !selectMode && <span className="bg-card-hq">HQ</span>}
-      {beat.needs_resolution && !selectMode && (
-        <button type="button" className="bg-card-flag" data-tone="conflict" title="Conflict — edit metadata" aria-label={`Resolve conflict in ${beat.name}`}
-          onClick={e => { e.stopPropagation(); onEdit(beat); }}>?</button>
-      )}
-      {cloudUploadError && !selectMode && (
-        <span className="bg-card-flag" data-tone="error" aria-label="Background upload failed"
-          onMouseEnter={() => setUploadErrorOpen(true)} onMouseLeave={() => setUploadErrorOpen(false)}>
-          !
-          {uploadErrorOpen && (
-            <span className="bg-card-tip">
-              {[
-                "UPLOAD FAILED",
-                "",
-                "No detailed diagnostic was recorded for this failure.",
-                "Retry the cloud upload from the beat menu. If it fails again, the next error should include the exact stage and raw error.",
-              ].join("\n")}
-            </span>
-          )}
-        </span>
-      )}
 
       <div className="bg-card-name">
         {showPublic ? <Dot tone="public" /> : shared && <Dot tone="shared" />}
@@ -351,7 +318,7 @@ function BeatCard({
         <Stars value={shownRating} onRate={rate} />
         <LicensedMark beat={beat} />
         {owner && <OwnerFace className="bg-card-owner" owner={owner} />}
-        {beat.has_flp && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
+        {beat.has_project && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
         <span className="bg-card-meta" title={`${beat.bpm} BPM · ${beat.key}`}>{beat.bpm || "—"} · {shortKey(beat.key) || "—"}</span>
       </div>
       <BeatTagRow tags={beat.tags} colors={tagColors} />

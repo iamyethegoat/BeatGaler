@@ -1,3 +1,5 @@
+import type { Beat } from "../types/index.js";
+
 /** Opaque Galer Cloud reference. Provider-specific identifiers stay behind adapters. */
 export interface GalerCloudObjectRef {
   object_id: string;
@@ -12,7 +14,11 @@ export interface BeatAssets {
   wav: GalerCloudObjectRef | null;
   artwork: GalerCloudObjectRef | null;
   project: GalerCloudObjectRef | null;
-  samples: GalerCloudObjectRef | null;
   stems: GalerCloudObjectRef | null;
-  loop: GalerCloudObjectRef | null;
 }
+
+/** A beat with nothing known about it yet: whoever builds a Beat starts here and fills in what it has. */
+export const emptyBeat = (id: string, name: string): Beat => ({
+  id, name, bpm: "", key: "", tags: [], rating: 0, image_base64: null,
+  has_wav: false, has_stems: false, has_project: false, color: "#7a7a7a", color2: "#a0a0a0",
+});

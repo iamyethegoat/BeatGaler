@@ -16,15 +16,14 @@ import { mount, stubPhoneMedia } from "./phoneMedia";
 import { pickAudioFiles } from "../../src/platform/webImport";
 
 afterEach(() => { vi.unstubAllGlobals(); document.documentElement.removeAttribute("data-phone"); });
-const base = { currentFolder: null, customCursorEnabled: true, onCustomCursorChanged: () => {}, telegramConnected: true, networkOnline: true, telegramUsername: null,
-  onFolderChanged: () => {}, hideCustomCursor: true };
+const base = { networkOnline: true };
 const escape = () => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
 const row = (host: HTMLElement, title: string) => Array.from(host.querySelectorAll<HTMLElement>(".bg-row")).find(r => r.textContent?.includes(title))!;
 
 it("the profile lists its places in order; a place is a page over it and Escape closes only that page", async () => {
   stubPhoneMedia();
-  const onClose = vi.fn(), onDisconnectTelegram = vi.fn(async () => {});
-  const { host } = mount(<SettingsHost {...base} onClose={onClose} onDisconnectTelegram={onDisconnectTelegram} profile={{ handle: "ana", onEdit: () => {} }} />);
+  const onClose = vi.fn(), onLogOut = vi.fn(async () => {});
+  const { host } = mount(<SettingsHost {...base} onClose={onClose} onLogOut={onLogOut} profile={{ handle: "ana", onEdit: () => {} }} />);
   await act(async () => { await Promise.resolve(); });
   expect(host.querySelectorAll(".bg-push-page")).toHaveLength(1);
   expect(Array.from(host.querySelectorAll(".bgst-phone .bg-row-text > b")).map(b => b.textContent))
@@ -40,13 +39,13 @@ it("the profile lists its places in order; a place is a page over it and Escape 
   expect(Array.from(host.querySelectorAll(".bg-push-page .bg-push-page button")).filter(button => button.textContent?.includes("Log out"))).toHaveLength(0);
   await escape();
   await act(async () => { row(host, "Log out").click(); });
-  expect(onDisconnectTelegram).toHaveBeenCalledTimes(1);
+  expect(onLogOut).toHaveBeenCalledTimes(1);
 });
 
 it("until the profile is made, the profile page offers «Create profile», not «My profile»", async () => {
   stubPhoneMedia();
   const onOpen = vi.fn();
-  const { host } = mount(<SettingsHost {...base} onClose={() => {}} onDisconnectTelegram={async () => {}} profile={{ handle: "ana", needsProfile: true, onOpen }} />);
+  const { host } = mount(<SettingsHost {...base} onClose={() => {}} onLogOut={async () => {}} profile={{ handle: "ana", needsProfile: true, onOpen }} />);
   await act(async () => { await Promise.resolve(); });
   const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).filter(button => /profile$/.test(button.textContent ?? ""));
   expect(buttons.map(button => button.textContent)).toEqual(["Create profile"]);

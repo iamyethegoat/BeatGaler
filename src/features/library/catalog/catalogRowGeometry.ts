@@ -28,8 +28,6 @@ export function assertGeometry(g: RowGeometry): RowGeometry {
 }
 export const rowPitch = (g: RowGeometry): number => g.rowHeight + g.rowGap;
 export const rowOf = (ordinal: number, columns: number): number => Math.floor(ordinal / columns);
-export const colOf = (ordinal: number, columns: number): number => ordinal % columns;
-export const rowCount = (total: number, columns: number): number => (total <= 0 ? 0 : Math.ceil(total / columns));
 // Ordinales de una fila dentro de [0, total): la última fila parcial alinea con las mismas columnas (no se centra).
 export function ordinalsOfRow(row: number, columns: number, total: number): number[] {
   const first = row * columns;
@@ -42,11 +40,6 @@ export function overscanRows(viewportHeight: number, pitch: number): number {
   if (pitch <= 0) return 2;
   return Math.min(8, Math.max(2, Math.ceil(Math.ceil(viewportHeight / pitch) / 2)));
 }
-export const maxMountedCards = (g: RowGeometry, viewportHeight: number): number => {
-  const P = rowPitch(g);
-  const O = overscanRows(viewportHeight, P);
-  return g.columns * (Math.ceil(viewportHeight / P) + 2 * O + 2 + 1);
-};
 
 // Rango de filas a montar dado el scroll, el alto útil y el intervalo residente [firstResidentRow, lastResidentRow].
 export function visibleRowRange(input: { scrollTop: number; viewportHeight: number; originRow: number; geometry: RowGeometry; firstResidentRow: number; lastResidentRow: number }): RowRange {
@@ -59,13 +52,6 @@ export function visibleRowRange(input: { scrollTop: number; viewportHeight: numb
   const start = Math.max(firstResidentRow, firstVisible - O);
   const end = Math.min(lastResidentRow + 1, lastVisible + O + 1);
   return { start, end: Math.max(start, end) };
-}
-
-// Altura del track: filas residentes + a lo sumo un placeholder antes y uno después (plan B §4 «sin millones de espaciadores»).
-export function trackHeight(input: { residentRows: number; geometry: RowGeometry; placeholderBefore: boolean; placeholderAfter: boolean; placeholderRows?: number }): number {
-  const P = rowPitch(input.geometry);
-  const ph = (input.placeholderRows ?? 1) * P;
-  return input.geometry.padTop + input.residentRows * P + (input.placeholderBefore ? ph : 0) + (input.placeholderAfter ? ph : 0);
 }
 
 // Ancla estable: tarjeta de referencia y su offset respecto al área útil del mismo scroller.
@@ -90,8 +76,6 @@ export function captureAnchor(input: { scrollTop: number; originRow: number; geo
 export function scrollTopForAnchor(anchor: RowAnchor, originRow: number, geometry: RowGeometry, lead = 0): number {
   return Math.max(0, rowTop(rowOf(anchor.ordinal + lead, geometry.columns), originRow, geometry) - anchor.viewportOffsetPx);
 }
-// Delta exacto de scroll al retirar/añadir `rows` filas por arriba (originRow se mueve por las filas retiradas).
-export const scrollDeltaForRows = (rows: number, geometry: RowGeometry): number => rows * rowPitch(geometry);
 
 // Lectura de columnas desde el grid resuelto (no duplicar breakpoints en JS). Devuelve null si no es medible (jsdom sin layout).
 export function readColumnsFromTemplate(gridTemplateColumns: string | null | undefined): number | null {

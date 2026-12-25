@@ -102,7 +102,7 @@ describe("a saved copy in the Gallery", () => {
   const noop = () => undefined;
   const labels = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)].map((node) => node.getAttribute("aria-label") || node.textContent || "");
   const drawer = (beat: Beat, mode: "detail" | "edit" = "detail") => act(async () => root.render(
-    <Drawer beat={beat} mode={mode} onClose={noop} onReleaseAudio={noop} onPlay={noop} onDownload={noop} onWebSave={noop} />));
+    <Drawer beat={beat} mode={mode} onClose={noop} onPlay={noop} onDownload={noop} onWebSave={noop} />));
 
   it("the list marks the copy; only the detail says whose beat it was, and null when that account is gone", () => {
     expect(beatFromCatalogDetail({ ...dto, copy: null }).copy).toBeUndefined();
@@ -134,7 +134,7 @@ describe("a saved copy in the Gallery", () => {
 
   it("a beat of one's own opens in Edit with all its files and moderation's notice; its sharing lives in the card's menu", async () => {
     await act(async () => root.render(<Drawer beat={beatFromCatalogDetail({ ...dto, copy: null })} mode="edit" notice={<p data-testid="held">Hidden by moderation</p>}
-      onClose={noop} onReleaseAudio={noop} onWebSave={noop} />));
+      onClose={noop} onWebSave={noop} />));
     expect(document.body.querySelector(".bgo-by")).toBeNull();
     expect(document.body.querySelector('[data-testid="held"]')!.textContent).toBe("Hidden by moderation");
     for (const gone of ["Copy link", "Publish to YouTube"]) expect(labels("[data-beat-object] button")).not.toContain(gone);

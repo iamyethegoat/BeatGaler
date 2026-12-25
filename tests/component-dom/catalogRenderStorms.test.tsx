@@ -87,7 +87,7 @@ describe("Gallery sin tormentas de render", () => {
 });
 
 describe("Playbar con el reloj del motor", () => {
-  const beat = { id: "b1", name: "Beat", bpm: "120", key: "cm", tags: [], rating: 0, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
+  const beat = { id: "b1", name: "Beat", bpm: "120", key: "cm", tags: [], rating: 0, path: "", added_at: 1 } as unknown as Beat;
   const noop = () => undefined;
 
   it("solo la barra de progreso sigue la posición; ni la Playbar ni la página se vuelven a dibujar", async () => {

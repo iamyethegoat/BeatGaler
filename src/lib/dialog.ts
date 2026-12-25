@@ -79,6 +79,8 @@ export function appConfirm(options: ConfirmOptions): Promise<boolean> {
     const cancel = makeButton(options.cancelLabel ?? "Cancel", "normal");
     const confirm = makeButton(options.confirmLabel ?? "Confirm", options.danger ? "confirm" : "primary");
 
+    const start = options.danger ? cancel : confirm;
+
     cancel.onclick = () => finish(false);
     confirm.onclick = () => finish(true);
 
@@ -92,15 +94,17 @@ export function appConfirm(options: ConfirmOptions): Promise<boolean> {
         e.stopPropagation();
         finish(false);
       } else if (e.key === "Enter") {
+        // Enter is the focused button's; without focus, the one it starts on.
         e.preventDefault();
         e.stopPropagation();
-        finish(true);
+        const focused = document.activeElement;
+        finish((focused === cancel || focused === confirm ? focused : start) === confirm);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
 
     footer.append(cancel, confirm);
-    requestAnimationFrame(() => cancel.focus());
+    requestAnimationFrame(() => start.focus());
   });
 }
 

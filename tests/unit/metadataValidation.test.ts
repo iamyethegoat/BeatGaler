@@ -1,4 +1,4 @@
-import { cleanTags, normalizeBeatMetadata, normalizeTag, validateBpm, validateMusicKey, validateTag } from "../../src/lib/metadataValidation.js";
+import { cleanTags, normalizeTag, validateBpm, validateMusicKey, validateTag } from "../../src/lib/metadataValidation.js";
 import { deepEqual, equal, runSuite } from "../helpers/testHarness.js";
 
 runSuite("metadata validation", [
@@ -32,8 +32,4 @@ runSuite("metadata validation", [
     deepEqual(validateMusicKey("e♭m"), { valid: true, normalized: "ebm" }, "Flat normalization changed");
   }],
   ["rejects invalid music keys", () => equal(validateMusicKey("H major").valid, false, "H must not be accepted as a music key")],
-  ["normalizes a metadata object without mutating unrelated fields", () => {
-    const result = normalizeBeatMetadata({ name: "Beat", tags: [" Trap ", "trap", "LOUD!"], bpm: "120.00", key: "d minor" });
-    deepEqual(result, { name: "Beat", tags: ["trap"], bpm: "120", key: "dm" }, "Metadata normalization changed");
-  }],
 ]);

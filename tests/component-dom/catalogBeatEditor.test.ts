@@ -218,19 +218,6 @@ describe("BeatEditor con catálogo y puerto Direct falsos", () => {
     expect(h.server.directSent).toHaveLength(0);
   });
 
-  it("guardado manual: usa la versión residente y devuelve el mensaje específico al quedar pendiente", async () => {
-    const h = setup();
-    const shown = await h.show();
-    h.server.directState.faults.push("uncertain");
-    expect(await h.editor.saveDrawer({ mode: "manual", updated: { ...shown, image_base64: "data:image/png;base64,iVBORw0KGgo=" } })).toEqual({
-      reading: "pending", why: "uncertain", message: "The operation ended as uncertain; the server keeps the result.",
-    });
-    expect(h.creates()).toEqual([expect.objectContaining({
-      body: expect.objectContaining({ expectedVersion: "1", parts: [expect.objectContaining({ role: "ARTWORK" })] }),
-    })]);
-    expect(h.requests.filter((r) => r.method === "GET" && r.path === "/catalog/v1/beats/g0")).toHaveLength(1);
-    expect(h.server.directSent).toHaveLength(1);
-  });
 
   it("papelera: POST versionado, conflicto con aviso y éxito tras solicitarlo con la versión vigente", async () => {
     const h = setup();

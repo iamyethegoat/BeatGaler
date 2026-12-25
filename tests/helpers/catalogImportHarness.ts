@@ -33,5 +33,5 @@ export const fakeImporter = createFakeImportPort();
 
 /** Beat de revisión como los que fabrica «Add beat» (id local; los campos de nube vacíos). */
 export function reviewBeat(name: string, over: Partial<Beat> = {}): Beat {
-  return { id: `local_file_${name}`, name, mp3_path: `${name}.mp3`, folder_path: `${name}.mp3`, tags: [], bpm: "", key: "", rating: 0, ...over } as unknown as Beat;
+  return { id: `local_file_${name}`, name, tags: [], bpm: "", key: "", rating: 0, ...over } as unknown as Beat;
 }

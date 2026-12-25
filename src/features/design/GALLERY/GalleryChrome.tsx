@@ -4,12 +4,11 @@ import { memo, useMemo } from "react";
 import type { ReactNode } from "react";
 import TagNavigation, { type FixedTag } from "./TagNavigation";
 import { Button } from "../../../design-system/components";
-import { GalleryTools } from "../../library/shell/GalleryTools";
+import { GalleryTools, type SortKey } from "../../library/shell/GalleryTools";
 import { PlacesMenu } from "../../library/shell/HeaderMenus";
 import { InboxLayer } from "../../social/inbox/InboxObject";
 import { PeoplePlace } from "../../social/people/PeoplePlace";
 import { useSocialView } from "../../social/socialView";
-import type { SortKey } from "../../library/librarySelectors";
 import type { CatalogOrder } from "../../library/catalog/catalogApi";
 import type { Beat } from "../../../types";
 // The page's styles come here, after every control's own, as they always did (GalleryHeader takes the same files).

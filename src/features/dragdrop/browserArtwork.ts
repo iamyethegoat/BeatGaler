@@ -198,13 +198,6 @@ export function chooseArtworkSources(
   return sources;
 }
 
-export function chooseArtworkSource(
-  remoteUrl: string | null | undefined,
-  localImage: File | null | undefined,
-): ArtworkDropSource | null {
-  return chooseArtworkSources(remoteUrl, localImage)[0] ?? null;
-}
-
 export function artworkSourcesFromDataTransfer(dataTransfer: DataTransfer): ArtworkDropSource[] {
   return chooseArtworkSources(
     internetImageUrlFromDataTransfer(dataTransfer),
@@ -256,10 +249,6 @@ export function captureArtworkSourcesFromDataTransfer(dataTransfer: DataTransfer
     const itemRemote = internetImageUrlFromRawEntries(entries);
     return chooseArtworkSources(itemRemote ?? immediateRemote, localImage);
   });
-}
-
-export function artworkSourceFromDataTransfer(dataTransfer: DataTransfer): ArtworkDropSource | null {
-  return artworkSourcesFromDataTransfer(dataTransfer)[0] ?? null;
 }
 
 export function looksLikeArtworkDrop(dataTransfer: DataTransfer): boolean {

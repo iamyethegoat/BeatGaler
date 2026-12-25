@@ -47,16 +47,17 @@ async function addForReview(name: string, over: { file?: File; slots?: Parameter
   const b = reviewBeat(name, over.beat); fakeImporter.retain(b.id, over.file ?? mp3(`${name}.mp3`), over.slots);
   await act(async () => { sc().imports.addBeatsAndReview([b]); }); return b;
 }
+const saveReview = async (b: ReturnType<typeof reviewBeat>) => { await sc().editor.saveWebDrawer({ kind: "review", updated: b, onProgress: () => {} }); };
 /** «Save and finish»: resuelve cuando la revisión se cierra (primer byte enviado) o la importación se rechaza antes de subir. */
 async function save(b: ReturnType<typeof reviewBeat>) {
-  let error: unknown = null; await h.drive(sc().imports.saveReview(b).catch((e) => { error = e; })); return error as Error | null;
+  let error: unknown = null; await h.drive(saveReview(b).catch((e) => { error = e; })); return error as Error | null;
 }
 /** Línea visible de la tarjeta/avisos para fijar la SECUENCIA de estados (no milisegundos). */
 const view = () => { const s = sc(); return `revisión=${s.imports.review?.beat.name ?? "-"} subiendo=${s.imports.uploads.map((u) => u.name).join("+") || "-"} tarjetas=${s.imports.pendingCards.map((c) => c.beat.name).join("+") || "-"} aviso=${s.notice?.text ?? "-"}`; };
 /** Retiene el primer envío al Puerto Direct hasta `release()` (latencia controlada: permite ver la tarjeta mientras «sube»). */
 function gateSend() { const port = h.server.directPort; const orig = port.send.bind(port); let release!: () => void; const gate = new Promise<void>((r) => { release = r; }); port.send = (async (...a: Parameters<typeof orig>) => { await gate; return orig(...a); }) as typeof port.send; return release; }
 /** Guarda sin avanzar más que lo justo (la subida sigue en segundo plano). */
-async function saveQuick(b: ReturnType<typeof reviewBeat>) { const p = sc().imports.saveReview(b); for (let i = 0; i < 4; i++) await act(async () => { await vi.advanceTimersByTimeAsync(5); }); await p; }
+async function saveQuick(b: ReturnType<typeof reviewBeat>) { const p = saveReview(b); for (let i = 0; i < 4; i++) await act(async () => { await vi.advanceTimersByTimeAsync(5); }); await p; }
 const direct = () => h.server.directSent.map((d) => ({ caption: d.caption.replace(/top-\d+/, "top-N"), filename: d.filename, size: d.size }));
 
 // ============================================================================================================
@@ -247,7 +248,7 @@ describe("X118 · acciones de revisión en la Gallery Web", () => {
     return beat;
   }
 
-  const reviewName = () => h.host.querySelector<HTMLInputElement>("input[aria-invalid]")?.value;
+  const reviewName = () => h.host.querySelector<HTMLInputElement>("#bgo-beat-title")?.value;
 
   beforeEach(async () => {
     vi.spyOn(platform.importer, "pickBeat");
@@ -350,7 +351,7 @@ describe("I7 · la tarjeta de subida aparece y desaparece en la secuencia actual
   async function timeline(prepare?: () => (() => void) | void, run = 14000) {
     const tl: string[] = []; const push = () => { const v = view(); if (tl[tl.length - 1] !== v) tl.push(v); };
     const b = await addForReview("Tarjeta"); const release = prepare?.(); push();
-    const p = sc().imports.saveReview(b); if (release) { await act(async () => { await vi.advanceTimersByTimeAsync(250); }); push(); release(); } for (let t = 0; t < run; t += 250) { await act(async () => { await vi.advanceTimersByTimeAsync(250); }); push(); } await p; push();
+    const p = saveReview(b); if (release) { await act(async () => { await vi.advanceTimersByTimeAsync(250); }); push(); release(); } for (let t = 0; t < run; t += 250) { await act(async () => { await vi.advanceTimersByTimeAsync(250); }); push(); } await p; push();
     return { tl, b };
   }
   it("éxito: revisión abierta → (se cierra y aparece la tarjeta con aviso «Subiendo»; overlay ocupado) → sube al 100 % → aviso «importado» con la tarjeta aún → la tarjeta se retira", async () => {

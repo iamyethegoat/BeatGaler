@@ -121,7 +121,7 @@ describe("Design Foundations 11.1", () => {
   it("keeps the public pages' text tokens above WCAG AA contrast on their dark surfaces", () => {
     const css = source("src/styles/design-foundations.css");
     const token = (name: string) => css.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i"))![1];
-    for (const text of ["text-primary", "text-secondary", "text-muted"]) expect(contrast(token(text), token("bg-surface"))).toBeGreaterThanOrEqual(4.5);
+    for (const text of ["text-primary", "text-secondary", "text-muted"]) expect(contrast(token(text), "#101010")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("defines the keyboard focus ring (the soft ring token), autofill that keeps the field's look, objects that fit a phone and reduced motion", () => {

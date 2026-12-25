@@ -116,7 +116,7 @@ describe("permiso de Google para YouTube", () => {
 
 describe("entrada «Upload to YouTube» de la tarjeta", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const beat = { id: "beat-1", name: "Mi Beat", bpm: "120", key: "Cm", tags: ["trap"], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
+  const beat = { id: "beat-1", name: "Mi Beat", bpm: "120", key: "Cm", tags: ["trap"], rating: 3, path: "", added_at: 1 } as unknown as Beat;
   const fn = () => undefined;
 
   async function menuLabels(onUpload?: (beat: Beat) => void, bulk?: () => void) {

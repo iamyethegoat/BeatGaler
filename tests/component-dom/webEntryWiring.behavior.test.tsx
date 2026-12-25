@@ -21,7 +21,6 @@ vi.mock("../../src/features/perf/startupTrace", () => ({ installStartupTrace: ca
 vi.mock("../../src/features/auth/webFetchBoundary", () => ({ installWebFetchBoundary: calls.fetchBoundary }));
 vi.mock("../../src/app/WebExperience", () => ({ default: () => createElement("main", { "data-web-experience": "yes" }) }));
 vi.mock("../../src/platform", () => ({ platform: { kind: "web" } }));
-vi.mock("../../src/platform/react", () => ({ PlatformProvider: (p: { children: ReactNode }) => createElement("div", null, p.children) }));
 vi.mock("../../src/features/playback/playTrace", () => ({ playTrace: vi.fn() }));
 vi.mock("../../src/styles/design-foundations.css", () => ({}));
 vi.mock("../../src/styles/auth-ui.css", () => ({}));

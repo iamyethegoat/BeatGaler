@@ -3,6 +3,7 @@
 // gallery; the second one only waits for the sign-up.
 import { CATALOG_IDB_TIMEOUTS, createIdbConnection, resolveIdbFactory } from "../library/catalog/catalogIdb";
 import type { SlotKey } from "../library/catalog/catalogTransfer";
+import { emptyBeat } from "../../domain/beat";
 import type { Beat } from "../../types";
 
 export const GUEST_BOX_DB = "beatgaler-guest-box";
@@ -181,14 +182,11 @@ export function guestPlayback(guest: GuestBeat): { readonly file: Blob; readonly
   return guest.file ? { file: guest.file, fileName: guest.fileName } : guest.wav!;
 }
 
-/** The stored beat in the shape the card, the player and the editor work with. `url` plays `guestPlayback(guest)`, when there is one to play. */
-export function guestAsBeat(guest: GuestBeat, url: string): Beat {
-  const { meta } = guest;
+/** The stored beat in the shape the card, the player and the editor work with. */
+export function guestAsBeat({ id, meta }: GuestBeat): Beat {
   return {
-    id: guest.id, name: meta.name, folder_path: `guest://${guest.id}`, mp3_path: guestPlayback(guest).fileName, wav_path: null, playback_path: url,
-    bpm: meta.bpm, key: meta.key, needs_resolution: false, tags: [...meta.tags], rating: meta.rating, image_base64: meta.image_base64 || null,
-    has_wav: false, has_stems: false, has_samples: false, samples_path: null, has_flp: false, has_als: false, stems_path: null, flp_path: null, als_path: null,
-    other_files: [], color: meta.color, color2: meta.color2, has_loop: false, loop_path: null,
+    ...emptyBeat(id, meta.name), bpm: meta.bpm, key: meta.key, tags: [...meta.tags], rating: meta.rating,
+    image_base64: meta.image_base64 || null, color: meta.color, color2: meta.color2,
   };
 }
 

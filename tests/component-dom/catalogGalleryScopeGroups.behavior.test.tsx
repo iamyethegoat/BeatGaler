@@ -19,8 +19,8 @@ describe("useCatalogGalleryScope: identidad de los miembros agrupados", () => {
     const stable: Array<[string, (s: typeof before) => unknown]> = [
       ["filters.setSearch", (s) => s.filters.setSearch], ["filters.setSortBy", (s) => s.filters.setSortBy], ["filters.handleTagClick", (s) => s.filters.handleTagClick],
       ["transport.togglePause", (s) => s.transport.togglePause], ["transport.seek", (s) => s.transport.seek], ["queue.toggleQueue", (s) => s.queue.toggleQueue],
-      ["selection.toggleSelection", (s) => s.selection.toggleSelection], ["selection.finishSelection", (s) => s.selection.finishSelection],
-      ["editor.deleteBeat", (s) => s.editor.deleteBeat], ["editor.replaceAudioByDrop", (s) => s.editor.replaceAudioByDrop], ["downloads.open", (s) => s.downloads.open],
+      ["actions.toggleSelection", (s) => s.actions.toggleSelection], ["actions.finishSelection", (s) => s.actions.finishSelection],
+      ["actions.onDelete", (s) => s.actions.onDelete], ["editor.replaceAudioByDrop", (s) => s.editor.replaceAudioByDrop], ["downloads.close", (s) => s.downloads.close],
       ["imports.addBeatsAndReview", (s) => s.imports.addBeatsAndReview], ["rename.open", (s) => s.rename.open], ["toBeat", (s) => s.toBeat], ["isSelected", (s) => s.isSelected],
     ];
     for (const [name, pick] of stable) expect(pick(after), name).toBe(pick(before));

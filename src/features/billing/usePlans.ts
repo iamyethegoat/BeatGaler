@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, type BeatGalerBillingInterval, type BeatGalerPlanDefinition, type BeatGalerPlanId } from "../auth/webSession";
 import { failureReason, track } from "../analytics/analytics";
+import { usePageReturn } from "../../lib/pageReturn";
 import { claimPendingBeta, type BetaClaim } from "./betaLink";
 import { beatGalerPortalAvailable, openBeatGalerPortal } from "./billingPortal";
 import { betaCatalog, planOffer, type CurrentPlan } from "./billingPresentation";
@@ -96,6 +97,7 @@ export function usePlans(accountId: string) {
     } finally { setBuying(null); }
   }, [accountId, confirmPayment, refreshCatalog]);
 
+  usePageReturn(() => setPortalBusy(false));
   const openPortal = useCallback(async () => {
     setPortalBusy(true); setError(null);
     try { window.location.assign(await openBeatGalerPortal()); }

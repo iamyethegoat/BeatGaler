@@ -13,12 +13,6 @@ import { useCatalogGalleryScope, type CatalogGalleryScope } from "../../src/feat
 import type { Beat } from "../../src/types";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 
-vi.mock("../../src/platform", () => ({
-  platform: {
-    media: { resolveUrl: (url: string) => url, releasePlayback: vi.fn() },
-  },
-}));
-
 type DeleteOutcome = "expired" | "conflict" | "offline" | "confirmed";
 const renamed = "Nombre cambiado en otro dispositivo";
 const cleanups: Array<() => Promise<void>> = [];
@@ -143,7 +137,7 @@ async function mountCatalog(outcome: DeleteOutcome, { holdTrash = false, unavail
     target, release, resident, audioElement, playAudio,
     get scope() { return scope; },
     async playBeat(index = 0) {
-      await act(async () => { scope.transport.handlePlay(scope.toBeat(store.itemAt(index)!)); });
+      await act(async () => { scope.actions.onPlay(scope.toBeat(store.itemAt(index)!)); });
     },
     async endAudio() {
       await act(async () => {
@@ -156,8 +150,8 @@ async function mountCatalog(outcome: DeleteOutcome, { holdTrash = false, unavail
     async deliverSource() { await act(async () => deliverSource()); },
     async playAndEvict() {
       await act(async () => {
-        scope.transport.handlePlay(beat);
-        scope.transport.addToQueue(beat);
+        scope.actions.onPlay(beat);
+        scope.actions.onAddToQueue(beat);
       });
       await act(async () => {
         store.observeViewport({ firstOrdinal: 2, lastOrdinal: 3, perViewport: 1 });
@@ -168,7 +162,7 @@ async function mountCatalog(outcome: DeleteOutcome, { holdTrash = false, unavail
       expect(scope.playback).toMatchObject({ current: { beatId: beat.id }, source: { cacheKey: dto.playback?.fileId } });
     },
     async deleteBeat(targetBeat: Beat = beat) {
-      await act(async () => scope.editor.deleteBeat(targetBeat));
+      await act(async () => scope.actions.onDelete(targetBeat));
       expect(fetchImpl).toHaveBeenCalledOnce();
       const [url, request] = fetchImpl.mock.calls[0];
       expect([url, request?.method]).toEqual(["https://catalog.invalid/catalog/v1/beats/trash", "POST"]);
@@ -182,7 +176,6 @@ describe("Borrado individual del catálogo", () => {
     const h = await mountCatalog("expired");
     await h.deleteBeat();
     expect(h.scope.snapshot).toMatchObject({ status: "unauthenticated", edgeError: { status: 401, code: "UNAUTHENTICATED" } });
-    expect(h.scope.cloudSessionVerified).toBe(false);
     expect(h.resident().map((item) => item.id)).toContain(h.target.id);
   });
 

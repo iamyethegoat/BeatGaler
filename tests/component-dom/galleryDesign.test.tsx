@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GalleryChrome from "../../src/features/design/GALLERY/GalleryChrome";
 import { AccountMenu } from "../../src/features/library/shell/HeaderMenus";
 import { useTagFilterState } from "../helpers/useTagFilterState";
-import { useTagColors, getTagColor } from "../../src/lib/tagColors";
-import { selectFilteredAndSortedBeats } from "../../src/features/library/librarySelectors";
+import { useTagColors } from "../../src/lib/tagColors";
+import { galleryBeats } from "../helpers/galleryBeats";
 import type { Beat } from "../../src/types";
 
 const actions = vi.hoisted(() => ({ settings:vi.fn(), logout:vi.fn(), rename:vi.fn(), upgrade:vi.fn() }));
@@ -20,7 +20,7 @@ const beats = [
 function Harness({ topPlan = false }: { topPlan?: boolean }) {
   const tags = useTagFilterState(); const colors = useTagColors();
   const [search,setSearch]=useState(""); const [sortBy,setSortBy]=useState<any>("manual"); const [sortOrder,setSortOrder]=useState<"asc"|"desc">("asc"); const [selectMode,setSelectMode]=useState(false);
-  const filtered = selectFilteredAndSortedBeats(beats,search,tags.includedTags,tags.excludedTags,sortBy,"any");
+  const filtered = galleryBeats(beats,search,tags.includedTags,tags.excludedTags,sortBy);
   return <div className="bg-design"><GalleryChrome scope={{...tags, tagColors:colors, allTags:["Trap","drill","Ambient"], search,setSearch,sortBy,sortOrder,setSortBy:(sort,order)=>{setSortBy(sort);setSortOrder(order);},selectMode,
     handleTagClick:(tag:string,event:{altKey:boolean})=>tags.toggleTagFilter(tag,event.altKey?"exclude":"include"),
     toggleSelection:()=>setSelectMode(true),finishSelection:()=>setSelectMode(false), displayedBeats:filtered,
@@ -84,7 +84,7 @@ describe("DESIGN controls connected to product state",()=>{
   it("persists colors through the shared product store and retains rename",async()=>{
     await act(async()=>host.querySelector('[data-label="Trap"]')!.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true})));
     await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="Purple"]')!.click());
-    expect(getTagColor("TRAP")).toBe("#AF52DE");
+    expect(JSON.parse(localStorage.getItem("beatvault:tag-colors:v1")!)).toEqual({ trap: "#AF52DE" });
     await act(async()=>host.querySelector('[data-label="Trap"]')!.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true})));
     await act(async()=>Array.from(document.querySelectorAll("button")).find(button=>button.textContent==="Rename tag")!.click());
     expect(actions.rename).toHaveBeenCalledWith("Trap");
