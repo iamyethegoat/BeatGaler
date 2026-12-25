@@ -101,7 +101,7 @@ async function openBrowser(device, name) {
   /** Pulsa el control activo que se llama así (o empieza así) y que una persona podría pulsar: nada lo tapa. */
   const press = (text) => waitFor(() => ex((wanted) => {
     const names = (node) => [node.getAttribute('aria-label') || '', node.textContent || ''].map((name) => name.trim());
-    const all = [...document.querySelectorAll('button, a, [role="menuitem"]')].filter((node) => !node.disabled);
+    const all = [...document.querySelectorAll('button, a, [role="menuitem"], .bg-row')].filter((node) => !node.disabled);
     const same = all.filter((node) => names(node).includes(wanted));
     const node = [...same, ...all.filter((item) => names(item).some((name) => name.startsWith(wanted)))].find((item) => {
       item.scrollIntoView({ block: 'nearest' });
@@ -194,7 +194,10 @@ async function beatSounds(at) {
 
 async function deleteAccount(at) {
   await at.press('Account');
-  if (at.device === '390') await at.press('Account'); else await at.press('Settings');
+  if (at.device === '390') {
+    await at.waitFor(() => at.exists('.bg-push-page[aria-label="Profile"]'), 'la página del perfil en el teléfono');
+    await at.press('Account');
+  } else await at.press('Settings');
   await at.waitFor(() => at.ex(() => { const row = document.querySelector('[data-settings-account-data]'); row?.scrollIntoView({ block: 'end' }); return Boolean(row); }), 'los datos de la cuenta en Settings');
   await at.press('Delete');
   await at.browser.$('[data-settings-account-data] input[type="password"]').setValue(PASSWORD);
