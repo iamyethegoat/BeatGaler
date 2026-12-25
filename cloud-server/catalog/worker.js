@@ -281,7 +281,8 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   async function health() {
     const r = await pool.query(`SELECT count(*) FILTER (WHERE state = 'QUEUED')::int AS backlog, count(*) FILTER (WHERE state = 'LEASED')::int AS leased, count(*) FILTER (WHERE state = 'BLOCKED')::int AS blocked,
       coalesce(extract(epoch FROM (now() - min(created_at) FILTER (WHERE state IN ('QUEUED', 'LEASED')))) * 1000, 0)::bigint AS oldest_age_ms,
-      count(*) FILTER (WHERE state = 'LEASED' AND lease_until <= now())::int AS expired_leases FROM catalog_jobs`);
+      count(*) FILTER (WHERE state = 'LEASED' AND lease_until <= now())::int AS expired_leases FROM catalog_jobs
+      WHERE state IN ('QUEUED', 'LEASED', 'BLOCKED')`); // los terminados se guardan y solo crecen: así usa catalog_jobs_claim_idx y no los lee
     const row = r.rows[0];
     return { owner, running: running.size, backlog: row.backlog, leased: row.leased, blocked: row.blocked, oldestAgeMs: Number(row.oldest_age_ms), expiredLeases: row.expired_leases, metrics: { ...metrics }, stopped };
   }
