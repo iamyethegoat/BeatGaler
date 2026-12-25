@@ -2,11 +2,14 @@
 // the @ of what is about to be public (a folder). Without the server's profile capability (`api` null) there is none of
 // it and nothing is asked.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { later } from "../../components/later";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { successNotice, type Notice } from "../../lib/notice";
-import { MyProfile, type MyProfileLook } from "./MyProfile";
+import type { MyProfileLook } from "./MyProfile";
 import type { MyProfileApi, MyProfileRead } from "./myProfileApi";
 import type { PlanTag } from "./PlanTags";
+
+export const MyProfile = later(() => import("./MyProfile").then((module) => module.MyProfile));
 
 export function useMyProfile({ api, notify, readXConnected, onConnectX, onOpenGallery, look = null, plan = null }: {
   api: MyProfileApi | null; notify: (notice: Notice) => void;

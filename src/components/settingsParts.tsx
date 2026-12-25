@@ -1,7 +1,8 @@
-// Small pieces shared by the panes of Settings. Looks come from the design system (system.css) and settings-panel.css.
+// Small pieces shared by the panes of Settings, and by the store's terms outside it; that is why the sheet of Settings comes with them.
 import type { ComponentProps, ReactNode } from "react";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";
 import { Field } from "../design-system/components";
+import "./settings-panel.css";
 
 /** The system's sunk field with what an account form needs (password, one-time codes). */
 export const SettingsField = ({ placeholder, type = "text", ...field }: Omit<ComponentProps<typeof Field>, "label" | "placeholder"> & { placeholder: string }) =>

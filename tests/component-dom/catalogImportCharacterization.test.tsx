@@ -7,7 +7,7 @@
 //  I1 audio con éxito        I2 portada + PROJECT (y WAV)     I3 incierto/bloqueado/agotado: NO se reenvía (C7.8)
 //  I4 rechazo del Cloud      I5 cancelar revisión / sin archivo   I6 dos importaciones seguidas   I7 secuencia visible de la tarjeta
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/lib/dialog", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../src/lib/dialog")>()), appAlert: vi.fn(async () => {}) }));
 // La revisión usa el Shell, la cabecera y el Drawer reales. jsdom no necesita dibujar las tarjetas.
@@ -24,6 +24,9 @@ import { cipherSizeOf } from "../../src/features/library/catalog/catalogFileCiph
 import { platform } from "../../src/platform";
 import { mountEditHarness, mp3, wav, type EditHarness } from "../helpers/catalogEditHarness";
 import { fakeImporter, reviewBeat } from "../helpers/catalogImportHarness";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

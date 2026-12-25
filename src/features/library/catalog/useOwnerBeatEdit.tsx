@@ -5,12 +5,14 @@
 import { useMemo, type ReactNode } from "react";
 import type { Beat } from "../../../types";
 import type { EditConflictPort } from "../../../components/EditConflict";
+import { later } from "../../../components/later";
 import { successNotice, type Notice } from "../../../lib/notice";
 import { socialApi } from "../../social/socialApi";
-import { BeatHistory } from "./BeatHistory";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import type { CatalogHistoryApi } from "./catalogHistoryApi";
 import { beatFromCatalogDetail } from "./catalogMutations";
+
+export const BeatHistory = later(() => import("./BeatHistory").then((module) => module.BeatHistory));
 
 /** A collaborator's public name: friends only (a grant needs a friendship), read once and kept while the gallery is open. */
 function friendNames(): (userId: string) => Promise<string | null> {

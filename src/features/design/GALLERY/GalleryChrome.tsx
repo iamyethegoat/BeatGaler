@@ -3,18 +3,20 @@
 import { memo, useMemo } from "react";
 import type { ReactNode } from "react";
 import TagNavigation, { type FixedTag } from "./TagNavigation";
+import { later } from "../../../components/later";
 import { Button } from "../../../design-system/components";
 import { GalleryTools, type SortKey } from "../../library/shell/GalleryTools";
 import { PlacesMenu } from "../../library/shell/HeaderMenus";
-import { InboxLayer } from "../../social/inbox/InboxObject";
-import { PeoplePlace } from "../../social/people/PeoplePlace";
-import { useSocialView } from "../../social/socialView";
+import { InboxLayer } from "../../social/inbox/InboxLayer";
+import { socialView, useSocialView } from "../../social/socialView";
 import type { CatalogOrder } from "../../library/catalog/catalogApi";
 import type { Beat } from "../../../types";
 // The page's styles come here, after every control's own, as they always did (GalleryHeader takes the same files).
 import { GalleryHeader } from "../../library/shell/GalleryHeader";
 
 export { GalleryHeader };
+
+export const PeoplePlace = later(() => import("../../social/people/PeoplePlace").then((module) => module.PeoplePlace));
 
 export interface GalleryChromeScope {
   acquireInbox?: import("../../social/inbox/useInboxPlayer").AcquireInbox;
@@ -67,7 +69,7 @@ export function GalleryTags({scope}: {scope: GalleryChromeScope}) {
 export function GalleryLayers({scope, places}: {scope: GalleryChromeScope; places: ReactNode}) {
   const { place } = useSocialView();
   return <>
-    {place === "people" && <PeoplePlace header={<GalleryHeader>{places}{scope.account}</GalleryHeader>} />}
+    {place === "people" && <PeoplePlace header={<GalleryHeader>{places}{scope.account}</GalleryHeader>} onClose={() => socialView.go("gallery")} />}
     <InboxLayer acquire={scope.acquireInbox} file={scope.inboxFile} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} cowork={scope.cowork} onCoworkAccepted={scope.refreshShared} />
   </>;
 }

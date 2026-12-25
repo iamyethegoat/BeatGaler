@@ -5,13 +5,16 @@
 // page, adds beats from the Gallery in Select and comes back with a reload. The owner's routes are a fake that follows §3.2.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { dragBeat } from "../helpers/beatDrag";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 const confirm = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../../src/lib/dialog", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../src/lib/dialog")>()), appConfirm: confirm }));

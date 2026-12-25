@@ -11,7 +11,7 @@ import { socialView } from "../../src/features/social/socialView";
 import { mount, stubPhoneMedia } from "./phoneMedia";
 
 vi.mock("../../src/features/social/inboxSummary", () => ({ useInboxSummary: () => ({ status: "on", unread: 0 }), inboxSummary: () => ({ setInboxOpen() {} }) }));
-vi.mock("../../src/features/social/inbox/InboxObject", () => ({ InboxLayer: () => null }));
+vi.mock("../../src/features/social/inbox/InboxLayer", () => ({ InboxLayer: () => null }));
 vi.mock("../../src/features/social/people/PeoplePlace", () => ({ PeoplePlace: () => "People is open" }));
 
 afterEach(() => { vi.unstubAllGlobals(); act(() => socialView.go("gallery")); });

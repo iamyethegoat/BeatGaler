@@ -5,7 +5,7 @@
 // virtualizadas desde el store acotado, selección por toggle y aviso condicional.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LibraryCompositionGate, type LibraryCompositionState } from "../../src/features/library/catalog/LibraryCompositionGate";
 import { createCatalogServices, useLibraryComposition } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
@@ -14,6 +14,9 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { platform } from "../../src/platform";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let roots: Root[] = [];

@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Button, GlassObject, List, Row } from "../../../design-system/components";
 import { FloatingNotice } from "../../../components/FloatingNotice";
-import { ObjectLayer } from "../../../components/ObjectLayer";
 import { errorNotice, successNotice } from "../../../lib/notice";
 import type { Notice } from "../../../lib/notice";
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
@@ -21,8 +20,8 @@ import { coworkErrorText } from "../cowork/coworkText";
 import { useCoworkAnswers } from "../cowork/useCoworkAnswers";
 import { actionKeys, socialApi, socialErrorText } from "../socialApi";
 import type { Notification, SocialApi } from "../socialApi";
-import { inboxSummary, useInboxSummary } from "../inboxSummary";
-import { socialView, useSocialView } from "../socialView";
+import { inboxSummary } from "../inboxSummary";
+import { socialView } from "../socialView";
 import { userAvatar } from "../userAvatar";
 import { useInboxPlayer, type AcquireInbox, type InboxFile } from "./useInboxPlayer";
 import { openSales } from "../../store/seller/storeReturn";
@@ -35,7 +34,7 @@ const LABEL: Record<InboxAction, string> = { ACCEPT: "Accept", DECLINE: "Decline
 const bySeq = (a: Notification, b: Notification) => b.seq - a.seq;
 const Title = ({ parts }: { parts: TitlePart[] }) => <span style={{ fontWeight: 500 }}>{parts.map((part, index) => typeof part === "string" ? part : <b key={index}>{part.bold}</b>)}</span>;
 
-type InboxPorts = {
+export type InboxPorts = {
   acquire?: AcquireInbox;
   /** Downloads a received beat: the MP3 with its tags and cover. */ file?: InboxFile;
   pauseGallery?: () => void;
@@ -198,17 +197,5 @@ export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, 
       </GlassObject>
       <FloatingNotice notice={notice} onDismiss={() => setNotice(null)} />
     </>
-  );
-}
-
-/** The Inbox over whatever page is open, while the social view says it is open. */
-export function InboxLayer(props: InboxPorts) {
-  const { inbox } = useSocialView();
-  const social = useInboxSummary().status === "on";
-  if (!inbox) return null;
-  return (
-    <ObjectLayer kind="social" onClose={socialView.closeInbox}>
-      <InboxObject {...props} social={social} onClose={socialView.closeInbox} onChanged={() => inboxSummary().refresh()} />
-    </ObjectLayer>
   );
 }

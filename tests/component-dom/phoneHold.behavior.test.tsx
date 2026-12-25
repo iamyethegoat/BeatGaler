@@ -4,7 +4,7 @@
 // menu with nothing lifted. A finger that scrolls or starts at the screen's edge never lifts a card, and on a computer there is neither
 // that menu nor the tray, nor is the name asked first. The catalog and the folders are doubles that follow the contract.
 import React, { act } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
@@ -12,6 +12,9 @@ import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeComm
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { folderId, json, ola4Server, profileOf } from "../helpers/ola4FakeServer";
 import { mount, stubPhoneMedia } from "./phoneMedia";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 const BASE = "https://cloud.invalid/api";
 const F1 = folderId(1);

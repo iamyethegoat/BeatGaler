@@ -4,7 +4,7 @@
 // the beta price on the plan cards; the owner's row that creates links; and the «Beta» label beside BeatGaler's name.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ plan: vi.fn(), claim: vi.fn(), links: vi.fn(), create: vi.fn(), order: [] as string[] }));
 vi.mock("../../src/features/auth/accountApi", async (original) => ({ ...(await original<object>()),
@@ -22,6 +22,9 @@ import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import LandingPage from "../../src/features/design/LANDING/LandingPage";
 import type { BeatGalerAccount, BeatGalerPlanDefinition } from "../../src/features/auth/accountTypes";
 import { mountEditHarness, type EditHarness } from "../helpers/catalogEditHarness";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const at = (iso: string) => Date.parse(iso);

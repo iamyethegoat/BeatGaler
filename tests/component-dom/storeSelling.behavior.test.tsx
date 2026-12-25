@@ -5,7 +5,7 @@
 import { createRequire } from "node:module";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import { inboxRow } from "../../src/features/social/inbox/inboxRows";
@@ -23,6 +23,9 @@ import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeComm
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { notice } from "../helpers/socialFakeApi";
 import { sellerOf, storeServer, type FakeStoreBeat } from "../helpers/storeFakeServer";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const LIB = { era: "era-fake", epoch: "1" };
