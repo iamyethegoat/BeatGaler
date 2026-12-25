@@ -365,9 +365,22 @@ async function assembleServerCatalog({ ctx, env, onGatewayConfigured, keyring = 
     }, 3000);
     if (typeof timer.unref === 'function') timer.unref();
   }
-  console.log(
-    `[catalog] native=${authority ? 'enabled' : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'} social=${social ? 'on' : 'off'} history=${history ? 'on' : 'off'} cowork=${cowork ? 'on' : 'off'} looks=${looks ? 'on' : 'off'}${store ? ` store=${store.paymentsConfigured ? 'on' : 'no-payments'}` : ''}`,
-  );
+  const on = (service) => (service ? 'on' : 'off');
+  const mounted = [
+    `native=${authority ? 'enabled' : 'not-mounted'}`,
+    `cursor-keys=${queries ? queries.keySource : 'n/a'}`,
+    `gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'}`,
+    `journal=${journalDir ? 'file' : 'none'}`,
+    `drawers=${on(drawers)}`,
+    `doors=${on(doors)}`,
+    `share=${on(doors?.sharePublic)}`,
+    `social=${on(social)}`,
+    `history=${on(history)}`,
+    `cowork=${on(cowork)}`,
+    `looks=${on(looks)}`,
+    ...(store ? [`store=${store.paymentsConfigured ? 'on' : 'no-payments'}`] : []),
+  ];
+  console.log(`[catalog] ${mounted.join(' ')}`);
   return {
     authority,
     queries,
