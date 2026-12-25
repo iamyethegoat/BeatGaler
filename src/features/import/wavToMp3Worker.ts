@@ -1,5 +1,6 @@
 // Converts one WAV off the main thread: the page stays responsive and a hidden tab does not slow it down.
 import { UnconvertibleWavError } from "./unconvertibleWavError";
+import type { Block } from "./resample";
 import { wavToMp3 } from "./wavToMp3";
 
 export type WavToMp3Message =
@@ -8,7 +9,7 @@ export type WavToMp3Message =
   | { readonly type: "error"; readonly message: string; readonly final: boolean };
 
 const scope = self as unknown as {
-  onmessage: ((event: MessageEvent<Blob>) => void) | null;
+  onmessage: ((event: MessageEvent<Blob | Block>) => void) | null;
   postMessage(message: WavToMp3Message, transfer?: Transferable[]): void;
 };
 const isFinal = (cause: unknown) => cause instanceof UnconvertibleWavError || (cause instanceof DOMException && cause.name === "EncodingError");
