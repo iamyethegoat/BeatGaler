@@ -131,7 +131,7 @@ function createPersistentCheckoutService({
     }
   }
 
-  // E5 §8: the actor (userId + session hash) is admitted on the external client BEFORE anything is created in Polar,
+  // The actor (userId + session hash) is admitted on the external client BEFORE anything is created in Polar,
   // and again before any URL is delivered. The provider receives the email of the first admission; a second admission
   // that fails, or that sees another email, delivers nothing (the row stays as it is and is reconciled).
   async function admit(client, actor) {
@@ -207,7 +207,10 @@ function createPersistentCheckoutService({
     }
   }
 
-  async function createSession({ actor, request, successUrl, returnUrl }) {
+  const priceChanged = () => new PersistentCheckoutError('The price changed. Check it and try again.', 'BILLING_OFFER_PRICE_CHANGED');
+
+  /** What the buyer asks for, checked before anything is locked or created. */
+  function readRequest({ actor, request, successUrl, returnUrl }) {
     const userId = requiredText(actor?.userId, 'authenticated user id');
     requiredText(actor?.sessionHash, 'authenticated session', /^[0-9a-f]{64}$/);
     const requestId = requiredText(
@@ -237,9 +240,8 @@ function createPersistentCheckoutService({
     if ((seen !== null && !Number.isSafeInteger(seen)) || (seen === null && offer.priceFromProvider)) {
       throw new PersistentCheckoutError('The price shown is required.', 'BILLING_CHECKOUT_INVALID_REQUEST');
     }
-    // Inside the beta discount window an offer may have a second price, for beta testers alone (decided under the lock below).
+    // Inside the beta discount window an offer may have a second price, for beta testers alone (decided under the user's lock).
     const betaPrice = discountOpen(new Date(now()).getTime()) && typeof adapter.betaPrice === 'function' ? adapter.betaPrice(offer.id) : null;
-    const priceChanged = () => new PersistentCheckoutError('The price changed. Check it and try again.', 'BILLING_OFFER_PRICE_CHANGED');
     if (seen !== null && seen !== offer.amountMinor && seen !== betaPrice?.amountMinor) throw priceChanged();
 
     const requestHash = checkoutRequestHash({
@@ -248,47 +250,149 @@ function createPersistentCheckoutService({
       successUrl: normalizedSuccessUrl,
       returnUrl: normalizedReturnUrl,
     });
+    return {
+      userId, sessionHash: actor.sessionHash, requestId, requestHash, offer, seen, betaPrice,
+      successUrl: normalizedSuccessUrl, returnUrl: normalizedReturnUrl,
+    };
+  }
+
+  /** This request, if it was made before, and the attempt of the user that may still be paid (it can be the same one). */
+  async function findAttempts(client, { userId, requestId, requestHash }) {
+    const { rows } = await client.query(`
+      SELECT *
+      FROM billing_checkout_requests
+      WHERE user_id=$1 AND (request_id=$2 OR state = ANY($3::text[]))
+    `, [userId, requestId, UNRESOLVED_STATES]);
+    // Read after the requests: a payment applied meanwhile completes its request and adds the subscription together.
+    await assertNoLiveSubscription(client, userId);
+
+    if (rows.some(row => row.provider !== PROVIDER || row.provider_environment !== providerEnvironment)) {
+      throw new PersistentCheckoutError(
+        'Checkout request belongs to another provider environment.',
+        'BILLING_CHECKOUT_ENVIRONMENT_MISMATCH',
+      );
+    }
+    const existing = rows.find(row => row.request_id === requestId);
+    if (existing && existing.request_hash_sha256 !== requestHash) {
+      throw new PersistentCheckoutError(
+        'requestId was already used with different checkout parameters.',
+        'BILLING_CHECKOUT_REQUEST_CONFLICT',
+      );
+    }
+    if (existing && !UNRESOLVED_STATES.includes(existing.state)) throw closedRequest(requestId, existing.state);
+    return { existing, unresolved: rows.find(row => UNRESOLVED_STATES.includes(row.state)) };
+  }
+
+  const closedRequest = (requestId, state) => new PersistentCheckoutError(
+    `Checkout request is already ${state.toLowerCase()}. Use a new requestId for a new logical attempt.`,
+    `BILLING_CHECKOUT_${state}`,
+    { requestId, state },
+  );
+
+  /** Writes the attempt down, asks Polar for its page and stores the answer. `replaced`: the open attempt it takes the place of. */
+  async function openAttempt(client, wanted, { email, betaTester, replaced }) {
+    const { userId, requestId } = wanted;
+    if (replaced) await closeAttempt(client, replaced, 'BILLING_CHECKOUT_REPLACED');
+    await client.query(`
+      INSERT INTO billing_checkout_requests(
+        user_id,request_id,offer_id,request_hash_sha256,provider,provider_environment,state,created_at,updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,'CREATING',now(),now())
+    `, [userId, requestId, wanted.offer.id, wanted.requestHash, PROVIDER, providerEnvironment]);
+
+    let checkout;
+    try {
+      checkout = await raceProvider(adapter.createCheckout({
+        offerId: wanted.offer.id,
+        userId,
+        email,
+        betaTester,
+        successUrl: wanted.successUrl,
+        returnUrl: wanted.returnUrl,
+      }));
+    } catch (error) {
+      throw await creationFailed(client, wanted, replaced, error);
+    }
+
+    const checkoutId = requiredText(checkout?.id, 'provider checkout id');
+    const checkoutUrl = normalizeProviderCheckoutUrl(checkout?.url);
+    try {
+      const saved = await client.query(`
+        UPDATE billing_checkout_requests
+        SET state='OPEN',
+            provider_checkout_id=$3,
+            checkout_url=$4,
+            expires_at=$5,
+            last_error_code=NULL,
+            updated_at=now()
+        WHERE user_id=$1 AND request_id=$2 AND state='CREATING'
+        RETURNING *
+      `, [
+        userId,
+        requestId,
+        checkoutId,
+        checkoutUrl,
+        checkout?.expiresAt ? new Date(checkout.expiresAt) : null,
+      ]);
+      if (saved.rowCount !== 1) {
+        throw new Error('checkout request state changed before provider result could be persisted');
+      }
+      await persistCustomerBestEffort(client, userId);
+      return publicRow(saved.rows[0]);
+    } catch (error) {
+      throw new PersistentCheckoutError(
+        'Checkout was created externally but its local persistence is uncertain.',
+        'BILLING_CHECKOUT_PERSISTENCE_UNCERTAIN',
+        { requestId, state: 'CREATING' },
+        error,
+      );
+    }
+  }
+
+  // Polar did not answer with a page. When it may have created one anyway the attempt stays AMBIGUOUS and is reconciled.
+  async function creationFailed(client, { userId, requestId }, replaced, error) {
+    const ambiguous = providerFailureCouldHaveCreatedCheckout(error);
+    const nextState = ambiguous ? 'AMBIGUOUS' : 'FAILED';
+    const errorCode = safeProviderErrorCode(error);
+    await client.query(`
+      UPDATE billing_checkout_requests
+      SET state=$3, last_error_code=$4, updated_at=now()
+      WHERE user_id=$1 AND request_id=$2 AND state='CREATING'
+    `, [userId, requestId, nextState, errorCode]).catch(() => {});
+    // Nothing took its place: the checkout that was open can be used again.
+    if (replaced && !ambiguous) {
+      await client.query(`
+        UPDATE billing_checkout_requests SET state='OPEN', last_error_code=NULL, updated_at=now()
+        WHERE user_id=$1 AND request_id=$2 AND state='EXPIRED'
+      `, [userId, replaced.request_id]).catch(() => {});
+    }
+    return new PersistentCheckoutError(
+      ambiguous
+        ? 'Checkout provider result is uncertain and must be reconciled.'
+        : 'Checkout could not be created.',
+      ambiguous ? 'BILLING_CHECKOUT_AMBIGUOUS'
+        : errorCode === 'BILLING_OFFER_PRICE_CHANGED' ? errorCode : providerRejection(error) ?? 'BILLING_CHECKOUT_PROVIDER_REJECTED',
+      { requestId, state: nextState },
+      error,
+    );
+  }
+
+  async function createSession(input) {
+    const wanted = readRequest(input);
+    const { userId, requestId, offer, seen, betaPrice } = wanted;
+    const actor = { userId, sessionHash: wanted.sessionHash };
 
     return withUserLock(userId, async client => {
-      const first = await admit(client, { userId, sessionHash: actor.sessionHash });
+      const first = await admit(client, actor);
       const email = first.email == null ? null : requiredText(first.email, 'authenticated user email');
       await loadCustomerOwnership(client, userId);
 
-      const { rows } = await client.query(`
-        SELECT *
-        FROM billing_checkout_requests
-        WHERE user_id=$1 AND (request_id=$2 OR state = ANY($3::text[]))
-      `, [userId, requestId, UNRESOLVED_STATES]);
-      // Read after the requests: a payment applied meanwhile completes its request and adds the subscription together.
-      await assertNoLiveSubscription(client, userId);
-
-      if (rows.some(row => row.provider !== PROVIDER || row.provider_environment !== providerEnvironment)) {
-        throw new PersistentCheckoutError(
-          'Checkout request belongs to another provider environment.',
-          'BILLING_CHECKOUT_ENVIRONMENT_MISMATCH',
-        );
-      }
-      const existing = rows.find(row => row.request_id === requestId);
-      if (existing && existing.request_hash_sha256 !== requestHash) {
-        throw new PersistentCheckoutError(
-          'requestId was already used with different checkout parameters.',
-          'BILLING_CHECKOUT_REQUEST_CONFLICT',
-        );
-      }
-      const closedRequest = state => new PersistentCheckoutError(
-        `Checkout request is already ${state.toLowerCase()}. Use a new requestId for a new logical attempt.`,
-        `BILLING_CHECKOUT_${state}`,
-        { requestId, state },
-      );
-      if (existing && !UNRESOLVED_STATES.includes(existing.state)) throw closedRequest(existing.state);
-
+      const { existing, unresolved } = await findAttempts(client, wanted);
       let replaced = null;
-      const unresolved = rows.find(row => UNRESOLVED_STATES.includes(row.state));
       if (unresolved) {
         const open = await settleUnresolved(client, unresolved);
-        if (!open && unresolved === existing) throw closedRequest('EXPIRED');
+        if (!open && unresolved === existing) throw closedRequest(requestId, 'EXPIRED');
         // The same purchase (offer, price, addresses) goes back to its open checkout, also from another tab or browser.
-        if (open && unresolved.request_hash_sha256 === requestHash) {
+        if (open && unresolved.request_hash_sha256 === wanted.requestHash) {
           return deliver(client, actor, first, publicRow(unresolved, { recovered: true }));
         }
         // Another plan or price replaces it. Its page can still be paid, and that payment is applied like any other; Polar refuses
@@ -300,85 +404,7 @@ function createPersistentCheckoutService({
       const betaTester = Boolean(betaPrice) && await isBetaTester(client, userId);
       if (seen !== null && seen !== (betaTester ? betaPrice.amountMinor : offer.amountMinor)) throw priceChanged();
 
-      if (replaced) await closeAttempt(client, replaced, 'BILLING_CHECKOUT_REPLACED');
-      await client.query(`
-        INSERT INTO billing_checkout_requests(
-          user_id,request_id,offer_id,request_hash_sha256,provider,provider_environment,state,created_at,updated_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,'CREATING',now(),now())
-      `, [userId, requestId, offer.id, requestHash, PROVIDER, providerEnvironment]);
-
-      let checkout;
-      try {
-        checkout = await raceProvider(adapter.createCheckout({
-          offerId: offer.id,
-          userId,
-          email,
-          betaTester,
-          successUrl: normalizedSuccessUrl,
-          returnUrl: normalizedReturnUrl,
-        }));
-      } catch (error) {
-        const ambiguous = providerFailureCouldHaveCreatedCheckout(error);
-        const nextState = ambiguous ? 'AMBIGUOUS' : 'FAILED';
-        const errorCode = safeProviderErrorCode(error);
-        await client.query(`
-          UPDATE billing_checkout_requests
-          SET state=$3, last_error_code=$4, updated_at=now()
-          WHERE user_id=$1 AND request_id=$2 AND state='CREATING'
-        `, [userId, requestId, nextState, errorCode]).catch(() => {});
-        // Nothing took its place: the checkout that was open can be used again.
-        if (replaced && !ambiguous) {
-          await client.query(`
-            UPDATE billing_checkout_requests SET state='OPEN', last_error_code=NULL, updated_at=now()
-            WHERE user_id=$1 AND request_id=$2 AND state='EXPIRED'
-          `, [userId, replaced.request_id]).catch(() => {});
-        }
-        throw new PersistentCheckoutError(
-          ambiguous
-            ? 'Checkout provider result is uncertain and must be reconciled.'
-            : 'Checkout could not be created.',
-          ambiguous ? 'BILLING_CHECKOUT_AMBIGUOUS'
-            : errorCode === 'BILLING_OFFER_PRICE_CHANGED' ? errorCode : providerRejection(error) ?? 'BILLING_CHECKOUT_PROVIDER_REJECTED',
-          { requestId, state: nextState },
-          error,
-        );
-      }
-
-      const checkoutId = requiredText(checkout?.id, 'provider checkout id');
-      const checkoutUrl = normalizeProviderCheckoutUrl(checkout?.url);
-      let opened;
-      try {
-        const saved = await client.query(`
-          UPDATE billing_checkout_requests
-          SET state='OPEN',
-              provider_checkout_id=$3,
-              checkout_url=$4,
-              expires_at=$5,
-              last_error_code=NULL,
-              updated_at=now()
-          WHERE user_id=$1 AND request_id=$2 AND state='CREATING'
-          RETURNING *
-        `, [
-          userId,
-          requestId,
-          checkoutId,
-          checkoutUrl,
-          checkout?.expiresAt ? new Date(checkout.expiresAt) : null,
-        ]);
-        if (saved.rowCount !== 1) {
-          throw new Error('checkout request state changed before provider result could be persisted');
-        }
-        await persistCustomerBestEffort(client, userId);
-        opened = publicRow(saved.rows[0]);
-      } catch (error) {
-        throw new PersistentCheckoutError(
-          'Checkout was created externally but its local persistence is uncertain.',
-          'BILLING_CHECKOUT_PERSISTENCE_UNCERTAIN',
-          { requestId, state: 'CREATING' },
-          error,
-        );
-      }
-      return deliver(client, actor, first, opened);
+      return deliver(client, actor, first, await openAttempt(client, wanted, { email, betaTester, replaced }));
     });
   }
 
