@@ -37,8 +37,6 @@ const store = {
   },
   async order(orderId, { status, refund_state: refund = null }) {
     await pool.query('UPDATE store_orders SET status = $2, refund_state = $3, paid_at = CASE WHEN $2 = \'PAID\' THEN now() ELSE paid_at END WHERE order_id = $1', [orderId, status, refund]);
-    // El disparador usa el reloj de la base; estas pruebas llevan el suyo.
-    await pool.query("UPDATE store_order_taxes SET next_attempt_at = 'epoch' WHERE order_id = $1 AND state = 'BACK' AND problem = 'LICENSE_REFUNDED'", [orderId]);
   },
   row: (orderId) => one('SELECT * FROM store_order_taxes WHERE order_id = $1', [orderId]),
   events: async (orderId) => (await pool.query('SELECT kind FROM store_order_events WHERE order_id = $1 ORDER BY event_seq', [orderId])).rows.map((r) => r.kind),
