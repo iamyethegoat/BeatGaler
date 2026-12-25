@@ -98,12 +98,16 @@ async function openBrowser(device, name) {
     }
   }
   const exists = (selector) => browser.$(selector).isExisting();
-  /** Pulsa el primer control visible y activo que empieza por ese texto (o con esa etiqueta). */
+  /** Pulsa el control activo que se llama así (o empieza así) y que una persona podría pulsar: nada lo tapa. */
   const press = (text) => waitFor(() => ex((wanted) => {
-    const usable = (node) => { const box = node.getBoundingClientRect(); return box.width > 0 && box.height > 0 && !node.disabled; };
     const names = (node) => [node.getAttribute('aria-label') || '', node.textContent || ''].map((name) => name.trim());
-    const all = [...document.querySelectorAll('button, a, [role="menuitem"]')].filter(usable);
-    const node = all.find((item) => names(item).includes(wanted)) || all.find((item) => names(item).some((name) => name.startsWith(wanted)));
+    const all = [...document.querySelectorAll('button, a, [role="menuitem"]')].filter((node) => !node.disabled);
+    const same = all.filter((node) => names(node).includes(wanted));
+    const node = [...same, ...all.filter((item) => names(item).some((name) => name.startsWith(wanted)))].find((item) => {
+      item.scrollIntoView({ block: 'nearest' });
+      const box = item.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && item.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    });
     node?.click();
     return Boolean(node);
   }, text), `el botón «${text}»`, 20_000);
