@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { createCatalogCli, HELP } = require('../../operator/catalog-cli.js');
+const { listMigrations } = require('../../postgres-migrations');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-catalog-cli-'));
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -41,6 +42,14 @@ test('ayuda y uso: sin comando o con uno retirado → USAGE sin tocar la base', 
   for (const old of ['inspect', 'activate', 'reset', 'rebind-chat']) await rejects(c.run([old]), 'USAGE');
   assert.equal(pool.statements.length, 0);
   assert.equal(c.describeError(new Error('x')).exit_code, 4);
+});
+
+test('migrations: solo lectura; dice las de esta release que la base no tiene', async () => {
+  const known = listMigrations();
+  const pool = fakePool((sql) => /FROM schema_migrations/.test(sql) ? { rows: known.slice(0, -1).map((m) => ({ version: m.version })) } : undefined);
+  const { result } = await createCatalogCli({ pool }).run(['migrations']);
+  assert.deepEqual(result, { command: 'migrations', applied: known.length - 1, pending: [known.at(-1).name] });
+  assert.equal(pool.statements[0], 'BEGIN READ ONLY');
 });
 
 test('readiness: solo lectura; puertas COWORK sin permiso, archivos sin historial íntegro y delegadas en vuelo, filtrado por --user', async () => {

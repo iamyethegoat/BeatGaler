@@ -1,5 +1,6 @@
 'use strict';
-// CLI de operador del catálogo: `allow-bots` amplía la lista de bots de transporte y `readiness` dice si la base admite el historial.
+// CLI de operador del catálogo: `allow-bots` amplía la lista de bots de transporte, `readiness` dice si la base admite el historial y
+// `migrations`, qué migraciones de esta release le faltan a la base.
 // En producción, «beatgaler-start native <comando>». Telegram nunca se consulta ni se escribe desde aquí.
 // Toda comprobación corre dentro de la misma transacción que escribe; sin --apply la transacción es READ ONLY.
 const crypto = require('crypto');
@@ -7,6 +8,7 @@ const { canonicalJson, sha256Hex } = require('../catalog/authority');
 const { databaseUrlArg, operatorSsl } = require('./database-url-arg');
 const { OperatorError, usage, stop, ID_RE, parseArgs, requireText, loadManifest } = require('./cli-args');
 const { historyReadiness } = require('./history-readiness');
+const { listMigrations } = require('../postgres-migrations');
 
 const HELP = `catalog-cli — CLI de operador del catálogo PostgreSQL
 
@@ -21,6 +23,8 @@ Comandos:
   readiness [--user <id>]
       Solo lectura. Antes de encender el historial o Cowork, lista puertas COWORK sin permiso, archivos vigentes que fallarían la
       comprobación de historial (BGN04 al editar) y operaciones delegadas en vuelo (state CLEAR | REVIEW | NOT_MIGRATED).
+  migrations
+      Solo lectura. Las migraciones de esta release que la base no tiene aplicadas (pending). La usa deploy/aws/rollback-release.sh.
   allow-bots --manifest <allow-bots.json> [--apply]
       Amplía la lista de bots de transporte permitidos de la activación existente (catalog_native_activation.transport_bot_ids),
       en una transacción con la tabla bloqueada: exige la activación con el mismo environment_id; cada bot que falta debe
@@ -71,6 +75,12 @@ function createCatalogCli({ pool, randomUUID = () => crypto.randomUUID() } = {})
   async function readiness(flags) {
     const report = await withTx(false, (client) => historyReadiness(client, { userId: flags.user ?? null }));
     return { exitCode: 0, result: { command: 'readiness', user: flags.user ?? null, ...report } };
+  }
+
+  async function migrations() {
+    const applied = await withTx(false, async (client) => new Set((await client.query('SELECT version FROM schema_migrations')).rows.map((r) => r.version)));
+    const pending = listMigrations().filter((m) => !applied.has(m.version)).map((m) => m.name);
+    return { exitCode: 0, result: { command: 'migrations', applied: applied.size, pending } };
   }
 
   // manifest_sha256 no cambia: identifica el manifiesto con el que se activó el entorno; la ampliación queda en audit_events.
@@ -136,9 +146,10 @@ function createCatalogCli({ pool, randomUUID = () => crypto.randomUUID() } = {})
     const parsed = parseArgs(argv);
     const command = parsed._[0];
     if (parsed.flags.help || command === 'help') return { exitCode: 0, result: { help: HELP } };
-    if (!command) throw usage('a command is required (readiness | allow-bots | --help)');
+    if (!command) throw usage('a command is required (readiness | migrations | allow-bots | --help)');
     if (parsed._.length > 1) throw usage(`unexpected positional arguments: ${parsed._.slice(1).join(' ')}`);
     if (command === 'readiness') return readiness(parsed.flags);
+    if (command === 'migrations') return migrations();
     if (command === 'allow-bots') return allowBots(parsed.flags);
     throw usage(`unknown command "${command}"`);
   }
