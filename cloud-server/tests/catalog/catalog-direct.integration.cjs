@@ -305,6 +305,18 @@ test('una subida larga y viva no se toca: mientras su sesión renueve la clave, 
     await drain(m.worker, pool, lib);
     assert.equal((await m.ops.getOperation({ userId: lib.userId, operationId: op.operationId })).status, 'COMMITTED');
 
+    // Un recibo que costó guardar deja su ticket UNCERTAIN, pero su parte ya no lo está: la otra puede seguir enviándose durante horas.
+    lib.session = await openSession(m, lib.userId, webOf('two'));
+    const two = await m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { kind: 'IMPORT', metadata: { name: 'Two' },
+      parts: [part('m0', master, 'MASTER', 'MASTER'), part('p0', Buffer.alloc(900, 6), 'PROJECT', 'PROJECT')] } });
+    await sendPartDirect(m, lib, two.operationId, 'm0', master);
+    await pool.query("UPDATE catalog_transfer_capabilities SET outcome = 'UNCERTAIN', last_error = 'RECEIPT_PERSIST_FAILED' WHERE operation_id = $1", [two.operationId]);
+    await m.direct.issueSendTicket({ ...(await tk(m, lib)), operationId: two.operationId, partKey: 'p0' });
+    await age(pool, lib, two.operationId, 3);
+    await alive(lib.session.sessionId);
+    await sweeps(m, 0);
+    await m.ops.cancelOperation({ ...hdrOf(lib), operationId: two.operationId });
+
     lib.session = await openSession(m, lib.userId, webOf('uncertain'));
     const lost = await m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', master, 'MASTER', 'MASTER')], metadata: { name: 'Lost' } } });
     const u = await m.direct.issueSendTicket({ ...lib.session, ...hdrOf(lib), operationId: lost.operationId, partKey: 'm0' });

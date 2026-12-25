@@ -74,12 +74,19 @@ fi
 
 rollback() {
   # Sin vuelta atrás automática: se para todo y decide quien despliega.
+  trap - ERR
   log "STOP-APPROVAL: $1 — servicios parados, sin rollback automático."
   systemctl stop beatgaler-catalog-worker beatgaler-cloud || true
-  log "Volver a la previa: bash scripts/aws/server.sh rollback $(basename "$PREV_CLOUD"); respaldo de unidades en $BK"
+  local next="rollback $(basename "$PREV_CLOUD")"
+  if [ "$(readlink -f "$CR/current")" = "$PREV_CLOUD" ]; then # no llegó a cambiar de release: basta con arrancar la que había
+    [ ! -f "$BK/beatgaler-start" ] || cp -a "$BK/beatgaler-start" /usr/local/bin/beatgaler-start
+    next=restart
+  fi
+  log "Volver a la previa: bash scripts/aws/server.sh $next; respaldo de unidades en $BK"
   exit 9
 }
 
+trap 'rollback "falló la línea $LINENO"' ERR
 systemctl stop beatgaler-catalog-worker beatgaler-cloud
 if [ "$NEED_STATE" = 1 ]; then
   install -d -o ec2-user -g ec2-user -m 0750 "$STATE" "$STATE/diagnostics"
@@ -101,6 +108,7 @@ systemctl daemon-reload
 ln -sfn "$NEW" "$CR/current.tmp" && mv -T "$CR/current.tmp" "$CR/current"
 ln -sfn "$WNEW" "$WR/current.tmp" && mv -T "$WR/current.tmp" "$WR/current"
 systemctl start beatgaler-cloud
+trap - ERR
 for i in $(seq 1 45); do
   R=$(curl -fsS -m 3 http://127.0.0.1:4000/readyz 2>/dev/null || true)
   if echo "$R" | grep -q "\"sourceSha\":\"$SHA\"" && echo "$R" | grep -q '"status":"ready"'; then break; fi

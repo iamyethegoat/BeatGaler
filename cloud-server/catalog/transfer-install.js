@@ -31,7 +31,8 @@ const REJECTED = Object.freeze([
   'INPUT_INVALID',
 ]);
 const rejectionOf = (error) => {
-  if (error?.code === 'BGN04') return 'CATALOG_NATIVE_RULE'; // el mensaje está en borrado: no vuelve
+  // El mensaje está en borrado (0092): no vuelve. Otra regla nativa (un cajón sin abrir, un historial por reparar) puede arreglarse.
+  if (error?.code === 'BGN04') return error.message === 'message unavailable' ? 'CATALOG_NATIVE_RULE' : null;
   return REJECTED.includes(error?.code) ? error.code : null;
 };
 

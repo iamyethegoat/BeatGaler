@@ -61,7 +61,7 @@ function versionOf(outcome: Awaited<ReturnType<CoworkReplace>>, name: string): s
   const error = "error" in outcome ? outcome.error : null;
   if (outcome.status === "conflict") throw markEditConflict(error ?? new CatalogApiError(409, "VERSION_CONFLICT", "The beat changed meanwhile.", {}));
   if (outcome.status === "uncertain" || outcome.status === "timeout" || outcome.status === "blocked") throw Object.assign(new Error(pendingTransferNotice(name)), { pending: true });
-  throw new Error(`Not saved: ${error?.message ?? `the upload ended as ${outcome.status}`}. Your changes are still here.`);
+  throw new Error(`Not saved: ${(error?.message ?? `the upload ended as ${outcome.status}`).replace(/\.$/, "")}. Your changes are still here.`);
 }
 
 export function createCoworkBeatEdit({ cowork, read, historyKept = false, files = null, newKey = defaultIdempotencyKey }: {

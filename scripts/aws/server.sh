@@ -52,7 +52,9 @@ case "${1:-}" in
     run "set -e; cred=\$(systemctl show -p LoadCredential --value beatgaler-cloud | tr ' ' '\\n' | grep -m1 '^catalog-runtime-db.env:' || true); [ -n \"\$cred\" ] || cred=catalog-runtime-db.env:/etc/beatgaler/catalog-runtime-db.env; sudo systemd-run --quiet --wait --pipe --collect --uid=ec2-user --gid=ec2-user -p \"LoadCredential=\$cred\" /usr/local/bin/beatgaler-start $*" ;;
   rollback)
     [[ "${2:-}" =~ ^([0-9a-f]{12})?$ ]] || { echo "usage: server.sh rollback <sha12>" >&2; exit 64; }
-    run "sudo bash /home/ec2-user/BeatGaler-releases/current/deploy/aws/rollback-release.sh ${2:-}" ;;
+    # Va el de este commit: la release activa puede ser una anterior, que no lo trae.
+    script=$(git show HEAD:deploy/aws/rollback-release.sh | base64 | tr -d '\r\n')
+    run "set -e; f=\$(mktemp); echo $script | base64 -d > \$f; sudo bash \$f ${2:-}; rm -f \$f" ;;
   backup)
     # Mismo nombre que los despliegues anteriores (galer-cloud-prod-pre-<sha>), más la hora para no chocar.
     snap="$DB-pre-$(git rev-parse --short=12 HEAD)-$(date -u +%Y%m%d%H%M)"

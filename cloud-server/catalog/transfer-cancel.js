@@ -39,7 +39,7 @@ const EXPIRED_UNSENT_SQL = `(o.status IN ('PREPARED', 'TRANSFERRING')
 // clave de su sesión cada pocos minutos y eso alarga su arriendo; sin arriendo vigente el navegador no puede enviar nada, y otra sesión no
 // continúa el envío. Cuentan los arriendos del que sube (el dueño o el colaborador) que ya existían en la última actividad de la operación, y
 // los que sustituyen a otro (cambio de bot a mitad). El plazo pasa de sobra lo que vive una clave (15 min) y la mayor espera entre intentos (1 h).
-// Un envío que la pestaña ya informó como incierto no se reanuda: no espera a que se cierre.
+// Un envío que la pestaña ya informó como incierto no se reanuda: no espera a que se cierre, salvo que su recibo acabara llegando.
 const SILENT_FOR = "interval '2 hours'";
 const TICKETS = 'FROM catalog_transfer_capabilities c WHERE c.user_id = o.user_id AND c.operation_id = o.operation_id';
 const SILENT_SQL = `(EXISTS (SELECT FROM catalog_operation_parts p
@@ -47,7 +47,8 @@ const SILENT_SQL = `(EXISTS (SELECT FROM catalog_operation_parts p
   AND NOT EXISTS (SELECT FROM catalog_reservations r
     WHERE r.user_id = o.user_id AND r.operation_id = o.operation_id AND r.state = 'HELD' AND r.expires_at > now())
   AND active.at < now() - ${SILENT_FOR}
-  AND (EXISTS (SELECT ${TICKETS} AND c.outcome = 'UNCERTAIN') OR NOT EXISTS (SELECT FROM direct_session_leases s
+  AND (EXISTS (SELECT ${TICKETS} AND c.outcome = 'UNCERTAIN' AND EXISTS (SELECT FROM catalog_operation_parts p
+      WHERE p.user_id = c.user_id AND p.operation_id = c.operation_id AND p.part_key = c.part_key AND p.dispatch_state IN ('PENDING', 'DISPATCHED'))) OR NOT EXISTS (SELECT FROM direct_session_leases s
     WHERE s.expires_at > now() - ${SILENT_FOR} AND (s.created_at <= active.at + interval '1 minute' OR s.replaces IS NOT NULL)
       AND (s.user_id = o.user_id OR s.user_id IN (SELECT w.actor_id FROM catalog_cowork_operations w
         WHERE w.user_id = o.user_id AND w.operation_id = o.operation_id)))))`;

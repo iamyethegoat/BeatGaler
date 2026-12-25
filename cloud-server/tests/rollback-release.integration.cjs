@@ -25,7 +25,7 @@ const DOUBLES = {
   // El arranque instalado con «native migrations»: la CLI de la release activa contra la base de la prueba.
   'systemd-run': 'while [ "$1" != native ]; do shift; done; shift\nexec node "$BEATGALER_CLOUD_RELEASES/current/cloud-server/operator/catalog-cli.js" --database-url-env DATABASE_URL "$@"',
   install: 'exec /usr/bin/install -m "$2" "${@:7}"',
-  curl: `case "$*" in *readyz*) echo '{"status":"ready","sourceSha":"${OLD}"}';; *) cat "$BEATGALER_WEB_ROOT/current/.well-known/source-sha.txt";; esac`,
+  curl: `case "$*" in *readyz*) echo '{"status":"ready","sourceSha":"'"$(cat "$BEATGALER_CLOUD_RELEASES/current/RELEASE_SHA")"'"}';; *) cat "$BEATGALER_WEB_ROOT/current/.well-known/source-sha.txt";; esac`,
 };
 
 function host(t) {
@@ -50,7 +50,7 @@ function host(t) {
   fs.mkdirSync(at('bin'));
   for (const [name, body] of Object.entries(DOUBLES)) fs.writeFileSync(at('bin', name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
   fs.writeFileSync(at('start'), 'previo'); fs.writeFileSync(at('calls'), '');
-  const rollback = (id = OLD.slice(0, 12)) => spawnSync('bash', [at('cloud/current/deploy/aws/rollback-release.sh'), id], { encoding: 'utf8', env: {
+  const rollback = (id = OLD.slice(0, 12)) => spawnSync('bash', [path.join(REPO, 'deploy/aws/rollback-release.sh'), id], { encoding: 'utf8', env: {
     PATH: `${at('bin')}${path.delimiter}${process.env.PATH}`, CALLS: at('calls'), DATABASE_URL, BEATGALER_POSTGRES_SSL_MODE: 'disable',
     BEATGALER_CLOUD_RELEASES: at('cloud'), BEATGALER_WEB_ROOT: at('web'), BEATGALER_START_BIN: at('start'), BEATGALER_WORKER_WAIT_S: '0' } });
   const calls = () => fs.readFileSync(at('calls'), 'utf8').split('\n').filter((l) => l && !l.includes(' show '));
@@ -89,13 +89,20 @@ test('la release anterior no arranca con la base de hoy; tras la vuelta atrás, 
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.deepEqual(h.active(), [OLD.slice(0, 12), OLD.slice(0, 12)]);
   assert.match(fs.readFileSync(h.at('start'), 'utf8'), new RegExp(`# ${OLD.slice(0, 12)}\n$`), 'queda el arranque de la release a la que se vuelve');
-  assert.deepEqual(h.calls(), ['systemctl stop beatgaler-catalog-worker beatgaler-cloud', 'systemctl start beatgaler-cloud',
+  assert.deepEqual(h.calls(), ['systemctl stop beatgaler-catalog-worker beatgaler-cloud',
+    'systemctl reset-failed beatgaler-cloud beatgaler-catalog-worker', 'systemctl start beatgaler-cloud',
     'systemctl start beatgaler-catalog-worker', 'systemctl is-active --quiet beatgaler-catalog-worker']);
   assert.ok(!fs.existsSync(path.join(h.oldCloud, 'migrations/9999_failed.sql')));
 
   const after = await h.bootOld();
   assert.equal(after.listening, true, after.output.slice(-1500));
   assert.deepEqual(await ledger(), rows);
+
+  // La misma orden regresa a la nueva, aunque la activa sea una que no traía este script.
+  fs.rmSync(h.at('cloud', OLD.slice(0, 12), 'deploy/aws/rollback-release.sh'));
+  const forward = h.rollback(NEW.slice(0, 12));
+  assert.equal(forward.status, 0, forward.stdout + forward.stderr);
+  assert.deepEqual(h.active(), [NEW.slice(0, 12), NEW.slice(0, 12)]);
 });
 
 test('se niega sin cambiar nada: migración sin declarar, .sql distinto, release que no está o ya activa', { skip: process.platform === 'win32' }, (t) => {
