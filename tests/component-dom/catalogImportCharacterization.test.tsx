@@ -248,7 +248,7 @@ describe("X118 · acciones de revisión en la Gallery Web", () => {
     return beat;
   }
 
-  const reviewName = () => h.host.querySelector<HTMLInputElement>("input[aria-invalid]")?.value;
+  const reviewName = () => h.host.querySelector<HTMLInputElement>("#bgo-beat-title")?.value;
 
   beforeEach(async () => {
     vi.spyOn(platform.importer, "pickBeat");
