@@ -17,8 +17,8 @@ const {
   DurableWebhookSignatureError,
   DurableWebhookIdentityError,
   DurableWebhookBindingError,
-  createDurableWebhookInbox,
-} = require('../billing-webhook-durable');
+} = require('../billing-webhook-event');
+const { createDurableWebhookInbox } = require('../billing-webhook-durable');
 
 const ADMIN_URL = process.env.BILLING_WEBHOOK_TEST_ADMIN_URL || '';
 

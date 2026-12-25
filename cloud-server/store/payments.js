@@ -1,12 +1,13 @@
 'use strict';
-// Ola 7 · lo que un pago le hace a un pedido (CONTRATO §6 y §13), igual para Stripe y para PayPal: cobrado, devuelto, disputado, disputa
+// Lo que un pago le hace a un pedido (CONTRATO §6 y §13), igual para Stripe y para PayPal: cobrado, devuelto, disputado, disputa
 // cerrada. webhooks.js y paypal-orders.js traducen lo que dice su proveedor a estos hechos:
 //   { account, session, payment, amountMinor, currency, billingCountry, billingRegion, cardCountry }
 // Lo que dice el proveedor se comprueba contra el pedido: cuenta que cobra, página de pago, importe y moneda. Si no coincide, el pedido no
-// se paga ni se entrega. Si quien pagó es de un país con impuesto y declaró otro (vat.js), la venta se anula y se devuelve. Todo es idempotente, y un pedido cerrado (REFUNDED, REVOKED, EXPIRED) no se reabre con un «pagado» tardío.
+// se paga ni se entrega. Si quien pagó es de un país con impuesto y declaró otro (vat.js), la venta se anula y se devuelve. Todo es idempotente,
+// y un pedido cerrado (REFUNDED, REVOKED, EXPIRED) no se reabre con un «pagado» tardío.
 
 const { sharedTx } = require('../catalog/library-tx');
-const { recordEvent } = require('./store');
+const { recordEvent } = require('./order-record');
 const { DeliveryError } = require('./delivery');
 
 const DELIVERY_ATTEMPTS = 4; // un pago cobrado que no se puede entregar: tras estos intentos se devuelve
@@ -26,11 +27,15 @@ function mismatchOf(o, facts) {
 }
 
 function createPayments({ store, delivery }) {
-  const { pool, payments, tax } = store.parts;
+  const { pool, providers, tax } = store.parts;
 
-  // Un pedido con impuesto y Stripe solo se paga por sus dos cobros (tax-payment.js): ninguna página de pago hecha en la cuenta del productor vale.
-  const paidWithoutTax = async (client, o, facts) => o.provider === 'STRIPE'
-    && (await client.query("SELECT 1 FROM store_order_taxes WHERE order_id = $1 AND (state <> 'COLLECTED' OR license_payment_id IS DISTINCT FROM $2)", [o.order_id, facts.payment])).rowCount > 0;
+  // Un pedido cuyo impuesto se paga en su propia página (taxOnOrderPage) solo se paga por sus dos cobros (tax-payment.js): ninguna página de
+  // pago hecha en la cuenta del productor vale.
+  const paidWithoutTax = async (client, o, facts) => providers.of(o.provider).taxOnOrderPage
+    && (await client.query(
+      "SELECT 1 FROM store_order_taxes WHERE order_id = $1 AND (state <> 'COLLECTED' OR license_payment_id IS DISTINCT FROM $2)",
+      [o.order_id, facts.payment],
+    )).rowCount > 0;
 
   // Pago confirmado. → 'PROCESSED' | 'IGNORED' | 'MISMATCH'
   async function paid(orderId, facts) {
@@ -47,14 +52,18 @@ function createPayments({ store, delivery }) {
       if (o.status === 'REFUNDED' || o.status === 'REVOKED') return 'CLOSED'; // ya devuelto: no se entrega
       if (o.status === 'EXPIRED') {
         // Pagó un pedido que ya habíamos cerrado: no hay licencia que dar, se devuelve el dinero.
-        const noted = await client.query("UPDATE store_orders SET refund_state = 'PENDING', provider_payment_id = $2, paid_at = coalesce(paid_at, now()) WHERE order_id = $1 AND refund_state IS NULL", [orderId, facts.payment]);
+        const noted = await client.query(`UPDATE store_orders
+          SET refund_state = 'PENDING', provider_payment_id = $2, paid_at = coalesce(paid_at, now())
+          WHERE order_id = $1 AND refund_state IS NULL`, [orderId, facts.payment]);
         if (noted.rowCount) { await recordEvent(client, orderId, 'PAID_AFTER_CLOSE', {}); await delivery.askRefund(client, o); }
         return 'REFUND';
       }
       const [card, billing] = [iso2(facts.cardCountry), iso2(facts.billingCountry)];
-      await client.query(`UPDATE store_orders SET status = 'PAID', paid_at = now(), provider_payment_id = $2, provider_session_id = coalesce(provider_session_id, $3),
+      const region = typeof facts.billingRegion === 'string' && facts.billingRegion ? facts.billingRegion.slice(0, 64) : null;
+      await client.query(`UPDATE store_orders SET status = 'PAID', paid_at = now(),
+          provider_payment_id = $2, provider_session_id = coalesce(provider_session_id, $3),
           billing_country = coalesce($4, billing_country), card_country = coalesce(card_country, $6), billing_region = $5 WHERE order_id = $1`,
-      [orderId, facts.payment, facts.session, billing, typeof facts.billingRegion === 'string' && facts.billingRegion ? facts.billingRegion.slice(0, 64) : null, card]);
+      [orderId, facts.payment, facts.session, billing, region, card]);
       await recordEvent(client, orderId, 'PAID', { detail: { amountMinor: o.amount_minor } });
       // Cobrada y no puede ser: se anula, suelta su reserva y se devuelve.
       const annul = async (kind, detail) => {
@@ -64,11 +73,16 @@ function createPayments({ store, delivery }) {
         await delivery.askRefund(client, o);
         return 'REFUND';
       };
-      if ([card, billing].some((c) => c && !tax.countryAllowed(c, o.buyer_country))) return annul('COUNTRY_MISMATCH', { declared: o.buyer_country, card, billing });
+      if ([card, billing].some((c) => c && !tax.countryAllowed(c, o.buyer_country))) {
+        return annul('COUNTRY_MISMATCH', { declared: o.buyer_country, card, billing });
+      }
       if (o.tier !== 'EXCLUSIVE') {
         // Una licencia normal que se paga cuando la exclusiva ya es de otro no se entrega: se devuelve, como la segunda exclusiva. Con sus
         // archivos ya reservados (PayPal, antes de cobrar) se vendió antes que la exclusiva: se entrega.
-        if (o.source_version !== null || !(await client.query('SELECT 1 FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = $2 AND expires_at IS NULL', [o.seller_user_id, o.beat_id])).rowCount) return 'DELIVER';
+        if (o.source_version !== null || !(await client.query(
+          'SELECT 1 FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = $2 AND expires_at IS NULL',
+          [o.seller_user_id, o.beat_id],
+        )).rowCount) return 'DELIVER';
       } else {
         // La exclusiva es de quien paga primero: su reserva pasa a vendida. Si la reserva caducó, la toma salvo que otro ya la tenga pagada.
         const mine = await client.query('UPDATE store_exclusive_holds SET expires_at = NULL WHERE order_id = $1', [orderId]);
@@ -90,8 +104,8 @@ function createPayments({ store, delivery }) {
     const o = await delivery.orderById(pool, orderId);
     if (!o) return;
     if (o.refund_state === 'PENDING') {
-      if (o.provider === 'PAYPAL') return; // PayPal no deja devolver un cobro ajeno: lo devuelve el productor (askRefund) y queda en store-issues
-      await payments('STRIPE').refundPayment({ account: o.seller_account_id, paymentIntent: o.provider_payment_id, orderId });
+      if (!providers.of(o.provider).refund) return; // lo devuelve el productor (askRefund) y queda en store-issues
+      await providers.need(o.provider).refund(o);
       await sharedTx(pool, 'store', async (client) => {
         await client.query("UPDATE store_orders SET refund_state = 'DONE' WHERE order_id = $1", [orderId]);
         await recordEvent(client, orderId, 'AUTO_REFUNDED', {});
@@ -106,7 +120,8 @@ function createPayments({ store, delivery }) {
   // vuelve. Queda en el historial del pedido y en el registro.
   async function undeliverable(orderId, code) {
     await sharedTx(pool, 'store', async (client) => {
-      const closed = await client.query("UPDATE store_orders SET status = 'REVOKED', closed_at = now(), refund_state = 'PENDING' WHERE order_id = $1 AND status = 'PAID' AND delivered_at IS NULL AND refund_state IS NULL", [orderId]);
+      const closed = await client.query(`UPDATE store_orders SET status = 'REVOKED', closed_at = now(), refund_state = 'PENDING'
+        WHERE order_id = $1 AND status = 'PAID' AND delivered_at IS NULL AND refund_state IS NULL`, [orderId]);
       if (!closed.rowCount) return;
       await client.query('DELETE FROM store_exclusive_holds WHERE order_id = $1', [orderId]);
       await recordEvent(client, orderId, 'DELIVERY_FAILED', { detail: { code } });
@@ -119,7 +134,10 @@ function createPayments({ store, delivery }) {
   async function taxFinal({ orderId, state, licensePaymentId, tries }) {
     if (state === 'CLOSED') return void await store.expireOrder(orderId, 'NOT_PAID');
     const o = await delivery.orderById(pool, orderId);
-    try { await paid(orderId, { account: o.seller_account_id, session: null, payment: licensePaymentId, amountMinor: o.amount_minor, currency: o.currency }); } catch (error) {
+    const facts = {
+      account: o.seller_account_id, session: null, payment: licensePaymentId, amountMinor: o.amount_minor, currency: o.currency,
+    };
+    try { await paid(orderId, facts); } catch (error) {
       if (!(error instanceof DeliveryError) || tries + 1 < DELIVERY_ATTEMPTS) throw error;
       await undeliverable(orderId, error.code);
     }
@@ -143,7 +161,8 @@ function createPayments({ store, delivery }) {
     }
     // Ganada o retirada: el pedido vuelve a estar pagado.
     await sharedTx(pool, 'store', async (client) => {
-      const r = await client.query(`UPDATE store_orders SET status = CASE WHEN status = 'DISPUTED' THEN 'PAID' ELSE status END, dispute_seen_at = greatest(dispute_seen_at, $2::timestamptz)
+      const r = await client.query(`UPDATE store_orders SET status = CASE WHEN status = 'DISPUTED' THEN 'PAID' ELSE status END,
+          dispute_seen_at = greatest(dispute_seen_at, $2::timestamptz)
         WHERE order_id = $1 AND status IN ('PAID', 'DISPUTED') RETURNING status`, [orderId, at]);
       if (r.rowCount) await recordEvent(client, orderId, 'DISPUTE_CLOSED', { detail: { status: String(status || '').slice(0, 32) } });
     });

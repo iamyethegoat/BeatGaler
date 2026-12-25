@@ -6,13 +6,10 @@ const { Client, Pool } = require('pg');
 const { applyMigrations, listMigrations } = require('../postgres-migrations');
 const { createAccessRuntime } = require('../access-runtime');
 const { createCheckoutHandlers } = require('../billing-web-checkout-route');
-const {
-  PersistentCheckoutError,
-  checkoutRequestHash,
-  createPersistentCheckoutService,
-} = require('../billing-checkout-persistent');
+const { createPersistentCheckoutService } = require('../billing-checkout-persistent');
+const { PersistentCheckoutError, checkoutRequestHash } = require('../billing-checkout-request');
 
-const { POLAR_SDK_ENTRY, PolarAdapterError } = require('../billing-polar');
+const { POLAR_SDK_ENTRY, PolarAdapterError } = require('../billing-polar-config');
 const { createBetaLink, redeemBetaLink } = require('../beta-testers');
 
 const ADMIN_URL = process.env.BILLING_CHECKOUT_TEST_ADMIN_URL || '';

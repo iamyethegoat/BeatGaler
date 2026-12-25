@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · la compra con impuesto: dos cobros con una tarjeta. La licencia, en la cuenta de Stripe del productor; el impuesto, en la de la
+// La compra con impuesto: dos cobros con una tarjeta. La licencia, en la cuenta de Stripe del productor; el impuesto, en la de la
 // plataforma (una plataforma en México no puede quedarse una comisión de cuentas de otros países).
 //
 //   CARD ──tarjeta──▶ FORWARD ──los dos cobrados──▶ COLLECTED ──licencia devuelta──▶ BACK ──▶ REFUNDED
@@ -24,7 +24,8 @@ const CURRENCY = 'usd';
 const LEASE_MS = 120_000; // más que las llamadas a Stripe que caben entre dos guardados
 const LOOK_AGAIN_MS = 60_000; // esperando al banco del comprador
 const CARDS_MAX = 5; // tarjetas por pedido: quien prueba tarjetas robadas no tiene barra libre
-const CAPTURE_GRACE_MS = 24 * 3_600_000; // caducado el pedido, cuánto se insiste con la cuenta del productor antes de devolver el impuesto (la reserva dura días)
+// caducado el pedido, cuánto se insiste con la cuenta del productor antes de devolver el impuesto (la reserva dura días)
+const CAPTURE_GRACE_MS = 24 * 3_600_000;
 const retryDelayMs = (tries) => Math.min(3_600_000, 5_000 * 2 ** Math.min(tries, 12));
 const HELD = new Set(['requires_capture', 'succeeded']);
 
@@ -37,13 +38,16 @@ const leaseLost = () => new CatalogQueryError('TAX_PAYMENT_BUSY', 409, 'someone 
 const passing = (error) => error instanceof StripeError && (error.retryable || error.status === 409);
 // La cuenta del productor ya no nos deja entrar (se desconectó o la cerraron). Un 401 no lo es: ahí falla la clave de la plataforma.
 const shutOut = (error) => error instanceof StripeError && error.status === 403;
-const codeOf = (error) => String(error instanceof StripeError ? `STRIPE_${error.code}` : (error && error.code) || 'UNEXPECTED').toUpperCase().replace(/[^A-Z0-9_:-]/g, '_').slice(0, 128);
+const codeOf = (error) => String(error instanceof StripeError ? `STRIPE_${error.code}` : (error && error.code) || 'UNEXPECTED')
+  .toUpperCase().replace(/[^A-Z0-9_:-]/g, '_').slice(0, 128);
 
 // rows: createTaxRows. stripe: el cliente de store/stripe.js. countryAllowed(paísTarjeta, declarado): vat.createTaxRules.
 // onFinal({ orderId, state: 'COLLECTED' | 'CLOSED', licensePaymentId, tries }): marcar el pedido pagado y entregarlo, o cerrarlo. Tiene que poder
 // repetirse: si falla, se llama otra vez.
 function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => new Date(), randomUUID = () => crypto.randomUUID(), log = () => {} } = {}) {
-  if (!rows || !stripe || typeof countryAllowed !== 'function' || typeof onFinal !== 'function') throw new Error('createTaxPayments requires rows, stripe, countryAllowed and onFinal');
+  if (!rows || !stripe || typeof countryAllowed !== 'function' || typeof onFinal !== 'function') {
+    throw new Error('createTaxPayments requires rows, stripe, countryAllowed and onFinal');
+  }
   const ms = () => new Date(now()).getTime();
   const at = (delay = 0) => new Date(ms() + delay);
   const late = (row) => ms() >= new Date(row.expires_at).getTime();
@@ -124,7 +128,12 @@ function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => 
     let tax = await read(job.row.tax_payment_id, null);
     for (;;) {
       if (tax?.status === 'succeeded') {
-        if (license.status === 'succeeded') return void await job.save({ state: 'COLLECTED', collected_at: at(), problem: null, tries: 0, last_error_code: null }, { event: 'TAX_COLLECTED' });
+        if (license.status === 'succeeded') {
+          return void await job.save(
+            { state: 'COLLECTED', collected_at: at(), problem: null, tries: 0, last_error_code: null },
+            { event: 'TAX_COLLECTED' },
+          );
+        }
         // Caducó, o la soltó el productor desde su panel.
         if (license.status !== 'requires_capture') throw new GiveBack('LICENSE_RELEASED');
         if (job.row.order_status !== 'PENDING') throw new GiveBack('ORDER_CLOSED');
@@ -143,14 +152,16 @@ function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => 
           const { customer_id: customerId, card_id: cardId } = job.row;
           if ((await stripe.retrieveCard(cardId)).customerId !== customerId) await stripe.attachCard({ cardId, customerId });
           const copy = await stripe.copyCard({ account, customerId, cardId, key: key('copy') });
-          return stripe.createPayment({ account, orderId, amountMinor: job.row.base_minor, currency: CURRENCY, cardId: copy.id, hold: true, description: 'Beat license', key: key('license') });
+          return stripe.createPayment({ account, orderId, amountMinor: job.row.base_minor, currency: CURRENCY, cardId: copy.id,
+            hold: true, description: 'Beat license', key: key('license') });
         });
         await job.save({ license_payment_id: license.id });
       } else if (!HELD.has(license.status)) {
         license = await push(job, license, account, job.row.base_minor);
         if (!license) return 'WAIT';
       } else if (!tax) {
-        tax = await prepare(() => stripe.createPayment({ orderId, amountMinor: job.row.tax_minor, currency: CURRENCY, cardId: job.row.card_id, customerId: job.row.customer_id,
+        tax = await prepare(() => stripe.createPayment({ orderId, amountMinor: job.row.tax_minor, currency: CURRENCY,
+          cardId: job.row.card_id, customerId: job.row.customer_id,
           description: `${job.row.tax_name} on a beat license`, key: key('vat') }));
         await job.save({ tax_payment_id: tax.id });
       } else {
@@ -177,7 +188,12 @@ function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => 
   async function back(job) {
     const { row } = job;
     const refund = row.tax_payment_id ? await undo(row.order_id, null, row.tax_payment_id) : null;
-    if (row.collected_at) return job.save({ state: 'REFUNDED', refunded_at: at(), tax_refund_id: refund, next_attempt_at: at(), last_error_code: null }, { event: 'TAX_REFUNDED' });
+    if (row.collected_at) {
+      return job.save(
+        { state: 'REFUNDED', refunded_at: at(), tax_refund_id: refund, next_attempt_at: at(), last_error_code: null },
+        { event: 'TAX_REFUNDED' },
+      );
+    }
     try { if (row.license_payment_id) await undo(row.order_id, row.seller_account_id, row.license_payment_id); } catch (error) {
       if (!shutOut(error) || !pastGrace(row)) throw error;
       // Sin entrada a esa cuenta no se puede soltar ni devolver nada en ella: una reserva caduca sola. El impuesto ya volvió; el pedido se cierra
@@ -186,7 +202,8 @@ function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => 
         { event: 'LICENSE_UNREACHABLE', detail: { license: row.license_payment_id, tax: row.tax_payment_id, refund } });
     }
     // Los ids quedan en el historial del pedido; la fila queda lista para otra tarjeta (o se cierra en la vuelta siguiente).
-    return job.save({ state: 'CARD', card_id: null, license_payment_id: null, tax_payment_id: null, tries: 0, last_error_code: null, next_attempt_at: new Date(row.expires_at) },
+    return job.save({ state: 'CARD', card_id: null, license_payment_id: null, tax_payment_id: null,
+      tries: 0, last_error_code: null, next_attempt_at: new Date(row.expires_at) },
       { event: 'TAX_RELEASED', detail: { problem: row.problem, license: row.license_payment_id, tax: row.tax_payment_id, refund } });
   }
   // → el id de la devolución; null si no hubo que devolver o ya lo estaba
@@ -226,8 +243,16 @@ function createTaxPayments({ rows, stripe, countryAllowed, onFinal, now = () => 
     }
     const attempt = row.attempt + 1;
     if (!card || card.type !== 'card' || (card.customerId && card.customerId !== row.customer_id)) return job.save({ attempt, problem: 'CARD_INVALID' });
-    if (!countryAllowed(card.country, row.country)) return job.save({ attempt, problem: 'CARD_COUNTRY' }, { event: 'COUNTRY_MISMATCH', detail: { declared: row.country, card: card.country } });
-    return job.save({ state: 'FORWARD', attempt, card_id: cardId, problem: null, tries: 0, next_attempt_at: at(LOOK_AGAIN_MS) }, { evidence: { card: card.country, billing: card.billingCountry } });
+    if (!countryAllowed(card.country, row.country)) {
+      return job.save(
+        { attempt, problem: 'CARD_COUNTRY' },
+        { event: 'COUNTRY_MISMATCH', detail: { declared: row.country, card: card.country } },
+      );
+    }
+    return job.save(
+      { state: 'FORWARD', attempt, card_id: cardId, problem: null, tries: 0, next_attempt_at: at(LOOK_AGAIN_MS) },
+      { evidence: { card: card.country, billing: card.billingCountry } },
+    );
   }
 
   // El comprador da una tarjeta. Repetir la misma petición (un clic doble) sigue el mismo intento.
@@ -263,19 +288,25 @@ function view(row, action = null) {
 
 // ---------- la fila (store_order_taxes, 0125) ----------
 // La tabla es de todas las ventas con impuesto; cada proveedor trabaja las suyas (las de PayPal, paypal-tax.js).
-const ROW = `t.order_id::text AS order_id, t.country, t.tax_name, t.base_minor, t.tax_minor, t.expires_at, t.state, t.attempt, t.customer_id, t.card_id, t.license_payment_id, t.tax_payment_id, t.problem,
+const ROW = `t.order_id::text AS order_id, t.country, t.tax_name, t.base_minor, t.tax_minor, t.expires_at, t.state, t.attempt,
+  t.customer_id, t.card_id, t.license_payment_id, t.tax_payment_id, t.problem,
   t.collected_at, t.settled_at, t.tries, o.seller_account_id, o.status AS order_status, o.refund_state AS order_refund`;
-const PATCHABLE = new Set(['state', 'attempt', 'customer_id', 'card_id', 'license_payment_id', 'tax_payment_id', 'tax_refund_id', 'problem', 'collected_at', 'refunded_at', 'settled_at', 'tries', 'next_attempt_at', 'last_error_code']);
+const PATCHABLE = new Set([
+  'state', 'attempt', 'customer_id', 'card_id', 'license_payment_id', 'tax_payment_id', 'tax_refund_id', 'problem',
+  'collected_at', 'refunded_at', 'settled_at', 'tries', 'next_attempt_at', 'last_error_code',
+]);
 
 function createTaxRows({ pool, provider = 'STRIPE' }) {
   return Object.freeze({
     async read(orderId) {
-      return (await pool.query(`SELECT ${ROW} FROM store_order_taxes t JOIN store_orders o USING (order_id) WHERE t.order_id = $1 AND t.provider = $2`, [orderId, provider])).rows[0] || null;
+      return (await pool.query(`SELECT ${ROW} FROM store_order_taxes t JOIN store_orders o USING (order_id)
+        WHERE t.order_id = $1 AND t.provider = $2`, [orderId, provider])).rows[0] || null;
     },
     // null: no existe, lo tiene otro o ya no queda nada que hacer.
     async take(orderId, { token, now, until }) {
       return (await pool.query(`UPDATE store_order_taxes t SET lease_token = $2, lease_until = $4::timestamptz FROM store_orders o
-        WHERE t.order_id = $1 AND o.order_id = t.order_id AND t.provider = $5 AND t.settled_at IS NULL AND (t.lease_until IS NULL OR t.lease_until <= $3::timestamptz) RETURNING ${ROW}`, [orderId, token, now, until, provider])).rows[0] || null;
+        WHERE t.order_id = $1 AND o.order_id = t.order_id AND t.provider = $5 AND t.settled_at IS NULL
+          AND (t.lease_until IS NULL OR t.lease_until <= $3::timestamptz) RETURNING ${ROW}`, [orderId, token, now, until, provider])).rows[0] || null;
     },
     // Guarda y renueva el arriendo. null: el arriendo ya es de otro, o el estado cambió por debajo (0125 store_tax_follow_order).
     // evidence: de dónde es la tarjeta, en el pedido. event: un paso de su historial.
@@ -283,10 +314,22 @@ function createTaxRows({ pool, provider = 'STRIPE' }) {
       const keys = Object.keys(patch);
       if (!keys.every((k) => PATCHABLE.has(k))) throw new Error('tax payment: unknown column');
       return sharedTx(pool, 'store', async (client) => {
-        const saved = (await client.query(`UPDATE store_order_taxes t SET ${['lease_until = $4', ...keys.map((k, i) => `${k} = $${i + 5}`)].join(', ')} FROM store_orders o
-          WHERE t.order_id = $1 AND o.order_id = t.order_id AND t.lease_token = $2 AND t.state = $3 RETURNING ${ROW}`, [row.order_id, token, row.state, until, ...keys.map((k) => patch[k])])).rows[0] || null;
-        if (saved && evidence) await client.query('UPDATE store_orders SET card_country = $2, billing_country = coalesce($3, billing_country) WHERE order_id = $1', [row.order_id, evidence.card, evidence.billing]);
-        if (saved && event) await client.query('INSERT INTO store_order_events(order_id, kind, detail_json) VALUES ($1, $2, $3)', [row.order_id, event, JSON.stringify(detail)]);
+        const set = ['lease_until = $4', ...keys.map((k, i) => `${k} = $${i + 5}`)].join(', ');
+        const saved = (await client.query(`UPDATE store_order_taxes t SET ${set} FROM store_orders o
+          WHERE t.order_id = $1 AND o.order_id = t.order_id AND t.lease_token = $2 AND t.state = $3 RETURNING ${ROW}`,
+        [row.order_id, token, row.state, until, ...keys.map((k) => patch[k])])).rows[0] || null;
+        if (saved && evidence) {
+          await client.query(
+            'UPDATE store_orders SET card_country = $2, billing_country = coalesce($3, billing_country) WHERE order_id = $1',
+            [row.order_id, evidence.card, evidence.billing],
+          );
+        }
+        if (saved && event) {
+          await client.query(
+            'INSERT INTO store_order_events(order_id, kind, detail_json) VALUES ($1, $2, $3)',
+            [row.order_id, event, JSON.stringify(detail)],
+          );
+        }
         return saved;
       });
     },
@@ -294,14 +337,17 @@ function createTaxRows({ pool, provider = 'STRIPE' }) {
       await pool.query('UPDATE store_order_taxes SET lease_token = NULL, lease_until = NULL WHERE order_id = $1 AND lease_token = $2', [orderId, token]);
     },
     async due({ now, limit }) {
-      return (await pool.query(`SELECT order_id::text AS order_id FROM store_order_taxes WHERE provider = $3 AND settled_at IS NULL AND next_attempt_at <= $1::timestamptz AND (lease_until IS NULL OR lease_until <= $1::timestamptz)
+      return (await pool.query(`SELECT order_id::text AS order_id FROM store_order_taxes
+        WHERE provider = $3 AND settled_at IS NULL AND next_attempt_at <= $1::timestamptz
+          AND (lease_until IS NULL OR lease_until <= $1::timestamptz)
         ORDER BY next_attempt_at LIMIT $2`, [now, limit, provider])).rows.map((r) => r.order_id);
     },
   });
 }
 // Congela el impuesto de un pedido, en la transacción que lo crea. tax: lo que dio vat.quote. provider: con quién se paga.
 function freezeTax(client, { orderId, provider = 'STRIPE', tax, expiresAt }) {
-  return client.query(`INSERT INTO store_order_taxes(order_id, provider, country, tax_name, rate_bps, base_minor, tax_minor, expires_at, next_attempt_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)`,
+  return client.query(`INSERT INTO store_order_taxes(order_id, provider, country, tax_name, rate_bps, base_minor, tax_minor,
+      expires_at, next_attempt_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)`,
     [orderId, provider, tax.country, tax.name, tax.rateBps, tax.baseMinor, tax.taxMinor, expiresAt]);
 }
 

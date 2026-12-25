@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · la compra con impuesto sin base de datos: el impuesto (store/vat.js) y los dos cobros (store/tax-payment.js) con el cliente real de
+// La compra con impuesto sin base de datos: el impuesto (store/vat.js) y los dos cobros (store/tax-payment.js) con el cliente real de
 // Stripe sobre un Stripe de mentira y las filas en memoria. Además de las situaciones con nombre, un barrido: se corta la red en CADA llamada y se
 // mata el proceso en CADA guardado, y siempre se acaba con los dos cobros o con ninguno.
 const test = require('node:test');

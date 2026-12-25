@@ -51,6 +51,15 @@ Cómo está hecho hoy. [Glosario](GLOSSARY.md) · [decisiones](adr/) · [desplie
 | Transporte Telegram | `direct-transport-control.js`, `catalog-gateway-runtime.js`, `catalog-telegram-transport.js`, `drawer-operator.js`, `master-storage*.js` | — |
 | Herramientas de operador | `operator/`, `scripts/` | — |
 
+### Cobro de planes (`cloud-server/billing-*.js`)
+
+| Tema | Módulos `billing-…` |
+| --- | --- |
+| Polar | `polar-config` (entorno), `polar-prices` (precio de cada plan), `polar` (cliente), `provider-records` (lo que dice), `provider-actions` (lo que se le pide) |
+| Comprar | `checkout-persistent` (un intento a la vez, sin pagar dos veces), `checkout-request` |
+| Saber qué se pagó | `webhook-durable` (bandeja de avisos), `order-projection`, `reconciliation` (relee Polar por si faltó un aviso) |
+| La suscripción | `subscription-store` (la única que escribe suscripciones y clientes), `lifecycle` (qué hace cada aviso de suscripción: plan, estado y gracia por impago) |
+
 ### Catálogo (`cloud-server/catalog/`)
 
 | Tema | Módulos |
@@ -77,10 +86,15 @@ Cada productor cobra en su propia cuenta: **Stripe Connect** donde Stripe llega 
 | Módulo | Responsabilidad |
 | --- | --- |
 | `licenses` | Las 5 licencias y el texto del contrato (`license-v3.en.md`, `store-terms-v3.en.md`) |
-| `store` | Alta del vendedor, precios, ofertas y checkout |
-| `payments`, `delivery`, `webhooks` | Qué le hace un pago a un pedido; entrega de archivos congelados; bandeja de avisos |
-| `stripe`, `paypal`, `paypal-orders`, `paypal-close` | Los dos proveedores (HTTP sin SDK). Con PayPal aprobar no cobra: cobra el servidor |
+| `sellers`, `offers`, `checkout`, `order-lists` | Alta del vendedor; licencias y precios de un beat; comprar; compras y ventas de una cuenta. `store` solo los junta |
+| `payments`, `webhooks` | Qué le hace un pago a un pedido; bandeja de avisos |
+| `delivery`, `order-files`, `order-link`, `buyer-copy` | Entrega de los archivos congelados, su enlace y la copia del comprador con cuenta |
+| `providers` | **La forma de un proveedor de pago.** El resto de la tienda solo usa esa forma; la lista de proveedores está en `index` |
+| `stripe-provider`, `stripe`, `stripe-notices` | Stripe: proveedor, cliente HTTP sin SDK y sus avisos |
+| `paypal-provider`, `paypal`, `paypal-orders`, `paypal-close` | PayPal: lo mismo. Aprobar no cobra: cobra el servidor. Se enciende con `BEATGALER_STORE_PAYPAL_COUNTRIES` |
 | `vat`, `tax-payment`, `paypal-tax`, `tax-report` | **Europa:** IVA de la UE y Reino Unido sumado al precio, que cobra la plataforma ([cómo](plans/tienda/COMPRA-CON-IMPUESTO.md)). Apagado con `BEATGALER_STORE_TAX_COUNTRIES` vacía |
+
+Añadir un proveedor: su archivo con esa forma, su línea en `index`, su ruta de avisos en `providers` y una migración que admita su nombre en `store_sellers`, `store_orders` y `store_order_taxes`.
 
 El pedido congela precio, archivos y contrato. El comprador sin cuenta usa el enlace `/o/<token>`; con cuenta puede guardarse la copia. Detalle: [contrato](plans/tienda/CONTRATO.md) · [apertura](plans/tienda/APERTURA.md).
 

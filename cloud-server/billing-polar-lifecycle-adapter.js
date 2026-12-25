@@ -1,6 +1,7 @@
 'use strict';
 
-const { PolarConfigError, PolarAdapterError, createPolarAdapter } = require('./billing-polar');
+const { PolarConfigError, PolarAdapterError } = require('./billing-polar-config');
+const { createPolarAdapter } = require('./billing-polar');
 const { getCheckoutReadyOffer } = require('./billing-commercial-catalog');
 const { textRequirer } = require('./billing-safe-log');
 

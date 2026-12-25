@@ -1,7 +1,9 @@
 'use strict';
 
 const crypto = require('crypto');
-const { createBillingLifecycle, createBillingProviderActionWorker } = require('./billing-lifecycle');
+const { startPeriodicPass } = require('./periodic-pass');
+const { createBillingLifecycle } = require('./billing-lifecycle');
+const { createBillingProviderActionWorker } = require('./billing-provider-actions');
 const { createReferralRewardWorker } = require('./billing-referral-rewards');
 
 const DEFAULT_POLL_MS = 1_000;
@@ -21,8 +23,7 @@ function createLifecycleWorker({ pool, adapter, inbox, pollMs = DEFAULT_POLL_MS,
   const referrals = typeof adapter.rescheduleSubscriptionRenewal === 'function' ? referralWorkerFactory({ pool, adapter }) : null;
   const workerId = `lifecycle_${crypto.randomUUID()}`;
   let running = false;
-  let timer = null;
-  let active = null;
+  let stopPass = null;
 
   function report(area, code) {
     const safe = /^[A-Z0-9_:-]{1,128}$/.test(String(code || '')) ? code : 'BILLING_WORKER_FAILED';
@@ -55,32 +56,21 @@ function createLifecycleWorker({ pool, adapter, inbox, pollMs = DEFAULT_POLL_MS,
     return { events, providerActions };
   }
 
-  function schedule() {
-    if (!running) return;
-    timer = setTimeout(() => {
-      timer = null;
-      active = pumpOnce()
-        .catch(error => report('poll', error?.code || 'BILLING_LIFECYCLE_POLL_FAILED'))
-        .finally(() => { active = null; schedule(); });
-    }, pollMs);
-    timer.unref?.();
-  }
-
   function start() {
     if (running) return;
     running = true;
-    schedule();
+    stopPass = startPeriodicPass({ intervalMs: pollMs, stopMs: null,
+      run: () => pumpOnce().catch(error => report('poll', error?.code || 'BILLING_LIFECYCLE_POLL_FAILED')) });
   }
 
+  /** Waits for the pass in flight, however long: it may be applying a payment. */
   async function stop() {
     running = false;
-    if (timer) clearTimeout(timer);
-    timer = null;
-    if (active) await active;
+    await stopPass?.();
   }
 
   return Object.freeze({ lifecycle, actions, start, stop, pumpOnce,
-    status: () => ({ running, active: Boolean(active) }),
+    status: () => ({ running }),
   });
 }
 

@@ -2,12 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  readPolarProductionConfig,
-  createProductionCommercialCatalog,
-  createPolarProductionAdapter,
-  createPinnedPolarClient,
-} = require('../billing-polar');
+const { readPolarProductionConfig, createProductionCommercialCatalog } = require('../billing-polar-config');
+const { createPolarProductionAdapter, createPinnedPolarClient } = require('../billing-polar');
 const { createPolarProductionLifecycleAdapter } = require('../billing-polar-lifecycle-adapter');
 const { createWebBillingRuntime } = require('../billing-web-runtime');
 

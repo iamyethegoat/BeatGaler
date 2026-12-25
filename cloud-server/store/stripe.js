@@ -1,7 +1,7 @@
 'use strict';
-// Ola 7 · Stripe Connect por HTTP (sin SDK): lo justo para que cada productor cobre con su propia cuenta (cargo directo).
-//  - createStripeClient: las llamadas que usa la tienda, todas con la misma versión de la API (API_VERSION). La clave llega del entorno (STRIPE_SECRET_KEY) y nunca va a logs ni a
-//    errores; `fetchImpl` se inyecta (las pruebas usan un doble del cliente entero, no este módulo).
+// Stripe Connect por HTTP (sin SDK): lo justo para que cada productor cobre con su propia cuenta (cargo directo).
+//  - createStripeClient: las llamadas que usa la tienda, todas con la misma versión de la API (API_VERSION). La clave llega del entorno
+//    (STRIPE_SECRET_KEY) y nunca va a logs ni a errores; `fetchImpl` se inyecta (las pruebas usan un doble del cliente entero, no este módulo).
 //  - Cuenta conectada por Accounts v2 (Stripe rechaza POST /v1/accounts en plataformas nuevas), con la configuración «merchant»: las
 //    pérdidas las asume Stripe, las comisiones de Stripe las paga la cuenta, el alta la recoge Stripe y el productor tiene su panel
 //    completo (lo que en v1 era una cuenta Standard). BeatGaler no responde por saldos negativos. La cuenta, su enlace de alta y su
@@ -37,7 +37,9 @@ function formEncode(value, prefix = '', out = new URLSearchParams()) {
 }
 
 function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase = API_BASE, timeoutMs = TIMEOUT_MS } = {}) {
-  if (typeof secretKey !== 'string' || !/^(sk|rk)_(test|live)_[A-Za-z0-9]{8,}$/.test(secretKey)) throw new Error('createStripeClient requires a Stripe secret key');
+  if (typeof secretKey !== 'string' || !/^(sk|rk)_(test|live)_[A-Za-z0-9]{8,}$/.test(secretKey)) {
+    throw new Error('createStripeClient requires a Stripe secret key');
+  }
   if (typeof fetchImpl !== 'function') throw new Error('createStripeClient requires fetch');
 
   // body → formulario (API v1); json → cuerpo JSON (API v2).
@@ -49,7 +51,11 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
     let res;
     try {
-      res = await fetchImpl(`${apiBase}${path}`, { method, headers, body: jsonBody ? JSON.stringify(jsonBody) : body ? formEncode(body).toString() : undefined, signal: AbortSignal.timeout(timeoutMs) });
+      res = await fetchImpl(`${apiBase}${path}`, {
+        method, headers,
+        body: jsonBody ? JSON.stringify(jsonBody) : body ? formEncode(body).toString() : undefined,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
     } catch {
       throw new StripeError('NETWORK', { retryable: true });
     }
@@ -61,7 +67,8 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
       // reconocido de identity.country: del mensaje solo se mira eso.
       const message = String(json?.error?.message || '');
       const country = /\bunavailable in [A-Z]{2}\b/.test(message) || (json?.error?.code === 'invalid_fields' && message.includes("'identity.country:"));
-      const code = country ? 'COUNTRY_UNSUPPORTED' : String(json?.error?.code || json?.error?.type || `HTTP_${res.status}`).slice(0, 64).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+      const code = country ? 'COUNTRY_UNSUPPORTED' : String(json?.error?.code || json?.error?.type || `HTTP_${res.status}`)
+        .slice(0, 64).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
       throw new StripeError(code, { status: res.status, retryable: res.status === 429 || res.status >= 500 });
     }
     return json;
@@ -80,7 +87,9 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
         configuration: { merchant: { capabilities: { card_payments: { requested: true } }, ...(known && {
           mcc: '5815', // bienes digitales: libros, películas, música
           // Lo que el comprador ve en su extracto: 5 a 22 caracteres, sin < > \ ' " *; el prefijo, 2 a 10.
-          statement_descriptor: { descriptor: `BEATGALER ${String(handle).toUpperCase().replace(/[^A-Z0-9._]/g, '')}`.slice(0, 22).trim(), prefix: 'BEATGALER' },
+          statement_descriptor: {
+            descriptor: `BEATGALER ${String(handle).toUpperCase().replace(/[^A-Z0-9._]/g, '')}`.slice(0, 22).trim(), prefix: 'BEATGALER',
+          },
           support: { url: profileUrl },
         }) } },
         defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' },
@@ -100,7 +109,9 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     },
     // El alta alojada por Stripe; el enlace sirve una vez y caduca en minutos.
     async createAccountLink({ account, refreshUrl, returnUrl }) {
-      const l = await call('POST', '/v2/core/account_links', { json: { account, use_case: { type: 'account_onboarding', account_onboarding: { refresh_url: refreshUrl, return_url: returnUrl } } } });
+      const l = await call('POST', '/v2/core/account_links', { json: { account, use_case: {
+        type: 'account_onboarding', account_onboarding: { refresh_url: refreshUrl, return_url: returnUrl },
+      } } });
       return { url: l.url };
     },
     async retrieveAccount(account) {
@@ -113,7 +124,8 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     async createCheckoutSession({ account, orderId, amountMinor, feeMinor = 0, currency, productName, customerEmail, successUrl, cancelUrl, expiresAt }) {
       const metadata = { beatgaler_order_id: orderId };
       const s = await call('POST', '/v1/checkout/sessions', { account, idempotencyKey: `bg-order-${orderId}`, body: {
-        mode: 'payment', allowed_payment_method_types: ['card'], billing_address_collection: 'required', client_reference_id: orderId, customer_email: customerEmail, success_url: successUrl, cancel_url: cancelUrl,
+        mode: 'payment', allowed_payment_method_types: ['card'], billing_address_collection: 'required',
+        client_reference_id: orderId, customer_email: customerEmail, success_url: successUrl, cancel_url: cancelUrl,
         expires_at: Math.floor(new Date(expiresAt).getTime() / 1000), metadata,
         line_items: [{ quantity: 1, price_data: { currency, unit_amount: amountMinor, product_data: { name: productName } } }],
         payment_intent_data: { metadata, ...(feeMinor > 0 ? { application_fee_amount: feeMinor } : {}) },
@@ -122,7 +134,8 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     },
     // Devuelve entero el pago (la segunda venta de una misma exclusiva), en la cuenta del productor.
     async refundPayment({ account, paymentIntent, orderId }) {
-      const r = await call('POST', '/v1/refunds', { account, idempotencyKey: `bg-refund-${orderId}`, body: { payment_intent: paymentIntent, metadata: { beatgaler_order_id: orderId } } });
+      const r = await call('POST', '/v1/refunds', { account, idempotencyKey: `bg-refund-${orderId}`,
+        body: { payment_intent: paymentIntent, metadata: { beatgaler_order_id: orderId } } });
       return { id: r.id };
     },
 
@@ -138,7 +151,10 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     // De una tarjeta, solo de dónde es. → { type, country, billingCountry, customerId }
     async retrieveCard(id) {
       const m = await call('GET', `/v1/payment_methods/${objectId(id, 'pm')}`);
-      return { type: m.type, country: countryCode(m.card?.country), billingCountry: countryCode(m.billing_details?.address?.country), customerId: typeof m.customer === 'string' ? m.customer : null };
+      return {
+        type: m.type, country: countryCode(m.card?.country), billingCountry: countryCode(m.billing_details?.address?.country),
+        customerId: typeof m.customer === 'string' ? m.customer : null,
+      };
     },
     async attachCard({ cardId, customerId }) {
       await call('POST', `/v1/payment_methods/${objectId(cardId, 'pm')}/attach`, { body: { customer: customerId } });
@@ -150,7 +166,8 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     // Un pago con tarjeta sin confirmar: todavía no cobra nada. hold → al confirmarlo se reserva y se cobra con capturePayment.
     async createPayment({ account = null, orderId, amountMinor, currency, cardId, customerId = null, hold = false, description, key }) {
       return paymentFacts(await call('POST', '/v1/payment_intents', { account, idempotencyKey: key, body: {
-        amount: amountMinor, currency, allowed_payment_method_types: ['card'], payment_method: cardId, customer: customerId, capture_method: hold ? 'manual' : 'automatic',
+        amount: amountMinor, currency, allowed_payment_method_types: ['card'], payment_method: cardId, customer: customerId,
+        capture_method: hold ? 'manual' : 'automatic',
         description, metadata: { beatgaler_order_id: orderId },
       } }));
     },
@@ -159,7 +176,8 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     },
     // De dónde es la tarjeta con la que ya se pagó en la página de Stripe; null si no lo dice.
     async paidCardCountry({ account, id }) {
-      const paidWith = (await call('GET', `/v1/payment_intents/${objectId(id, 'pi')}?expand[0]=latest_charge`, { account })).latest_charge?.payment_method_details;
+      const intent = await call('GET', `/v1/payment_intents/${objectId(id, 'pi')}?expand[0]=latest_charge`, { account });
+      const paidWith = intent.latest_charge?.payment_method_details;
       return countryCode(paidWith?.card?.country ?? paidWith?.link?.country);
     },
     async confirmPayment({ account = null, id }) {
@@ -173,7 +191,8 @@ function createStripeClient({ secretKey, fetchImpl = globalThis.fetch, apiBase =
     },
     // Devuelve entero uno de los dos pagos. Su clave es el propio pago: un pedido puede haber probado varias tarjetas.
     async refundWhole({ account = null, id, orderId }) {
-      const refund = await call('POST', '/v1/refunds', { account, idempotencyKey: `bg-refund-${id}`, body: { payment_intent: id, metadata: { beatgaler_order_id: orderId } } });
+      const refund = await call('POST', '/v1/refunds', { account, idempotencyKey: `bg-refund-${id}`,
+        body: { payment_intent: id, metadata: { beatgaler_order_id: orderId } } });
       return { id: refund.id, status: refund.status };
     },
   });
@@ -196,7 +215,9 @@ function accountFacts(a) {
 
 const countryCode = (v) => (typeof v === 'string' && /^[A-Za-z]{2}$/.test(v) ? v.toUpperCase() : null);
 function objectId(id, prefix) {
-  if (typeof id !== 'string' || !/^[a-z]{2,3}_[A-Za-z0-9_]{1,120}$/.test(id) || !id.startsWith(`${prefix}_`)) throw new StripeError('ID_INVALID', { status: 400 });
+  if (typeof id !== 'string' || !/^[a-z]{2,3}_[A-Za-z0-9_]{1,120}$/.test(id) || !id.startsWith(`${prefix}_`)) {
+    throw new StripeError('ID_INVALID', { status: 400 });
+  }
   return id;
 }
 // De un PaymentIntent, lo que decide el siguiente paso. clientSecret solo sirve para que el comprador confirme ese pago con su banco.
@@ -222,7 +243,8 @@ function verifyWebhook({ rawBody, signatureHeader, secret, now = () => Date.now(
   if (!ok) throw bad();
   let event;
   try { event = JSON.parse(rawBody.toString('utf8')); } catch { throw bad(); }
-  if (!event || typeof event !== 'object' || typeof event.id !== 'string' || typeof event.type !== 'string' || !event.data || typeof event.data.object !== 'object' || !event.data.object) throw bad();
+  if (!event || typeof event !== 'object' || typeof event.id !== 'string' || typeof event.type !== 'string'
+    || !event.data || typeof event.data.object !== 'object' || !event.data.object) throw bad();
   return event;
 }
 
