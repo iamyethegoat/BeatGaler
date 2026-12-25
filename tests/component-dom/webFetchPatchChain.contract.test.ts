@@ -133,6 +133,19 @@ describe("cadena de parches de fetch (orden de producción)", () => {
     expect(c.init?.credentials).toBe("include");
   });
 
+  it("la cookie se descodifica y basta aunque sessionStorage falle", async () => {
+    cookieHeader = `otra=1; ${CSRF_COOKIE}=a%2Fb`;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("sin sitio"); });
+    await window.fetch(`${origin()}/beatgaler-api/x`, { method: "POST" });
+    expect(hdr(calls()[0], "X-BeatGaler-CSRF")).toBe("a/b");
+  });
+
+  it("el cuerpo de un 403 de la API sigue entero para quien llamó", async () => {
+    nativeResponses = [() => json(403, { code: "FORBIDDEN", error: "No." })];
+    const r = await window.fetch(`${origin()}/beatgaler-api/x`, { method: "POST" });
+    expect(await r.json()).toEqual({ code: "FORBIDDEN", error: "No." });
+  });
+
   describe("otros orígenes y rutas: ni CSRF ni credenciales ni Client", () => {
     const untouched: Array<[string, string]> = [
       ["Telegram", "https://api.telegram.org/bot1/sendDocument"],
@@ -143,6 +156,7 @@ describe("cadena de parches de fetch (orden de producción)", () => {
       ["http otro puerto del mismo host de la página", "http://localhost:9/other"],
       ["same-origin fuera de /beatgaler-api", "/other/api"],
       ["prefijo parecido sin barra", "/beatgaler-apix/x"],
+      ["dirección imposible", "http://"],
     ];
     it.each(untouched)("POST a %s pasa intacto", async (_n, url) => {
       cookieHeader = `${CSRF_COOKIE}=csrf-A`;
@@ -232,6 +246,19 @@ describe("cadena de parches de fetch (orden de producción)", () => {
       expect(hdr(calls()[1], "X-BeatGaler-CSRF")).toBe("csrf-new");
       expect(calls()[1].init?.credentials).toBe("include");
       expect(hdr(calls()[1], "X-BeatGaler-Client")).toBe("web");
+    });
+
+    it("el reintento repite el cuerpo y las cabeceras del llamador, sin tocar lo que él pasó", async () => {
+      cookieHeader = `${CSRF_COOKIE}=csrf-old`;
+      nativeResponses = [
+        () => { cookieHeader = `${CSRF_COOKIE}=csrf-new`; return json(403, { code: "CSRF_REQUIRED" }); },
+        () => json(200, {}),
+      ];
+      const init = { method: "POST", body: '{"a":1}', headers: { "Content-Type": "application/json", "Idempotency-Key": "k1" } };
+      await window.fetch(`${origin()}/beatgaler-api/x`, init);
+      expect(calls().map(c => [c.init?.body, hdr(c, "Content-Type"), hdr(c, "Idempotency-Key")]))
+        .toEqual(Array(2).fill(['{"a":1}', "application/json", "k1"]));
+      expect(init.headers).toEqual({ "Content-Type": "application/json", "Idempotency-Key": "k1" });
     });
 
     it("si el segundo intento también es CSRF_REQUIRED, no hay tercero y se devuelve el 403", async () => {
