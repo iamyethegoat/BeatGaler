@@ -92,6 +92,13 @@ describe("Web edit Drawer", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("something dropped on the cover without a file is explained in this app's words", async () => {
+    const { host } = await openEdit(vi.fn());
+    const drop = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer: { files: [] } });
+    await act(async () => { host.querySelector("[data-artwork-drop]")!.dispatchEvent(drop); });
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe("That image can't be read from here. Use Add cover to choose it.");
+  });
+
   it("hands Save changes to whoever owns the save, waits for it, and only then closes", async () => {
     const source = beat();
     let finish!: () => void;

@@ -453,9 +453,7 @@ export default function Drawer({
                   e.preventDefault(); e.stopPropagation(); setArtworkDrop(false);
                   const file = e.dataTransfer.files?.[0];
                   if (file) handleImageFile(file);
-                  else {
-                    setError("The image drop reached BeatGaler, but macOS provided no readable file. Use Add cover to select it.");
-                  }
+                  else setError("That image can't be read from here. Use Add cover to choose it.");
                 }}>
                 <Artwork beat={data} size={editLayout ? 380 : 300} />
               </div>

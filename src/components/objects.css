@@ -99,7 +99,6 @@
 /* Small objects: text, a row that is a button, a field with its hint. */
 .bgo-text { margin: 0 12px 14px; font-size: 13px; line-height: 1.5; color: var(--bg-text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bgo-text > b { color: var(--bg-text-1); font-weight: 600; }
-.bgo-text[data-tone="warn"] { color: var(--bg-yellow); }
 .bgo-block { padding: 10px 12px; font-size: 13px; line-height: 1.6; color: var(--bg-text-2); }
 .bgo-block > p { margin: 0; }
 .bgo-block > p + p { margin-top: 8px; }
