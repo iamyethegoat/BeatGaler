@@ -15,7 +15,7 @@ import { createGalleryBeatEditor, dispatchWebDrawerSave } from "./catalogBeatEdi
 import { appAlert, appConfirm } from "../../../lib/dialog";
 import { createGalleryDownloadsStore, saveBlobWithBrowser, type GalleryDownloadsPorts } from "./catalogDownloads";
 import { setBeatCloudUpdateBusy } from "../../cloud/beatCloudUpdateBusy";
-import { createGalleryQuerySession } from "./catalogQuerySession";
+import { createGalleryQuerySession, queryFilters } from "./catalogQuerySession";
 import { useAppShortcuts } from "../../../app/useAppShortcuts";
 import { errorNotice } from "../../../lib/notice";
 import { useGalleryPlans } from "./useGalleryPlans";
@@ -38,7 +38,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const querySession = useMemo(() => galleryQuery.bind({ store, interaction: interactionStore, playback: session }),
     [galleryQuery, store, interactionStore, session]);
   const queryView = useSyncExternalStore(querySession.subscribe, querySession.getSnapshot, querySession.getSnapshot);
-  const { catalog: snapshot, draft: { search, includedTags, excludedTags }, facets } = queryView;
+  const { catalog: snapshot } = queryView;
   const interaction = useCatalogInteraction(interactionStore);
   const playback = useCatalogPlayback(session);
   const tagColors = useTagColors();
@@ -73,7 +73,6 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   const onMountCard = useMemo(() => knownCards.bindArtworkLoader(media, setArtworkUrls), [knownCards, media]);
 
   // ---- query global (búsqueda, tags, orden) → store / selección / sesión ----
-  const sortBy = snapshot.sort;
   const revision = snapshot.revision ?? context.revision;
   const query = useMemo<InteractionQuery>(() => ({ filters: snapshot.filters, sort: snapshot.sort, revision }), [snapshot.filters, snapshot.sort, revision]);
   const { setSearch, handleTagClick, clearTagFilters } = galleryQuery;
@@ -161,24 +160,8 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   }) as WebDrawerSave;
   return {
     snapshot, interaction, playback, audio, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat, actions,
-    filters: {
-      search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters,
-      allTags: facets.tags, tagColors,
-      /** The tags of this revision came back (the header's row is complete). */
-      tagsKnown: facets.revision !== "",
-      /** The open folder, the one of the cards on show (head, piles and cards change together). */
-      folderId: snapshot.shownFilters.folder ?? null,
-      /** The fixed «Shared» tag. */
-      sharedFacet: facets.shared ?? null,
-      sharedOnly: snapshot.filters.shared === "only" && !snapshot.filters.grant, setSharedOnly: querySession.setSharedOnly,
-      /** The open shared folder (its grant). */
-      sharedFolderGrant: (snapshot.shownFilters.shared && snapshot.shownFilters.grant) || null,
-      /** Another query is loading behind the cards on show: the open folder is on its way out. */
-      changing: snapshot.previous,
-    },
-    transport: {
-      handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, clock,
-    },
+    filters: { ...queryFilters(queryView), tagColors, setSearch, handleTagClick, clearTagFilters, setSortBy: querySession.setSort, setSharedOnly: querySession.setSharedOnly },
+    transport: { handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, clock },
     queue: { showQueue, toggleQueue: actions.toggleQueue, playQueueIndex, queuedBeats },
     selection: { selectMode, selectedCount, selectedBeats },
     rename: renameView(interactionStore, interaction.rename, confirmTagRename),

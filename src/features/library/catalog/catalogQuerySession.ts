@@ -169,6 +169,25 @@ interface GalleryQueryView {
   facets: QueryFacets;
 }
 
+/** What the header and the folders show of the query: its search, its tags, its order and where the Gallery is. */
+export function queryFilters({ catalog, draft, facets }: GalleryQueryView) {
+  const { filters, shownFilters } = catalog;
+  return {
+    ...draft, sortBy: catalog.sort, sortOrder: catalog.order, allTags: facets.tags,
+    /** The tags of this revision came back (the header's row is complete). */
+    tagsKnown: facets.revision !== "",
+    /** The open folder, the one of the cards on show (head, piles and cards change together). */
+    folderId: shownFilters.folder ?? null,
+    /** The fixed «Shared» tag. */
+    sharedFacet: facets.shared ?? null,
+    sharedOnly: filters.shared === "only" && !filters.grant,
+    /** The open shared folder (its grant). */
+    sharedFolderGrant: (shownFilters.shared && shownFilters.grant) || null,
+    /** Another query is loading behind the cards on show: the open folder is on its way out. */
+    changing: catalog.previous,
+  };
+}
+
 export function createGalleryQuerySession(initialFilters: CatalogQueryFilters, { folders = false }: { /** Ola 4: the server has folders. */ folders?: boolean } = {}) {
   const history = createHistoryWriter();
   const listeners = new Set<() => void>();
