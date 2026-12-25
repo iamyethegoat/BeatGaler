@@ -11,7 +11,7 @@
 - **Un color, un radio, una altura, la letra o una curva de movimiento:** `src/design-system/tokens.css` (`--bg-*`; el tema claro solo cambia los valores, al final del archivo).
 - **Quién va encima de quién:** las capas `--bg-z-*` del mismo archivo, de abajo arriba. Dentro de una pieza basta de 0 a 3.
 - **Un ancho de pantalla:** `src/design-system/screens.ts`. El CSS no puede leerlo en `@media`: ahí se escribe el mismo número. Si la pantalla es un teléfono lo decide solo `src/lib/phone.ts` (`:root[data-phone]` en los estilos).
-- **Un botón, un campo, un menú, una fila o una ventana:** `src/design-system/system.css` (`.bg-btn`…) y su componente en `src/design-system/components.tsx`.
+- **Un botón, un campo, un menú, una fila o una ventana:** `src/design-system/system.css` (`.bg-btn`…) y su componente en `src/design-system/components/`.
 - **Lo propio de un componente:** su CSS, a su lado, importado solo por él. Si dos lo necesitan, uno es el dueño y el otro usa el componente. Si una regla debe ganar a la de otro archivo, lo dice con su selector, nunca por el orden de carga.
 
 `tests/node/styles.test.mjs` lo comprueba.

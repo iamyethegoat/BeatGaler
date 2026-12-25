@@ -21,6 +21,7 @@ Cada término indica dónde vive hoy en el código. Mapa: [ARQUITECTURA.md](ARQU
 ## Cliente del catálogo
 
 - **Sesión de importación** — Estado observable de la revisión, progreso, tarjetas provisionales y operaciones pendientes de subida (`src/features/library/catalog/catalogImportSession.ts`).
+- **Drawer (Web)** — La ventana para editar un beat, revisar uno que se sube o ver una copia guardada (`src/components/Drawer.tsx`). No tiene que ver con el cajón de Telegram, que en el servidor también se llama `drawer`.
 - **Edición de beat** — Interfaz de guardado, reemplazo o papelera con una lectura compartida del resultado (`src/features/library/catalog/catalogBeatEditor.ts`).
 - **Sesión de consulta** — Coordinación de navegación, filtros, facetas e invalidación de Gallery (`src/features/library/catalog/catalogQuerySession.ts`).
 - **Enlace de reproducción** — Conexión entre la sesión de reproducción y el motor de `useAudio` (`src/features/library/catalog/catalogPlaybackLink.ts`).
