@@ -67,4 +67,17 @@ describe("catalogQueryStore · a new query keeps the cards on show", () => {
     const s = store.getSnapshot();
     expect([s.status, s.previous, s.blocks.length]).toEqual(["offline", false, 0]);
   });
+
+  it("a refresh that takes over that load and fails says so too: the Gallery is never left loading", async () => {
+    const api = createCatalogFakeApi({ n: 300 });
+    const store = createCatalogQueryStore({ api, accountId: "A" });
+    await store.resolve(); await store.loadFirst();
+    api.fake.hold();
+    const pending = store.setSort("bpm");
+    store.notifyLibraryChanged();
+    api.fake.setFailure({ kind: "offline" });
+    api.fake.release(); await pending; await settle();
+    const s = store.getSnapshot();
+    expect([s.status, s.previous, s.blocks.length, s.edgeError?.code]).toEqual(["offline", false, 0, "OFFLINE"]);
+  });
 });
