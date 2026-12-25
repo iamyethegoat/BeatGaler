@@ -3,13 +3,13 @@
 
 const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { requireIdempotencyKey } = require('./requests');
 const facets = require('./facets');
 const { releaseHolds } = require('./file-keys');
 const { evaluateBeatBlock, PARKED_REASON } = require('./purge-rules');
 const { OBJECT_MAX_ATTEMPTS, PURGE_SQL, purgeDto, libFlags, hasActiveJob, finishPurgeRow } = require('./purge-rows');
 
 const ENUMERATE_BATCH = 50;
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 function createPurgeCatalogPhase({ libraryTx, libraryHeaders, hasGateway, hasJournal, metrics, randomUUID }) {
   const enqueueCleanupJob = (enqueue, purgeId) =>
@@ -181,7 +181,7 @@ function createPurgeCatalogPhase({ libraryTx, libraryHeaders, hasGateway, hasJou
 
   // ---------- POST /operations {kind: PURGE, scope: ALL_TRASH | {beatIds}} → 202 ----------
   async function requestPurge({ userId, era, epoch, idempotencyKey, scope = 'ALL_TRASH', beatIds = null } = {}) {
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+    requireIdempotencyKey(idempotencyKey);
     const kind = scope === 'ITEMS' || Array.isArray(beatIds) ? 'ITEMS' : scope === 'ALL_TRASH' ? 'ALL_TRASH' : null;
     if (!kind) throw inputInvalid('PURGE_SCOPE');
     const ids = kind === 'ITEMS' ? [...new Set((beatIds || []).map(String))] : [];

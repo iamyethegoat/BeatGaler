@@ -2,6 +2,7 @@
 // Conjuntos de consulta: el resultado congelado de una búsqueda, que se construye por pasos. Es la única parte de las consultas que escribe.
 
 const { canonicalJson } = require('./authority');
+const { ID_RE, CLIENT_KEY_RE } = require('./contract');
 const { CatalogQueryError, inputInvalid } = require('./cursor');
 const { LIMITS, SEARCH_PROFILE, scopeOf, filterHashOf, parseListRequest } = require('./list-request');
 const { planSearch, filterSql } = require('./list-sql');
@@ -60,7 +61,7 @@ function createQuerySets({ libraryTx, randomUUID }) {
       sort: undefined,
     });
     const { json, hash } = predicateOf(req);
-    const consumerId = typeof consumer.id === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(consumer.id) ? consumer.id : null;
+    const consumerId = typeof consumer.id === 'string' && CLIENT_KEY_RE.test(consumer.id) ? consumer.id : null;
     const consumerKind = ['SELECTION', 'SHUFFLE', 'OPERATION', 'BUILD'].includes(consumer.kind) ? consumer.kind : null;
     if (!consumerId || !consumerKind) throw inputInvalid('CONSUMER');
     return libraryTx.deriveWrite(userId, async ({ client, ctx: lib, uid, enqueue }) => {
@@ -117,7 +118,7 @@ function createQuerySets({ libraryTx, randomUUID }) {
   // Un paso de construcción: ≤ batch miembros en orden manual, checkpoint atómico; READY bajo lock breve de biblioteca con revisión re-comprobada.
   async function stepQuerySet({ userId, setId, batch = QUERY_SET_BATCH_MAX } = {}) {
     if (!Number.isInteger(batch) || batch < 1 || batch > QUERY_SET_BATCH_MAX) throw inputInvalid('BATCH', { max: QUERY_SET_BATCH_MAX });
-    if (typeof setId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(setId)) throw inputInvalid('SET_ID');
+    if (typeof setId !== 'string' || !ID_RE.test(setId)) throw inputInvalid('SET_ID');
     return libraryTx.deriveWrite(userId, async ({ client, ctx: lib, uid }) => {
       const s = (await client.query(`${SET_SQL} FOR UPDATE OF s`, [uid, setId])).rows[0];
       if (!s) throw new CatalogQueryError('NOT_FOUND', 404, 'query set is not accessible', {});
@@ -201,7 +202,7 @@ function createQuerySets({ libraryTx, randomUUID }) {
     });
   }
   async function getQuerySet({ userId, setId } = {}) {
-    if (typeof setId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(setId)) throw inputInvalid('SET_ID');
+    if (typeof setId !== 'string' || !ID_RE.test(setId)) throw inputInvalid('SET_ID');
     return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const s = (await client.query(SET_SQL, [uid, setId])).rows[0];
       if (!s) throw new CatalogQueryError('NOT_FOUND', 404, 'query set is not accessible', {});
@@ -220,7 +221,7 @@ function createQuerySets({ libraryTx, randomUUID }) {
     });
   }
   async function transitionQuerySet({ userId, setId, to } = {}) {
-    if (typeof setId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(setId)) throw inputInvalid('SET_ID');
+    if (typeof setId !== 'string' || !ID_RE.test(setId)) throw inputInvalid('SET_ID');
     if (!['CANCELLED', 'RELEASED'].includes(to)) throw inputInvalid('TRANSITION');
     return libraryTx.deriveWrite(userId, async ({ client, uid }) => {
       const s = (await client.query(`${SET_SQL} FOR UPDATE OF s`, [uid, setId])).rows[0];

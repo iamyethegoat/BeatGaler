@@ -7,6 +7,7 @@ const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { COWORK, expectedVersion: requireVersion } = require('./history-contract');
 const { ownerOf, requirePlan, requireCoworkEditInTx } = require('./cowork-access');
 const { coworkOnceInTx } = require('./cowork');
+const { requireIdempotencyKey } = require('./requests');
 const { assertNameFree } = require('./name-uniqueness');
 const fileKeysMod = require('./file-keys');
 const { validateIntent } = require('./transfer-intent');
@@ -22,8 +23,6 @@ const {
   opDto,
 } = require('./transfer-rows');
 
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
-
 function createTransferPrepare({
   pool,
   catalogConfig,
@@ -36,7 +35,7 @@ function createTransferPrepare({
   requireDrawers,
 }) {
   async function idempotent(client, uid, key, hash) {
-    if (typeof key !== 'string' || !IDEMPOTENCY_KEY_RE.test(key)) throw inputInvalid('IDEMPOTENCY_KEY');
+    requireIdempotencyKey(key);
     const r = (
       await client.query(`SELECT operation_id, request_hash FROM catalog_transfer_operations WHERE user_id = $1 AND idempotency_key = $2`, [
         uid,
@@ -258,7 +257,7 @@ function createTransferPrepare({
   async function createCoworkOperation({ userId, grantId, grantVersion, era, epoch, idempotencyKey, ifMatch, intent } = {}) {
     const actorId = requireUserId(userId);
     if (typeof grantVersion !== 'string' || !/^[1-9][0-9]{0,17}$/.test(grantVersion)) throw inputInvalid('GRANT_VERSION');
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+    requireIdempotencyKey(idempotencyKey);
     // Lo mismo que su PATCH (S7): solo REPLACE, campos editables y retirar la portada; audio, WAV, PROJECT o portada.
     if (
       intent?.kind !== 'REPLACE' ||

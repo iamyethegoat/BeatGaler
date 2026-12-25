@@ -15,6 +15,8 @@ const DIRECT_SCOPE_ID_RE = /^[A-Za-z0-9._:@+-]{1,192}$/;
 const GENERATION_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 // Forma de los identificadores que pone el servidor (operaciones, tandas, selecciones, purgas).
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+// Forma de las claves que pone el cliente: la de idempotencia y la de quien usa un conjunto de consulta.
+const CLIENT_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 // Límites de los cuerpos que no llevan archivos, y de lo que cabe en una tanda.
 const BATCH_MAX = 50;
 const BODY_METADATA_BYTES = 64 * 1024;
@@ -29,7 +31,8 @@ function requireUserId(userId) {
   return userId;
 }
 function requireGenerationId(generationId) {
-  if (typeof generationId !== 'string' || !GENERATION_ID_RE.test(generationId)) throw new CatalogContractError('CATALOG_GENERATION_REQUIRED', 'generationId requerido');
+  if (typeof generationId !== 'string' || !GENERATION_ID_RE.test(generationId))
+    throw new CatalogContractError('CATALOG_GENERATION_REQUIRED', 'generationId requerido');
   return generationId;
 }
 function requireScope(scope) {
@@ -62,7 +65,7 @@ function partJobId(kind, operationId, partKey) {
 
 module.exports = {
   AUTHORITY, MIGRATION_STATES, GENERATION_STATUS, GENERATION_TRANSITIONS, BEAT_STATES, FILE_ROLES, FILE_STATUS,
-  QUERY_SET_STATUS, LEGACY_SCOPES, DIRECT_SCOPE_ID_RE, GENERATION_ID_RE, ID_RE,
+  QUERY_SET_STATUS, LEGACY_SCOPES, DIRECT_SCOPE_ID_RE, GENERATION_ID_RE, ID_RE, CLIENT_KEY_RE,
   BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES,
   CatalogContractError, requireUserId, requireGenerationId, requireScope, beatIdIssues, partJobId,
 };

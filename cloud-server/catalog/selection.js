@@ -2,7 +2,7 @@
 // Selección en el servidor: qué beats de un conjunto están marcados, por un registro de operaciones con versión.
 
 const { canonicalJson, sha256Hex } = require('./authority');
-const { ID_RE, BATCH_MAX } = require('./contract');
+const { ID_RE, CLIENT_KEY_RE, BATCH_MAX } = require('./contract');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { SORTS } = require('./list-request');
 const { TUPLES } = require('./list-sql');
@@ -89,7 +89,7 @@ function createSelections({ libraryTx, randomUUID }) {
     if (typeof setId !== 'string' || !ID_RE.test(setId)) throw inputInvalid('SET_ID');
     if (!SORTS.includes(sort)) throw inputInvalid('ENUM', { param: 'sort' });
     if (typeof defaultSelected !== 'boolean') throw inputInvalid('DEFAULT_SELECTED');
-    if (typeof consumerId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(consumerId)) throw inputInvalid('CONSUMER');
+    if (typeof consumerId !== 'string' || !CLIENT_KEY_RE.test(consumerId)) throw inputInvalid('CONSUMER');
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const set = (
         await client.query(

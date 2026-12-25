@@ -22,12 +22,12 @@
 // Sin red ni Telegram. Se construye solo con BEATGALER_DOORS_ENABLED (shared-media.buildDoors).
 
 const crypto = require('crypto');
-const { canonicalJson, sha256Hex } = require('./authority');
+const { sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { once, requestHash } = require('./requests');
 const { publicBeatSql, heldSql } = require('./public-visibility');
 const cowork = require('./cowork-access');
 
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const DOOR_ID_RE = /^door-[0-9a-f-]{36}$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
 const KIND_RE = /^[A-Z][A-Z_]{0,31}$/;
@@ -141,22 +141,12 @@ function doorCommands(libraryTx) {
   const changed = new WeakSet(); // conexiones cuya orden en curso escribió una puerta (una transacción por conexión)
 
   function command(op, { userId, era, epoch, idempotencyKey }, request, apply, finish = null) {
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
-    const hash = sha256Hex(canonicalJson({ op, ...request }));
+    const hash = requestHash(op, idempotencyKey, request);
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid, ctx, publish }) => {
-      const prior = (await client.query('SELECT request_hash, result_json FROM access_door_requests WHERE owner_user_id = $1 AND idempotency_key = $2', [uid, idempotencyKey])).rows[0];
-      let result;
-      let replay = false;
-      if (prior) {
-        if (prior.request_hash !== hash) throw new CatalogQueryError('IDEMPOTENCY_MISMATCH', 409, 'idempotency key was used with a different request', {});
-        result = JSON.parse(prior.result_json);
-        replay = true;
-      } else {
-        changed.delete(client);
-        result = await apply(client, uid, ctx);
-        await client.query('INSERT INTO access_door_requests(owner_user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)', [uid, idempotencyKey, hash, canonicalJson(result)]);
-        if (changed.delete(client)) await publish({ events: [{ kind: 'SHARING_CHANGED', payload: { all: true } }] });
-      }
+      changed.delete(client);
+      const door = { table: 'access_door_requests', key: { owner_user_id: uid, idempotency_key: idempotencyKey }, hash };
+      const { replay, ...result } = await once(client, door, () => apply(client, uid, ctx));
+      if (changed.delete(client)) await publish({ events: [{ kind: 'SHARING_CHANGED', payload: { all: true } }] });
       return { ...result, ...(finish ? await finish(client, uid, result) : {}), replay };
     });
   }

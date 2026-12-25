@@ -11,8 +11,9 @@
 // Tablas de toda la instalación, fuera de una biblioteca: transacciones cortas con sharedTx; la biblioteca del dueño solo se lee (con su
 // cuarentena) para comprobar que el objetivo es visible y tomar la instantánea. Idempotencia con catalog_requests (0070). Sin red.
 const crypto = require('crypto');
-const { CatalogAuthorityError, canonicalJson, sha256Hex } = require('./authority');
+const { CatalogAuthorityError, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { accountRequest, once, priorResult, requestHash, requireIdempotencyKey } = require('./requests');
 const { sharedTx } = require('./library-tx');
 const { decideAccess } = require('./doors');
 const { requireUserId } = require('./contract');
@@ -23,7 +24,6 @@ const LIMITS = Object.freeze({ REPORTS_PER_DAY: 10, APPEAL_DAYS: 30, DETAILS_MAX
 const KINDS = new Set(['BEAT', 'FOLDER', 'PROFILE']);
 const REASONS = new Set(['COPYRIGHT', 'IMPERSONATION', 'SEXUAL', 'HATE_OR_HARASSMENT', 'VIOLENCE', 'SPAM', 'OTHER']);
 const STATES = new Set(['OPEN', 'ACTIONED', 'DISMISSED', 'RESTORED']);
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const REPORT_ID_RE = /^rp-[0-9a-f-]{36}$/;
 const HOLD_ID_RE = /^mh-[0-9a-f-]{36}$/;
 const APPEAL_ID_RE = /^ma-[0-9a-f-]{36}$/;
@@ -70,7 +70,6 @@ function targetOf(raw) {
   if (kind === 'FOLDER') { if (typeof raw.folderId !== 'string' || !FOLDER_ID_RE.test(raw.folderId)) throw inputInvalid('TARGET_FOLDER'); target.folderId = raw.folderId; }
   return target;
 }
-const keyOf = (v) => { if (typeof v !== 'string' || !IDEMPOTENCY_KEY_RE.test(v)) throw inputInvalid('IDEMPOTENCY_KEY'); return v; };
 const idOf = (v, re, reason) => { if (typeof v !== 'string' || !re.test(v)) throw inputInvalid(reason); return v; };
 
 // ---------- SQL común ----------
@@ -97,18 +96,6 @@ async function event(client, { reportId = null, holdId = null, appealId = null, 
 // Un aviso por destinatario: a una cuenta (su correo se lee al enviar) o a la moderación (BEATGALER_MODERATION_ALERT_TO).
 async function mail(client, kind, reportId, toUserId) {
   await client.query('INSERT INTO moderation_mail_outbox(kind, report_id, to_user_id, to_moderators) VALUES ($1, $2, $3, $4)', [kind, reportId, toUserId, toUserId === null]);
-}
-
-// Peticiones idempotentes de la cuenta: misma clave y mismo contenido → mismo resultado; distinto → 409.
-async function priorRequest(queryable, userId, key, hash) {
-  const prior = (await queryable.query('SELECT request_hash, result_json FROM catalog_requests WHERE user_id = $1 AND idempotency_key = $2', [userId, key])).rows[0];
-  if (!prior) return null;
-  if (prior.request_hash !== hash) throw new CatalogQueryError('IDEMPOTENCY_MISMATCH', 409, 'idempotency key was used with a different request', {});
-  return { ...JSON.parse(prior.result_json), replay: true };
-}
-async function saveRequest(client, userId, key, hash, result) {
-  await client.query('INSERT INTO catalog_requests(user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)', [userId, key, hash, canonicalJson(result)]);
-  return { ...result, replay: false };
 }
 
 // libraryTx: createLibraryTx del lector (read); profiles: { resolveHandle } (S2); doorStore: { loadFacts } (door-store).
@@ -163,7 +150,7 @@ function createModeration({ pool, libraryTx, profiles, doorStore, now = () => ne
   // ---------- POST /catalog/v1/public/reports ----------
   async function report({ reporterId, idempotencyKey, target: rawTarget, reason, details, evidence: rawEvidence, sworn = false } = {}) {
     const reporter = requireUserId(reporterId);
-    const key = keyOf(idempotencyKey);
+    requireIdempotencyKey(idempotencyKey);
     const target = targetOf(rawTarget);
     if (!REASONS.has(reason)) throw inputInvalid('REASON');
     const text = textOf(details, 'DETAILS', { max: LIMITS.DETAILS_MAX });
@@ -171,11 +158,12 @@ function createModeration({ pool, libraryTx, profiles, doorStore, now = () => ne
     if (typeof sworn !== 'boolean') throw inputInvalid('SWORN');
     // Un aviso de copyright exige la declaración de buena fe («I own this work or I'm authorized»).
     if (reason === 'COPYRIGHT' && !sworn) throw inputInvalid('SWORN_REQUIRED');
-    const hash = sha256Hex(canonicalJson({ op: 'moderation.report', target, reason, details: text, evidence, sworn }));
+    const hash = requestHash('moderation.report', idempotencyKey, { target, reason, details: text, evidence, sworn });
+    const request = accountRequest(reporter, idempotencyKey, hash);
 
     const replay = await tx(async (client) => {
       if (!(await statusForUser(client, reporter)).email_verified) throw new CatalogQueryError('EMAIL_NOT_VERIFIED', 403, 'reporting needs a verified e-mail address', {});
-      return priorRequest(client, reporter, key, hash);
+      return priorResult(client, request);
     });
     if (replay) return replay;
     const found = await resolveTarget(reporter, target);
@@ -184,22 +172,22 @@ function createModeration({ pool, libraryTx, profiles, doorStore, now = () => ne
     return tx(async (client) => {
       // Una denuncia a la vez por cuenta: el límite diario y la deduplicación no tienen carrera.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`moderation:report:${reporter}`]);
-      const again = await priorRequest(client, reporter, key, hash);
-      if (again) return again;
-      const dedupeKey = sha256Hex(`${reporter}|${target.kind}|${found.ownerId}|${found.targetId}`);
-      const open = (await client.query("SELECT report_id FROM moderation_reports WHERE dedupe_key = $1 AND state = 'OPEN'", [dedupeKey])).rows[0];
-      if (open) return saveRequest(client, reporter, key, hash, { reportId: open.report_id, state: 'OPEN' });
-      const day = (await client.query(`SELECT count(*)::int AS n, (extract(epoch FROM (min(created_at) + interval '1 day' - now())) * 1000)::bigint::text AS left_ms
-        FROM moderation_reports WHERE reporter_user_id = $1 AND created_at > now() - interval '1 day'`, [reporter])).rows[0];
-      if (day.n >= perDay) throw new CatalogQueryError('REPORT_RATE_LIMITED', 429, 'too many reports today', { retryAfterMs: Math.max(1000, Number(day.left_ms)) });
-      const reportId = `rp-${randomUUID()}`;
-      await client.query(`INSERT INTO moderation_reports(report_id, target_kind, target_owner_id, target_id, reason, details, evidence_json, sworn, reporter_user_id, snapshot_json, dedupe_key)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-      [reportId, target.kind, found.ownerId, found.targetId, reason, text, JSON.stringify(evidence), sworn, reporter, JSON.stringify(found.snapshot), dedupeKey]);
-      await event(client, { reportId, actor: `USER:${reporter}`, kind: 'REPORTED' });
-      await mail(client, 'REPORT_RECEIVED', reportId, reporter);
-      await mail(client, 'MODERATOR_ALERT', reportId, null);
-      return saveRequest(client, reporter, key, hash, { reportId, state: 'OPEN' });
+      return once(client, request, async () => {
+        const dedupeKey = sha256Hex(`${reporter}|${target.kind}|${found.ownerId}|${found.targetId}`);
+        const open = (await client.query("SELECT report_id FROM moderation_reports WHERE dedupe_key = $1 AND state = 'OPEN'", [dedupeKey])).rows[0];
+        if (open) return { reportId: open.report_id, state: 'OPEN' };
+        const day = (await client.query(`SELECT count(*)::int AS n, (extract(epoch FROM (min(created_at) + interval '1 day' - now())) * 1000)::bigint::text AS left_ms
+          FROM moderation_reports WHERE reporter_user_id = $1 AND created_at > now() - interval '1 day'`, [reporter])).rows[0];
+        if (day.n >= perDay) throw new CatalogQueryError('REPORT_RATE_LIMITED', 429, 'too many reports today', { retryAfterMs: Math.max(1000, Number(day.left_ms)) });
+        const reportId = `rp-${randomUUID()}`;
+        await client.query(`INSERT INTO moderation_reports(report_id, target_kind, target_owner_id, target_id, reason, details, evidence_json, sworn, reporter_user_id, snapshot_json, dedupe_key)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [reportId, target.kind, found.ownerId, found.targetId, reason, text, JSON.stringify(evidence), sworn, reporter, JSON.stringify(found.snapshot), dedupeKey]);
+        await event(client, { reportId, actor: `USER:${reporter}`, kind: 'REPORTED' });
+        await mail(client, 'REPORT_RECEIVED', reportId, reporter);
+        await mail(client, 'MODERATOR_ALERT', reportId, null);
+        return { reportId, state: 'OPEN' };
+      });
     });
   }
 
@@ -222,14 +210,12 @@ function createModeration({ pool, libraryTx, profiles, doorStore, now = () => ne
   // ---------- POST /catalog/v1/moderation/reports/:reportId/appeal ----------
   async function appeal({ userId, idempotencyKey, reportId, statement, evidence: rawEvidence } = {}) {
     const uid = requireUserId(userId);
-    const key = keyOf(idempotencyKey);
+    requireIdempotencyKey(idempotencyKey);
     idOf(reportId, REPORT_ID_RE, 'REPORT_ID');
     const text = textOf(statement, 'STATEMENT', { min: 1, max: LIMITS.STATEMENT_MAX });
     const evidence = evidenceOf(rawEvidence);
-    const hash = sha256Hex(canonicalJson({ op: 'moderation.appeal', reportId, statement: text, evidence }));
-    return tx(async (client) => {
-      const prior = await priorRequest(client, uid, key, hash);
-      if (prior) return prior;
+    const hash = requestHash('moderation.appeal', idempotencyKey, { reportId, statement: text, evidence });
+    return tx((client) => once(client, accountRequest(uid, idempotencyKey, hash), async () => {
       // Solo una denuncia actuada sobre contenido del dueño cuya retirada sigue activa; cualquier otra cosa, 404.
       const r = (await client.query(`SELECT r.state, r.decided_at + make_interval(days => $3) > now() AS in_window,
           ${ACTIVE_HOLD_SQL('r.target_owner_id', 'r.target_kind', 'r.target_id')} AS held,
@@ -243,8 +229,8 @@ function createModeration({ pool, libraryTx, profiles, doorStore, now = () => ne
       await event(client, { reportId, appealId, actor: `USER:${uid}`, kind: 'APPEALED' });
       await mail(client, 'APPEAL_RECEIVED', reportId, uid);
       await mail(client, 'MODERATOR_ALERT', reportId, null);
-      return saveRequest(client, uid, key, hash, { appealId, state: 'OPEN' });
-    });
+      return { appealId, state: 'OPEN' };
+    }));
   }
 
   return Object.freeze({ report, mine, appeal, limits: Object.freeze({ ...LIMITS, REPORTS_PER_DAY: perDay }) });

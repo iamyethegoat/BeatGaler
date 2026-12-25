@@ -21,8 +21,9 @@
 // La puerta INBOX «solo entre amigos» la impone doors.decideAccess (S5, requires_friend): aquí llega con los hechos de door-store.
 
 const crypto = require('crypto');
-const { CatalogAuthorityError, canonicalJson, sha256Hex } = require('./authority');
+const { CatalogAuthorityError, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { once, priorResult, requestHash, requireIdempotencyKey } = require('./requests');
 const { createLibraryTx } = require('./library-tx');
 const doors = require('./doors');
 const { resolveHandle } = require('./profiles');
@@ -34,7 +35,6 @@ const { findNameOwner } = require('./name-uniqueness');
 const { NAME_MAX_CHARS } = require('./metadata-rules');
 const { legacyPathOf, prependRank } = require('./transfer-rows');
 
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const DOOR_TOKEN_MIN = 16;
 const DOOR_TOKEN_MAX = 512;
 const NAME_SUFFIX_MAX = 99;
@@ -125,13 +125,6 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
   const libraryTx = createLibraryTx({ pool, authority, variant: 'copies' });
   const facts = doorStore || createDoorStore({ libraryTx, catalogConfig, now, randomUUID });
 
-  const priorResult = async (client, uid, key, hash) => {
-    const prior = (await client.query('SELECT request_hash, result_json FROM catalog_copy_requests WHERE user_id = $1 AND idempotency_key = $2', [uid, key])).rows[0];
-    if (!prior) return null;
-    if (prior.request_hash !== hash) throw conflict('IDEMPOTENCY_MISMATCH', 'idempotency key was used with a different request');
-    return { ...JSON.parse(prior.result_json), replay: true };
-  };
-
   // tx1: la instantánea del dueño. → null si se niega o falta algo (404 para el llamador).
   async function readSource({ viewerId, ownerId, beatId, doorTokenHash, sourceKind, grantId }) {
     let read;
@@ -175,7 +168,7 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
 
   // ---------- POST /catalog/v1/copies {ownerId, beatId, doorToken?} (en la biblioteca del receptor) ----------
   async function saveCopy({ userId, era, epoch, idempotencyKey, ownerId, beatId, doorToken = null, grantId = null } = {}) {
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+    requireIdempotencyKey(idempotencyKey);
     if (!isText(ownerId)) throw inputInvalid('OWNER_ID');
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
     if (doorToken !== null && !(typeof doorToken === 'string' && doorToken.length >= DOOR_TOKEN_MIN && doorToken.length <= DOOR_TOKEN_MAX)) throw inputInvalid('DOOR_TOKEN');
@@ -183,9 +176,10 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
         !isText(grantId) || doorToken !== null || ownerId.startsWith('@') || ownerId.startsWith('share:'))) throw hidden();
     if (!fileKeys) throw fileKeysMod.noKeyring();
     const doorTokenHash = doorToken === null ? null : sha256Hex(doorToken);
-    const hash = sha256Hex(canonicalJson({ op: 'saveCopy', ownerId, beatId, doorTokenHash, ...(grantId !== null && { grantId }) }));
+    const hash = requestHash('saveCopy', idempotencyKey, { ownerId, beatId, doorTokenHash, ...(grantId !== null && { grantId }) });
+    const request = (uid) => ({ table: 'catalog_copy_requests', key: { user_id: uid, idempotency_key: idempotencyKey }, hash });
 
-    const replay = await libraryTx.read(userId, ({ client, uid }) => priorResult(client, uid, idempotencyKey, hash));
+    const replay = await libraryTx.read(userId, ({ client, uid }) => priorResult(client, request(uid)));
     if (replay) return replay;
     // Resolve public references only after checking replay. Recheck the specific
     // door below so an unrelated grant cannot rescue a revoked public source.
@@ -209,9 +203,7 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
     if (!source) throw hidden();
     const wrapped = source.files.map(({ row }) => ({ keyId: row.key.keyId, ...fileKeys.rewrapForHolder({ key: row.key, ownerId, holderUserId: userId, reason: 'SAVED' }) }));
 
-    return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, publish }) => {
-      const prior = await priorResult(client, uid, idempotencyKey, hash);
-      if (prior) return prior;
+    return libraryTx.mutate(userId, { era, epoch }, ({ client, ctx, uid, publish }) => once(client, request(uid), async () => {
       const gen = ctx.generation_id;
       const saved = (await client.query("SELECT beat_id FROM catalog_beat_copies WHERE user_id = $1 AND source_owner_id = $2 AND source_beat_id = $3 AND state = 'ACTIVE'", [uid, ownerId, beatId])).rows[0];
       if (saved) throw conflict('ALREADY_SAVED', 'this beat is already saved', { beatId: saved.beat_id });
@@ -252,10 +244,8 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
       await inbox.notify(client, { userId: ownerId, kind: 'COPY_SAVED', actorUserId: uid, groupKey: `${beatId}|${new Date(now()).toISOString().slice(0, 10)}`,
         subject: { beatId, name: source.metadata.name } });
 
-      const result = { beatId: copyBeatId, copy: { sourceOwnerId: ownerId, sourceBeatId: beatId, via: source.via, savedAt: new Date(savedAt).toISOString() }, slots };
-      await client.query('INSERT INTO catalog_copy_requests(user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)', [uid, idempotencyKey, hash, canonicalJson(result)]);
-      return { ...result, replay: false };
-    });
+      return { beatId: copyBeatId, copy: { sourceOwnerId: ownerId, sourceBeatId: beatId, via: source.via, savedAt: new Date(savedAt).toISOString() }, slots };
+    }));
   }
 
   return Object.freeze({ saveCopy });
