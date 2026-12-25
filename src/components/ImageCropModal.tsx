@@ -1,5 +1,5 @@
 // The square crop of a cover: drag to place it, zoom to come closer. An object over the editor, so Escape closes only this one.
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { Button, GlassObject } from "../design-system/components";
 import { COVER_JPEG_QUALITY, drawCoverCanvas } from "../lib/coverImage";
 import { OverLayer } from "./ObjectLayer";
@@ -13,20 +13,27 @@ interface Props {
   onConfirm: (croppedDataUrl: string, crop: { x: number; y: number; w: number; h: number; unit: "ratio" }) => void;
 }
 
-/** Side of the crop square, in CSS pixels (objects.css: .bgo-crop). */
-const SIDE = 340;
 const CENTER: Point = { x: 0, y: 0 };
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 export default function ImageCropModal({ imageSrc, onCancel, onConfirm }: Props) {
-  const side = SIDE;
+  const square = useRef<HTMLDivElement>(null);
+  /** Side of the square as it is on screen: a phone is narrower than the window of a computer. */
+  const [side, setSide] = useState(340);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState(CENTER);
   const [dragging, setDragging] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
   const drag = useRef({ from: CENTER, origin: CENTER });
+
+  useLayoutEffect(() => {
+    const measure = () => setSide((before) => square.current?.clientWidth || before);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
 
   /** Screen pixels per pixel of the image: at zoom 1 its short side fills the square. */
   const scale = natural ? Math.max(side / natural.w, side / natural.h) * zoom : 1;
@@ -64,7 +71,7 @@ export default function ImageCropModal({ imageSrc, onCancel, onConfirm }: Props)
   return (
     <OverLayer onClose={onCancel}>
       <GlassObject size="small" title="Crop cover (1:1)">
-        <div className="bgo-crop" data-dragging={dragging ? "" : undefined}
+        <div ref={square} className="bgo-crop" data-dragging={dragging ? "" : undefined}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={stopDragging} onPointerLeave={stopDragging}>
           <img ref={imgRef} src={imageSrc} alt="crop" draggable={false}
             onLoad={({ currentTarget: image }) => setNatural({ w: image.naturalWidth, h: image.naturalHeight })}
