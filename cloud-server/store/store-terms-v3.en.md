@@ -1,4 +1,4 @@
-<!-- Borrador del 24-dic-2026. Sin conectar a la Web. Página nueva: /store-terms. -->
+<!-- v3, 24-dic-2026: IVA, PayPal y entrega inmediata. Es la página /store-terms, hasta «Texts for the screens». Sin revisar por un abogado: las dudas, en docs/plans/tienda/COMPRA-CON-IMPUESTO.md. -->
 
 # BeatGaler Store Terms
 
@@ -8,9 +8,9 @@ These terms apply when you buy or sell a beat license on BeatGaler. They add to 
 
 ## 1. Who sells
 
-**The producer is the seller.** When you buy a license, you buy it from the producer named on the page, and you pay into the producer's own Stripe account. The license agreement is between the producer and the buyer.
+**The producer is the seller.** When you buy a license, you buy it from the producer named on the page, and the price of the license goes to the producer's own payment account (Stripe or PayPal, depending on the producer's country). The license agreement is between the producer and the buyer.
 
-BeatGaler provides the software: the store page, the license template, the delivery of files and the records of the sale. BeatGaler does not receive or hold the payment, does not own the beats and is not a party to the license. BeatGaler charges no commission on sales.
+BeatGaler provides the software: the store page, the license template, the delivery of files and the records of the sale. BeatGaler does not receive or hold the price of the license, does not own the beats and is not a party to the license. BeatGaler charges no commission on sales. The only money BeatGaler receives is the VAT, where it applies, to pay it to the tax authority.
 
 ---
 
@@ -18,13 +18,21 @@ BeatGaler provides the software: the store page, the license template, the deliv
 
 **A1. What you get.** You get the license you chose and the files listed with it. Read the full license before paying. Playing or downloading a beat from a public page does not give you a license to release music with it.
 
-**A2. Who can buy.** You must be at least 18. If you are younger, a parent or guardian must buy for you in their own name. Give your real legal name, because it goes in your contract. Sales are open to buyers in the countries shown at checkout, and you must give your real country.
+**A2. Who can buy.** You must be at least 18. If you are younger, a parent or guardian must buy for you in their own name. Give your real legal name, because it goes in your contract. Sales are open to buyers in the countries shown at checkout. Give the country where you live: it decides the VAT. If your card or PayPal account is from another country, we may not be able to sell to you.
 
-**A3. Price and payment.** Prices are in US dollars. Your bank may add a currency conversion fee. Stripe processes the payment for the producer. BeatGaler never sees your card number.
+Some territories have their own tax rules, and we don't sell there yet, even if their country is open. Examples are the Canary Islands, Ceuta, Melilla, Åland, the French overseas departments, Livigno, Campione d'Italia, Büsingen, Heligoland, Mount Athos, Monaco and the Isle of Man.
+
+**A3. Price and payment.** Prices are in US dollars. Your bank may add a currency conversion fee. Stripe or PayPal processes the payment. BeatGaler never sees your card number.
+
+**VAT.** In the European Union and the United Kingdom, we add the VAT of your country. You see the price, the VAT and the total before you pay. You pay once, but you may see two charges: the license, to the producer, and the VAT, to BeatGaler. If the license can't be charged, the VAT is canceled or returned. If the VAT can't be charged, with Stripe the license is canceled or returned too; with PayPal you still get your license. BeatGaler pays the VAT to the tax authority. To prove your country, we keep the one you gave us, the one of your card or PayPal account and your IP address, for as long as tax law requires.
 
 **A4. Delivery.** Your files and contract are ready when the payment is confirmed. With an account, they are in your gallery. Without an account, we email you a personal link. Keep that link private, and save your own copy of the files and the contract. We work to keep them available, but we cannot promise to host them forever.
 
-**A5. Refunds.** Sales are final once the files are delivered, except in the cases listed in the license or where the law gives you a refund. Ask the producer first, or write to support@beatgaler.com and we will pass on your message. The producer makes the refund. A refund ends your license.
+**A5. Refunds.** In the European Union and the United Kingdom, consumers normally have 14 days to cancel an online purchase. Your files are delivered right away, so before you pay we ask you to agree to that and to accept that you lose this right once they are delivered.
+
+Sales are final once the files are delivered, except in the cases listed in the license or where the law gives you a refund. Ask the producer first, or write to support@beatgaler.com and we will pass on your message. The producer makes the refund. When the full price is refunded, BeatGaler returns the VAT too. A refund ends your license.
+
+If you paid and the sale can't be completed, for example because someone else bought the exclusive first, you get your money back. With Stripe, BeatGaler makes the refund. With PayPal, only the producer can make it: we tell them, and they must do it.
 
 **A6. Earlier licenses.** The same beat may have been licensed to other artists. If you buy an Exclusive license, the licenses sold before yours stay valid until they end. We show you how many of them were sold on BeatGaler before you pay.
 
@@ -36,9 +44,9 @@ BeatGaler provides the software: the store page, the license template, the deliv
 
 ## Part B. If you sell
 
-**B1. You are the seller.** You are responsible for your beats, your prices, your buyers, your refunds and your taxes. Buyers see your legal name on the license and the business name you set in Stripe on their receipt.
+**B1. You are the seller.** You are responsible for your beats, your prices, your buyers, your refunds and your taxes. Buyers see your legal name on the license and the business name you set in Stripe or PayPal on their receipt.
 
-**B2. Who can sell.** You must be at least 18, use your real legal name, live in a country where the store is available to sellers, and have your own Stripe account in good standing. Stripe's terms apply between you and Stripe. You pay Stripe's fees.
+**B2. Who can sell.** You must be at least 18, use your real legal name, live in a country where the store is available to sellers, and have your own payment account (Stripe or PayPal, depending on your country) in good standing. Its terms apply between you and Stripe or PayPal, and you pay its fees.
 
 **B3. Your rights in the beat.** Only sell beats that you made or have the rights to sell. In particular:
 
@@ -54,13 +62,13 @@ BeatGaler provides the software: the store page, the license template, the deliv
 
 **B5. Exclusive licenses.** When you sell an Exclusive license, all licenses of that beat stop being for sale on BeatGaler. You must also stop offering it everywhere else the same day, and remove it from Content ID. Licenses sold earlier stay valid, but you cannot renew or upgrade them.
 
-**B6. Refunds and disputes.** You handle refunds from your Stripe account, and you must make the refunds the license requires. Refunds, chargebacks and their fees come out of your Stripe balance. We give you the records of acceptance and delivery to answer a dispute.
+**B6. Refunds and disputes.** You make refunds yourself, from your payment account (Stripe or PayPal), and you must make the ones the license requires. Refunds, chargebacks and their fees come out of your balance there. If a sale can't be completed, for example because an exclusive was paid twice, the buyer must get the money back. With Stripe, BeatGaler makes that refund from your account. With PayPal, BeatGaler can't: you get a notice in your BeatGaler Inbox and you must make the refund right away. BeatGaler returns the VAT. We give you the records of acceptance and delivery to answer a dispute.
 
-**B7. Taxes.** You decide with your adviser which taxes apply to your sales, and you collect, declare and pay them. BeatGaler does not do this for you. If a law requires BeatGaler to collect a tax or report your sales to an authority, we will do it, and you must give us the information needed.
+**B7. Taxes.** BeatGaler adds, collects and pays the VAT of buyers in the European Union and the United Kingdom. You don't receive that VAT and don't declare it for them. All other taxes on your sales, including your income tax, are yours: decide with your adviser which ones apply, and declare and pay them. If a law requires BeatGaler to collect another tax or report your sales to an authority, we will do it, and you must give us the information needed.
 
 **B8. Buyer information.** Use the names and emails of buyers only for their purchase, for your legal duties, and for messages they agreed to receive.
 
-**B9. Your account and your beats.** Buyers keep their licenses and files if you delete a beat, change its price, leave the store or delete your account. By selling, you allow BeatGaler to keep and deliver the purchased files to those buyers.
+**B9. Your account and your beats.** Buyers keep their licenses and files if you delete a beat, change its price, leave the store or delete your account. By selling, you allow BeatGaler to keep and deliver the purchased files to those buyers. Your Stripe or PayPal account is yours and stays open.
 
 **B10. Pausing or closing your store.** We may stop the sale of a beat, or pause your store, for a copyright notice, suspected fraud, many disputes, or a breach of these terms. We tell you why and you can answer. Except in urgent cases, we give you notice first. Three valid copyright notices close your account, as explained in the [Copyright Policy](/copyright).
 
@@ -89,6 +97,9 @@ BeatGaler provides the software: the store page, the license template, the deliv
 **Checkout, required box (not pre-checked):**
 > I am at least 18 and I agree to the [{{license_name}} license] with @{{seller_handle}} and the [Store Terms].
 
+**Checkout, European Union and United Kingdom only, second required box (not pre-checked):**
+> Give me my files now. I understand I lose my 14-day right to cancel.
+
 **Checkout, under the pay button:**
 > Sold by {{seller_name}}. Your files are delivered right away, so the sale is final except as the license or the law says.
 
@@ -106,3 +117,6 @@ BeatGaler provides the software: the store page, the license template, the deliv
 
 **Country not available:**
 > The store isn't available in your country yet.
+
+**Card payment with VAT, under the pay button** (drawn by `src/features/store/pay/CardPayment.tsx`):
+> You'll see two charges: {{price}} to {{seller_name}} for the license and {{vat}} to BeatGaler for the VAT. Card details go straight to Stripe.

@@ -37,6 +37,9 @@ const FEATURES: Feature[] = [
   { id: "profile", width: 1080, height: 1200, title: "Your own page.",
     text: "beatgaler.com/you, with only the beats you make public.",
     alt: "A producer’s public page with their beats" },
+  { id: "store", wide: true, width: 1280, height: 1387, title: "Sell your beats.",
+    text: "Buyers pay you directly. We take 0%.",
+    alt: "The licenses of a beat with their prices, from Basic to Exclusive" },
 ];
 
 function TryButton({ from, size = 48, hidden = false }: { from: "hero" | "header" | "end"; size?: 36 | 48; hidden?: boolean }) {

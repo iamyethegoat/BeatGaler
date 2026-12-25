@@ -26,8 +26,8 @@ const { TOKEN_RE, conflict, orderHolder, orderPath, recordEvent } = require('./s
 const HOLD_GENERATION = 'order'; // las retenciones de un pedido no viven en ninguna generación de biblioteca
 const FREE_SLOTS = new Set(['MASTER', 'ARTWORK']); // lo que también da una copia guardada: un reembolso no lo retira
 const SLOT_RE = /^(MASTER|ARTWORK|PROJECT|FILES:[0-9]{1,6})$/;
-const ORDER_COLUMNS = `order_id::text AS order_id, seller_user_id, seller_account_id, beat_id, beat_name, tier, files, buyer_user_id, buyer_email_enc, buyer_legal_name,
-  amount_minor, fee_minor, currency, status, provider_session_id, provider_payment_id, terms_version, terms_sha256, terms_text, license_json, token_kek_version, refund_state, delivered_at,
+const ORDER_COLUMNS = `order_id::text AS order_id, seller_user_id, seller_account_id, beat_id, beat_name, tier, files, buyer_user_id, buyer_email_enc, buyer_legal_name, buyer_country,
+  amount_minor, fee_minor, currency, status, provider, capture_state, provider_session_id, provider_payment_id, terms_version, terms_sha256, terms_text, license_json, token_kek_version, refund_state, delivered_at,
   source_version::text AS source_version, beat_meta_json, copy_beat_id, mail_sent_at, created_at, paid_at, closed_at`;
 const FILES_SQL = `SELECT f.slot_key, f.role, f.filename, f.mime, f.revision::text AS revision, f.size_bytes::text AS file_size, f.declared_sha256 AS file_declared,
     f.verified_sha256 AS file_verified, f.key_id::text AS key_id, f.scheme, f.plain_sha256, f.copy_file_id, h.wrapped_key, h.kek_version, h.state AS hold_state
@@ -41,11 +41,24 @@ class DeliveryError extends Error {
   constructor(code) { super(`order delivery failed (${code})`); this.name = 'DeliveryError'; this.code = code; }
 }
 
+// Cierra un pedido en la transacción del llamador: suelta sus retenciones y su exclusiva, que vuelve a venderse. status: REFUNDED | REVOKED;
+// EXPIRED solo si nunca se cobró. → true si lo cerró ahora
+async function closeInTx(client, orderId, status, detail) {
+  const was = (await client.query('SELECT status FROM store_orders WHERE order_id = $1 FOR UPDATE', [orderId])).rows[0]?.status;
+  if (!was || ['REFUNDED', 'REVOKED', 'EXPIRED'].includes(was) || (status === 'EXPIRED' && was !== 'PENDING')) return false;
+  await client.query('UPDATE store_orders SET status = $2, closed_at = now() WHERE order_id = $1', [orderId, status]);
+  const slots = (await client.query('SELECT slot_key FROM store_order_files WHERE order_id = $1', [orderId])).rows.map((r) => r.slot_key);
+  if (slots.length) await fileKeysMod.releaseHolds(client, { holderUserId: orderHolder(orderId), generationId: HOLD_GENERATION, fileIds: slots });
+  await client.query('DELETE FROM store_exclusive_holds WHERE order_id = $1', [orderId]);
+  await recordEvent(client, orderId, status, { detail });
+  return true;
+}
+
 // store: createStore(...). fileKeys: file-keys.createFileKeys. inbox: el de /social/v1 o null. sendMail: el notificador de correo o null.
 function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {}) {
   if (!store || !store.parts) throw new Error('createDelivery requires the store');
   if (!fileKeys || typeof fileKeys.rewrapForHolder !== 'function') throw new Error('createDelivery requires the file keys');
-  const { pool, libraryTx, tokens, lim, take, webOrigin, now, randomUUID, log } = store.parts;
+  const { pool, libraryTx, tokens, lim, take, webOrigin, publishableKey, now, randomUUID, log } = store.parts;
 
   const orderById = async (queryable, orderId, lock = '') => (await queryable.query(`SELECT ${ORDER_COLUMNS} FROM store_orders WHERE order_id = $1 ${lock}`, [orderId])).rows[0] || null;
   // El pedido de un enlace. Token mal formado o desconocido → null (el llamador responde 404 y cuenta el fallo del origen).
@@ -65,13 +78,11 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     }));
   }
 
-  // ---------- entregar (tras el pago; lo llama webhooks.js y lo reintenta su bandeja) ----------
-  // Congela los archivos de la licencia. Idempotente: un pedido ya entregado no cambia. Si el beat ya no se puede leer o le falta un
-  // archivo de la licencia → DeliveryError (el pedido sigue PAID sin entregar y el evento se reintenta).
-  async function deliver(orderId) {
-    const order = await orderById(pool, orderId);
-    if (!order || order.status !== 'PAID') return { delivered: false };
-    if (order.delivered_at) { await mailOnce(order); return { delivered: false }; }
+  // ---------- congelar y entregar ----------
+  // Los archivos de la licencia, leídos de la biblioteca del vendedor y con su clave envuelta para este pedido: lo que `freeze` guarda. Si
+  // el beat ya no se puede leer o le falta un archivo de la licencia → DeliveryError.
+  async function readSource(order) {
+    const orderId = order.order_id;
     const seller = order.seller_user_id;
     let source;
     try {
@@ -104,36 +115,54 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     let doc = {};
     try { doc = JSON.parse(source.beat.legacy_json) || {}; } catch { /* sin documento */ }
     const meta = { name: order.beat_name, bpm: doc.bpm ?? '', key: doc.key ?? '', tags: Array.isArray(doc.tags) ? doc.tags : [] };
-
+    return { gen: source.gen, version: source.beat.version, files, wrapped, meta };
+  }
+  // En la transacción del llamador, con el pedido bloqueado y sin congelar (source_version NULL): guarda sus archivos y retiene sus
+  // claves. Desde aquí la entrega ya no depende del vendedor. Cambió algo desde readSource → DeliveryError('SOURCE_CHANGED').
+  async function freeze(client, order, { gen, version, files, wrapped, meta }) {
+    const orderId = order.order_id;
+    const seller = order.seller_user_id;
+    const current = await client.query(`SELECT 1 FROM catalog_beats b JOIN catalog_libraries l ON l.user_id = b.user_id
+      WHERE b.user_id = $1 AND b.generation_id = $2 AND l.active_generation_id = $2 AND b.beat_id = $3 AND b.version = $4 AND b.state = 'ACTIVE' FOR SHARE OF b`,
+    [seller, gen, order.beat_id, version]);
+    if (!current.rowCount) throw new DeliveryError('SOURCE_CHANGED');
+    try {
+      await lockSourceInTx(client, { ownerId: seller, files, keyIds: wrapped.map((w) => w.keyId) });
+    } catch (error) {
+      if (error instanceof CatalogQueryError && error.code === 'SOURCE_CHANGED') throw new DeliveryError('SOURCE_CHANGED');
+      throw error;
+    }
+    for (const { row, parts } of files) {
+      const first = parts[0];
+      await client.query(`INSERT INTO store_order_files(order_id, slot_key, role, filename, mime, revision, size_bytes, declared_sha256, verified_sha256, key_id, scheme, plain_sha256)
+        VALUES ($1, $2, $3, $4, $5, $6::bigint, $7::bigint, $8, $9, $10, $11, $12)`,
+      [orderId, row.slotKey, row.role, row.filename, row.mime, row.revision, first.file_size, first.file_declared, first.file_verified, row.key.keyId, row.key.scheme, row.key.plainSha256]);
+      for (const p of parts) {
+        await client.query(`INSERT INTO store_order_parts(order_id, slot_key, part_index, size_bytes, plain_size, declared_sha256, verified_sha256, verification_level, checksum_sha256,
+            chat_id, message_id, document_id, sender_id, topic_id) VALUES ($1, $2, $3, $4::bigint, $5::bigint, $6, $7, $8, $9, $10, $11::bigint, $12, $13, $14::bigint)`,
+        [orderId, row.slotKey, p.part_index, p.size_bytes, p.plain_size, p.declared_sha256, p.verified_sha256, p.verification_level, p.checksum_sha256,
+          p.chat_id, p.message_id, p.document_id, p.sender_id, p.topic_id]);
+      }
+    }
+    await fileKeysMod.insertHolds(client, { holderUserId: orderHolder(orderId), generationId: HOLD_GENERATION, reason: 'PURCHASED',
+      holds: files.map(({ row }, i) => ({ fileId: row.slotKey, keyId: wrapped[i].keyId, wrappedKey: wrapped[i].wrappedKey, kekVersion: wrapped[i].kekVersion })) });
+    await client.query('UPDATE store_orders SET source_version = $2::bigint, beat_meta_json = $3 WHERE order_id = $1', [orderId, version, JSON.stringify(meta)]);
+  }
+  // Tras el pago: congela los archivos (con PayPal ya lo están desde antes de cobrar) y abre el pedido. Idempotente: un pedido ya entregado
+  // no cambia. Un DeliveryError deja el pedido PAID sin entregar y el evento se reintenta.
+  async function deliver(orderId) {
+    const order = await orderById(pool, orderId);
+    if (!order || order.status !== 'PAID') return { delivered: false };
+    if (order.delivered_at) { await mailOnce(order); return { delivered: false }; }
+    const seller = order.seller_user_id;
+    const source = order.source_version === null ? await readSource(order) : null;
     const done = await sharedTx(pool, 'store', async (client) => {
       const o = await orderById(client, orderId, 'FOR UPDATE');
       if (!o || o.status !== 'PAID' || o.delivered_at) return false;
-      const current = await client.query(`SELECT 1 FROM catalog_beats b JOIN catalog_libraries l ON l.user_id = b.user_id
-        WHERE b.user_id = $1 AND b.generation_id = $2 AND l.active_generation_id = $2 AND b.beat_id = $3 AND b.version = $4 AND b.state = 'ACTIVE' FOR SHARE OF b`,
-      [seller, source.gen, order.beat_id, source.beat.version]);
-      if (!current.rowCount) throw new DeliveryError('SOURCE_CHANGED');
-      try {
-        await lockSourceInTx(client, { ownerId: seller, files, keyIds: wrapped.map((w) => w.keyId) });
-      } catch (error) {
-        if (error instanceof CatalogQueryError && error.code === 'SOURCE_CHANGED') throw new DeliveryError('SOURCE_CHANGED');
-        throw error;
-      }
-      for (const { row, parts } of files) {
-        const first = parts[0];
-        await client.query(`INSERT INTO store_order_files(order_id, slot_key, role, filename, mime, revision, size_bytes, declared_sha256, verified_sha256, key_id, scheme, plain_sha256)
-          VALUES ($1, $2, $3, $4, $5, $6::bigint, $7::bigint, $8, $9, $10, $11, $12)`,
-        [orderId, row.slotKey, row.role, row.filename, row.mime, row.revision, first.file_size, first.file_declared, first.file_verified, row.key.keyId, row.key.scheme, row.key.plainSha256]);
-        for (const p of parts) {
-          await client.query(`INSERT INTO store_order_parts(order_id, slot_key, part_index, size_bytes, plain_size, declared_sha256, verified_sha256, verification_level, checksum_sha256,
-              chat_id, message_id, document_id, sender_id, topic_id) VALUES ($1, $2, $3, $4::bigint, $5::bigint, $6, $7, $8, $9, $10, $11::bigint, $12, $13, $14::bigint)`,
-          [orderId, row.slotKey, p.part_index, p.size_bytes, p.plain_size, p.declared_sha256, p.verified_sha256, p.verification_level, p.checksum_sha256,
-            p.chat_id, p.message_id, p.document_id, p.sender_id, p.topic_id]);
-        }
-      }
-      await fileKeysMod.insertHolds(client, { holderUserId: orderHolder(orderId), generationId: HOLD_GENERATION, reason: 'PURCHASED',
-        holds: files.map(({ row }, i) => ({ fileId: row.slotKey, keyId: wrapped[i].keyId, wrappedKey: wrapped[i].wrappedKey, kekVersion: wrapped[i].kekVersion })) });
-      await client.query('UPDATE store_orders SET delivered_at = now(), source_version = $2::bigint, beat_meta_json = $3 WHERE order_id = $1', [orderId, source.beat.version, JSON.stringify(meta)]);
-      await recordEvent(client, orderId, 'DELIVERED', { detail: { slots: files.map((f) => f.row.slotKey) } });
+      if (source) await freeze(client, o, source);
+      await client.query('UPDATE store_orders SET delivered_at = now() WHERE order_id = $1', [orderId]);
+      const slots = (await client.query('SELECT slot_key FROM store_order_files WHERE order_id = $1 ORDER BY slot_key', [orderId])).rows.map((r) => r.slot_key);
+      await recordEvent(client, orderId, 'DELIVERED', { detail: { slots } });
       if (inbox) {
         // Avisos: la venta al productor y «tu compra está lista» al comprador con cuenta. Una cuenta que ya no existe no recibe nada.
         const alive = new Set((await client.query('SELECT id FROM users WHERE id = ANY($1::text[])', [[seller, o.buyer_user_id].filter(Boolean)])).rows.map((r) => r.id));
@@ -179,6 +208,17 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
   const available = async (order) => order.status === 'PAID' && Boolean(order.delivered_at) && !(await paused(order));
   const unavailable = (order, what) => conflict('ORDER_NOT_AVAILABLE', `this order has no files to ${what} right now`, { status: order.status });
   const license = (order) => JSON.parse(order.license_json);
+  // Lo que el pedido dice de su impuesto y de por qué se cerró. `pay`: falta pagarlo en su propia página, con esta clave de Stripe.
+  async function extrasOf(order) {
+    const t = (await pool.query('SELECT provider, state, problem, tax_name, country, rate_bps, tax_minor FROM store_order_taxes WHERE order_id = $1', [order.order_id])).rows[0];
+    const paying = t && t.provider === 'STRIPE' && order.status === 'PENDING' && ['CARD', 'FORWARD', 'BACK'].includes(t.state);
+    const closed = ['EXPIRED', 'REVOKED'].includes(order.status) && !order.delivered_at;
+    const mismatch = closed && (await pool.query("SELECT 1 FROM store_order_events WHERE order_id = $1 AND kind = 'COUNTRY_MISMATCH' LIMIT 1", [order.order_id])).rowCount > 0;
+    // El dinero de una venta que no pudo ser. BACK: vuelve; SELLER: lo devuelve el productor en su PayPal; DONE: ya volvió; UNKNOWN: su cuenta no
+    // nos deja comprobarlo.
+    const refund = order.refund_state === 'DONE' ? 'DONE' : order.refund_state ? (order.provider === 'PAYPAL' ? 'SELLER' : 'BACK') : t?.problem === 'LICENSE_UNREACHABLE' ? 'UNKNOWN' : null;
+    return { ...(refund && { refund }), ...(t && { tax: { name: t.tax_name, country: t.country, rateBps: t.rate_bps, taxMinor: t.tax_minor } }), ...(paying && publishableKey && { pay: { publishableKey } }), ...(mismatch && { countryMismatch: true }) };
+  }
   function orderDto(order, files, live) {
     const l = license(order);
     return {
@@ -189,13 +229,21 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
       terms: { version: order.terms_version, sha256: order.terms_sha256, text: order.terms_text },
       files: live ? files.filter((f) => f.key).map(({ row, parts }) => ({ slot: row.slotKey, role: row.role, filename: row.filename, mime: row.mime,
         plainSize: parts.reduce((n, p) => n + Number(p.plain_size), 0) })) : [],
+      // Pagado en PayPal, que aún lo está revisando: ni cobrado ni rechazado.
+      ...(order.status === 'PENDING' && ['REVIEW', 'MISMATCH'].includes(order.capture_state) && { review: true }),
     };
   }
   // POST /store/v1/public/orders/open {token} → el pedido en cualquier estado; `files` solo si está pagado y entregado.
   async function open({ token, originKey } = {}) {
     take('open', originKey);
     const order = await linked(token, originKey);
-    return { order: orderDto(order, order.delivered_at ? await orderFiles(pool, order.order_id) : [], await available(order)) };
+    return { order: { ...orderDto(order, order.delivered_at ? await orderFiles(pool, order.order_id) : [], await available(order)), ...await extrasOf(order) } };
+  }
+  // El pedido que se paga en su propia página: el enlace basta, y cada pedido tiene su cupo. → su id
+  async function orderToPay({ token, originKey, limit }) {
+    const order = await linked(token, originKey);
+    take(limit, order.order_id);
+    return order.order_id;
   }
   // POST /store/v1/public/orders/access {token, slots: [slotKey]} → { items: [{ slot, access | null }] }: el mismo DTO de acceso que recibe
   // un dueño (media.toAccessDto), con la clave del archivo. Un slot que el pedido no tiene → null: no hay forma de pedir otro archivo.
@@ -290,21 +338,19 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     });
   }
 
-  // ---------- retirar (reembolso, disputa perdida, segunda exclusiva) ----------
-  // Cierra el pedido con `status` (REFUNDED | REVOKED), libera sus retenciones y su exclusiva. Idempotente. → true si lo cerró ahora
+  // ---------- retirar (reembolso, disputa perdida, segunda exclusiva, cobro que PayPal rechazó) ----------
+  // Cierra el pedido (closeInTx) y retira de la copia del comprador lo que le dio. Idempotente. → true si lo cerró ahora
   async function revoke(orderId, status, reason) {
-    const closed = await sharedTx(pool, 'store', async (client) => {
-      const o = await orderById(client, orderId, 'FOR UPDATE');
-      if (!o || ['REFUNDED', 'REVOKED', 'EXPIRED'].includes(o.status)) return false;
-      await client.query('UPDATE store_orders SET status = $2, closed_at = now() WHERE order_id = $1', [orderId, status]);
-      const slots = (await client.query('SELECT slot_key FROM store_order_files WHERE order_id = $1', [orderId])).rows.map((r) => r.slot_key);
-      if (slots.length) await fileKeysMod.releaseHolds(client, { holderUserId: orderHolder(orderId), generationId: HOLD_GENERATION, fileIds: slots });
-      await client.query('DELETE FROM store_exclusive_holds WHERE order_id = $1', [orderId]); // una exclusiva devuelta vuelve a venderse
-      await recordEvent(client, orderId, status, { detail: { reason } });
-      return true;
-    });
+    const closed = await sharedTx(pool, 'store', (client) => closeInTx(client, orderId, status, { reason }));
     await retireCopyFiles(orderId);
     return closed;
+  }
+  // Una venta de PayPal que no pudo ser: el dinero lo tiene que devolver el productor (a nosotros PayPal no nos deja). Se le dice en su Inbox, en
+  // la transacción que lo anota.
+  async function askRefund(client, order) {
+    if (!inbox || order.provider !== 'PAYPAL' || !(await client.query('SELECT 1 FROM users WHERE id = $1', [order.seller_user_id])).rowCount) return;
+    await inbox.notify(client, { userId: order.seller_user_id, kind: 'SALE', refId: order.order_id,
+      subject: { orderId: order.order_id, beatId: order.beat_id, name: order.beat_name, tier: order.tier, amountMinor: order.amount_minor, buyerName: order.buyer_legal_name, refund: true } });
   }
   // La copia del comprador pierde los archivos de pago que le dio este pedido. Corre en la biblioteca del comprador con su era y época
   // vigentes (no hay cliente que las traiga); si la biblioteca no admite cambios ahora, lanza y el evento se reintenta.
@@ -332,7 +378,7 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     });
   }
 
-  return Object.freeze({ deliver, open, access, visitorDoor, claim, revoke, retireCopyFiles, orderById });
+  return Object.freeze({ readSource, freeze, deliver, paused, open, orderToPay, access, visitorDoor, claim, revoke, askRefund, retireCopyFiles, orderById });
 }
 
-module.exports = { DeliveryError, createDelivery };
+module.exports = { DeliveryError, closeInTx, createDelivery };

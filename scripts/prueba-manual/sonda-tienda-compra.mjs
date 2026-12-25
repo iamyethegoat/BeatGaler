@@ -5,6 +5,7 @@
 //  - `--ver`: deja la tienda abierta en un puerto para recorrerla a mano (http://127.0.0.1:4395/maya). Ctrl+C la cierra.
 //  - `--salida <carpeta fuera del repo>`: capturas a 390, 320 y 1440, en oscuro y claro.
 // El nombre legal hace fallar el pago a propósito: «Price», «Terms», «Sold», «Taken», «Closed», «Provider» o «Signed out» (más un apellido).
+// Desde España o Reino Unido se suma el IVA y se paga en la página del pedido, con un formulario de tarjeta FALSO (nada va a Stripe); «Declined» como apellido la rechaza.
 // La página del pedido usa el cliente real y archivos de ejemplo: la descarga descifrada de verdad no se prueba aquí.
 //
 // Uso: node scripts/prueba-manual/sonda-tienda-compra.mjs --ver | --salida <carpeta> [--solo <parte del nombre>] [--equipo tel-390-oscuro] [--camino]
@@ -30,7 +31,7 @@ const TAGS = [['dark', 'trap'], ['melodic'], ['guitar loop', 'rage'], ['ambient'
 const BEATS = NAMES.map((name, i) => ({ beatId: `b${i + 1}`, name, bpm: 92 + i * 7, key: ['D minor', 'G minor', 'F# minor', 'A major'][i % 4], tags: TAGS[i % 5], color: null, color2: null,
   artwork: null, publishedOn: '2026-12-01', price: null, owner: { handle: 'maya' } }));
 const n = (value) => (value === null ? 'unlimited' : value.toLocaleString('en-US'));
-const license = (tier, name, files, priceMinor, audioStreams, sales, musicVideos, videoStreams, radio, term = '10 years') => ({ tier, name, files, priceMinor, suggestedPriceMinor: priceMinor, term, termsVersion: 'v2',
+const license = (tier, name, files, priceMinor, audioStreams, sales, musicVideos, videoStreams, radio, term = '10 years') => ({ tier, name, files, priceMinor, suggestedPriceMinor: priceMinor, term, termsVersion: 'v3',
   limits: { audioStreams, sales, musicVideos, videoStreams, radioStations: radio, termYears: 10, exclusive: tier === 'EXCLUSIVE' },
   highlights: tier === 'EXCLUSIVE' ? ['There are no limits of quantity.', `Term: ${term}.`] : [`Audio streams: ${n(audioStreams)}.`, `Paid sales or downloads: ${n(sales)}.`, `Music videos: ${n(musicVideos)}.`,
     `Monetized video streams: ${videoStreams === 0 ? 'none' : n(videoStreams)}.`, `Radio stations: ${n(radio)}.`, 'Paid performances: unlimited.', `Term: ${term}.`] });
@@ -47,7 +48,7 @@ const noStems = LICENSES.filter((item) => item.tier !== 'TRACKOUT').map((item) =
 const sold = new Set(['b4']);
 const samplesOf = (id) => id === 'b7';
 const forSale = (id) => (sold.has(id) ? [] : id === 'b1' || id === 'b7' ? LICENSES : id === 'b6' ? noStems : id === 'b2' ? withProject : id === 'b3' || id === 'b5' ? LICENSES.slice(0, 2) : []);
-const CONTRACT = path.join(ROOT, 'cloud-server', 'store', 'license-v2.en.md');
+const CONTRACT = path.join(ROOT, 'cloud-server', 'store', 'license-v3.en.md');
 function contract(l, buyer, beat) {
   // El texto de verdad si la rama lo trae; si no, uno corto con la misma forma.
   const source = fs.existsSync(CONTRACT) ? /<!-- INICIO -->\r?\n([\s\S]*?)\r?\n<!-- FIN -->/.exec(fs.readFileSync(CONTRACT, 'utf8'))?.[1] : null;
@@ -61,7 +62,7 @@ const orders = new Map(); // token → pedido
 const FILE = { MP3: ['MASTER', 'MASTER', 'Night Drive.mp3', 8_400_000], WAV: ['FILES:0', 'WAV', 'Night Drive.wav', 41_200_000], STEMS: ['FILES:1', 'STEMS', 'Night Drive stems.zip', 412_000_000], PROJECT: ['PROJECT', 'PROJECT', 'Night Drive.zip', 96_000_000] };
 function makeOrder({ tier = 'PREMIUM', beatId = 'b1', beat = BEATS.find((item) => item.beatId === beatId), l = LICENSES.find((item) => item.tier === tier), handle = 'maya', status = 'PENDING', token = randomBytes(16).toString('base64url'), buyer = 'Sam Sample', ...more } = {}) {
   orders.set(token, { orderId: `order-${orders.size + 1}`, status, delivered: status !== 'PENDING' && status !== 'EXPIRED', available: status === 'PAID', beatId: beat.beatId, beatName: beat.name, bpm: beat.bpm, key: beat.key, tier, licenseName: l.name, amountMinor: l.priceMinor,
-    currency: 'usd', seller: { handle, name: 'Maya Sample' }, buyerName: buyer, claimed: false, license: { files: l.files, samples: samplesOf(beat.beatId) }, terms: { version: 'v2', sha256: 'sample', text: contract(l, buyer, beat.name) },
+    currency: 'usd', seller: { handle, name: 'Maya Sample' }, buyerName: buyer, claimed: false, license: { files: l.files, samples: samplesOf(beat.beatId) }, terms: { version: 'v3', sha256: 'sample', text: contract(l, buyer, beat.name) },
     files: status === 'PAID' ? l.files.map((kind) => ({ slot: FILE[kind][0], role: FILE[kind][1], filename: FILE[kind][2], mime: null, plainSize: FILE[kind][3] })).concat({ slot: 'ARTWORK', role: 'ARTWORK', filename: 'cover.jpg', mime: 'image/jpeg', plainSize: 90_000 }) : [], ...more });
   return token;
 }
@@ -70,6 +71,22 @@ makeOrder({ token: T('Ready'), status: 'PAID' });
 makeOrder({ token: T('Exclusive'), status: 'PAID', beatId: 'b2', l: withProject[4], tier: 'EXCLUSIVE' });
 makeOrder({ token: T('Samples'), status: 'PAID', beatId: 'b7' });
 for (const status of ['PENDING', 'DISPUTED', 'REFUNDED', 'EXPIRED']) makeOrder({ token: T(status), status });
+orders.get(makeOrder({ token: T('Review'), status: 'PENDING' })).review = true;
+/** El IVA de los países que lo llevan aquí. */
+const TAXES = [{ country: 'ES', name: 'VAT', rateBps: 2100 }, { country: 'GB', name: 'VAT', rateBps: 2000 }];
+const taxOf = (tax, priceMinor) => Math.round((priceMinor * tax.rateBps) / 10_000);
+const taxed = (list) => list.map((l) => ({ ...l, taxMinor: Object.fromEntries(TAXES.map((tax) => [tax.country, taxOf(tax, l.priceMinor)])) }));
+const withTax = (country, l) => { const tax = TAXES.find((item) => item.country === country); return tax && { tax: { ...tax, taxMinor: taxOf(tax, l.priceMinor) }, pay: { publishableKey: 'pk_test_sonda' } }; };
+makeOrder({ token: T('Tax'), ...withTax('ES', LICENSES[1]) });
+makeOrder({ token: T('TaxNo'), buyer: 'Sam Declined', ...withTax('ES', LICENSES[1]) });
+makeOrder({ token: T('TaxPaid'), status: 'PAID', ...withTax('ES', LICENSES[1]), pay: undefined });
+makeOrder({ token: T('Country'), status: 'EXPIRED', countryMismatch: true });
+/** Cómo va el pago de un pedido con IVA. `cardId`: acaban de dar una tarjeta. */
+function cardPayment(order, cardId) {
+  if (order.status === 'PAID') return { status: 'PAID', problem: null, action: null };
+  if (cardId && !/declined/i.test(order.buyerName)) { order.paying = true; pay(order); }
+  return order.paying ? { status: 'WAITING', problem: null, action: null } : { status: 'CARD', problem: /declined/i.test(order.buyerName) ? 'CARD_DECLINED' : null, action: null };
+}
 const pay = (order) => setTimeout(() => {
   const token = [...orders].find(([, item]) => item === order)?.[0], tier = order.tier;
   const { files } = orders.get(makeOrder({ status: 'PAID', tier }));
@@ -85,21 +102,22 @@ function store(route, body) {
   if (route === 'public/prices') return { currency: 'usd', prices: Object.fromEntries(body.beatIds.filter((id) => sold.has(id) || forSale(id).length).map((id) => [id, { fromMinor: forSale(id)[0]?.priceMinor ?? null, soldExclusive: sold.has(id) }])) };
   if (route === 'public/offer') {
     if (!beat || (!sold.has(beat.beatId) && !forSale(beat.beatId).length)) throw gone();
-    return { beatId: beat.beatId, name: beat.name, seller: { handle: 'maya', name: 'Maya Sample', country: 'CA' }, currency: 'usd', soldExclusive: sold.has(beat.beatId), samples: samplesOf(beat.beatId), termsVersion: 'v2', priorLicenses: 3,
-      buyerCountries: ['US', 'CA', 'MX', 'GB', 'ES', 'FR', 'DE'], licenses: forSale(beat.beatId) };
+    return { beatId: beat.beatId, name: beat.name, seller: { handle: 'maya', name: 'Maya Sample', country: 'CA' }, currency: 'usd', soldExclusive: sold.has(beat.beatId), samples: samplesOf(beat.beatId), termsVersion: 'v3', priorLicenses: 3,
+      buyerCountries: ['US', 'CA', 'MX', 'GB', 'ES'], taxes: TAXES, licenses: taxed(forSale(beat.beatId)) };
   }
   const l = LICENSES.find((item) => item.tier === body.tier);
-  if (route === 'public/terms') return { tier: l.tier, termsVersion: 'v2', text: contract(l, '[Your legal name]', beat.name) };
+  if (route === 'public/terms') return { tier: l.tier, termsVersion: 'v3', text: contract(l, '[Your legal name]', beat.name) };
   if (route === 'public/checkout' || route === 'checkout') {
     const refused = { price: [409, 'PRICE_CHANGED', { priceMinor: l.priceMinor }], terms: [409, 'TERMS_CHANGED'], sold: [409, 'SOLD_EXCLUSIVE'], taken: [409, 'EXCLUSIVE_UNAVAILABLE'], closed: [409, 'COUNTRY_NOT_AVAILABLE', { role: 'BUYER' }],
       provider: [502, 'PAYMENT_PROVIDER_UNAVAILABLE'], signed: [401, 'UNAUTHENTICATED'] }[body.legalName.split(' ')[0].toLowerCase()];
     if (refused) throw new Refused(...refused);
-    const token = makeOrder({ tier: body.tier, beatId: body.beatId, buyer: body.legalName });
-    return { orderId: orders.get(token).orderId, checkoutUrl: `${APP}/__pago/${token}`, orderPath: `/o/${token}` };
+    const token = makeOrder({ tier: body.tier, beatId: body.beatId, buyer: body.legalName, ...withTax(body.country, l) });
+    return { orderId: orders.get(token).orderId, checkoutUrl: orders.get(token).pay ? `${APP}/o/${token}` : `${APP}/__pago/${token}`, orderPath: `/o/${token}` };
   }
   if (route === 'public/orders/open') { if (!orders.has(body.token)) throw gone(); return { order: orders.get(body.token) }; }
+  if (route === 'public/orders/pay' || route === 'public/orders/pay/status') return cardPayment(orders.get(body.token), body.cardId);
   if (route === 'orders') return { orders: [{ orderId: 'order-1', status: 'PAID', beatName: 'Haze', tier: 'PREMIUM', amountMinor: 4900, currency: 'usd', sellerHandle: 'maya', delivered: true, copyBeatId: 'visual-9', orderPath: `/o/${T('Ready')}` }] };
-  if (/^orders\/[^/]+\/license$/.test(route)) return { orderId: 'order-1', status: 'PAID', termsVersion: 'v2', sha256: 'sample', text: contract(LICENSES[1], 'Sam Sample', 'Haze') };
+  if (/^orders\/[^/]+\/license$/.test(route)) return { orderId: 'order-1', status: 'PAID', termsVersion: 'v3', sha256: 'sample', text: contract(LICENSES[1], 'Sam Sample', 'Haze') };
   throw gone();
 }
 
@@ -113,9 +131,9 @@ function sellerStore(route, body) {
   const licenses = onSale();
   if (route === 'public/prices') return { currency: 'usd', prices: licenses.length ? { g29: { fromMinor: Math.min(...licenses.map((item) => item.priceMinor)), soldExclusive: false } } : {} };
   if (!licenses.length) throw gone();
-  if (route === 'public/offer') return { beatId: 'g29', name: AFTERGLOW.name, seller: { handle: SELLER, name: shop.state.seller.legalName, country: 'MX' }, currency: 'usd', soldExclusive: false, samples: false, termsVersion: 'v2', priorLicenses: 0, buyerCountries: ['US', 'MX'], licenses };
+  if (route === 'public/offer') return { beatId: 'g29', name: AFTERGLOW.name, seller: { handle: SELLER, name: shop.state.seller.legalName, country: 'MX' }, currency: 'usd', soldExclusive: false, samples: false, termsVersion: 'v3', priorLicenses: 0, buyerCountries: ['US', 'MX'], licenses };
   const l = licenses.find((item) => item.tier === body.tier);
-  if (route === 'public/terms') return { tier: l.tier, termsVersion: 'v2', text: contract(l, '[Your legal name]', AFTERGLOW.name) };
+  if (route === 'public/terms') return { tier: l.tier, termsVersion: 'v3', text: contract(l, '[Your legal name]', AFTERGLOW.name) };
   if (route !== 'public/checkout' || body.priceMinor !== l.priceMinor) throw new Refused(409, 'PRICE_CHANGED', { priceMinor: l.priceMinor });
   const token = makeOrder({ tier: l.tier, beat: AFTERGLOW, l, handle: SELLER, buyer: body.legalName });
   return { orderId: orders.get(token).orderId, checkoutUrl: `${APP}/__pago/${token}`, orderPath: `/o/${token}` };
@@ -152,7 +170,18 @@ function profile(rest, handle = 'maya') {
 
 /** La página del pedido: el componente y el cliente de verdad, con archivos de ejemplo. */
 const orderHtml = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" /><title>BeatGaler</title>
-<style>:root { color-scheme: dark; background: #0b0b0c; color: rgba(255, 255, 255, .96); } body { margin: 0; }</style></head><body><div id="root"></div><script type="module">
+<style>:root { color-scheme: dark; background: #0b0b0c; color: rgba(255, 255, 255, .96); } body { margin: 0; }</style></head><body><div id="root"></div><script>
+// El formulario de Stripe, dibujado aquí: el de verdad solo se ve con una clave y contra Stripe.
+const append = document.head.append;
+document.head.append = function (node) {
+  if (!String(node.src).startsWith("https://js.stripe.com/")) return append.call(this, node);
+  window.Stripe = () => ({ createPaymentMethod: async () => ({ paymentMethod: { id: "pm_sonda" } }), elements: ({ appearance: { variables: v } }) => ({ submit: async () => ({}), create: () => { let ready; return {
+    on(event, then) { if (event === "ready") ready = then; }, destroy() {},
+    mount(host) { const field = (label, value) => '<label style="display:grid;gap:4px;font-size:13px;color:' + v.colorTextSecondary + '">' + label + '<input value="' + value + '" style="min-width:0;font:inherit;font-size:16px;border:0;border-radius:16px;padding:14px 16px;color:' + v.colorText + ';background:' + v.colorBackground + '"></label>';
+      host.innerHTML = '<div style="display:grid;gap:12px">' + field("Card number", "4242 4242 4242 4242") + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' + field("Expiration date", "12 / 30") + field("Security code", "123") + "</div></div>"; ready(); } }; } }) });
+  node.onload();
+};
+</script><script type="module">
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { OrderPage } from "/src/features/store/orders/OrderPage.tsx";
@@ -223,7 +252,7 @@ const DEVICES = [['tel-390', phone(390, 844), ['dark', 'light']], ['tel-320', ph
 const tap = (selector) => async (b) => { const el = await b.$(selector); await el.waitForExist({ timeout: 20_000 }); await b.execute((node) => node.click(), el); await sleep(700); };
 const write = (name, value) => async (b) => { const el = await b.$(`[name="${name}"]`); await el.waitForExist({ timeout: 30_000 }); await el.setValue(value); };
 const seen = (selector) => async (b) => { await b.$(selector).waitForExist({ timeout: 30_000 }); };
-const fill = (legalName) => [write('legalName', legalName), write('email', 'sam@example.com'), async (b) => { await b.$('[name="country"]').selectByAttribute('value', 'US'); }, tap('[name="accept"]')];
+const fill = (legalName, country = 'US') => [write('legalName', legalName), write('email', 'sam@example.com'), async (b) => { await b.$('[name="country"]').selectByAttribute('value', country); }, tap('[name="accept"]')];
 const failing = (legalName, tier = 2) => [tap('.bgb-price'), tap(`.bgb-tiers li:nth-child(${tier}) button`), ...fill(legalName), tap('.bgb-pay [type="submit"]'), () => sleep(900)];
 const SHOTS = [
   ['01-perfil', '/maya', [seen('.bgb-price')]],
@@ -232,6 +261,7 @@ const SHOTS = [
   ['03-licencias', '/maya', [tap('.bgb-price'), seen('.bgb-tier b')]],
   ['04-pagar', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(2) button'), seen('.bgb-gist')]],
   ['05-pagar-listo', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(2) button'), ...fill('Sam Sample')]],
+  ['05-pagar-con-iva', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(2) button'), ...fill('Sam Sample', 'ES'), tap('[name="deliverNow"]')]],
   ['06-leer-contrato', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(2) button'), tap('.bgb-pay > .bgb-link'), seen('.bgb-license')]],
   ['07-exclusiva', '/maya', [tap('.bgb-price'), tap('.bgb-tiers li:nth-child(5) button'), seen('.bgb-gist')]],
   ['14-sin-stems', '/maya/b/b6?buy', [seen('.bgb-tier b')]],
@@ -246,6 +276,11 @@ const SHOTS = [
   ['12-error-de-pago', '/maya', failing('Provider Sample')],
   ['13-exclusiva-vendida', '/maya/b/b4?buy', [seen('.bgb-message')]],
   ['20-confirmando', `/o/${T('PENDING')}`, [seen('.sm-spin')]],
+  ['20-pagar-iva', `/o/${T('Tax')}`, [seen('.bgb-card input')]],
+  ['20-tarjeta-rechazada', `/o/${T('TaxNo')}`, [seen('.bgb-card input')]],
+  ['21-comprado-iva', `/o/${T('TaxPaid')}`, [seen('.bgb-order-head img')]],
+  ['20-otro-pais', `/o/${T('Country')}`, [seen('.bgb-order-head')]],
+  ['20-en-revision', `/o/${T('Review')}`, [seen('.bgb-order-head')]],
   ['21-comprado', `/o/${T('Ready')}`, [seen('.bgb-order-head img')]],
   ['22-descargando', `/o/${T('Exclusive')}`, [seen('.bgb-order-head img'), tap('[aria-label="Download WAV"]')]],
   ['23-contrato-comprado', `/o/${T('Ready')}`, [tap('.bg-list .bg-row:last-child .bg-btn'), seen('.bgb-license')]],

@@ -1,4 +1,4 @@
-<!-- Borrador del 24-dic-2026. Sin conectar a la Web. Una sola plantilla para las 5 licencias: los campos {{…}} los rellena la compra. -->
+<!-- v3, 24-dic-2026. Una sola plantilla para las 5 licencias: los campos {{…}} los rellena la compra. -->
 <!-- El texto del contrato es lo que está entre INICIO y FIN. Debajo están los valores de cada licencia. -->
 
 <!-- INICIO -->
@@ -13,9 +13,9 @@ Agreement no. {{order_id}} · Effective Date: {{date}} · Terms {{version}}
 | **Beat** | {{beat_title}} |
 | **Files** | {{files}} |
 | **Samples** | {{samples}} |
-| **Price** | {{price}}, paid once |
+| **Price** | {{price}}, paid once, plus VAT where it applies |
 
-This agreement is between the Licensor and the Licensee. BeatGaler provides the software used to make it. BeatGaler is not the seller and is not a party.
+This agreement is between the Licensor and the Licensee. BeatGaler provides the software used to make it. BeatGaler is not the Licensor and is not a party. Where the buyer's country charges VAT on this purchase, BeatGaler collects it and pays it to the tax authority.
 
 ## 1. What the Licensee may do
 
@@ -91,7 +91,9 @@ Because the files are delivered right away, the sale is final. The Licensor give
 - a promise in section 9 was not true and the Licensee cannot use the Beat as agreed; or
 - the law gives the Licensee a refund.
 
-If the payment is refunded or reversed, this license ends. The Licensee must then delete the files and remove the New Song within 14 days.
+If the Licensee is a consumer in the European Union or the United Kingdom, they asked for the files right away and accepted that they lose the 14-day right to cancel once the files are delivered. That does not affect their rights if the files are missing, damaged or not as described.
+
+When the full price is refunded, the VAT is returned too. If the payment is refunded or reversed, this license ends. The Licensee must then delete the files and remove the New Song within 14 days.
 
 ## 11. If someone breaks this agreement
 

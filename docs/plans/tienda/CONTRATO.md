@@ -6,7 +6,7 @@ Este documento es lo que la Web necesita para construirse en paralelo. Si algo n
 
 ## 1. Modelo
 
-- Cada productor cobra con **su cuenta de Stripe** (Connect, cuenta v2 con panel completo, cargo directo). BeatGaler no toca el dinero. Comisión: `PLATFORM_FEE_BPS = 0` en `store/licenses.js`; es el único valor que habría que cambiar para cobrarla.
+- Cada productor cobra con **su cuenta**: de Stripe (Connect, cuenta v2 con panel completo, cargo directo) o, en los países a los que Stripe no llega, de PayPal (§13). Una sola, según su país. BeatGaler no toca el precio; solo cobra el IVA donde lo hay ([COMPRA-CON-IMPUESTO.md](COMPRA-CON-IMPUESTO.md)). Comisión: `PLATFORM_FEE_BPS = 0` en `store/licenses.js`; es el único valor que habría que cambiar para cobrarla.
 - 5 licencias fijas. El productor elige cuáles vende en cada beat y a qué precio (centavos de USD, 100–1 000 000).
 
 | tier | sugerido | necesita | incluye si el beat lo tiene | plazo |
@@ -23,10 +23,10 @@ Este documento es lo que la Web necesita para construirse en paralelo. Si algo n
 
 ## 2. Textos legales (borradores, sin abogado)
 
-- Contrato de licencia: `cloud-server/store/license-v2.en.md` (lo que hay entre `INICIO` y `FIN`). Es la única fuente: `licenses.renderTerms` lo rellena y el pedido guarda el texto final (Markdown), su versión (`v2`) y su SHA-256. Nunca se regenera: los pedidos `v1` conservan su texto.
-- Condiciones de la tienda: `cloud-server/store/store-terms.en.md`. La firma del productor guarda `SELLER_TERMS = { version, sha256 }`, la huella de la plantilla del contrato más estas condiciones.
+- Contrato de licencia: `cloud-server/store/license-v3.en.md` (lo que hay entre `INICIO` y `FIN`). Es la única fuente: `licenses.renderTerms` lo rellena y el pedido guarda el texto final (Markdown), su versión (`v3`) y su SHA-256. Nunca se regenera: los pedidos anteriores conservan su texto. Los textos v2 están en el historial de git.
+- Condiciones de la tienda: `cloud-server/store/store-terms-v3.en.md`. La firma del productor guarda `SELLER_TERMS = { version, sha256 }`, la huella de la plantilla del contrato más estas condiciones.
 - Cambiar cualquiera de los dos es subir `TERMS_VERSION`: los productores vuelven a firmar (`SIGNATURE_REQUIRED`). Hasta que firman no se ofrece nada suyo; los pagos ya empezados terminan con el contrato que se aceptó.
-- Los textos de las casillas y de «país no disponible» están al final de `store-terms.en.md`.
+- Los textos de las casillas y de «país no disponible» están al final de `store-terms-v3.en.md`.
 
 ## 3. Configuración
 
@@ -38,6 +38,10 @@ Este documento es lo que la Web necesita para construirse en paralelo. Si algo n
 | `BEATGALER_STORE_BUYER_COUNTRIES` | Países abiertos a compradores (ISO de 2 letras, comas). **Vacía = nadie compra.** |
 | `BEATGALER_STORE_SELLER_COUNTRIES` | Países abiertos a vendedores. **Vacía = nadie vende.** |
 | `BEATGALER_STORE_SELLER_HANDLES` | Vendedores concretos fuera de esa lista: `handle:PAÍS` separados por comas. Solo salta nuestra lista; Stripe sigue decidiendo. Vacía = sin excepciones. |
+| `BEATGALER_STORE_PAYPAL_COUNTRIES` | Países cuyos productores cobran con PayPal. En uno que esté también en la de vendedores (o en una excepción) gana Stripe. **Vacía = PayPal apagado.** |
+| `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID` | La app de PayPal y el id de su destino de avisos (§13). Si falta una: PayPal apagado y se avisa en el registro. |
+| `BEATGALER_STORE_TAX_COUNTRIES` | De los países de compradores, los que pagan IVA además del precio (UE y Reino Unido; `store/vat.js`). **Vacía = nada de impuestos: todo como antes.** |
+| `STRIPE_PUBLISHABLE_KEY` | Clave pública de la plataforma (`pk_…`, no es secreta), del mismo modo que la secreta. Solo hace falta con países con IVA; sin ella esos países quedan cerrados. |
 | `BILLING_WEB_ORIGIN` | Ya existe. Origen de la Web para las páginas de vuelta. |
 
 **Producción:** las dos claves de Stripe no se escriben en ningún archivo. Con `BEATGALER_STORE_ENABLED=true`, `deploy/aws/beatgaler-start.sh cloud` las lee del secreto `beatgaler/prod/stripe` de Secrets Manager, un JSON con `STRIPE_SECRET_KEY` y `STRIPE_CONNECT_WEBHOOK_SECRET`; si falta el secreto o una de las dos, el Cloud **arranca igual con los pagos cerrados** (registro: `WARNING: the store is on but…` y `store=no-payments`; vender y comprar responden 503). Lo mismo si la clave está mal formada o, en producción, no es una clave real (`_live_`). Con la tienda apagada no lo consulta. La clave de prueba va aparte (`beatgaler/test/stripe`) y producción nunca la lee.
@@ -47,6 +51,8 @@ Las dos listas de países son independientes y son decisión del propietario; no
 **Países de un pedido.** Se guardan tres: el que declara el comprador antes de pagar (`buyer_country`, el único que decide si puede comprar), el de la dirección de facturación que recoge la página de Stripe (`billing_country`, y `billing_region` = el estado) y el del banco que emitió la tarjeta (`card_country`). El país de la IP no se guarda: el proyecto no tiene de dónde sacarlo.
 
 **Si la tarjeta es de un país cerrado y distinto del declarado** — propuesta, la más simple: la venta sigue y queda anotada (`COUNTRY_MISMATCH` en `store_order_events`, con los dos países) para que el operador la vea. No se devuelve el dinero solo: una tarjeta extranjera no prueba dónde vive el comprador, y el cobro ya está hecho en la cuenta del productor. La alternativa (devolución automática) usa el mismo camino que la segunda exclusiva; es decisión del propietario.
+
+**Con países con IVA** (`BEATGALER_STORE_TAX_COUNTRIES`), si la tarjeta o la dirección son de un país con IVA y el comprador declaró otro, no se entrega sin impuesto: el pedido pasa a `REVOKED` (`COUNTRY_MISMATCH`) y el dinero se devuelve solo.
 
 **Cuentas conectadas (Accounts v2).** Stripe rechaza `POST /v1/accounts` en plataformas nuevas, así que no hay camino v1. La cuenta se crea con `POST /v2/core/accounts` (configuración `merchant`, pagos con tarjeta pedidos, panel completo, comisiones y pérdidas a cargo de Stripe y de la cuenta, nombre visible obligatorio para Checkout; y ya rellena con lo que sabemos para que el alta no lo pregunte: web = su perfil público, qué vende, categoría 5815 y texto del cargo `BEATGALER <@>`; nada privado, y si Stripe rechaza esos datos opcionales la cuenta se crea sin ellos), el enlace de alta con `POST /v2/core/account_links` y el estado se lee con `GET /v2/core/accounts/:id`. El cobro (`/v1/checkout/sessions`) y la devolución (`/v1/refunds`) siguen siendo v1 con la cabecera `Stripe-Account`: funcionan igual sobre una cuenta v2. Toda llamada lleva una sola versión de API: `2026-12-16.endive` (`store/stripe.js`). `account.updated` solo avisa: el estado se relee siempre de Stripe. Si Stripe no abre cuentas en ese país, o la abre pero nunca dejará cobrar con tarjeta, el alta responde 409 `COUNTRY_NOT_AVAILABLE` con `detail: { role: 'SELLER', provider: true }` y no se guarda nada que venda.
 
@@ -58,9 +64,10 @@ Misma sesión y CSRF que `/catalog/v1`. Errores: `{ error, code, detail }`. Las 
 
 | Ruta | Cuerpo → respuesta |
 |---|---|
-| `GET /seller` | `{ seller: Seller \| null, feeBps, currency, paymentsConfigured, sellerCountries: [ISO] (los abiertos más los de mi excepción, si tengo), sellerTerms: { version, sha256 } }` |
-| `POST /seller/onboarding` | `{ country, legalName, accept: true, termsVersion }` → `{ url }` (alta de Stripe; `null` si su cuenta ya cobra: solo ha vuelto a firmar). **Es la firma del productor** (versión, huella, fecha, IP y navegador). Repetible: renueva la firma y, si aún no cobra, da un enlace nuevo. `country` solo cuenta la primera vez. |
+| `GET /seller` | `{ seller: Seller \| null, feeBps, currency, paymentsConfigured, sellerCountries: [ISO] (los abiertos más los de mi excepción, si tengo), paypalCountries: [ISO] (de esos, los que cobran con PayPal), sellerTerms: { version, sha256 } }` |
+| `POST /seller/onboarding` | `{ country, legalName, accept: true, termsVersion }` → `{ url }` (alta de Stripe o, en un país de PayPal, la orden de 1 USD de §13, que nunca se cobra; `null` si su cuenta ya cobra: solo ha vuelto a firmar). **Es la firma del productor** (versión, huella, fecha, IP y navegador). Repetible: renueva la firma y, si aún no cobra, da un enlace nuevo. `country` solo cuenta la primera vez. |
 | `POST /seller/refresh` | → como `GET /seller`, tras releer la cuenta en Stripe (al volver del alta). |
+| `POST /seller/paypal` | sin cuerpo → como `GET /seller`. La vuelta de PayPal: conecta la cuenta que aprobó. |
 | `GET /seller/sales` | `{ sales: [{ orderId, status, beatId, beatName, tier, amountMinor, feeMinor, currency, buyerName, buyerUserId, paidAt, closedAt }] }` |
 | `GET /listings` | `{ currency, listings: [{ beatId, fromMinor, tiers: [tier] }] }` (mis beats con precio) |
 | `GET /beats/:beatId/listing` | `{ listing: Listing, sellerState, suggested: { tier: priceMinor } }` |
@@ -72,10 +79,10 @@ Misma sesión y CSRF que `/catalog/v1`. Errores: `{ error, code, detail }`. Las 
 
 - **Saber si la tienda está encendida** (sin peticiones que den 404): `GET /catalog/v1/context` → `capabilities.store: true`, y `GET /catalog/v1/public/profiles/:handle` → `capabilities: { store: true }` junto a `profile` y `viewer`. Con la tienda apagada la clave no aparece.
 - **Poner en venta muchos beats:** `PUT /beats/:beatId/listing` no tiene límite de peticiones propio; cientos de beats, una petición por beat y 4 a la vez, pasan (se turnan en la biblioteca del dueño).
-- `Seller`: `{ state, country, legalName, chargesEnabled, payoutsEnabled, detailsSubmitted, signedAt, signedTermsVersion }`. `state`: `ONBOARDING` (falta terminar en Stripe) · `RESTRICTED` (Stripe aún no deja cobrar) · `READY` · `SIGNATURE_REQUIRED` (cambiaron las condiciones) · `COUNTRY_NOT_AVAILABLE` · `DISCONNECTED` (desconectó BeatGaler de su Stripe) · `CLOSED` (cuenta en borrado).
+- `Seller`: `{ provider (`STRIPE` o `PAYPAL`), state, country, legalName, chargesEnabled, payoutsEnabled, detailsSubmitted, signedAt, signedTermsVersion }`. `state`: `ONBOARDING` (falta terminar en Stripe) · `RESTRICTED` (Stripe aún no deja cobrar) · `READY` · `SIGNATURE_REQUIRED` (cambiaron las condiciones) · `COUNTRY_NOT_AVAILABLE` · `DISCONNECTED` (desconectó BeatGaler de su Stripe) · `CLOSED` (cuenta en borrado).
 - `samples`, aquí y en `Offer`, `License` y `Order`: `true` si el productor declaró samples sin limpiar.
 - `Listing`: `{ beatId, public, soldExclusive, samples, tiers: [{ tier, priceMinor, includeProject, files, missing, available }] }`. `missing`: clases de archivo que esa licencia necesita y el beat no tiene; `PUT` las admite (un archivo puede estar subiéndose) y la licencia no se ofrece hasta que estén.
-- `Checkout`: `{ handle, beatId, tier, priceMinor, files, samples, termsVersion, accept: true, legalName, country, email? }`. `priceMinor`, `files`, `samples` y `termsVersion` son lo que el comprador vio.
+- `Checkout`: `{ handle, beatId, tier, priceMinor, files, samples, termsVersion, accept: true, legalName, country, email?, deliverNow? }`. `deliverNow: true` es obligatorio si el país lleva IVA. `priceMinor`, `files`, `samples` y `termsVersion` son lo que el comprador vio.
 
 ## 5. Rutas públicas — `/store/v1/public`
 
@@ -89,11 +96,13 @@ Sin cookie ni CSRF, como `/share/v1`: siempre `POST`, JSON, cabecera `X-BeatGale
 | `checkout` | `Checkout` con `email` obligatorio → `{ orderId, checkoutUrl, orderPath }` |
 | `orders/open` | `{ token }` → `{ order: Order }` |
 | `orders/access` | `{ token, slots: [slot] (1..16) }` → `{ items: [{ slot, access \| null }] }`. `access` es el mismo DTO que recibe un dueño (clave incluida). Un slot fuera de la licencia → `null`. |
+| `orders/pay` | `{ token, cardId }` → `{ status, problem, action }`. Solo pedidos con IVA que se pagan con Stripe ([detalle](COMPRA-CON-IMPUESTO.md)) |
+| `orders/pay/status` | `{ token }` → igual |
 | `orders/session`, `orders/session/stop`, `orders/session/report` | como en `/share/v1`, con `token` del pedido: arrienda el bot de solo lectura para descargar. |
 
-- `Offer`: `{ beatId, name, seller: { handle, name, country }, currency, soldExclusive, samples, termsVersion, buyerCountries: [ISO], priorLicenses, licenses: [License] }`. `priorLicenses`: licencias anteriores de ese beat que siguen vivas; hay que enseñarlo antes de pagar una exclusiva.
-- `License`: `{ tier, name, files, samples, priceMinor, suggestedPriceMinor, term, highlights: [frase], limits: {…}, termsVersion }`. `term` y `highlights` salen del mismo dato que el contrato: pintarlos tal cual. `term` nunca dice «perpetual».
-- `Order`: `{ orderId, status, delivered, available, beatId, beatName, bpm, key, tier, licenseName, amountMinor, currency, seller: { handle, name }, buyerName, createdAt, paidAt, claimed, license: { files, limits, term, highlights, priorLicenses, samples }, terms: { version, sha256, text }, files: [{ slot, role, filename, mime, plainSize }] }`. `files` viene vacío si `available` es falso. `beatId` es el id público del beat (el mismo del perfil); `bpm` es número o `null` y `key` texto o `null`, fijados al crear el pedido.
+- `Offer`: `{ beatId, name, seller: { handle, name, country }, currency, soldExclusive, samples, termsVersion, buyerCountries: [ISO], priorLicenses, licenses: [License], taxes?: [{ country, name, rateBps }] }`. `priorLicenses`: licencias anteriores de ese beat que siguen vivas; hay que enseñarlo antes de pagar una exclusiva.
+- `License`: `{ tier, name, files, samples, priceMinor, suggestedPriceMinor, term, highlights: [frase], limits: {…}, termsVersion, taxMinor?: { PAÍS: centavos } }`. `taxes` y `taxMinor` solo existen con países con IVA; si a un país con IVA le falta `taxMinor`, esa licencia es demasiado barata para venderse ahí. `term` y `highlights` salen del mismo dato que el contrato: pintarlos tal cual. `term` nunca dice «perpetual».
+- `Order`: `{ orderId, status, review? (`true`: PayPal tiene el cobro en revisión y el pedido sigue `PENDING`, quizá días), delivered, available, beatId, beatName, bpm, key, tier, licenseName, amountMinor, currency, seller: { handle, name }, buyerName, createdAt, paidAt, claimed, license: { files, limits, term, highlights, priorLicenses, samples }, terms: { version, sha256, text }, files: [{ slot, role, filename, mime, plainSize }], tax?: { name, country, rateBps, taxMinor }, pay?: { publishableKey } (falta pagarlo en su propia página), countryMismatch? }`. `files` viene vacío si `available` es falso. `beatId` es el id público del beat (el mismo del perfil); `bpm` es número o `null` y `key` texto o `null`, fijados al crear el pedido.
 - Rutas de la Web reservadas como @: `store` y `copyright` (`catalog/handle-rules.js`). `/o/` y `/store-terms` no pueden ser un @ por su forma (3 a 20 caracteres, sin guiones).
 - `orderPath` es `/o/<token>`. Stripe vuelve ahí tras pagar (`?canceled=1` si cancela). El alta del vendedor vuelve a `/?store=onboarding-return` (o `-refresh`): llamar entonces a `POST /seller/refresh`. **Falta en nginx** servir `/o/` como `/p/` y `/l/` (`deploy/web/beatgaler.com.conf`): va con la Web.
 - Tras pagar, el pedido pasa a `PAID` cuando llega el webhook (segundos): la página `/o/<token>` debe reintentar `orders/open` mientras vea `PENDING`.
@@ -113,14 +122,16 @@ Pedido: `PENDING` → `PAID` → (`DISPUTED` ⇄ `PAID`) → `REFUNDED` | `REVOK
 | Código | HTTP | Cuándo |
 |---|---|---|
 | `NOT_FOUND` | 404 | Bandera apagada, beat no público, enlace inexistente, lo ajeno |
-| `INPUT_INVALID` | 400 | `detail.reason`: `TIER`, `PRICE`, `LEGAL_NAME`, `EMAIL`, `COUNTRY`, `ACCEPT_REQUIRED`, `SLOTS`… |
+| `INPUT_INVALID` | 400 | `detail.reason`: `TIER`, `PRICE`, `LEGAL_NAME`, `EMAIL`, `COUNTRY`, `ACCEPT_REQUIRED`, `DELIVER_NOW_REQUIRED`, `SLOTS`… |
 | `COUNTRY_NOT_AVAILABLE` | 409 | `detail.role`: `BUYER` o `SELLER`; con `detail.provider: true`, es Stripe quien no admite ese país |
 | `PRICE_CHANGED` / `FILES_CHANGED` / `SAMPLES_CHANGED` / `TERMS_CHANGED` | 409 | Lo que vio ya no vale (`detail` trae el valor actual) |
+| `PRICE_TOO_LOW` | 409 | El IVA de ese precio es menos de lo que el proveedor deja cobrar |
 | `NOT_FOR_SALE` / `SOLD_EXCLUSIVE` / `EXCLUSIVE_UNAVAILABLE` | 409 | Licencia no ofrecida / exclusiva vendida / otro la está comprando ahora |
 | `OWN_BEAT` / `PROFILE_REQUIRED` / `BEAT_NOT_PUBLIC` | 409 | Comprarse a sí mismo / vender sin perfil público / poner precio a un beat privado |
 | `ORDER_NOT_AVAILABLE` | 409 | Pedido sin pagar, en disputa, devuelto o pausado (`detail.status`) |
 | `RATE_LIMITED` | 429 | Con `Retry-After` |
-| `PAYMENT_PROVIDER_UNAVAILABLE` / `STORE_PAYMENTS_UNAVAILABLE` | 502 / 503 | Stripe rechazó o no está configurado |
+| `PAYMENT_PROVIDER_UNAVAILABLE` / `STORE_PAYMENTS_UNAVAILABLE` | 502 / 503 | Stripe o PayPal rechazó, o no está configurado |
+| `PAYPAL_CONNECT_EXPIRED` / `PAYPAL_NOT_CONNECTED` / `ACCOUNT_IN_USE` | 409 | La vuelta de PayPal caducó o se repitió / esa cuenta no sirve (`detail.reason`: `NOT_APPROVED`, `NO_ACCOUNT`, `NOT_VERIFIED`, `OTHER_COUNTRY`) / esa cuenta de PayPal ya vende en otra tienda abierta |
 
 ## 7. Entrega y acceso a archivos
 
@@ -137,17 +148,17 @@ Decisión frente al diseño (§2.1 pedía puertas por archivos): **no se crean p
 
 - **Webhook:** `POST /webhooks/stripe-connect` (cuerpo crudo, firma `Stripe-Signature`). Guarda el evento una vez (`store_webhook_events`, solo los campos que la tienda lee: ni correo ni dirección del comprador) y lo aplica después; reintenta hasta 12 veces. Un aviso del otro modo de Stripe (de prueba con clave real, o al revés) se ignora. Devoluciones y disputas se casan con el pedido **solo por el pago que la tienda anotó al cobrarse**, nunca por los metadatos; una sesión caducada, solo por su sesión y su cuenta. El pago es solo con tarjeta (Apple Pay y Google Pay incluidos). Eventos: `charge.succeeded`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `account.updated`, `account.application.deauthorized`. La bandeja de Polar no se reutilizó: está hecha a la medida de Polar.
 - **Retirada por derechos de autor:** una retirada de moderación activa sobre el beat (`moderation-cli action`) ya detiene su venta, porque deja de ser público. Para pausar además las descargas de lo comprado: `node cloud-server/operator/moderation-cli.js … purchases mh-… pause|resume`. Levantar la retirada termina la pausa. La pausa corta el enlace y el claim; las copias ya instaladas en bibliotecas de compradores no se tocan.
-- **Pendientes del operador (solo lectura):** `moderation-cli … store-issues` → avisos `FAILED` y devoluciones automáticas sin terminar. Una devolución que Stripe aún no acepta, o un aviso que espera a su «pagado», se reintenta cada hora durante 4 días antes de quedar `FAILED`.
+- **Pendientes del operador (solo lectura):** `moderation-cli … store-issues` → avisos `FAILED`, devoluciones automáticas sin terminar y cobros de PayPal que llevan más de un día sin resolverse o que no coinciden con su pedido (`openCaptures`). Un pedido de `openCaptures` se cierra a mano con `store-close` (§13). Los IVA sin terminar salen en `store-taxes` ([COMPRA-CON-IMPUESTO.md](COMPRA-CON-IMPUESTO.md)). Una devolución que Stripe aún no acepta, o un aviso que espera a su «pagado», se reintenta cada hora durante 4 días antes de quedar `FAILED`.
 - **Ventas por país (solo lectura):** `node cloud-server/operator/moderation-cli.js --database-url … store-sales` → lo vendido en los últimos 12 meses (pedidos vivos) por país del comprador y, en EE. UU., por estado. Usa el país de facturación y, si falta, el declarado.
 - **Borrado de cuenta (todo o nada):** no hay enganche que llamar. La 0120 define `store_close_seller(user)` y envuelve `account_close` de la 0117 (que queda como `account_close_base`, sin cambios), así que la tienda se cierra en la **misma transacción** que escribe la lápida: si el borrado se rechaza (sin permiso reciente) o falla a medias, la tienda queda como estaba y sigue vendiendo. Funciona igual con la tienda apagada (sin filas no hace nada).
   - *Borra la cuenta un vendedor:* queda `CLOSED`, sin precios, y sus pedidos sin pagar pasan a `EXPIRED` (evento `EXPIRED` con `SELLER_CLOSED`) soltando su reserva de exclusiva. Como eso ya está escrito al confirmar, aunque el proceso muera después, un pago tardío encuentra el pedido cerrado: se devuelve entero (`PAID_AFTER_CLOSE` → `AUTO_REFUNDED`) y no se entrega nada. El checkout bloquea la fila del vendedor al crear un pedido, así que no nace ninguno después del cierre. Pedidos pagados, contratos y archivos de los compradores no se tocan: el enlace `/o/<token>` y las copias compradas siguen igual. La cuenta de Stripe del productor no se desconecta (hace falta para devolver un pago tardío).
   - *Borra la cuenta un comprador:* sus pedidos no cambian (conservan `buyer_user_id`, el nombre legal y el correo cifrado: son el registro del contrato) y **el enlace del pedido sigue funcionando** con los archivos de su licencia; un pedido que dejó sin pagar aún puede pagarse y se entrega por el enlace. La copia instalada en su biblioteca queda inaccesible, como el resto de la cuenta (no se borra ningún archivo).
-- **Inbox:** avisos `SALE` (al vendedor) y `PURCHASE_READY` (al comprador con cuenta), `subject: { orderId, beatId, name, tier, amountMinor, buyerName? }`.
+- **Inbox:** avisos `SALE` (al vendedor) y `PURCHASE_READY` (al comprador con cuenta), `subject: { orderId, beatId, name, tier, amountMinor, buyerName? }`. Con `refund: true`, `SALE` pide al productor de PayPal que devuelva una venta que no pudo ser.
 - **Correo:** plantilla `store_purchase` con el enlace del pedido.
 
-## 9. Tablas (migraciones 0120 y 0123)
+## 9. Tablas (migraciones 0120, 0123, 0124 y 0125)
 
-`store_sellers` · `store_listings` · `store_orders` (inmutable en lo vendido; nunca se borra; un pedido cerrado no se reabre) · `store_exclusive_holds` · `store_order_files` · `store_order_parts` · `store_order_events` (cada paso con hora, IP y navegador: la prueba ante una disputa) · `store_webhook_events`. Además: `catalog_beat_copies.purchase_order_id`, `moderation_holds.pause_purchases` y los avisos `SALE` y `PURCHASE_READY`.
+`store_sellers` · `store_listings` · `store_orders` (inmutable en lo vendido; nunca se borra; un pedido cerrado no se reabre) · `store_exclusive_holds` · `store_order_files` · `store_order_parts` · `store_order_events` (cada paso con hora, IP y navegador: la prueba ante una disputa) · `store_webhook_events`. `store_paypal_connects` (0124: la firma del productor y su orden de 1 USD mientras va a PayPal y vuelve; 30 minutos). `store_order_taxes` (0125: el IVA de cada pedido y sus dos cobros). Además: `catalog_beat_copies.purchase_order_id`, `moderation_holds.pause_purchases` y los avisos `SALE` y `PURCHASE_READY`.
 
 ## 10. De quién es cada archivo
 
@@ -190,3 +201,38 @@ Ningún valor de estos va al repositorio.
 - Cobrado y sin poder entregar (el vendedor borró el beat o un archivo de la licencia mientras se pagaba): tras 4 intentos el pedido pasa a `REVOKED`, el dinero se devuelve solo y queda `DELIVERY_FAILED` en su historial y en el registro. No hay correo de devolución propio (el comprador ve el estado en su enlace). Se eligió esto en vez de congelar los archivos al crear el pedido: congelar en cada intento de compra, pagado o no, añade escrituras y retenciones que limpiar.
 - Una licencia normal que se paga cuando la exclusiva ya se vendió a otro tampoco se entrega: `REVOKED` y devolución (`EXCLUSIVE_ALREADY_SOLD`).
 - Un pedido sin pagar lo cierra el aviso de Stripe de que su página caducó (31 min); si ese aviso no llega, caduca solo a los 4 días. La reserva de una exclusiva se suelta con ese aviso o a los 35 min.
+
+## 13. PayPal (segundo proveedor)
+
+**Probado con dobles.** Contra el sandbox solo se ha visto lo que dice «Visto»; nada contra PayPal real.
+
+**Cómo cobra.** Orders v2 con `payee` = la cuenta del productor: el dinero va directo a él y BeatGaler no es socio de PayPal ni cobra comisión (0 siempre). El comprador paga en la página de PayPal, con cuenta o con tarjeta. Aprobar no cobra: cobra (captura) nuestro servidor, y solo si puede entregar. Paso a paso (`store/paypal-orders.js`):
+
+1. El comprador aprueba. Lo sabemos por la vuelta a `/o/<token>`, por el aviso o por la pasada de cada minuto; da igual cuál llegue y cuántas veces.
+2. Con el pedido bloqueado se congelan los archivos y se asegura la exclusiva. Si no se puede (beat borrado, exclusiva vendida, venta retirada), el pedido pasa a `EXPIRED` y **no se cobra a nadie**.
+3. Se cobra, siempre con la misma clave, y con respuesta o sin ella se vuelve a leer la orden en PayPal. Solo vale la captura del productor (unidad `license`), `COMPLETED` y con la cuenta, el importe y la moneda del pedido. El estado de la orden no cuenta.
+4. `PENDING` → `review: true` y se sigue mirando; al completarse se entrega, si se rechaza pasa a `EXPIRED`. Si algo no coincide, no se entrega y queda en `store-issues`.
+
+Sin aprobar en 3 horas, el pedido se cierra. Un pedido pagado se sigue mirando 180 días por si se devolvió y el aviso no llegó.
+
+**Conectar la cuenta.** El productor aprueba en PayPal una orden de 1 USD a favor de BeatGaler que **nunca se cobra**: así PayPal dice qué cuenta es. Al volver (`/?store=paypal-return`, o `paypal-canceled` si dijo que no) la Web llama a `POST /seller/paypal` sin mandar nada, y el servidor lee la orden que guardó para ese usuario (30 minutos, un solo uso). Tiene que estar aprobada con una cuenta de PayPal (no con tarjeta), verificada y del país declarado; se guarda su `payer_id`. Esa orden no es un pedido: está en otra tabla, que nada que cobre lee, y sus avisos se ignoran. Una cuenta de PayPal vale para una sola tienda abierta, igual que una de Stripe. Nunca se escribe un correo: cobrar a un correo sin cuenta deja el dinero en el aire.
+
+**Devoluciones y disputas.** No podemos devolver una venta del productor (PayPal responde 403): **la devuelve él en su PayPal** y aquí se reacciona. Si cobró una venta que no pudo ser (pagada tarde, exclusiva ya vendida, sin archivos), el pedido queda con `refund_state = PENDING`, se le avisa en su Inbox, su lista de ventas dice «Refund it in PayPal» y el comprador lo lee en su página (`refund: SELLER`). Devolución total o contracargo → `REFUNDED` o `REVOKED`; disputa abierta → `DISPUTED`; perdida → `REVOKED`; ganada → `PAID`. Las disputas solo se saben por su aviso.
+
+**Un pedido atascado.** Con el cobro pedido y sin respuesta, el pedido no se cierra solo: guarda su exclusiva y sale en `store-issues`. Lo mismo si PayPal cobró algo que no es el pedido (`MISMATCH`): cuando el productor lo devuelve, se cierra solo. Para cerrar uno a mano: `moderation-cli … store-close <pedido> --note "…" --moderator … [--apply]`, con las claves de PayPal del Cloud en el entorno. Lee la orden en PayPal en ese momento y se niega si hay un cobro, si aún puede haberlo o si PayPal no contesta.
+
+**Avisos.** `POST /webhooks/paypal`: la firma la comprueba PayPal (`verify-webhook-signature`) y la bandeja es la misma que la de Stripe. Apagado, 404. Eventos: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `.PENDING`, `.DENIED`, `.DECLINED`, `.REFUNDED`, `.REVERSED`, `CUSTOMER.DISPUTE.CREATED`, `.UPDATED`, `.RESOLVED`. Un aviso solo dice qué pedido mirar: el estado se lee siempre de PayPal.
+
+**Visto en el sandbox (24-dic-2026):** crear una orden para otra cuenta (por correo), con una y con dos unidades; la página ofrece tarjeta sin cuenta; aprobar con una cuenta personal y cobrar desde el servidor; la orden dice `COMPLETED` aunque su captura siga `PENDING`; un correo sin cuenta deja la captura `PENDING`; devolver una captura ajena: 403; una orden aprobada trae `payer.payer_id`, su país y `account_status: VERIFIED`; crear (no cobrar) una orden para ese id con `payee.merchant_id`.
+
+**Pendiente de comprobar** (dónde se cambiaría cada punto: cabecera de `store/paypal.js`):
+
+| | Qué comprobar |
+|---|---|
+| A | Cobrar (no solo crear) una orden a un productor nombrado por `payee.merchant_id`: captura `COMPLETED` y que la orden leída traiga ese mismo id. **En real, además, que PayPal deje cobrar a un tercero sin ser socio** (posible `PAYEE_NOT_CONSENTED` o `NOT_AUTHORIZED`) |
+| B | Que lleguen a nuestro destino los avisos de su cobro, su devolución y sus disputas |
+| C | Que, al devolver el productor, la captura quede `REFUNDED` al releer la orden |
+| D | Conectar de principio a fin con su página (`LOGIN`, `CONTINUE`): qué ve el productor, qué dice PayPal de una cuenta sin verificar o de empresa, y que la orden aprobada caduca sola sin dejarle un cargo ni un importe retenido |
+| E | Pagar con tarjeta y sin cuenta hasta el final, desde varios países |
+| F | Productores de países que solo dejan cobrar a residentes: qué error da y en qué paso |
+| G | Solo con países con IVA: una orden con dos unidades cobrada a un productor por `payee.merchant_id`, y devolver nuestra parte sola |

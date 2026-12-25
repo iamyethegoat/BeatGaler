@@ -1,0 +1,8 @@
+/* Paying with a card on the page: the price (priceBreakdown.css), the card and one button, in one column. Every value comes from the tokens. */
+.bgb-card { display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; }
+.bgb-card > .bg-btn { width: 100%; }
+/* Stripe's own form: it keeps its height while it loads, so the button under it does not jump. */
+.bgb-card-form { min-height: 236px; transition: opacity var(--bg-normal) var(--bg-ease); }
+.bgb-card-form[aria-busy="true"] { opacity: .5; pointer-events: none; }
+.bgb-bill-say { margin: 0; padding: 10px 14px; border-radius: var(--bg-r-12); background: var(--bg-fill-1); color: var(--bg-text-1); font-size: 14px; line-height: 1.4; }
+.bgb-bill-fine { margin: 0; font-size: 12px; line-height: 1.45; color: var(--bg-text-3); text-align: center; text-wrap: balance; }

@@ -123,6 +123,9 @@ export function inboxRow(notice: Notification, now: number): InboxRowModel | nul
     case "SALE": {
       // Ola 7 (0120): someone bought a license from me.
       const buyer = text(notice.subject.buyerName);
+      // A sale paid with PayPal that couldn't be completed: only the seller can return the money.
+      if (notice.subject.refund === true) return { ...base, actor: null, sale: true, title: ["Refund ", buyer ? { bold: buyer } : "the buyer", " in PayPal"],
+        note: [text(notice.subject.name), number(notice.subject.amountMinor) ? money(number(notice.subject.amountMinor)) : "", "The sale couldn't be completed"].filter(Boolean).join(" · ") };
       return { ...base, actor: null, sale: true, title: [buyer ? { bold: buyer } : "Someone", " bought ", { bold: text(notice.subject.name) || "your beat" }],
         note: [licenseTitle(text(notice.subject.tier)), number(notice.subject.amountMinor) ? money(number(notice.subject.amountMinor)) : ""].filter(Boolean).join(" · ") };
     }

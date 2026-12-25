@@ -200,7 +200,7 @@ describe("Settings → Selling", () => {
   });
   it("new Store Terms: it says nobody can buy and what is new; one box and one button open the store again, without going to Stripe", async () => {
     const h = await pane({ seller: sellerOf("SIGNATURE_REQUIRED") });
-    expect(document.body.textContent).toMatch(/Accept the new Store Terms to sell again\. Beats can now be sold with uncleared samples, and Unlimited and Exclusive without stems\./);
+    expect(document.body.textContent).toMatch(/Accept the new Store Terms to sell again\. They now cover sales with PayPal, and the VAT that BeatGaler adds and pays/);
     expect(document.body.textContent).toContain("with my legal name, Alex Rivera");
     expect(byText("Accept")!.disabled).toBe(true);
     await press(document.querySelector('input[type="checkbox"]'));
@@ -219,6 +219,78 @@ describe("Settings → Selling", () => {
     await press(byText("Open Stripe"));
     expect(open.mock.calls[0][0]).toMatch(/^https:\/\/dashboard\.stripe\.com/);
   });
+  it("a country paid by PayPal: the same form, with one option and its name; the money is in PayPal", async () => {
+    const h = await pane({ countries: ["MX", "AR"], paypal: ["AR"] });
+    const country = document.querySelector<HTMLSelectElement>('select[aria-label="Country"]')!;
+    write(country, "MX");
+    expect(byText("Connect Stripe")).toBeDefined();
+    expect(document.body.textContent).not.toContain("approve $1");
+    write(country, "AR");
+    expect(document.body.textContent).toContain("straight to your PayPal");
+    expect(document.body.textContent).toContain("PayPal will ask you to approve $1. We never charge it.");
+    expect(document.body.textContent).not.toContain("Stripe");
+    write(document.querySelector<HTMLInputElement>('input[autocomplete="name"]')!, "Alex Rivera");
+    await press(document.querySelector('.bgsl-accept input'));
+    await press(byText("Connect PayPal"));
+    expect(h.go).toHaveBeenCalledWith("https://www.paypal.com/checkoutnow?token=ORDER1");
+  });
+  it("who is paid by PayPal opens PayPal from the sales", async () => {
+    await pane({ seller: sellerOf("READY", { provider: "PAYPAL", country: "AR" }), sales: [sale(), sale({ orderId: "o2", status: "REVOKED", refundDue: true })] });
+    expect(document.body.textContent).toContain("Straight to your PayPal");
+    await press(byText("Sales"));
+    expect(document.querySelector('[data-sale="o2"]')!.textContent).toContain("Refund it in PayPal");
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await press(byText("Open PayPal"));
+    expect(open.mock.calls[0][0]).toBe("https://www.paypal.com/");
+  });
+});
+
+describe("back from PayPal", () => {
+  const store = { seller: null, countries: ["AR"], paypal: ["AR"] };
+  it("connects the account that approved, opens Selling on «Ready to sell» and cleans the address", async () => {
+    window.history.replaceState(null, "", "/gallery?store=paypal-return&token=ORDER1&PayerID=X&keep=1");
+    const g = await mountGallery({ ...store, trip: { country: "AR" } });
+    expect(g.server.calls[0]).toMatchObject({ method: "POST", path: "/seller/paypal" });
+    expect(g.server.calls[0].body).toEqual({}); // nothing of the address is sent: the server knows which order it was
+    expect(document.body.textContent).toContain("Ready to sell");
+    expect(document.body.textContent).toContain("Straight to your PayPal");
+    expect(window.location.search).toBe("?keep=1");
+  });
+  it.each([
+    ["too late", {}, "That took too long. Connect PayPal again."],
+    ["not verified", { trip: {}, paypalRefuses: "NOT_VERIFIED" }, "Verify your account in PayPal first"],
+    ["another country", { trip: {}, paypalRefuses: "OTHER_COUNTRY" }, "That PayPal is from another country"],
+  ])("%s: it says so over the form, ready to try again", async (_, change, text) => {
+    window.history.replaceState(null, "", "/gallery?store=paypal-return&token=ORDER1");
+    await mountGallery({ ...store, ...change });
+    expect(document.body.textContent).toContain(text);
+    expect(byText("Connect PayPal")).toBeDefined();
+    expect(window.location.search).toBe("");
+  });
+  it.each([[2, "Ready to sell", 3], [3, "PayPal didn't answer", 3]])("PayPal doesn't answer %i times: it is asked again with the same approval", async (paypalSilent, text, asked) => {
+    const later = window.setTimeout; // its pauses, at once
+    const pauses = vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, ms?: number) => later(run, ms === 2_000 ? 0 : ms)) as typeof window.setTimeout);
+    window.history.replaceState(null, "", "/gallery?store=paypal-return&token=ORDER1");
+    const g = await mountGallery({ ...store, trip: { country: "AR" }, paypalSilent });
+    await flush();
+    pauses.mockRestore();
+    expect(document.body.textContent).toContain(text);
+    expect(g.server.calls.filter((call) => call.path === "/seller/paypal")).toHaveLength(asked);
+  });
+  it("who said no in PayPal is back in the form, and nothing is connected", async () => {
+    window.history.replaceState(null, "", "/gallery?store=paypal-canceled&token=ORDER1");
+    const g = await mountGallery({ ...store, trip: { country: "AR" } });
+    expect(g.server.calls.map((call) => call.path)).not.toContain("/seller/paypal");
+    expect(byText("Connect PayPal")).toBeDefined();
+    expect(window.location.search).toBe("");
+  });
+  it("in Edit, what is missing has its name", async () => {
+    const g = await mountGallery(store);
+    await g.openEdit("g0");
+    await press(toggle("For sale"));
+    await press(byText("Put on sale") ?? byText("Save prices"));
+    expect(saleRow()!.textContent).toContain("Connect PayPal to start selling");
+  });
 });
 
 describe("back from Stripe and «View» in the Inbox", () => {
@@ -232,6 +304,9 @@ describe("back from Stripe and «View» in the Inbox", () => {
   it("a sale is a row that says who bought what, and opens the sales", async () => {
     const row = inboxRow(notice(3, "SALE", { actor: null, subject: { orderId: "o1", beatId: "g1", name: "Kairo", tier: "PREMIUM", amountMinor: 4900, buyerName: "Mika Sol" } }), Date.now())!;
     expect(row).toMatchObject({ sale: true, title: [{ bold: "Mika Sol" }, " bought ", { bold: "Kairo" }], note: "Premium license · $49" });
+    // Paid with PayPal and couldn't be: the seller has to return it, and the sale says so.
+    const back = inboxRow(notice(4, "SALE", { actor: null, subject: { orderId: "o1", beatId: "g1", name: "Kairo", tier: "EXCLUSIVE", amountMinor: 4900, buyerName: "Mika Sol", refund: true } }), Date.now())!;
+    expect(back).toMatchObject({ sale: true, title: ["Refund ", { bold: "Mika Sol" }, " in PayPal"], note: "Kairo · $49 · The sale couldn't be completed" });
     await mountGallery({ sales: [sale()] });
     await act(async () => { openSales(); }); await flush();
     expect(document.querySelector('[data-sale="o1"]')).not.toBeNull();

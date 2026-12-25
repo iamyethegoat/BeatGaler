@@ -161,6 +161,30 @@ it("without an account: sends what the buyer saw and wrote, remembers the purcha
   expect(button("Opening payment…")!.disabled).toBe(true);
 });
 
+it("where the buyer pays a tax: the price, the tax and the total before paying, and one more box for getting the files now", async () => {
+  const taxed = { ...OFFER, buyerCountries: ["US", "MX", "DE"], taxes: [{ country: "DE", name: "VAT", rateBps: 1900 }],
+    licenses: OFFER.licenses.map(item => ({ ...item, taxMinor: item.tier === "BASIC" ? {} : { DE: 941 } })) };
+  const { client } = await sheet({ offer: vi.fn(async () => taxed) }, { tier: "PREMIUM" });
+  await fillIn();
+  expect([document.querySelector(".bgb-bill"), field("deliverNow")]).toEqual([null, null]); // the United States: nothing changes
+  await write("country", "DE");
+  expect([...document.querySelectorAll(".bgb-bill > div")].map(line => line.textContent)).toEqual(["License$49.50", "VAT 19% · Germany$9.41", "Total$58.91"]);
+  await press("Pay $58.91");
+  expect(alertText()).toBe("Tick the box to get your files now.");
+  expect([client.checkout.mock.calls.length, document.activeElement]).toEqual([0, field("deliverNow")]);
+  await act(async () => { (field("deliverNow") as HTMLInputElement).click(); });
+  await press("Pay $58.91");
+  expect(client.checkout).toHaveBeenCalledWith(expect.objectContaining({ country: "DE", priceMinor: 4950, deliverNow: true }));
+});
+
+it("a license too cheap to carry the tax can't be bought in that country, and says so", async () => {
+  const { client } = await sheet({ offer: vi.fn(async () => ({ ...OFFER, buyerCountries: ["DE"], taxes: [{ country: "DE", name: "VAT", rateBps: 1900 }], licenses: [license("BASIC", "Basic", 400, { taxMinor: {} })] })) }, { tier: "BASIC" });
+  await fillIn();
+  await write("country", "DE");
+  expect(page()).toContain("This license costs too little to be sold in Germany.");
+  expect([button("Pay $4")!.disabled, client.checkout.mock.calls.length]).toEqual([true, 0]);
+});
+
 it("with an account there is one field less, and the Gallery will know there is a purchase to bring", async () => {
   const { buyer } = await sheet({}, { signedIn: true, tier: "BASIC" });
   expect(field("email")).toBeNull();

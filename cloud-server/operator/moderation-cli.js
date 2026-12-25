@@ -1,19 +1,24 @@
 'use strict';
 // Ola 4 · S6 CLI de moderación (DISENO-OLA4 §2.6; D4/D5: modera el propietario y nada se oculta sin su decisión) sobre
 // catalog/moderation.js (createModerationDesk). Simulación por defecto, como drawers-cli: sin --apply no escribe nada; con --apply enseña el
-// plan y pide escribir el id del objeto. Proceso aparte: nunca corre dentro del servicio Cloud. Solo PostgreSQL: los avisos quedan en
-// moderation_mail_outbox y los envía el Cloud.
+// plan y pide escribir el id del objeto. Proceso aparte: nunca corre dentro del servicio Cloud. Solo PostgreSQL (los avisos quedan en
+// moderation_mail_outbox y los envía el Cloud), salvo store-close, que además lee la orden en PayPal.
 const { parseArgs, NativeCliError } = require('../catalog/native-cli');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createModerationDesk } = require('../catalog/moderation');
 const { salesByCountry, storeIssues } = require('../store/store');
+const { taxByQuarter, unfinishedTaxes } = require('../store/tax-report');
+const { closePaypalOrder } = require('../store/paypal-close');
+const { createPaypalClient } = require('../store/paypal');
+const { getRuntimeEnv } = require('../runtime-env');
 
 const HELP = `moderation-cli — denuncias y retiradas (Ola 4)
 
 Uso:
   node cloud-server/operator/moderation-cli.js --database-url <url> <comando> [opciones] [--moderator <nombre>] [--apply]
 
-La URL de PostgreSQL se pasa SIEMPRE con --database-url; DATABASE_URL y el resto del entorno se ignoran. Sin --apply todo es simulación:
+La URL de PostgreSQL se pasa SIEMPRE con --database-url; DATABASE_URL y el resto del entorno se ignoran (store-close,
+además, lee PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET y PAYPAL_WEBHOOK_ID: las mismas del Cloud). Sin --apply todo es simulación:
 nada se escribe. Con --apply se muestra el plan y hay que escribir el id para confirmarlo. --moderator es obligatorio en las órdenes que
 cambian algo y queda en la auditoría. Salida: JSON en stdout. Códigos: 0 ok, 2 uso, 3 rechazo (detalle en stderr), 4 error inesperado.
 
@@ -23,8 +28,11 @@ Comandos:
   action rp-… --note "…"                           Actuar: OPEN → ACTIONED y el objetivo queda oculto para todos menos su dueño.
   dismiss rp-… --note "…"                          Desestimar: OPEN → DISMISSED; el objetivo no cambia.
   lift mh-… --reason "…"                           Levantar una retirada: el objetivo vuelve a verse.
-  store-issues                                     Tienda: avisos de Stripe que no se pudieron aplicar (FAILED) y devoluciones sin terminar. Solo lectura.
+  store-issues                                     Tienda: avisos que no se pudieron aplicar (FAILED), devoluciones sin terminar y cobros de PayPal atascados. Solo lectura.
+  store-close <pedido> --note "…"                  Tienda: cerrar un pedido de PayPal atascado (openCaptures en store-issues) y soltar su exclusiva. Se niega si
+                                                   PayPal enseña un cobro o no contesta. --paypal-sandbox: PayPal de pruebas.
   store-sales                                      Tienda: lo vendido en 12 meses por país del comprador (y estado en EE. UU.). Solo lectura.
+  store-taxes 2027 1                               Tienda: impuesto cobrado y devuelto en ese trimestre, por país, y cobros a medias. Solo lectura.
   purchases mh-… pause|resume                      Tienda: pausar (o reanudar) las descargas de lo ya comprado de un beat retirado.
   appeal-decide ma-… upheld|rejected --note "…"    Apelación: upheld levanta la retirada (denuncia RESTORED); rejected la mantiene.
 
@@ -45,11 +53,13 @@ const COMMANDS = Object.freeze({
   lift: { n: 1, args: ([holdId], f) => ({ holdId, reason: flag(f, 'reason') }), target: (a) => a.holdId, call: (desk, a) => desk.lift(a) },
   purchases: { n: 2, args: ([holdId, what]) => { if (what !== 'pause' && what !== 'resume') throw usage('purchases needs pause or resume'); return { holdId, pause: what === 'pause' }; },
     target: (a) => a.holdId, call: (desk, a) => desk.pausePurchases(a) },
+  'store-close': { n: 1, args: ([orderId], f) => ({ orderId, note: flag(f, 'note'), sandbox: f['paypal-sandbox'] === true }), target: (a) => a.orderId,
+    call: (_desk, { sandbox, ...a }, { pool, paypal }) => closePaypalOrder({ pool, api: paypal({ sandbox }), ...a }) },
   'appeal-decide': { n: 2, args: ([appealId, decision], f) => ({ appealId, decision, note: flag(f, 'note') }), target: (a) => a.appealId, call: (desk, a) => desk.decideAppeal(a) },
 });
 
-/** `confirm({ command, target, plan })` → boolean. */
-function createModerationCli({ pool, confirm, createDesk = createModerationDesk }) {
+/** `confirm({ command, target, plan })` → boolean. `paypal({ sandbox })` → a store/paypal.js client (store-close only). */
+function createModerationCli({ pool, confirm, createDesk = createModerationDesk, paypal = () => { throw stop('STOP-ENV', 'PAYPAL_REQUIRED', 'PayPal is not configured'); } }) {
   const desk = createDesk({ pool });
   async function run(argv) {
     const parsed = parseArgs(argv);
@@ -68,6 +78,11 @@ function createModerationCli({ pool, confirm, createDesk = createModerationDesk 
       if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
       return { exitCode: 0, result: { command, mode: 'read-only', currency: 'usd', sales: await salesByCountry(pool) } };
     }
+    if (command === 'store-taxes') {
+      const [year, quarter] = rest.map(Number);
+      if (rest.length !== 2 || !/^20\d\d$/.test(rest[0]) || !/^[1-4]$/.test(rest[1])) throw usage('store-taxes needs a year and a quarter (store-taxes 2027 1)');
+      return { exitCode: 0, result: { command, mode: 'read-only', ...(await taxByQuarter(pool, { year, quarter })), unfinished: await unfinishedTaxes(pool) } };
+    }
     if (command === 'show') {
       if (rest.length !== 1) throw usage('show needs one report id (rp-…)');
       return { exitCode: 0, result: { command, mode: 'read-only', ...(await desk.show({ reportId: rest[0] })) } };
@@ -76,11 +91,11 @@ function createModerationCli({ pool, confirm, createDesk = createModerationDesk 
     if (!spec) throw usage(`unknown command "${command}"`);
     if (rest.length !== spec.n) throw usage(`${command} needs ${spec.n} positional argument${spec.n > 1 ? 's' : ''}`);
     const args = { ...spec.args(rest, parsed.flags), moderator: flag(parsed.flags, 'moderator') };
-    const { plan } = await spec.call(desk, { ...args, dryRun: true });
+    const { plan } = await spec.call(desk, { ...args, dryRun: true }, { pool, paypal });
     if (parsed.flags.apply !== true) return { exitCode: 0, result: { command, mode: 'dry-run', plan, apply_hint: 'repeat with --apply to make this change' } };
     const target = spec.target(args);
     if (!(await confirm({ command, target, plan }))) throw stop('STOP-APPROVAL', 'NOT_CONFIRMED', `nothing was changed: the operator did not confirm "${target}"`);
-    const { result } = await spec.call(desk, { ...args, dryRun: false });
+    const { result } = await spec.call(desk, { ...args, dryRun: false }, { pool, paypal });
     return { exitCode: 0, result: { command, mode: 'apply', result } };
   }
   function describeError(error) {
@@ -89,6 +104,14 @@ function createModerationCli({ pool, confirm, createDesk = createModerationDesk 
     return { stop: 'ERROR', code: error && typeof error.code === 'string' ? error.code : 'UNEXPECTED', message: String(error && error.message ? error.message : error), detail: {}, exit_code: 4 };
   }
   return Object.freeze({ run, describeError });
+}
+
+// PayPal REAL salvo --paypal-sandbox: con las claves del otro lado PayPal contesta 401 y no se cierra nada.
+function paypalFromEnv({ sandbox }) {
+  const { PAYPAL_CLIENT_ID: clientId, PAYPAL_CLIENT_SECRET: clientSecret, PAYPAL_WEBHOOK_ID: webhookId } = getRuntimeEnv();
+  try { return createPaypalClient({ clientId, clientSecret, webhookId, live: !sandbox }); } catch {
+    throw stop('STOP-ENV', 'PAYPAL_REQUIRED', 'store-close needs PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET and PAYPAL_WEBHOOK_ID in the environment');
+  }
 }
 
 // Confirmación en la terminal: hay que escribir el id exacto. Sin terminal no se aplica nada.
@@ -115,7 +138,7 @@ async function main(argv) {
   const { Pool } = require('pg');
   const pool = new Pool({ connectionString: String(argv[at + 1]), max: 2, application_name: 'beatgaler-moderation-cli' });
   pool.on('error', () => {});
-  const cli = createModerationCli({ pool, confirm: confirmOnTerminal });
+  const cli = createModerationCli({ pool, confirm: confirmOnTerminal, paypal: paypalFromEnv });
   try {
     const out = await cli.run(argv.filter((_, i) => i !== at && i !== at + 1));
     process.stdout.write(`${typeof out.result.help === 'string' ? out.result.help : JSON.stringify(out.result, null, 2)}\n`);

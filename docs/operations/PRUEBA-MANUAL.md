@@ -2,6 +2,8 @@
 
 Levanta la app completa (Web, Cloud y worker del catálogo) con una base PostgreSQL de usar y tirar. Correo, Google, X, Telegram y cobro son **falsos**: nada sale de tu PC y no se toca producción.
 
+Para probar solo la página de pago con IVA contra Stripe en modo de prueba (formulario y tarjetas reales de prueba), mira la cabecera de `scripts/prueba-manual/pago-iva-real.mjs`.
+
 ## Arrancar
 
 Abre una ventana **nueva** de PowerShell en la carpeta del repositorio (con `npm install` hecho en la raíz y en `cloud-server`) y escribe:

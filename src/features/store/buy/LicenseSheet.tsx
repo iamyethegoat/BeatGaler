@@ -6,6 +6,7 @@ import { OverLayer } from "../../../components/ObjectLayer";
 import { Button, Field, GlassObject } from "../../../design-system/components";
 import { LicenseText } from "../orders/LicenseText";
 import type { BuyerApi } from "../buyerApi";
+import { countryName, PriceBreakdown } from "../pay/PriceBreakdown";
 import { CountryField } from "../CountryField";
 import { COUNTRY_CLOSED, guessCountry } from "../countries";
 import { filesText, money, type FileClass, type LicenseTier } from "../licenses";
@@ -23,13 +24,14 @@ function limitsLine({ limits }: License): string {
   return `${short(limits.audioStreams)} streams · ${short(limits.sales)} sales · ${videos}`;
 }
 
-type Problem = { text: string; /** The field to go back to. */ field?: "legalName" | "email" | "country" | "accept" };
+type Problem = { text: string; /** The field to go back to. */ field?: "legalName" | "email" | "country" | "accept" | "deliverNow" };
 /** What the buyer sent does not hold, before sending it; null when it does. */
-function missing({ legalName, email, country }: BuyerDraft, accept: boolean, withAccount: boolean): Problem | null {
+function missing({ legalName, email, country }: BuyerDraft, accept: boolean, withAccount: boolean, deliverNow: boolean): Problem | null {
   if (legalName.trim().length < 2) return { field: "legalName", text: "Write your full legal name. It goes on your license." };
   if (!withAccount && !/^\S+@\S+\.\S+$/.test(email.trim())) return { field: "email", text: "Write the email where you want your files." };
   if (!country) return { field: "country", text: "Choose your country." };
   if (!accept) return { field: "accept", text: "Tick the box to accept the license." };
+  if (!deliverNow) return { field: "deliverNow", text: "Tick the box to get your files now." };
   return null;
 }
 
@@ -86,12 +88,15 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
 }) {
   const [draft, setDraft] = useState<BuyerDraft>(() => buyerDraft() ?? { legalName: "", email: "", country: guessCountry(offer.buyerCountries) });
   const [accept, setAccept] = useState(false);
+  const [deliverNow, setDeliverNow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState<{ text?: string; failed?: true } | null>(null);
   const [withAccount, setWithAccount] = useState(signedIn);
   const form = useRef<HTMLFormElement>(null);
   const change = (part: Partial<BuyerDraft>) => { setNotice(""); setDraft(known => ({ ...known, ...part })); };
   const countryClosed = draft.country !== "" && !offer.buyerCountries.includes(draft.country);
+  const tax = offer.taxes?.find(({ country }) => country === draft.country), taxMinor = tax && license.taxMinor?.[tax.country];
+  const tooLow = tax !== undefined && taxMinor === undefined;
   const payment = { handle, beatId: offer.beatId, tier: license.tier, files: license.files, samples: offer.samples };
 
   useEffect(() => { setWithAccount(signedIn); }, [signedIn]);
@@ -124,6 +129,7 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
       case "EXCLUSIVE_UNAVAILABLE": if (again?.same) { setBusy(true); return leave(again.checkoutUrl); }
         return show({ text: again ? "The payment you started before is still holding this exclusive. Try again in half an hour." : "Someone else is buying the exclusive right now. Try again in half an hour, or choose another license." });
       case "COUNTRY_NOT_AVAILABLE": return show(detail.role === "SELLER" ? { text: "This producer can't sell right now." } : { field: "country", text: COUNTRY_CLOSED });
+      case "PRICE_TOO_LOW": return refresh(false);
       case "OWN_BEAT": return show({ text: "This is your own beat." });
       case "UNAUTHENTICATED": setWithAccount(false); return show({ field: "email", text: "Your session ended. Add your email to pay without an account." });
       case "INPUT_INVALID": return show(detail.reason === "LEGAL_NAME" ? { field: "legalName", text: "Check your legal name." } : detail.reason === "EMAIL" ? { field: "email", text: "Check your email." }
@@ -134,15 +140,15 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
   }
   async function pay(event: FormEvent) {
     event.preventDefault();
-    if (busy || countryClosed) return;
-    const problem = missing(draft, accept, withAccount);
+    if (busy || countryClosed || tooLow) return;
+    const problem = missing(draft, accept, withAccount, !tax || deliverNow);
     if (problem) return show(problem);
     setNotice("");
     setBusy(true);
     const again = startedPurchase(payment, draft);
     keepBuyerDraft(draft);
     try {
-      const input = { ...payment, priceMinor: license.priceMinor, termsVersion: offer.termsVersion, legalName: draft.legalName.trim(), country: draft.country };
+      const input = { ...payment, priceMinor: license.priceMinor, termsVersion: offer.termsVersion, legalName: draft.legalName.trim(), country: draft.country, ...(tax && { deliverNow }) };
       const order = await (withAccount ? buyer.checkout(input) : client.checkout({ ...input, email: draft.email.trim() }));
       if (!isPaymentUrl(order.checkoutUrl)) throw new Error("payment address");
       rememberPurchase({ ...payment, orderPath: order.orderPath, checkoutUrl: order.checkoutUrl, account: withAccount });
@@ -171,13 +177,19 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
       {!withAccount && <Field label="Email for your files" placeholder="Email for your files" name="email" type="email" inputMode="email" autoComplete="email" maxLength={254} value={draft.email} onChange={email => change({ email })} />}
       <CountryField value={draft.country} onChange={country => change({ country })} />
       {countryClosed && <p className="bgb-notice" role="status">{COUNTRY_CLOSED}</p>}
+      {tooLow && <p className="bgb-notice" role="status">This license costs too little to be sold in {countryName(draft.country)}. Choose another one.</p>}
+      {tax && taxMinor !== undefined && <PriceBreakdown bill={{ priceMinor: license.priceMinor, taxName: tax.name, rateBps: tax.rateBps, taxMinor, country: tax.country }} />}
       {license.tier === "EXCLUSIVE" && offer.priorLicenses > 0 && <p className="bgb-fine">{offer.priorLicenses === 1 ? "1 earlier license of this beat stays valid until it ends." : `${offer.priorLicenses} earlier licenses of this beat stay valid until they end.`}</p>}
       <label className="bgb-accept">
         <input type="checkbox" name="accept" checked={accept} onChange={event => { setNotice(""); setAccept(event.target.checked); }} />
         <span>I am at least 18 and I agree to the {license.name} license with @{handle} and the {termsLink}.</span>
       </label>
+      {tax && !tooLow && <label className="bgb-accept">
+        <input type="checkbox" name="deliverNow" checked={deliverNow} onChange={event => { setNotice(""); setDeliverNow(event.target.checked); }} />
+        <span>Give me my files now. I understand I lose my 14-day right to cancel.</span>
+      </label>}
       {notice && <p className="bgb-notice" role="alert">{notice}</p>}
-      <Button type="submit" variant="primary" size={48} disabled={busy || countryClosed}>{busy ? "Opening payment…" : `Pay ${money(license.priceMinor)}`}</Button>
+      <Button type="submit" variant="primary" size={48} disabled={busy || countryClosed || tooLow}>{busy ? "Opening payment…" : `Pay ${money(license.priceMinor + (taxMinor ?? 0))}`}</Button>
       <p className="bgb-fine">Sold by {offer.seller.name}. Your files are delivered right away, so the sale is final except as the license or the law says.</p>
     </form>
   </section>;

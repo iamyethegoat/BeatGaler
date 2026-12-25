@@ -7,15 +7,15 @@
 //
 // `samples`: si el productor declaró que ese beat lleva samples sin limpiar.
 //
-// El texto del contrato es store/license-v2.en.md (lo que hay entre INICIO y FIN); las condiciones de la tienda, store/store-terms.en.md.
-// v2 (24-dic-2026) añade los beats con samples sin limpiar; los pedidos v1 conservan su texto. BORRADOR: no los ha revisado un abogado. Cualquier cambio de redacción o de cifras es una versión
+// El texto del contrato es store/license-v3.en.md (lo que hay entre INICIO y FIN); las condiciones de la tienda, store/store-terms-v3.en.md.
+// v3 (24-dic-2026) añade PayPal, el IVA y la entrega inmediata; los pedidos de antes conservan su texto. BORRADOR: no los ha revisado un abogado. Cualquier cambio de redacción o de cifras es una versión
 // nueva: un pedido guarda su texto ya rellenado y su SHA-256, y nunca se vuelve a generar; un productor vuelve a firmar.
 
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const TERMS_VERSION = 'v2';
+const TERMS_VERSION = 'v3';
 const CURRENCY = 'usd';
 const PRICE_MIN_MINOR = 100; // 1 US$
 const PRICE_MAX_MINOR = 1_000_000; // 10 000 US$ (el tope de PriceField en la Web)
@@ -66,19 +66,19 @@ const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest
 
 // ---------- los textos ----------
 const readText = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8').replace(/\r\n/g, '\n');
-const LICENSE_SOURCE = readText('license-v2.en.md');
+const LICENSE_SOURCE = readText('license-v3.en.md');
 const TEMPLATE = (() => {
   const found = /<!-- INICIO -->\n([\s\S]*?)\n<!-- FIN -->/.exec(LICENSE_SOURCE);
-  if (!found) throw new Error('license-v2.en.md: the contract must sit between INICIO and FIN');
+  if (!found) throw new Error('license-v3.en.md: the contract must sit between INICIO and FIN');
   return `${found[1].trim()}\n`;
 })();
 // En la exclusiva no hay límites de cantidad: el resto de la sección 2 (definiciones y «al llegar a un límite») se omite.
 const LIMITS_REST_RE = /\n\nThe limits are totals[\s\S]*?\{\{upgrade_note\}\}/;
-if (!LIMITS_REST_RE.test(TEMPLATE)) throw new Error('license-v2.en.md: section 2 changed shape');
+if (!LIMITS_REST_RE.test(TEMPLATE)) throw new Error('license-v3.en.md: section 2 changed shape');
 // Lo que firma el productor al activar las ventas: la plantilla del contrato y las condiciones de la tienda, con una sola versión y huella.
-const SELLER_TERMS = Object.freeze({ version: TERMS_VERSION, sha256: sha256(`${TEMPLATE}\n${readText('store-terms.en.md')}`) });
+const SELLER_TERMS = Object.freeze({ version: TERMS_VERSION, sha256: sha256(`${TEMPLATE}\n${readText('store-terms-v3.en.md')}`) });
 
-// Los valores de cada licencia, tal como los fija license-v2.en.md («Values for each license»; una prueba comprueba que coinciden).
+// Los valores de cada licencia, tal como los fija license-v3.en.md («Values for each license»; una prueba comprueba que coinciden).
 const TEXT = Object.freeze({
   songCount: ['one new song', 'one or more new songs'],
   transferException: ['', ', except together with the New Song and with all the duties in this agreement'],

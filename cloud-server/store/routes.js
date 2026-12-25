@@ -2,19 +2,20 @@
 // Ola 7 · HTTP de la tienda (contrato: docs/plans/tienda/CONTRATO.md). Solo pegamento sobre store.js, delivery.js y webhooks.js.
 // Dos routers, los dos apagados con BEATGALER_STORE_ENABLED (services.store null → toda ruta responde 404):
 //  - público (createStorePublicRouter), montado ANTES del resolutor de sesión, como /share/v1: sin cookie ni CSRF, siempre POST con JSON y
-//    X-BeatGaler-Share: 1, Origin de la Web, parser propio de 16 KiB. Lleva también el webhook de Stripe Connect, que lee el cuerpo crudo.
+//    X-BeatGaler-Share: 1, Origin de la Web, parser propio de 16 KiB. Lleva también los avisos de Stripe Connect y de PayPal, que leen el cuerpo crudo.
 //  - con sesión (createStoreRouter): /store/v1, la misma sesión y CSRF que /catalog/v1.
 // El enlace de un pedido solo viaja en el cuerpo: nunca en la ruta ni en un log.
 
 const crypto = require('crypto');
 const express = require('express');
 const { CatalogAuthorityError } = require('../catalog/authority');
-const { StripeError } = require('./stripe');
+const { PaymentError } = require('./payment-error');
 const { MAX_BODY_BYTES } = require('./webhooks');
 
 const STORE_PREFIX = '/store/v1';
 const PUBLIC_PREFIX = `${STORE_PREFIX}/public`;
 const WEBHOOK_PATH = '/webhooks/stripe-connect';
+const PAYPAL_WEBHOOK_PATH = '/webhooks/paypal';
 const BODY_LIMIT_BYTES = 16 * 1024;
 const NOT_FOUND = Object.freeze({ error: 'Not found', code: 'NOT_FOUND', detail: {} });
 
@@ -37,30 +38,34 @@ function sameHost(origin, host) {
 function createStorePublicRouter({ services = null, isAllowedOrigin = () => false, log = () => {} } = {}) {
   const router = express.Router();
   if (!services) {
-    router.use([PUBLIC_PREFIX, WEBHOOK_PATH], (_req, res) => res.status(404).json(NOT_FOUND));
+    router.use([PUBLIC_PREFIX, WEBHOOK_PATH, PAYPAL_WEBHOOK_PATH], (_req, res) => res.status(404).json(NOT_FOUND));
     return router;
   }
-  const { store, delivery, webhooks, sessions } = services;
+  const { store, delivery, webhooks, paypal, taxes, sessions } = services;
+  // El origen de una petición sin cuenta, para sus cupos: un HMAC de la IP con una clave que solo vive en este proceso.
+  const originSecret = crypto.randomBytes(32);
+  const originKeyOf = (req) => crypto.createHmac('sha256', originSecret).update(String(req.ip ?? '')).digest('hex');
 
-  // Webhook: 2xx solo con el evento guardado; Stripe reintenta lo demás. El efecto se aplica después (bandeja), sin hacer esperar a Stripe.
-  router.post(WEBHOOK_PATH, express.raw({ type: () => true, limit: MAX_BODY_BYTES }), async (req, res) => {
+  // Avisos: 2xx solo con el evento guardado; el proveedor reintenta lo demás. El efecto se aplica después (bandeja), sin hacerlo esperar.
+  const hook = (receive) => async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
-      const r = await webhooks.receive({ rawBody: req.body, signatureHeader: req.get('stripe-signature') });
+      const r = await receive(req);
       if (r.handled && !r.duplicate) webhooks.drain().catch(() => {});
       return res.status(200).json({ received: true });
     } catch (error) {
-      if (error instanceof StripeError) return res.status(error.status === 413 ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} });
+      if (error instanceof PaymentError && !error.retryable) return res.status(error.status === 413 ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} });
+      if (error && error.code === 'RATE_LIMITED') return res.status(429).json({ error: 'too many requests', code: 'RATE_LIMITED', detail: {} });
       if (error && error.code === 'WEBHOOK_UNAVAILABLE') return res.status(503).json({ error: 'webhooks are not configured', code: 'WEBHOOK_UNAVAILABLE', detail: {} });
       log(`[store] webhook receive failed code=${String((error && (error.code || error.name)) || 'ERROR').slice(0, 40)}`);
       return res.status(500).json({ error: 'webhook failed', code: 'STORE_INTERNAL_ERROR', detail: {} });
     }
-  });
-  router.use(WEBHOOK_PATH, (error, _req, res, _next) => res.status(error && error.type === 'entity.too.large' ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} }));
-
-  // El origen de una petición sin cuenta, para sus cupos: un HMAC de la IP con una clave que solo vive en este proceso.
-  const originSecret = crypto.randomBytes(32);
-  const originKeyOf = (req) => crypto.createHmac('sha256', originSecret).update(String(req.ip ?? '')).digest('hex');
+  };
+  const raw = express.raw({ type: () => true, limit: MAX_BODY_BYTES });
+  router.post(WEBHOOK_PATH, raw, hook((req) => webhooks.receive({ rawBody: req.body, signatureHeader: req.get('stripe-signature') })));
+  if (paypal) router.post(PAYPAL_WEBHOOK_PATH, raw, hook((req) => webhooks.receivePaypal({ rawBody: req.body, headers: req.headers, originKey: originKeyOf(req) })));
+  else router.use(PAYPAL_WEBHOOK_PATH, (_req, res) => res.status(404).json(NOT_FOUND));
+  router.use([WEBHOOK_PATH, PAYPAL_WEBHOOK_PATH], (error, _req, res, _next) => res.status(error && error.type === 'entity.too.large' ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} }));
 
   router.use(PUBLIC_PREFIX, (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -85,12 +90,23 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
     if (!sessions) throw new CatalogAuthorityError('CATALOG_UNAVAILABLE', 503, 'downloads are unavailable', { reason: 'DIRECT' });
     return sessions[operation]({ ...b, ip: req.ip });
   };
+  // Pagar en la página del pedido (compra con impuesto, Stripe): dar una tarjeta, o seguir tras confirmar con el banco y ver cómo va.
+  const paying = (limit, run) => async (b, key) => {
+    if (!taxes) throw new CatalogAuthorityError('STORE_PAYMENTS_UNAVAILABLE', 503, 'payments are not configured', {});
+    return run(await delivery.orderToPay({ token: b.token, originKey: key, limit }), b);
+  };
   const ops = {
     prices: (b, key) => store.prices({ handle: b.handle, beatIds: b.beatIds, limitKey: key }),
     offer: (b, key) => store.offer({ handle: b.handle, beatId: b.beatId, limitKey: key }),
     terms: (b, key) => store.termsPreview({ handle: b.handle, beatId: b.beatId, tier: b.tier, limitKey: key }),
     checkout: (b, key, req) => store.checkout({ ...checkoutInput(b), email: b.email, ip: req.ip, ua: req.get('user-agent'), limitKey: key }),
-    'orders/open': (b, key) => delivery.open({ token: b.token, originKey: key }),
+    'orders/open': async (b, key) => {
+      const opened = await delivery.open({ token: b.token, originKey: key });
+      if (paypal && opened.order.status === 'PENDING') paypal.nudge(opened.order.orderId); // vuelve de PayPal: se cobra ahora
+      return opened;
+    },
+    'orders/pay': paying('pay', (orderId, b) => taxes.pay({ orderId, cardId: b.cardId })),
+    'orders/pay/status': paying('payStatus', (orderId) => taxes.resume({ orderId })),
     'orders/access': (b, key, req) => delivery.access({ token: b.token, slots: b.slots, originKey: key, ip: req.ip, ua: req.get('user-agent') }),
     'orders/session': session('session'),
     'orders/session/stop': session('stop'),
@@ -108,7 +124,7 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
 }
 
 // Lo que el comprador eligió y lo que vio; el importe y los archivos los fija store.checkout, que se niega si no son los que vio.
-const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, samples: b.samples, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country });
+const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, samples: b.samples, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country, deliverNow: b.deliverNow });
 const fence = (req) => ({ era: req.get('x-catalog-era'), epoch: req.get('x-catalog-epoch') });
 
 // [method, path bajo /store/v1, (req, userId) → cuerpo]
@@ -116,6 +132,7 @@ function storeRoutes({ store, delivery }) {
   return [
     ['get', '/seller', (_req, userId) => store.sellerStatus({ userId })],
     ['post', '/seller/onboarding', (req, userId) => store.startOnboarding({ userId, country: bodyOf(req).country, legalName: bodyOf(req).legalName, accept: bodyOf(req).accept, termsVersion: bodyOf(req).termsVersion, ip: req.ip, ua: req.get('user-agent') })],
+    ['post', '/seller/paypal', (_req, userId) => store.finishPaypal({ userId })],
     ['post', '/seller/refresh', (_req, userId) => store.refreshSeller({ userId })],
     ['get', '/seller/sales', (_req, userId) => store.sales({ userId })],
     ['get', '/listings', (_req, userId) => store.myListings({ userId })],
