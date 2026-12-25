@@ -13,7 +13,9 @@ const orderPath = (token) => `/o/${token}`;
 // El enlace personal de un pedido se DERIVA (como los de packs y enlaces): HMAC de una clave del anillo del servidor sobre el id del pedido,
 // 128 bits. Solo se guarda su sha256; el Cloud puede volver a calcularlo para el correo o para «mis compras».
 function createOrderTokens({ keyring }) {
-  if (!keyring || typeof keyring.resolveKey !== 'function' || !Number.isInteger(keyring.activeKeyVersion)) throw new Error('the store requires the server keyring');
+  if (!keyring || typeof keyring.resolveKey !== 'function' || !Number.isInteger(keyring.activeKeyVersion)) {
+    throw new Error('the store requires the server keyring');
+  }
   const keys = new Map();
   const keyOf = (v) => {
     if (!keys.has(v)) keys.set(v, Buffer.from(crypto.hkdfSync('sha256', keyring.resolveKey(v), Buffer.alloc(0), 'bg-store-order-token:v1', 32)));

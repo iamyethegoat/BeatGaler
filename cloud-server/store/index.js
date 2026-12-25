@@ -19,7 +19,10 @@ const PASS_MS = 60_000;
 
 // stripe, paypal: un doble (pruebas) o undefined → el cliente real con las claves del entorno. sharePublic: el de /share/v1 (arrienda el bot de
 // solo lectura con el que el navegador del comprador descarga) o null. inbox, sendMail: opcionales.
-function buildStoreServices({ pool, authority, keyring, fileKeys, env = {}, webOrigin, stripe, paypal, sharePublic = null, inbox = null, sendMail = null, log = () => {} } = {}) {
+function buildStoreServices({
+  pool, authority, keyring, fileKeys, env = {}, webOrigin, stripe, paypal,
+  sharePublic = null, inbox = null, sendMail = null, log = () => {},
+} = {}) {
   const taxed = countrySet(env.BEATGALER_STORE_TAX_COUNTRIES);
   // Los proveedores de pago, por orden: en un país que abren dos, el primero.
   const providers = createProviders([

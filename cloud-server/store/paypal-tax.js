@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · el impuesto de los pedidos que se pagan con PayPal. La orden lleva dos unidades con una sola aprobación: la licencia, que cobra el
+// El impuesto de los pedidos que se pagan con PayPal. La orden lleva dos unidades con una sola aprobación: la licencia, que cobra el
 // productor, y el impuesto, que cobra la plataforma (paypal.js). Aquí se sigue la segunda, SIEMPRE después de mirar la primera
 // (paypal-orders.js, `advance`), y solo se escribe en store_order_taxes.
 //  - Cada parte tiene su captura y su estado: cobrado es COLLECTED cuando las dos lo están. La orden puede decir COMPLETED con una pendiente.
@@ -38,10 +38,12 @@ function createPaypalTaxes({ store, api }) {
     const paymentId = row.tax_payment_id || (tax && tax.id);
     const over = !['PENDING', 'PAID', 'DISPUTED'].includes(row.order_status);
     // La licencia ya no está pagada. Con su devolución aún pendiente del productor, sí lo está: el comprador no tiene que recuperar solo una parte.
-    const undone = row.state === 'BACK' || (over && row.order_refund !== 'PENDING') || (license !== null && !isCharged(license) && license.status !== 'PENDING');
+    const undone = row.state === 'BACK' || (over && row.order_refund !== 'PENDING')
+      || (license !== null && !isCharged(license) && license.status !== 'PENDING');
     if (undone) {
       if (!row.collected_at && !isCharged(tax)) {
-        if (tax?.status === 'PENDING' || (!tax && paymentId)) return [{ state: 'BACK', tax_payment_id: paymentId, next_attempt_at: at(HOUR) }]; // se devuelve en cuanto entre
+        // se devuelve en cuanto entre
+        if (tax?.status === 'PENDING' || (!tax && paymentId)) return [{ state: 'BACK', tax_payment_id: paymentId, next_attempt_at: at(HOUR) }];
         return over ? [{ state: 'CLOSED', settled_at: at() }] : [{ next_attempt_at: at(HOUR) }];
       }
       const refund = await api.refundCapture({ id: paymentId, orderId: row.order_id });
@@ -49,9 +51,16 @@ function createPaypalTaxes({ store, api }) {
       return [row.collected_at ? { ...back, state: 'REFUNDED', refunded_at: at() } : { ...back, state: 'CLOSED' }, 'TAX_REFUNDED'];
     }
     if (!isCharged(license)) return [{ next_attempt_at: at(HOUR), ...(tax && { state: 'FORWARD', tax_payment_id: paymentId }) }];
-    if (isCharged(tax)) return [{ state: 'COLLECTED', collected_at: at(), license_payment_id: license.id, tax_payment_id: tax.id, problem: null, settled_at: at(), tries: 0, last_error_code: null }, 'TAX_COLLECTED'];
+    if (isCharged(tax)) {
+      return [{
+        state: 'COLLECTED', collected_at: at(), license_payment_id: license.id, tax_payment_id: tax.id,
+        problem: null, settled_at: at(), tries: 0, last_error_code: null,
+      }, 'TAX_COLLECTED'];
+    }
     if (tax?.status === 'PENDING') return [{ state: 'FORWARD', license_payment_id: license.id, tax_payment_id: tax.id, next_attempt_at: at(HOUR) }];
-    return [{ state: 'FORWARD', license_payment_id: license.id, problem: 'TAX_NOT_CHARGED', tries: row.tries + 1, next_attempt_at: at(retryDelayMs(row.tries)) }];
+    return [{
+      state: 'FORWARD', license_payment_id: license.id, problem: 'TAX_NOT_CHARGED', tries: row.tries + 1, next_attempt_at: at(retryDelayMs(row.tries)),
+    }];
   }
 
   // Sin impuesto, ya terminado o en manos de otro: nada. Un fallo no detiene al pedido: se apunta y lo repite la pasada.
@@ -71,7 +80,10 @@ function createPaypalTaxes({ store, api }) {
 
   // PayPal nos quitó el impuesto (contracargo, o una disputa sobre esa parte). La licencia sigue: lo mira el operador.
   async function lost(orderId, reason) {
-    const noted = await pool.query("UPDATE store_order_taxes SET problem = 'TAX_REVERSED' WHERE order_id = $1 AND state = 'COLLECTED' AND problem IS NULL", [orderId]);
+    const noted = await pool.query(
+      "UPDATE store_order_taxes SET problem = 'TAX_REVERSED' WHERE order_id = $1 AND state = 'COLLECTED' AND problem IS NULL",
+      [orderId],
+    );
     if (!noted.rowCount) return;
     await recordEvent(pool, orderId, 'TAX_REVERSED', { detail: { reason } });
     log(`[store] paypal took back the tax of order ${orderId}`);

@@ -60,7 +60,10 @@ function createStripeNotices({ store, delivery, secret = null, livemode = null }
   };
   const eventAt = (payload) => new Date((Number(payload.created) || 0) * 1000);
 
-  const waitingFor = async (orderId, account) => (await pool.query("SELECT 1 FROM store_orders WHERE order_id = $1 AND seller_account_id = $2 AND status = 'PENDING'", [orderId, account])).rowCount > 0;
+  const waitingFor = async (orderId, account) => (await pool.query(
+    "SELECT 1 FROM store_orders WHERE order_id = $1 AND seller_account_id = $2 AND status = 'PENDING'",
+    [orderId, account],
+  )).rowCount > 0;
 
   // Pago confirmado. Un pago asíncrono aún pendiente llega después como async_payment_succeeded.
   async function paid(payload) {
@@ -69,9 +72,14 @@ function createStripeNotices({ store, delivery, secret = null, livemode = null }
     if (!orderId || s.payment_status !== 'paid') return 'IGNORED';
     const address = s.customer_details?.address || {};
     const payment = typeof s.payment_intent === 'string' ? s.payment_intent.slice(0, 128) : null;
-    const facts = { account: payload.account, session: typeof s.id === 'string' ? s.id.slice(0, 128) : null, payment, amountMinor: s.amount_total, currency: s.currency, billingCountry: address.country, billingRegion: address.state };
+    const facts = {
+      account: payload.account, session: typeof s.id === 'string' ? s.id.slice(0, 128) : null, payment,
+      amountMinor: s.amount_total, currency: s.currency, billingCountry: address.country, billingRegion: address.state,
+    };
     // Con países con impuesto, de dónde es la tarjeta se sabe ANTES de entregar.
-    if (tax.active && payment && await waitingFor(orderId, payload.account)) facts.cardCountry = await providers.need('STRIPE').client.paidCardCountry({ account: payload.account, id: payment });
+    if (tax.active && payment && await waitingFor(orderId, payload.account)) {
+      facts.cardCountry = await providers.need('STRIPE').client.paidCardCountry({ account: payload.account, id: payment });
+    }
     const outcome = await pay.paid(orderId, facts);
     return outcome === 'MISMATCH' ? 'IGNORED' : outcome;
   }
@@ -83,8 +91,13 @@ function createStripeNotices({ store, delivery, secret = null, livemode = null }
     const orderId = card && await orderOfPayment(payload);
     if (!orderId) return 'IGNORED';
     await sharedTx(pool, 'store', async (client) => {
-      const o = (await client.query('UPDATE store_orders SET card_country = $2 WHERE order_id = $1 AND card_country IS NULL RETURNING buyer_country', [orderId, card])).rows[0];
-      if (o && card !== o.buyer_country && !tax.open.has(card)) await recordEvent(client, orderId, 'COUNTRY_MISMATCH', { detail: { declared: o.buyer_country, card } });
+      const o = (await client.query(
+        'UPDATE store_orders SET card_country = $2 WHERE order_id = $1 AND card_country IS NULL RETURNING buyer_country',
+        [orderId, card],
+      )).rows[0];
+      if (o && card !== o.buyer_country && !tax.open.has(card)) {
+        await recordEvent(client, orderId, 'COUNTRY_MISMATCH', { detail: { declared: o.buyer_country, card } });
+      }
     });
     return 'PROCESSED';
   }
@@ -103,10 +116,16 @@ function createStripeNotices({ store, delivery, secret = null, livemode = null }
   async function orderOfPayment(payload) {
     const object = payload.object;
     const payment = typeof object.payment_intent === 'string' ? object.payment_intent : null;
-    const row = payment && (await pool.query('SELECT order_id::text AS order_id FROM store_orders WHERE seller_account_id = $1 AND provider_payment_id = $2 LIMIT 1', [payload.account, payment])).rows[0];
+    const row = payment && (await pool.query(
+      'SELECT order_id::text AS order_id FROM store_orders WHERE seller_account_id = $1 AND provider_payment_id = $2 LIMIT 1',
+      [payload.account, payment],
+    )).rows[0];
     if (row) return row.order_id;
     const byId = orderIdOf(object);
-    if (byId && (await pool.query("SELECT 1 FROM store_orders WHERE seller_account_id = $1 AND order_id = $2 AND status = 'PENDING'", [payload.account, byId])).rowCount) throw new NotReady('PAYMENT_UNKNOWN');
+    if (byId && (await pool.query(
+      "SELECT 1 FROM store_orders WHERE seller_account_id = $1 AND order_id = $2 AND status = 'PENDING'",
+      [payload.account, byId],
+    )).rowCount) throw new NotReady('PAYMENT_UNKNOWN');
     return null;
   }
   async function refunded(payload) {
@@ -123,7 +142,9 @@ function createStripeNotices({ store, delivery, secret = null, livemode = null }
     return orderId;
   }
   const disputeCreated = async (payload) => pay.disputeOpened(await disputed(payload), { at: eventAt(payload), reason: payload.object.reason });
-  const disputeClosed = async (payload) => pay.disputeClosed(await disputed(payload), { at: eventAt(payload), lost: payload.object.status === 'lost', status: payload.object.status });
+  const disputeClosed = async (payload) => pay.disputeClosed(await disputed(payload), {
+    at: eventAt(payload), lost: payload.object.status === 'lost', status: payload.object.status,
+  });
   // Algo cambió en la cuenta de un productor. El aviso llega en el formato antiguo (v1) también para cuentas v2: solo dice cuál; el
   // estado se lee de Stripe, con la misma lectura que «refresh».
   async function accountUpdated(payload) {
@@ -134,12 +155,21 @@ function createStripeNotices({ store, delivery, secret = null, livemode = null }
   }
   // El productor desconectó BeatGaler de su Stripe: deja de vender (sus precios se conservan).
   async function deauthorized(payload) {
-    const r = await pool.query('UPDATE store_sellers SET disconnected_at = now(), charges_enabled = false, payouts_enabled = false, updated_at = now() WHERE provider_account_id = $1', [payload.account]);
+    const r = await pool.query(`UPDATE store_sellers
+      SET disconnected_at = now(), charges_enabled = false, payouts_enabled = false, updated_at = now()
+      WHERE provider_account_id = $1`, [payload.account]);
     return r.rowCount ? 'PROCESSED' : 'IGNORED';
   }
   const effects = Object.freeze({
-    'charge.succeeded': charged, 'checkout.session.completed': paid, 'checkout.session.async_payment_succeeded': paid, 'checkout.session.expired': expired, 'charge.refunded': refunded,
-    'charge.dispute.created': disputeCreated, 'charge.dispute.closed': disputeClosed, 'account.updated': accountUpdated, 'account.application.deauthorized': deauthorized,
+    'charge.succeeded': charged,
+    'checkout.session.completed': paid,
+    'checkout.session.async_payment_succeeded': paid,
+    'checkout.session.expired': expired,
+    'charge.refunded': refunded,
+    'charge.dispute.created': disputeCreated,
+    'charge.dispute.closed': disputeClosed,
+    'account.updated': accountUpdated,
+    'account.application.deauthorized': deauthorized,
   });
 
   return Object.freeze({ read, effects });

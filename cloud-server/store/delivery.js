@@ -62,7 +62,8 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     try {
       source = await libraryTx.read(seller, async ({ client, uid, ctx }) => {
         const gen = ctx.active_generation_id;
-        const beat = (await client.query('SELECT version::text AS version, legacy_json, state FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3', [uid, gen, order.beat_id])).rows[0];
+        const beat = (await client.query(`SELECT version::text AS version, legacy_json, state FROM catalog_beats
+          WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3`, [uid, gen, order.beat_id])).rows[0];
         if (!beat || beat.state !== 'ACTIVE') return null;
         const slots = (await client.query(`SELECT cf.slot_key, fv.role FROM catalog_current_files cf
           JOIN catalog_file_versions fv ON fv.user_id = cf.user_id AND fv.generation_id = cf.generation_id AND fv.file_id = cf.file_id
@@ -85,7 +86,10 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     const have = new Set(rows.map((r) => licenses.fileClassOf({ slotKey: r.slotKey, role: r.role })));
     if (order.files.some((c) => !have.has(c))) throw new DeliveryError('SOURCE_FILES_MISSING');
     const files = rows.map((row) => ({ row, parts: source.parts.filter((p) => p.file_id === row.fileId) }));
-    const wrapped = rows.map((row) => ({ keyId: row.key.keyId, ...fileKeys.rewrapForHolder({ key: row.key, ownerId: seller, holderUserId: orderHolder(orderId), reason: 'PURCHASED' }) }));
+    const wrapped = rows.map((row) => ({
+      keyId: row.key.keyId,
+      ...fileKeys.rewrapForHolder({ key: row.key, ownerId: seller, holderUserId: orderHolder(orderId), reason: 'PURCHASED' }),
+    }));
     let doc = {};
     try { doc = JSON.parse(source.beat.legacy_json) || {}; } catch { /* sin documento */ }
     const meta = { name: order.beat_name, bpm: doc.bpm ?? '', key: doc.key ?? '', tags: Array.isArray(doc.tags) ? doc.tags : [] };
@@ -97,7 +101,8 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     const orderId = order.order_id;
     const seller = order.seller_user_id;
     const current = await client.query(`SELECT 1 FROM catalog_beats b JOIN catalog_libraries l ON l.user_id = b.user_id
-      WHERE b.user_id = $1 AND b.generation_id = $2 AND l.active_generation_id = $2 AND b.beat_id = $3 AND b.version = $4 AND b.state = 'ACTIVE' FOR SHARE OF b`,
+      WHERE b.user_id = $1 AND b.generation_id = $2 AND l.active_generation_id = $2 AND b.beat_id = $3 AND b.version = $4
+        AND b.state = 'ACTIVE' FOR SHARE OF b`,
     [seller, gen, order.beat_id, version]);
     if (!current.rowCount) throw new DeliveryError('SOURCE_CHANGED');
     try {
@@ -108,19 +113,28 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     }
     for (const { row, parts } of files) {
       const first = parts[0];
-      await client.query(`INSERT INTO store_order_files(order_id, slot_key, role, filename, mime, revision, size_bytes, declared_sha256, verified_sha256, key_id, scheme, plain_sha256)
+      await client.query(`INSERT INTO store_order_files(order_id, slot_key, role, filename, mime, revision, size_bytes,
+          declared_sha256, verified_sha256, key_id, scheme, plain_sha256)
         VALUES ($1, $2, $3, $4, $5, $6::bigint, $7::bigint, $8, $9, $10, $11, $12)`,
-      [orderId, row.slotKey, row.role, row.filename, row.mime, row.revision, first.file_size, first.file_declared, first.file_verified, row.key.keyId, row.key.scheme, row.key.plainSha256]);
+      [orderId, row.slotKey, row.role, row.filename, row.mime, row.revision, first.file_size,
+        first.file_declared, first.file_verified, row.key.keyId, row.key.scheme, row.key.plainSha256]);
       for (const p of parts) {
-        await client.query(`INSERT INTO store_order_parts(order_id, slot_key, part_index, size_bytes, plain_size, declared_sha256, verified_sha256, verification_level, checksum_sha256,
-            chat_id, message_id, document_id, sender_id, topic_id) VALUES ($1, $2, $3, $4::bigint, $5::bigint, $6, $7, $8, $9, $10, $11::bigint, $12, $13, $14::bigint)`,
+        await client.query(`INSERT INTO store_order_parts(order_id, slot_key, part_index, size_bytes, plain_size,
+            declared_sha256, verified_sha256, verification_level, checksum_sha256,
+            chat_id, message_id, document_id, sender_id, topic_id)
+          VALUES ($1, $2, $3, $4::bigint, $5::bigint, $6, $7, $8, $9, $10, $11::bigint, $12, $13, $14::bigint)`,
         [orderId, row.slotKey, p.part_index, p.size_bytes, p.plain_size, p.declared_sha256, p.verified_sha256, p.verification_level, p.checksum_sha256,
           p.chat_id, p.message_id, p.document_id, p.sender_id, p.topic_id]);
       }
     }
     await fileKeysMod.insertHolds(client, { holderUserId: orderHolder(orderId), generationId: HOLD_GENERATION, reason: 'PURCHASED',
-      holds: files.map(({ row }, i) => ({ fileId: row.slotKey, keyId: wrapped[i].keyId, wrappedKey: wrapped[i].wrappedKey, kekVersion: wrapped[i].kekVersion })) });
-    await client.query('UPDATE store_orders SET source_version = $2::bigint, beat_meta_json = $3 WHERE order_id = $1', [orderId, version, JSON.stringify(meta)]);
+      holds: files.map(({ row }, i) => ({
+        fileId: row.slotKey, keyId: wrapped[i].keyId, wrappedKey: wrapped[i].wrappedKey, kekVersion: wrapped[i].kekVersion,
+      })) });
+    await client.query(
+      'UPDATE store_orders SET source_version = $2::bigint, beat_meta_json = $3 WHERE order_id = $1',
+      [orderId, version, JSON.stringify(meta)],
+    );
   }
   // Tras el pago: congela los archivos (con PayPal ya lo están desde antes de cobrar) y abre el pedido. Idempotente: un pedido ya entregado
   // no cambia. Un DeliveryError deja el pedido PAID sin entregar y el evento se reintenta.
@@ -139,10 +153,16 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
       await recordEvent(client, orderId, 'DELIVERED', { detail: { slots } });
       if (inbox) {
         // Avisos: la venta al productor y «tu compra está lista» al comprador con cuenta. Una cuenta que ya no existe no recibe nada.
-        const alive = new Set((await client.query('SELECT id FROM users WHERE id = ANY($1::text[])', [[seller, o.buyer_user_id].filter(Boolean)])).rows.map((r) => r.id));
+        const alive = new Set((await client.query(
+          'SELECT id FROM users WHERE id = ANY($1::text[])',
+          [[seller, o.buyer_user_id].filter(Boolean)],
+        )).rows.map((r) => r.id));
         const subject = { orderId, beatId: o.beat_id, name: o.beat_name, tier: o.tier, amountMinor: o.amount_minor };
         const buyer = o.buyer_user_id && alive.has(o.buyer_user_id) ? o.buyer_user_id : null;
-        if (alive.has(seller)) await inbox.notify(client, { userId: seller, kind: 'SALE', actorUserId: buyer, refId: orderId, subject: { ...subject, buyerName: o.buyer_legal_name } });
+        if (alive.has(seller)) {
+          await inbox.notify(client, { userId: seller, kind: 'SALE', actorUserId: buyer, refId: orderId,
+            subject: { ...subject, buyerName: o.buyer_legal_name } });
+        }
         if (buyer) await inbox.notify(client, { userId: buyer, kind: 'PURCHASE_READY', refId: orderId, subject });
       }
       return true;
@@ -188,12 +208,15 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
   async function askRefund(client, order) {
     if (!inbox || providers.of(order.provider).refund || !(await client.query('SELECT 1 FROM users WHERE id = $1', [order.seller_user_id])).rowCount) return;
     await inbox.notify(client, { userId: order.seller_user_id, kind: 'SALE', refId: order.order_id,
-      subject: { orderId: order.order_id, beatId: order.beat_id, name: order.beat_name, tier: order.tier, amountMinor: order.amount_minor, buyerName: order.buyer_legal_name, refund: true } });
+      subject: { orderId: order.order_id, beatId: order.beat_id, name: order.beat_name, tier: order.tier,
+        amountMinor: order.amount_minor, buyerName: order.buyer_legal_name, refund: true } });
   }
 
   const { paused, open, orderToPay, access, visitorDoor } = link;
   const { claim, retireCopyFiles } = copy;
-  return Object.freeze({ readSource, freeze, deliver, retryMails, paused, open, orderToPay, access, visitorDoor, claim, revoke, askRefund, retireCopyFiles, orderById });
+  return Object.freeze({
+    readSource, freeze, deliver, retryMails, paused, open, orderToPay, access, visitorDoor, claim, revoke, askRefund, retireCopyFiles, orderById,
+  });
 }
 
 module.exports = { DeliveryError, closeInTx, createDelivery };

@@ -10,20 +10,24 @@ const LIST_MAX = 200;
 function createOrderLists({ pool, tokens, providers }) {
   // GET /store/v1/orders: mis compras (con cuenta), con el enlace de cada pedido.
   async function myOrders({ userId }) {
-    const rows = (await pool.query(`SELECT order_id::text AS order_id, status, beat_id, beat_name, tier, amount_minor, currency, license_json, created_at, paid_at, delivered_at, copy_beat_id, token_kek_version
+    const rows = (await pool.query(`SELECT order_id::text AS order_id, status, beat_id, beat_name, tier, amount_minor, currency,
+        license_json, created_at, paid_at, delivered_at, copy_beat_id, token_kek_version
       FROM store_orders WHERE buyer_user_id = $1 AND status <> 'EXPIRED' ORDER BY created_at DESC LIMIT ${LIST_MAX}`, [userId])).rows;
     return { orders: rows.map((r) => ({ r, l: JSON.parse(r.license_json) })).map(({ r, l }) => ({
-      orderId: r.order_id, status: r.status, beatId: r.beat_id, beatName: r.beat_name, bpm: l.beat?.bpm ?? null, key: l.beat?.key ?? null, tier: r.tier, amountMinor: r.amount_minor, currency: r.currency,
+      orderId: r.order_id, status: r.status, beatId: r.beat_id, beatName: r.beat_name,
+      bpm: l.beat?.bpm ?? null, key: l.beat?.key ?? null, tier: r.tier, amountMinor: r.amount_minor, currency: r.currency,
       sellerHandle: l.sellerHandle ?? null, createdAt: iso(r.created_at), paidAt: iso(r.paid_at), delivered: r.delivered_at !== null,
       copyBeatId: r.copy_beat_id, orderPath: orderPath(tokens.tokenFor(r.order_id, r.token_kek_version).token),
     })) };
   }
   // GET /store/v1/seller/sales: lo vendido (pagado alguna vez). El dinero de verdad lo ve el productor en su Stripe o su PayPal.
   async function sales({ userId }) {
-    const rows = (await pool.query(`SELECT order_id::text AS order_id, status, beat_id, beat_name, tier, amount_minor, fee_minor, currency, buyer_legal_name, buyer_user_id, paid_at, closed_at, provider, refund_state
+    const rows = (await pool.query(`SELECT order_id::text AS order_id, status, beat_id, beat_name, tier, amount_minor, fee_minor, currency,
+        buyer_legal_name, buyer_user_id, paid_at, closed_at, provider, refund_state
       FROM store_orders WHERE seller_user_id = $1 AND paid_at IS NOT NULL ORDER BY paid_at DESC LIMIT ${LIST_MAX}`, [userId])).rows;
     return { sales: rows.map((r) => ({
-      orderId: r.order_id, status: r.status, beatId: r.beat_id, beatName: r.beat_name, tier: r.tier, amountMinor: r.amount_minor, feeMinor: r.fee_minor, currency: r.currency,
+      orderId: r.order_id, status: r.status, beatId: r.beat_id, beatName: r.beat_name,
+      tier: r.tier, amountMinor: r.amount_minor, feeMinor: r.fee_minor, currency: r.currency,
       buyerName: r.buyer_legal_name, buyerUserId: r.buyer_user_id, paidAt: iso(r.paid_at), closedAt: iso(r.closed_at), 
       // Una venta que no pudo ser y que solo él puede devolver.
       ...(r.refund_state === 'PENDING' && !providers.of(r.provider).refund && { refundDue: true }),

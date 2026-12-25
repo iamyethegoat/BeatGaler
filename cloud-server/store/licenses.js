@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · las 5 licencias de la tienda (DISENO-OLA7 §8.4; propietario 19-dic: «solo 5 licencias, nada más»). Puro: sin SQL ni reloj.
+// Las 5 licencias de la tienda (DISENO-OLA7 §8.4; propietario 19-dic: «solo 5 licencias, nada más»). Puro: sin SQL ni reloj.
 // Una sola tabla (LICENSES) de la que salen las tres cosas que ve la gente: el resumen de la hoja de compra (summaryOf), los archivos
 // que se entregan (filesOf) y el texto del contrato (renderTerms). Así el resumen y el contrato no pueden decir cosas distintas.
 // Cada productor pone el precio de cada licencia en cada beat; aquí solo está el sugerido.

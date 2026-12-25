@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · los pedidos que se pagan con PayPal (CONTRATO §13). El comprador aprueba en PayPal y cobra este servidor. Todo pasa por `look`:
+// Los pedidos que se pagan con PayPal (CONTRATO §13). El comprador aprueba en PayPal y cobra este servidor. Todo pasa por `look`:
 // lee la orden en PayPal, que es la verdad, y hace el siguiente paso. La llaman la página del pedido al volver, los avisos de PayPal y la
 // pasada de cada minuto (por si cerró la pestaña); da igual cuál llegue primero o cuántas veces.
 //  - Solo se cobra lo que se puede entregar. Antes de cobrar, con el pedido bloqueado: sigue vivo, la exclusiva es suya y sus archivos
@@ -27,7 +27,8 @@ const LOST = new Set(['RESOLVED_BUYER_FAVOUR', 'ACCEPTED']);
 // Cuándo se vuelve a mirar un pedido: cada vez menos, según su edad. Uno pagado, o que el productor tiene que devolver, se mira por si su
 // devolución no llegara como aviso.
 const NEXT_CHECK_SQL = `CASE WHEN status = 'PENDING' THEN now() + greatest(interval '1 minute', least(interval '1 day', (now() - created_at) / 4))
-  WHEN (status IN ('PAID', 'DISPUTED') OR refund_state = 'PENDING') AND created_at > now() - interval '180 days' THEN now() + greatest(interval '1 day', least(interval '30 days', (now() - created_at) / 4)) END`;
+  WHEN (status IN ('PAID', 'DISPUTED') OR refund_state = 'PENDING') AND created_at > now() - interval '180 days'
+    THEN now() + greatest(interval '1 day', least(interval '30 days', (now() - created_at) / 4)) END`;
 
 function createPaypalOrders({ store, delivery, api }) {
   const { pool, lim, take, tax: rules, now, log } = store.parts;
@@ -55,7 +56,8 @@ function createPaypalOrders({ store, delivery, api }) {
         ? await client.query(`INSERT INTO store_exclusive_holds AS h (seller_user_id, beat_id, order_id, expires_at) VALUES ($1, $2, $3, 'infinity')
             ON CONFLICT (seller_user_id, beat_id) DO UPDATE SET order_id = EXCLUDED.order_id, expires_at = EXCLUDED.expires_at
             WHERE h.order_id = EXCLUDED.order_id OR h.expires_at <= $4::timestamptz RETURNING 1`, [o.seller_user_id, o.beat_id, o.order_id, new Date(now())])
-        : await client.query('SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = $2 AND expires_at IS NULL)', [o.seller_user_id, o.beat_id]);
+        : await client.query(`SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM store_exclusive_holds
+            WHERE seller_user_id = $1 AND beat_id = $2 AND expires_at IS NULL)`, [o.seller_user_id, o.beat_id]);
       if (!free.rowCount) return false;
       await delivery.freeze(client, cur, source);
       await client.query("UPDATE store_orders SET capture_state = 'CAPTURING' WHERE order_id = $1", [o.order_id]);
@@ -83,20 +85,32 @@ function createPaypalOrders({ store, delivery, api }) {
     // Dos cobros buenos no deberían existir: se entrega uno y el otro queda anotado.
     const good = order.captures.filter(isCharged);
     const c = good.find((x) => x.id === o.provider_payment_id) || mainCapture(order.captures);
-    const facts = { account: order.account, session: order.id, payment: c.id, amountMinor: c.amountMinor, currency: c.currency, billingCountry: order.billingCountry };
+    const facts = {
+      account: order.account, session: order.id, payment: c.id, amountMinor: c.amountMinor, currency: c.currency,
+      billingCountry: order.billingCountry,
+    };
     if (isCharged(c)) {
       if (o.capture_state === 'MISMATCH' && o.status === 'PENDING') return c.status; // ya anotado: espera al operador
       const outcome = await pay.paid(o.order_id, facts);
       if (outcome === 'MISMATCH') {
-        await pool.query("UPDATE store_orders SET capture_state = 'MISMATCH', provider_payment_id = $2 WHERE order_id = $1 AND status = 'PENDING'", [o.order_id, c.id]);
+        await pool.query(
+          "UPDATE store_orders SET capture_state = 'MISMATCH', provider_payment_id = $2 WHERE order_id = $1 AND status = 'PENDING'",
+          [o.order_id, c.id],
+        );
         log(`[store] order ${o.order_id}: paypal charged something else; nothing was delivered`);
       }
-      if (good.length > 1 && !(await pool.query("SELECT 1 FROM store_order_events WHERE order_id = $1 AND kind = 'DUPLICATE_PAYMENT'", [o.order_id])).rowCount) {
+      if (good.length > 1 && !(await pool.query(
+        "SELECT 1 FROM store_order_events WHERE order_id = $1 AND kind = 'DUPLICATE_PAYMENT'",
+        [o.order_id],
+      )).rowCount) {
         await recordEvent(pool, o.order_id, 'DUPLICATE_PAYMENT', { detail: { payments: good.map((x) => x.id) } });
         log(`[store] order ${o.order_id} was charged ${good.length} times`);
       }
     } else if (c.status === 'PENDING') {
-      await pool.query("UPDATE store_orders SET capture_state = 'REVIEW', provider_payment_id = $2 WHERE order_id = $1 AND status = 'PENDING'", [o.order_id, c.id]);
+      await pool.query(
+        "UPDATE store_orders SET capture_state = 'REVIEW', provider_payment_id = $2 WHERE order_id = $1 AND status = 'PENDING'",
+        [o.order_id, c.id],
+      );
     } else if (o.status === 'PENDING') {
       await close(o.order_id, `CAPTURE_${c.status}`); // DECLINED, FAILED o devuelta antes de entregarse
     } else if (c.status === 'REFUNDED') {
@@ -133,7 +147,9 @@ function createPaypalOrders({ store, delivery, api }) {
       return { order };
     }
     // Lo que se va a cobrar tiene que ser este pedido.
-    const mismatch = order.orderId !== orderId ? 'ORDER' : mismatchOf(o, { ...order, session: order.id }) || (await taxes.matches(orderId, order) ? null : 'TAX');
+    const mismatch = order.orderId !== orderId
+      ? 'ORDER'
+      : mismatchOf(o, { ...order, session: order.id }) || (await taxes.matches(orderId, order) ? null : 'TAX');
     if (mismatch) {
       await recordEvent(pool, orderId, 'PAYMENT_MISMATCH', { detail: { field: mismatch } });
       await close(orderId, 'PAYMENT_MISMATCH');
@@ -168,7 +184,8 @@ function createPaypalOrders({ store, delivery, api }) {
   // Cada minuto. La próxima vez se anota ANTES de mirar: un pedido que falla no se repite sin parar ni tapa a los demás. → cuántos miró
   async function pass() {
     const due = (await pool.query(`UPDATE store_orders SET check_at = ${NEXT_CHECK_SQL}
-      WHERE order_id IN (SELECT order_id FROM store_orders WHERE check_at <= now() ORDER BY check_at LIMIT ${PASS_BATCH} FOR UPDATE SKIP LOCKED) RETURNING order_id::text AS order_id`)).rows;
+      WHERE order_id IN (SELECT order_id FROM store_orders WHERE check_at <= now() ORDER BY check_at LIMIT ${PASS_BATCH} FOR UPDATE SKIP LOCKED)
+      RETURNING order_id::text AS order_id`)).rows;
     const ids = new Set([...due.map((r) => r.order_id), ...await taxes.due()]);
     for (const id of ids) await look(id).catch(failedLook(id));
     return ids.size;
@@ -177,14 +194,21 @@ function createPaypalOrders({ store, delivery, api }) {
   // ---------- avisos ----------
   // De un aviso se guarda lo que se lee: ids, estados y fechas. Ni el comprador ni el motivo escrito.
   const text = (v) => (typeof v === 'string' ? v.slice(0, 64) : null);
-  const captureOfLinks = (links) => (Array.isArray(links) ? links : []).map((l) => /\/v2\/payments\/captures\/([A-Z0-9]{1,64})$/.exec(String(l?.href || ''))?.[1]).find(Boolean) || null;
+  const captureOfLinks = (links) => (Array.isArray(links) ? links : [])
+    .map((l) => /\/v2\/payments\/captures\/([A-Z0-9]{1,64})$/.exec(String(l?.href || ''))?.[1])
+    .find(Boolean) || null;
   function slim(type, r) {
     if (type.startsWith('CUSTOMER.DISPUTE.')) {
-      return { payment: text(r.disputed_transactions?.[0]?.seller_transaction_id), status: text(r.status), reason: text(r.reason), at: text(r.update_time) || text(r.create_time),
+      return {
+        payment: text(r.disputed_transactions?.[0]?.seller_transaction_id), status: text(r.status), reason: text(r.reason),
+        at: text(r.update_time) || text(r.create_time),
         outcome: text(r.dispute_outcome?.outcome_code), refundedMinor: minorOf(r.dispute_outcome?.amount_refunded?.value) };
     }
     // El recurso es la orden, la captura o, en una devolución, la devolución (que enlaza su captura).
-    return { session: type === 'CHECKOUT.ORDER.APPROVED' ? text(r.id) : text(r.supplementary_data?.related_ids?.order_id), payment: captureOfLinks(r.links) || text(r.id) };
+    return {
+      session: type === 'CHECKOUT.ORDER.APPROVED' ? text(r.id) : text(r.supplementary_data?.related_ids?.order_id),
+      payment: captureOfLinks(r.links) || text(r.id),
+    };
   }
   // Lo que no tiene forma de aviso de PayPal se rechaza sin gastar cupo, y un solo origen no agota el de todos.
   async function readNotice({ rawBody, headers, originKey }) {
@@ -199,7 +223,8 @@ function createPaypalOrders({ store, delivery, api }) {
 
   // El pedido de un aviso: SOLO por la orden o la captura que la tienda anotó, nunca por el número de pedido que traiga.
   async function orderOf({ session = null, payment = null }) {
-    return (await pool.query("SELECT order_id::text AS order_id FROM store_orders WHERE provider = 'PAYPAL' AND (provider_payment_id = $1 OR provider_session_id = $2) LIMIT 1", [payment, session])).rows[0]?.order_id ?? null;
+    return (await pool.query(`SELECT order_id::text AS order_id FROM store_orders
+      WHERE provider = 'PAYPAL' AND (provider_payment_id = $1 OR provider_session_id = $2) LIMIT 1`, [payment, session])).rows[0]?.order_id ?? null;
   }
   async function changed(payload) {
     const orderId = await orderOf(payload);
@@ -208,7 +233,10 @@ function createPaypalOrders({ store, delivery, api }) {
     return 'PROCESSED';
   }
   // El pedido cuyo IMPUESTO es esa captura, o null: lo que le pase no toca la licencia.
-  const orderOfTax = async (payment) => (payment ? (await pool.query('SELECT order_id::text AS order_id FROM store_order_taxes WHERE tax_payment_id = $1 LIMIT 1', [payment])).rows[0]?.order_id ?? null : null);
+  const orderOfTax = async (payment) => (payment ? (await pool.query(
+    'SELECT order_id::text AS order_id FROM store_order_taxes WHERE tax_payment_id = $1 LIMIT 1',
+    [payment],
+  )).rows[0]?.order_id ?? null : null);
   // La orden manda, también aquí: si aún no enseña la devolución, se vuelve a mirar.
   async function refunded(payload) {
     if (await orderOfTax(payload.payment)) return 'PROCESSED'; // la nuestra: la hicimos nosotros

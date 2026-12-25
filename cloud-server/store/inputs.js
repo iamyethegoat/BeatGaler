@@ -27,7 +27,9 @@ function tierOf(raw) {
   return raw;
 }
 function priceOf(raw) {
-  if (!Number.isSafeInteger(raw) || raw < licenses.PRICE_MIN_MINOR || raw > licenses.PRICE_MAX_MINOR) throw inputInvalid('PRICE', { min: licenses.PRICE_MIN_MINOR, max: licenses.PRICE_MAX_MINOR });
+  if (!Number.isSafeInteger(raw) || raw < licenses.PRICE_MIN_MINOR || raw > licenses.PRICE_MAX_MINOR) {
+    throw inputInvalid('PRICE', { min: licenses.PRICE_MIN_MINOR, max: licenses.PRICE_MAX_MINOR });
+  }
   return raw;
 }
 function countryOf(raw) {

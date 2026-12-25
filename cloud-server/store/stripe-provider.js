@@ -48,7 +48,9 @@ function createStripeProvider({ env = {}, client: given, taxed = new Set(), pool
 
   const profileUrl = (handle) => `${webOrigin}/${handle}`;
   async function onboardingLink(account) {
-    const link = await client.createAccountLink({ account, refreshUrl: `${webOrigin}/?store=onboarding-refresh`, returnUrl: `${webOrigin}/?store=onboarding-return` });
+    const link = await client.createAccountLink({
+      account, refreshUrl: `${webOrigin}/?store=onboarding-refresh`, returnUrl: `${webOrigin}/?store=onboarding-return`,
+    });
     return { url: link.url };
   }
 
@@ -95,7 +97,8 @@ function createStripeProvider({ env = {}, client: given, taxed = new Set(), pool
 
     feeOf: licenses.feeOf,
     openPayment: ({ account, orderId, amountMinor, currency, productName, feeMinor, customerEmail, returnUrl, cancelUrl, at }) => client.createCheckoutSession({
-      account, orderId, amountMinor, currency, productName, feeMinor, customerEmail, successUrl: returnUrl, cancelUrl, expiresAt: new Date(at.getTime() + CHECKOUT_TTL_MS) }),
+      account, orderId, amountMinor, currency, productName, feeMinor, customerEmail,
+      successUrl: returnUrl, cancelUrl, expiresAt: new Date(at.getTime() + CHECKOUT_TTL_MS) }),
     taxOnOrderPage: true, orderPageKey: publishableKey, taxTtlMs: CHECKOUT_TTL_MS,
     watched: false,
     refund: (order) => client.refundPayment({ account: order.seller_account_id, paymentIntent: order.provider_payment_id, orderId: order.order_id }),

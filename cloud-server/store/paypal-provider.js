@@ -21,7 +21,9 @@ function createPaypalProvider({ env = {}, client: given = null, pool, webOrigin,
   let client = null;
   if (countries.size) {
     try {
-      client = given || createPaypalClient({ clientId: env.PAYPAL_CLIENT_ID, clientSecret: env.PAYPAL_CLIENT_SECRET, webhookId: env.PAYPAL_WEBHOOK_ID, live: isProduction(env) });
+      client = given || createPaypalClient({
+        clientId: env.PAYPAL_CLIENT_ID, clientSecret: env.PAYPAL_CLIENT_SECRET, webhookId: env.PAYPAL_WEBHOOK_ID, live: isProduction(env),
+      });
     } catch {
       log('[store] PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET or PAYPAL_WEBHOOK_ID is missing or not valid: PayPal stays off');
       countries = new Set();
@@ -30,12 +32,14 @@ function createPaypalProvider({ env = {}, client: given = null, pool, webOrigin,
 
   async function connect({ userId, country, name, signature }) {
     const order = await client.createConnectOrder({ returnUrl: `${webOrigin}/?store=paypal-return`, cancelUrl: `${webOrigin}/?store=paypal-canceled` });
-    await pool.query(`INSERT INTO store_paypal_connects(user_id, paypal_order_id, country, legal_name, terms_version, terms_sha256, signed_at, signed_ip, signed_ua, expires_at)
+    await pool.query(`INSERT INTO store_paypal_connects(user_id, paypal_order_id, country, legal_name,
+        terms_version, terms_sha256, signed_at, signed_ip, signed_ua, expires_at)
       VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8, $9, $10::timestamptz)
       ON CONFLICT (user_id) DO UPDATE SET (paypal_order_id, country, legal_name, terms_version, terms_sha256, signed_at, signed_ip, signed_ua, expires_at)
         = (EXCLUDED.paypal_order_id, EXCLUDED.country, EXCLUDED.legal_name, EXCLUDED.terms_version, EXCLUDED.terms_sha256,
            EXCLUDED.signed_at, EXCLUDED.signed_ip, EXCLUDED.signed_ua, EXCLUDED.expires_at)`,
-    [userId, order.id, country, name, signature.version, signature.sha256, signature.at, signature.ip, signature.ua, new Date(signature.at.getTime() + CONNECT_TTL_MS)]);
+    [userId, order.id, country, name, signature.version, signature.sha256, signature.at, signature.ip, signature.ua,
+      new Date(signature.at.getTime() + CONNECT_TTL_MS)]);
     return { url: order.url };
   }
 
@@ -44,7 +48,10 @@ function createPaypalProvider({ env = {}, client: given = null, pool, webOrigin,
   // país que declaró.
   async function finishConnect({ userId }) {
     const again = () => conflict('PAYPAL_CONNECT_EXPIRED', 'connect PayPal again');
-    const trip = (await pool.query('SELECT * FROM store_paypal_connects WHERE user_id = $1 AND expires_at > $2::timestamptz', [userId, new Date(now())])).rows[0];
+    const trip = (await pool.query(
+      'SELECT * FROM store_paypal_connects WHERE user_id = $1 AND expires_at > $2::timestamptz',
+      [userId, new Date(now())],
+    )).rows[0];
     if (!trip) throw again();
     const who = await client.readConnectOrder(trip.paypal_order_id);
     const used = await pool.query('DELETE FROM store_paypal_connects WHERE user_id = $1 AND paypal_order_id = $2 RETURNING 1', [userId, trip.paypal_order_id]);

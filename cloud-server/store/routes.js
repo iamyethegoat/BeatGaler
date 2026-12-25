@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · HTTP de la tienda (contrato: docs/plans/tienda/CONTRATO.md). Solo pegamento sobre store.js, delivery.js y webhooks.js.
+// HTTP de la tienda (contrato: docs/plans/tienda/CONTRATO.md). Solo pegamento sobre store.js, delivery.js y webhooks.js.
 // Dos routers, los dos apagados con BEATGALER_STORE_ENABLED (services.store null → toda ruta responde 404):
 //  - público (createStorePublicRouter), montado ANTES del resolutor de sesión, como /share/v1: sin cookie ni CSRF, siempre POST con JSON y
 //    X-BeatGaler-Share: 1, Origin de la Web, parser propio de 16 KiB. Lleva también los avisos de Stripe Connect y de PayPal, que leen el cuerpo crudo.
@@ -53,28 +53,39 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
       if (r.handled && !r.duplicate) webhooks.drain().catch(() => {});
       return res.status(200).json({ received: true });
     } catch (error) {
-      if (error instanceof PaymentError && !error.retryable) return res.status(error.status === 413 ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} });
+      if (error instanceof PaymentError && !error.retryable) {
+        return res.status(error.status === 413 ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} });
+      }
       if (error && error.code === 'RATE_LIMITED') return res.status(429).json({ error: 'too many requests', code: 'RATE_LIMITED', detail: {} });
-      if (error && error.code === 'WEBHOOK_UNAVAILABLE') return res.status(503).json({ error: 'webhooks are not configured', code: 'WEBHOOK_UNAVAILABLE', detail: {} });
+      if (error && error.code === 'WEBHOOK_UNAVAILABLE') {
+        return res.status(503).json({ error: 'webhooks are not configured', code: 'WEBHOOK_UNAVAILABLE', detail: {} });
+      }
       recordError('store-webhook', error);
       return res.status(500).json({ error: 'webhook failed', code: 'STORE_INTERNAL_ERROR', detail: {} });
     }
   };
   const raw = express.raw({ type: () => true, limit: NOTICE_MAX_BYTES });
   for (const [provider, path] of Object.entries(NOTICE_PATHS)) {
-    if (webhooks.accepts(provider)) router.post(path, raw, hook((req) => webhooks.receive(provider, { rawBody: req.body, headers: req.headers, originKey: originKeyOf(req) })));
+    if (webhooks.accepts(provider)) {
+      router.post(path, raw, hook((req) => webhooks.receive(provider, { rawBody: req.body, headers: req.headers, originKey: originKeyOf(req) })));
+    }
     else router.use(path, (_req, res) => res.status(404).json(NOT_FOUND)); // apagado
   }
-  router.use(Object.values(NOTICE_PATHS), (error, _req, res, _next) => res.status(error && error.type === 'entity.too.large' ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} }));
+  router.use(Object.values(NOTICE_PATHS), (error, _req, res, _next) => res
+    .status(error && error.type === 'entity.too.large' ? 413 : 400)
+    .json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} }));
 
   router.use(PUBLIC_PREFIX, (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     if (req.method !== 'POST') return res.status(404).json(NOT_FOUND);
     const origin = req.get('origin');
-    if (origin !== undefined && !isAllowedOrigin(origin) && !sameHost(origin, req.get('host'))) return res.status(403).json({ error: 'origin is not allowed', code: 'ORIGIN_FORBIDDEN', detail: {} });
+    if (origin !== undefined && !isAllowedOrigin(origin) && !sameHost(origin, req.get('host'))) {
+      return res.status(403).json({ error: 'origin is not allowed', code: 'ORIGIN_FORBIDDEN', detail: {} });
+    }
     if (req.get('x-beatgaler-share') !== '1' || !/^application\/json\s*(;|$)/i.test(req.get('content-type') || '')) {
-      return res.status(400).json({ error: 'store requests need JSON and the X-BeatGaler-Share header', code: 'INPUT_INVALID', detail: { reason: 'SHARE_HEADERS' } });
+      return res.status(400)
+        .json({ error: 'store requests need JSON and the X-BeatGaler-Share header', code: 'INPUT_INVALID', detail: { reason: 'SHARE_HEADERS' } });
     }
     return next();
   }, express.json({ limit: BODY_LIMIT_BYTES, type: () => true, strict: true }));
@@ -117,28 +128,41 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
   // Errores del parser: su mensaje puede citar el cuerpo (y el enlace): no se registra ni se responde.
   router.use(PUBLIC_PREFIX, (error, _req, res, _next) => {
     if (res.headersSent) return undefined;
-    if (error && error.type === 'entity.too.large') return res.status(413).json({ error: 'store request body is too large', code: 'PAYLOAD_TOO_LARGE', detail: { max: BODY_LIMIT_BYTES } });
+    if (error && error.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'store request body is too large', code: 'PAYLOAD_TOO_LARGE', detail: { max: BODY_LIMIT_BYTES } });
+    }
     return res.status(400).json({ error: 'store request body is not valid JSON', code: 'INPUT_INVALID', detail: { reason: 'BODY' } });
   });
   return router;
 }
 
 // Lo que el comprador eligió y lo que vio; el importe y los archivos los fija store.checkout, que se niega si no son los que vio.
-const checkoutInput = (b) => ({ handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, samples: b.samples, termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country, deliverNow: b.deliverNow });
+const checkoutInput = (b) => ({
+  handle: b.handle, beatId: b.beatId, tier: b.tier, priceMinor: b.priceMinor, files: b.files, samples: b.samples,
+  termsVersion: b.termsVersion, accept: b.accept, legalName: b.legalName, country: b.country, deliverNow: b.deliverNow,
+});
 const fence = (req) => ({ era: req.get('x-catalog-era'), epoch: req.get('x-catalog-epoch') });
 
 // [method, path bajo /store/v1, (req, userId) → cuerpo]
 function storeRoutes({ store, delivery }) {
   return [
     ['get', '/seller', (_req, userId) => store.sellerStatus({ userId })],
-    ['post', '/seller/onboarding', (req, userId) => store.startOnboarding({ userId, country: bodyOf(req).country, legalName: bodyOf(req).legalName, accept: bodyOf(req).accept, termsVersion: bodyOf(req).termsVersion, ip: req.ip, ua: req.get('user-agent') })],
+    ['post', '/seller/onboarding', (req, userId) => store.startOnboarding({
+      userId, country: bodyOf(req).country, legalName: bodyOf(req).legalName, accept: bodyOf(req).accept,
+      termsVersion: bodyOf(req).termsVersion, ip: req.ip, ua: req.get('user-agent'),
+    })],
     ['post', '/seller/paypal', (_req, userId) => store.finishPaypal({ userId })],
     ['post', '/seller/refresh', (_req, userId) => store.refreshSeller({ userId })],
     ['get', '/seller/sales', (_req, userId) => store.sales({ userId })],
     ['get', '/listings', (_req, userId) => store.myListings({ userId })],
     ['get', '/beats/:beatId/listing', (req, userId) => store.getListing({ userId, beatId: req.params.beatId })],
-    ['put', '/beats/:beatId/listing', (req, userId) => store.putListing({ userId, ...fence(req), beatId: req.params.beatId, tiers: bodyOf(req).tiers, includeProject: bodyOf(req).includeProject ?? false, samples: bodyOf(req).samples })],
-    ['post', '/checkout', (req, userId) => store.checkout({ ...checkoutInput(bodyOf(req)), buyerUserId: userId, ip: req.ip, ua: req.get('user-agent'), limitKey: `user:${userId}` })],
+    ['put', '/beats/:beatId/listing', (req, userId) => store.putListing({
+      userId, ...fence(req), beatId: req.params.beatId,
+      tiers: bodyOf(req).tiers, includeProject: bodyOf(req).includeProject ?? false, samples: bodyOf(req).samples,
+    })],
+    ['post', '/checkout', (req, userId) => store.checkout({
+      ...checkoutInput(bodyOf(req)), buyerUserId: userId, ip: req.ip, ua: req.get('user-agent'), limitKey: `user:${userId}`,
+    })],
     ['get', '/orders', (_req, userId) => store.myOrders({ userId })],
     ['get', '/orders/:orderId/license', (req, userId) => store.license({ userId, orderId: req.params.orderId })],
     ['post', '/orders/claim', (req, userId) => delivery.claim({ userId, ...fence(req), token: bodyOf(req).token })],

@@ -19,7 +19,8 @@ const SLOW_RETRY_MS = 3_600_000; // agotados los intentos, lo que aún puede arr
 const SLOW_RETRY_DAYS = 4; // …durante estos días (más de lo que Stripe reintenta un aviso)
 const retryDelayMs = (attempts) => Math.min(5 * 60_000, 5_000 * 2 ** Math.max(0, attempts - 1));
 
-const codeOf = (error) => String(error instanceof PaymentError ? `${error.provider}_${error.code}` : (error && error.code) || 'UNEXPECTED').toUpperCase().replace(/[^A-Z0-9_:-]/g, '_').slice(0, 128);
+const codeOf = (error) => String(error instanceof PaymentError ? `${error.provider}_${error.code}` : (error && error.code) || 'UNEXPECTED')
+  .toUpperCase().replace(/[^A-Z0-9_:-]/g, '_').slice(0, 128);
 
 // sources: { id de proveedor: { read(petición) → { id, type, account?, payload, handled }, effects: { tipo: (payload) → 'PROCESSED' | 'IGNORED' } } },
 // o null si está apagado. Los tipos de aviso de dos proveedores no se pisan (en Stripe, minúsculas; en PayPal, mayúsculas).
@@ -45,10 +46,12 @@ function createStoreWebhooks({ store, delivery, sources } = {}) {
   // Un evento pendiente. Al tomarlo se aparta su siguiente intento (hace de arriendo). → { eventId, type, outcome } | null si no hay
   async function processOnce() {
     const ev = (await pool.query(`UPDATE store_webhook_events SET attempts = attempts + 1, next_attempt_at = now() + ($1::bigint * interval '1 millisecond')
-      WHERE event_id = (SELECT event_id FROM store_webhook_events WHERE state = 'RECEIVED' AND next_attempt_at <= now() ORDER BY received_at, event_id FOR UPDATE SKIP LOCKED LIMIT 1)
+      WHERE event_id = (SELECT event_id FROM store_webhook_events WHERE state = 'RECEIVED' AND next_attempt_at <= now()
+        ORDER BY received_at, event_id FOR UPDATE SKIP LOCKED LIMIT 1)
       RETURNING event_id, event_type, payload, attempts, received_at > now() - ($2::int * interval '1 day') AS recent`, [60_000, SLOW_RETRY_DAYS])).rows[0];
     if (!ev) return null;
-    const close = (state, code = null) => pool.query(`UPDATE store_webhook_events SET state = $2, last_error_code = $3, processed_at = CASE WHEN $2 IN ('PROCESSED', 'IGNORED') THEN now() END
+    const close = (state, code = null) => pool.query(`UPDATE store_webhook_events
+      SET state = $2, last_error_code = $3, processed_at = CASE WHEN $2 IN ('PROCESSED', 'IGNORED') THEN now() END
       WHERE event_id = $1`, [ev.event_id, state, code]);
     try {
       const effect = effects[ev.event_type];
@@ -71,12 +74,13 @@ function createStoreWebhooks({ store, delivery, sources } = {}) {
       // los intentos rápidos se sigue probando cada hora durante SLOW_RETRY_DAYS. Lo demás queda FAILED para el operador.
       const slow = ev.recent && (error instanceof NotReady || error instanceof PaymentError);
       if (ev.attempts >= MAX_ATTEMPTS && !slow) { await close('FAILED', code); return { eventId: ev.event_id, type: ev.event_type, outcome: 'FAILED', code }; }
-      await pool.query(`UPDATE store_webhook_events SET last_error_code = $2, next_attempt_at = now() + ($3::bigint * interval '1 millisecond') WHERE event_id = $1`,
+      await pool.query(`UPDATE store_webhook_events
+        SET last_error_code = $2, next_attempt_at = now() + ($3::bigint * interval '1 millisecond') WHERE event_id = $1`,
         [ev.event_id, code, ev.attempts >= MAX_ATTEMPTS ? SLOW_RETRY_MS : retryDelayMs(ev.attempts)]);
       return { eventId: ev.event_id, type: ev.event_type, outcome: 'RETRY', code };
     }
   }
-  // Vacía la bandeja (nunca dos pasadas a la vez) y cierra los pedidos sin pagar. → eventos tratados
+  // Vacía la bandeja, nunca dos pasadas a la vez. → eventos tratados
   let draining = null;
   function drain() {
     if (!draining) {

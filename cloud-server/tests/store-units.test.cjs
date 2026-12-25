@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · piezas puras de la tienda: la tabla de las 5 licencias y su contrato (store/licenses.js sobre store/license-v3.en.md) y el
+// Piezas puras de la tienda: la tabla de las 5 licencias y su contrato (store/licenses.js sobre store/license-v3.en.md) y el
 // cliente de Stripe por HTTP con un `fetch` doble (store/stripe.js). Sin red ni base de datos.
 const test = require('node:test');
 const assert = require('node:assert/strict');

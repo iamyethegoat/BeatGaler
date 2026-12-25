@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · PayPal como segundo proveedor de la tienda, sobre el PostgreSQL desechable de `run-cloud-tests.mjs --integration`: las piezas
+// PayPal como segundo proveedor de la tienda, sobre el PostgreSQL desechable de `run-cloud-tests.mjs --integration`: las piezas
 // reales y un PayPal de MENTIRA (helpers/paypal-fake.cjs). Prueba lo que hace BeatGaler con lo que PayPal documenta, no a PayPal.
 const test = require('node:test');
 const assert = require('node:assert/strict');

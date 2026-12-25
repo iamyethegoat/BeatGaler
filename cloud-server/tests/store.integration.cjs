@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · la tienda de beats sobre el PostgreSQL desechable de `node scripts/run-cloud-tests.mjs --integration` (DATABASE_URL), con las
+// La tienda de beats sobre el PostgreSQL desechable de `node scripts/run-cloud-tests.mjs --integration` (DATABASE_URL), con las
 // piezas reales (store, delivery, webhooks, routers, catálogo, copias, purga) y dos DOBLES: Stripe (un objeto con los métodos de
 // store/stripe.js; la firma del webhook sí es la real) y Telegram (FAKE, helpers/catalog-copies-lab.cjs). Nada sale de la máquina.
 const test = require('node:test');

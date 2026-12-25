@@ -61,7 +61,9 @@ function createCheckout({ pool, tokens, emails, offers, providers, tax, take, we
   // El correo que dio; si no, el de su cuenta.
   async function buyerEmailOf(email, buyerUserId) {
     let buyerEmail = email === null || email === undefined ? null : emailOf(email);
-    if (!buyerEmail && buyerUserId) buyerEmail = (await pool.query('SELECT email FROM users WHERE id = $1', [buyerUserId])).rows[0]?.email?.toLowerCase() || null;
+    if (!buyerEmail && buyerUserId) {
+      buyerEmail = (await pool.query('SELECT email FROM users WHERE id = $1', [buyerUserId])).rows[0]?.email?.toLowerCase() || null;
+    }
     if (!buyerEmail) throw inputInvalid('EMAIL');
     return buyerEmail;
   }
@@ -83,14 +85,18 @@ function createCheckout({ pool, tokens, emails, offers, providers, tax, take, we
         VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, $11, $12, $13, $14, $15, $16,
           $17::timestamptz, $18, $19, $20, $21, $17::timestamptz, $22, $23, $24::timestamptz)`,
       [orderId, sellerUserId, order.sellerAccount, beatId, order.beatName.slice(0, 512), tier, order.files, order.buyerUserId,
-        emails.seal(orderId, order.buyerEmail), order.buyerName, order.amountMinor, order.feeMinor, terms.version, terms.sha256, terms.text, JSON.stringify(order.license),
+        emails.seal(orderId, order.buyerEmail), order.buyerName, order.amountMinor, order.feeMinor,
+        terms.version, terms.sha256, terms.text, JSON.stringify(order.license),
         at, ip ? String(ip).slice(0, 64) : null, ua ? String(ua).slice(0, 512) : null, order.tokenHash, order.kekVersion, order.buyerCountry,
         provider.id, provider.watched ? new Date(at.getTime() + MINUTE) : null]);
       if (tier === 'EXCLUSIVE') {
         const held = await client.query(`INSERT INTO store_exclusive_holds(seller_user_id, beat_id, order_id, expires_at) VALUES ($1, $2, $3, $4::timestamptz)
           ON CONFLICT (seller_user_id, beat_id) DO NOTHING RETURNING order_id`, [sellerUserId, beatId, orderId, new Date(at.getTime() + HOLD_TTL_MS)]);
         if (!held.rowCount) throw conflict('EXCLUSIVE_UNAVAILABLE', 'someone else is buying this exclusive right now');
-      } else if ((await client.query('SELECT 1 FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = $2 AND expires_at IS NULL', [sellerUserId, beatId])).rowCount) {
+      } else if ((await client.query(
+        'SELECT 1 FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = $2 AND expires_at IS NULL',
+        [sellerUserId, beatId],
+      )).rowCount) {
         throw conflict('SOLD_EXCLUSIVE', 'this beat was sold exclusively');
       }
       if (taxed) await freezeTax(client, { orderId, provider: provider.id, tax: taxed, expiresAt: new Date(at.getTime() + provider.taxTtlMs) });
@@ -100,7 +106,8 @@ function createCheckout({ pool, tokens, emails, offers, providers, tax, take, we
   }
 
   // POST /store/v1/checkout (con sesión) y /store/v1/public/checkout (sin cuenta):
-  //   {handle, beatId, tier, priceMinor, files, samples, termsVersion, accept: true, legalName, country, email?, deliverNow?} → { orderId, checkoutUrl, orderPath }
+  //   {handle, beatId, tier, priceMinor, files, samples, termsVersion, accept: true, legalName, country, email?, deliverNow?} → { orderId,
+  //   checkoutUrl, orderPath }
   // country: el país que declara el comprador; fuera de la lista de países abiertos (o con la lista vacía) → 409 COUNTRY_NOT_AVAILABLE.
   // priceMinor, files, samples y termsVersion son lo que el comprador vio: si ya no coinciden → 409 (PRICE_CHANGED, FILES_CHANGED,
   // SAMPLES_CHANGED, TERMS_CHANGED) y nada se crea. Así nadie acepta unos stems que ya no están ni unos samples de los que no se enteró.
@@ -137,14 +144,20 @@ function createCheckout({ pool, tokens, emails, offers, providers, tax, take, we
     if (taxed && provider.taxOnOrderPage) return { orderId, checkoutUrl: orderUrl, orderPath: path };
     let page;
     try {
-      page = await provider.openPayment({ account: seller.provider_account_id, orderId, amountMinor: priceMinor, feeMinor, currency: licenses.CURRENCY, tax: taxed,
-        productName: `${beatTitle} — ${licenses.licenseOf(tier).name} license`.slice(0, 250), customerEmail: buyerEmail, returnUrl: orderUrl, cancelUrl: `${orderUrl}?canceled=1`, at });
+      page = await provider.openPayment({
+        account: seller.provider_account_id, orderId, amountMinor: priceMinor, feeMinor, currency: licenses.CURRENCY, tax: taxed,
+        productName: `${beatTitle} — ${licenses.licenseOf(tier).name} license`.slice(0, 250),
+        customerEmail: buyerEmail, returnUrl: orderUrl, cancelUrl: `${orderUrl}?canceled=1`, at,
+      });
     } catch (error) {
       await expireOrder(orderId, 'CHECKOUT_FAILED').catch(() => {});
       throw providers.failure(error);
     }
     // El pedido se cerró mientras se creaba la página de pago (el vendedor borró su cuenta): no se manda a nadie a pagar.
-    if (!(await pool.query("UPDATE store_orders SET provider_session_id = $2 WHERE order_id = $1 AND status = 'PENDING'", [orderId, page.id])).rowCount) throw notForSale();
+    if (!(await pool.query(
+      "UPDATE store_orders SET provider_session_id = $2 WHERE order_id = $1 AND status = 'PENDING'",
+      [orderId, page.id],
+    )).rowCount) throw notForSale();
     return { orderId, checkoutUrl: page.url, orderPath: path };
   }
 

@@ -25,7 +25,8 @@ const BEAT_FACTS_SQL = `SELECT b.beat_id, b.version::text AS version, b.legacy_j
 const LISTINGS_SQL = 'SELECT beat_id, tier, price_minor, include_project FROM store_listings WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])';
 const SAMPLES_SQL = 'SELECT beat_id FROM store_beat_samples WHERE owner_user_id = $1 AND beat_id = ANY($2::text[])';
 // Exclusiva vendida (expires_at NULL) o reservada todavía.
-const HOLDS_SQL = 'SELECT beat_id, expires_at FROM store_exclusive_holds WHERE seller_user_id = $1 AND beat_id = ANY($2::text[]) AND (expires_at IS NULL OR expires_at > $3::timestamptz)';
+const HOLDS_SQL = `SELECT beat_id, expires_at FROM store_exclusive_holds
+  WHERE seller_user_id = $1 AND beat_id = ANY($2::text[]) AND (expires_at IS NULL OR expires_at > $3::timestamptz)`;
 
 // El título del beat en una línea, apto para el contrato (sin llaves ni barras de tabla).
 const titleOf = (name) => name.replace(/[{}|\r\n]/g, ' ');
@@ -36,7 +37,8 @@ const nameOfDoc = (legacyJson) => {
   return { name, bpm: doc.bpm ?? '', key: doc.key ?? '', tags: Array.isArray(doc.tags) ? doc.tags : [] };
 };
 // Licencias no exclusivas de un beat que siguen vivas: pagadas (o en disputa) y dentro de su plazo.
-const PRIOR_SQL = `SELECT count(*)::int AS n FROM store_orders WHERE seller_user_id = $1 AND beat_id = $2 AND tier <> 'EXCLUSIVE' AND status IN ('PAID', 'DISPUTED')
+const PRIOR_SQL = `SELECT count(*)::int AS n FROM store_orders
+  WHERE seller_user_id = $1 AND beat_id = $2 AND tier <> 'EXCLUSIVE' AND status IN ('PAID', 'DISPUTED')
   AND paid_at > $3::timestamptz - interval '10 years'`;
 
 // Las licencias de un beat tal como están guardadas y si hoy se pueden vender. → [{ tier, priceMinor, includeProject, files, missing, available }]
@@ -44,7 +46,8 @@ function tiersOf(rows, classes, { sold, ready, isPublic }) {
   return rows.map((r) => {
     const files = licenses.filesOf(r.tier, classes, { includeProject: r.include_project });
     const missing = licenses.missingFiles(r.tier, classes);
-    return { tier: r.tier, priceMinor: r.price_minor, includeProject: r.include_project, files, missing, available: missing.length === 0 && !sold && ready && isPublic };
+    const available = missing.length === 0 && !sold && ready && isPublic;
+    return { tier: r.tier, priceMinor: r.price_minor, includeProject: r.include_project, files, missing, available };
   }).sort((a, b) => licenses.TIERS.indexOf(a.tier) - licenses.TIERS.indexOf(b.tier));
 }
 
@@ -55,7 +58,8 @@ function createOffers({ pool, libraryTx, sellers, tax, take, now }) {
     try {
       return await libraryTx.read(sellerId, ({ client, uid, ctx }) => fn(client, uid, ctx.active_generation_id));
     } catch (error) {
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409) && !(error instanceof CatalogQueryError)) throw notFound('beat');
+      const missing = error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409);
+      if (missing && !(error instanceof CatalogQueryError)) throw notFound('beat');
       throw error;
     }
   }
@@ -70,8 +74,12 @@ function createOffers({ pool, libraryTx, sellers, tax, take, now }) {
     const out = new Map();
     for (const b of beats) {
       const meta = nameOfDoc(b.legacy_json);
-      out.set(b.beat_id, { ...meta, country, version: b.version, isPublic: b.is_public === true, isCopy: b.is_copy === true, sold: sold.has(b.beat_id), classes: b.classes, samples: samples.has(b.beat_id),
-        tiers: tiersOf(listings.filter((l) => l.beat_id === b.beat_id), b.classes, { sold: sold.has(b.beat_id), ready: sellerReady(seller), isPublic: b.is_public === true }) });
+      const facts = {
+        isPublic: b.is_public === true, isCopy: b.is_copy === true, sold: sold.has(b.beat_id), samples: samples.has(b.beat_id),
+      };
+      const mine = listings.filter((l) => l.beat_id === b.beat_id);
+      const tiers = tiersOf(mine, b.classes, { sold: facts.sold, ready: sellerReady(seller), isPublic: facts.isPublic });
+      out.set(b.beat_id, { ...meta, ...facts, country, version: b.version, classes: b.classes, tiers });
     }
     return { seller, beats: out };
   }
@@ -88,7 +96,8 @@ function createOffers({ pool, libraryTx, sellers, tax, take, now }) {
       const { seller, beats } = await saleFacts(client, uid, gen, [beatId]);
       const f = beats.get(beatId);
       if (!f || f.isCopy) throw notFound('beat');
-      return { listing: listingDto(beatId, f), sellerState: sellerState(seller), suggested: Object.fromEntries(licenses.TIERS.map((t) => [t, licenses.licenseOf(t).suggestedPriceMinor])) };
+      const suggested = Object.fromEntries(licenses.TIERS.map((t) => [t, licenses.licenseOf(t).suggestedPriceMinor]));
+      return { listing: listingDto(beatId, f), sellerState: sellerState(seller), suggested };
     });
   }
   // PUT /store/v1/beats/:beatId/listing {tiers: {BASIC: {priceMinor}, …}, includeProject?, samples?}: deja a la venta exactamente esas licencias
@@ -122,7 +131,10 @@ function createOffers({ pool, libraryTx, sellers, tax, take, now }) {
     const rows = (await pool.query('SELECT beat_id, tier, price_minor FROM store_listings WHERE owner_user_id = $1 ORDER BY beat_id', [userId])).rows;
     const byBeat = new Map();
     for (const r of rows) byBeat.set(r.beat_id, [...(byBeat.get(r.beat_id) || []), r]);
-    return { currency: licenses.CURRENCY, listings: [...byBeat].map(([beatId, list]) => ({ beatId, fromMinor: Math.min(...list.map((l) => l.price_minor)), tiers: list.map((l) => l.tier) })) };
+    const listings = [...byBeat].map(([beatId, list]) => ({
+      beatId, fromMinor: Math.min(...list.map((l) => l.price_minor)), tiers: list.map((l) => l.tier),
+    }));
+    return { currency: licenses.CURRENCY, listings };
   }
 
   // ---------- público: lo que se ofrece ----------
@@ -133,7 +145,9 @@ function createOffers({ pool, libraryTx, sellers, tax, take, now }) {
   }
   // POST /store/v1/public/prices {handle, beatIds (1..48)} → { prices: { beatId: { fromMinor, soldExclusive } } } solo de los que se venden.
   async function prices({ handle, beatIds, limitKey } = {}) {
-    if (!Array.isArray(beatIds) || beatIds.length < 1 || beatIds.length > BEATS_MAX || !beatIds.every((b) => isText(b))) throw inputInvalid('BEAT_IDS', { max: BEATS_MAX });
+    if (!Array.isArray(beatIds) || beatIds.length < 1 || beatIds.length > BEATS_MAX || !beatIds.every((b) => isText(b))) {
+      throw inputInvalid('BEAT_IDS', { max: BEATS_MAX });
+    }
     take('offer', limitKey);
     const profile = await publicSeller(handle);
     return sellerRead(profile.ownerId, async (client, uid, gen) => {
@@ -168,16 +182,19 @@ function createOffers({ pool, libraryTx, sellers, tax, take, now }) {
     take('offer', limitKey);
     const { profile, seller, f } = await offerFacts(handle, beatId);
     return {
-      beatId, name: f.name, seller: { handle: profile.handle, name: seller ? seller.legal_name : null, country: f.country }, currency: licenses.CURRENCY, soldExclusive: f.sold, samples: f.samples,
+      beatId, name: f.name, seller: { handle: profile.handle, name: seller ? seller.legal_name : null, country: f.country },
+      currency: licenses.CURRENCY, soldExclusive: f.sold, samples: f.samples,
       termsVersion: licenses.TERMS_VERSION, buyerCountries: [...tax.open].sort(),
       ...(tax.active && { taxes: tax.taxes }),
       // Licencias anteriores de este beat que siguen vivas: quien compra la exclusiva lo ve antes de pagar.
       priorLicenses: (await pool.query(PRIOR_SQL, [profile.ownerId, beatId, new Date(now())])).rows[0].n,
-      licenses: f.tiers.filter((t) => t.available).map((t) => ({ ...licenses.summaryOf(t.tier, { files: t.files, sellerCountry: f.country, samples: f.samples }), priceMinor: t.priceMinor,
+      licenses: f.tiers.filter((t) => t.available).map((t) => ({
+        ...licenses.summaryOf(t.tier, { files: t.files, sellerCountry: f.country, samples: f.samples }), priceMinor: t.priceMinor,
         ...(tax.active && { taxMinor: taxesOn(t.priceMinor) }) })),
     };
   }
-  // POST /store/v1/public/terms {handle, beatId, tier} → el contrato de esa licencia tal como quedará, con el nombre del comprador y el número por rellenar.
+  // POST /store/v1/public/terms {handle, beatId, tier} → el contrato de esa licencia tal como quedará, con el nombre del comprador y el
+  // número por rellenar.
   async function termsPreview({ handle, beatId, tier, limitKey } = {}) {
     take('offer', limitKey);
     tierOf(tier);
@@ -185,7 +202,8 @@ function createOffers({ pool, libraryTx, sellers, tax, take, now }) {
     const t = f.tiers.find((x) => x.tier === tier && x.available);
     if (!t) throw notFound('license');
     const terms = licenses.renderTerms({ tier, files: t.files, sellerName: seller.legal_name, sellerHandle: profile.handle, sellerCountry: seller.country,
-      sellerSignedAt: seller.signed_at, buyerName: '[Your legal name]', beatTitle: titleOf(f.name), priceMinor: t.priceMinor, date: now(), orderId: '[assigned at checkout]', samples: f.samples,
+      sellerSignedAt: seller.signed_at, buyerName: '[Your legal name]', beatTitle: titleOf(f.name), priceMinor: t.priceMinor,
+      date: now(), orderId: '[assigned at checkout]', samples: f.samples,
       priorLicenses: (await pool.query(PRIOR_SQL, [profile.ownerId, beatId, new Date(now())])).rows[0].n });
     return { tier, termsVersion: terms.version, text: terms.text };
   }
