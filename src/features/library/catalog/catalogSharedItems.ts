@@ -51,6 +51,12 @@ export function createSharedItems({ cowork, media }: { cowork: CatalogCoworkApi;
 
   // Covers: in memory only (never the owner's persistent cache), a few at a time, one read per cover however many cards wait for it.
   const covers = new Map<string, string>();
+  /** A cover used again is the newest: past the limit goes the one not used for the longest time. */
+  const kept = (cacheKey: string) => {
+    const url = covers.get(cacheKey);
+    if (url !== undefined) { covers.delete(cacheKey); covers.set(cacheKey, url); }
+    return url;
+  };
   const loading = new Map<string, Promise<string>>();
   let running = 0; const queue: Array<() => void> = [];
   const turn = () => new Promise<void>((resolve) => { if (running < ARTWORK_PARALLEL) { running++; resolve(); } else queue.push(() => { running++; resolve(); }); });
@@ -84,7 +90,7 @@ export function createSharedItems({ cowork, media }: { cowork: CatalogCoworkApi;
     async loadArtwork(ref: { fileId: string; revision: string }, key: string, { signal }: { signal?: AbortSignal } = {}): Promise<string> {
       const shared = refOf(key);
       const cacheKey = `${shared.ownerId}|${ref.fileId}|${ref.revision}`;
-      const hit = covers.get(cacheKey); if (hit) return hit;
+      const hit = kept(cacheKey); if (hit) return hit;
       if (signal?.aborted) throw abortError();
       let job = loading.get(cacheKey);
       if (!job) { job = readCover(grantOf(shared, "ARTWORK"), cacheKey); loading.set(cacheKey, job); }
@@ -93,7 +99,7 @@ export function createSharedItems({ cowork, media }: { cowork: CatalogCoworkApi;
     /** A cover on a shared folder's card (one of its first beats), through the folder's grant; the same cache as the cards'. */
     async loadFolderCover(folder: { ownerId: string; grantId: string }, beatId: string, ref: { fileId: string; revision: string }): Promise<string> {
       const cacheKey = `${folder.ownerId}|${ref.fileId}|${ref.revision}`;
-      const hit = covers.get(cacheKey); if (hit) return hit;
+      const hit = kept(cacheKey); if (hit) return hit;
       let job = loading.get(cacheKey);
       if (!job) { job = readCover((signal) => cowork.fileAccess(folder, beatId, "ARTWORK", signal), cacheKey); loading.set(cacheKey, job); }
       return job;
