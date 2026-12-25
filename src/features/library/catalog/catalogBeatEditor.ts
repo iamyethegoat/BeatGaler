@@ -146,11 +146,15 @@ async function editDroppedAudio(
   const hadWav = Boolean(detail.hasWav);
   const replacing = kind === "MP3" || (kind === "WAV" ? hadWav : Boolean(detail.hasProject));
   const ok = await confirm({
-    title: kind === "MP3" ? "Replace MP3?" : kind === "PROJECT" ? (replacing ? "Replace project?" : "Add project?") : hadWav ? "Replace WAV?" : "Add WAV?",
+    title: kind === "MP3"
+      ? "Replace MP3?"
+      : kind === "PROJECT" ? (replacing ? "Replace project?" : "Add project?") : hadWav ? "Replace WAV?" : "Add WAV?",
     message: kind === "MP3"
       ? `Replace the MP3 of “${detail.name}” with “${file.name}”? The current file is kept until the new one is saved.`
       : kind === "PROJECT"
-        ? (replacing ? `Replace the project of “${detail.name}” with “${file.name}”? The current file is kept until the new one is saved.` : `Add “${file.name}” as the project of “${detail.name}”?`)
+        ? (replacing
+          ? `Replace the project of “${detail.name}” with “${file.name}”? The current file is kept until the new one is saved.`
+          : `Add “${file.name}” as the project of “${detail.name}”?`)
         : hadWav
           ? `Replace the WAV of “${detail.name}” with “${file.name}”? The current file is kept until the new one is saved.`
           : `Add “${file.name}” as the WAV of “${detail.name}”?`,
@@ -173,7 +177,7 @@ async function editDroppedAudio(
     if (result.reading !== "success") return result;
     const message = kind === "MP3" ? "MP3 replaced."
       : kind === "PROJECT" ? (replacing ? "PROJECT replaced." : "PROJECT added.")
-      : replacing ? "WAV replaced." : "WAV added.";
+        : replacing ? "WAV replaced." : "WAV added.";
     return { ...result, kind, replacedExisting: replacing, message };
   } catch (e) { return thrownFailure(e); }
 }
@@ -190,7 +194,9 @@ async function editArtworkFile(mutations: ReplacePort, beatId: string, file: Fil
   } catch (e) { return thrownFailure(e); }
 }
 
-const MIME_BY_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", bmp: "image/bmp", gif: "image/gif", avif: "image/avif" };
+const MIME_BY_EXT: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", bmp: "image/bmp", gif: "image/gif", avif: "image/avif"
+};
 /** Archivo de imagen con tipo MIME explícito y compatible; null si no lo es. */
 export function normalizeArtworkFile(file: File): File | null {
   const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() ?? "";
@@ -204,7 +210,9 @@ export async function resolveArtworkFile(sources: ArtworkDropSource[]): Promise<
   const errors: string[] = [];
   for (const source of sources) {
     try {
-      const file = source.kind === "file" ? normalizeArtworkFile(source.file) : artworkFromDataUrl(/^data:image\//i.test(source.url) ? source.url : await fetchInternetArtworkDataUrl(source.url));
+      const file = source.kind === "file"
+        ? normalizeArtworkFile(source.file)
+        : artworkFromDataUrl(/^data:image\//i.test(source.url) ? source.url : await fetchInternetArtworkDataUrl(source.url));
       if (file && file.size > 0) return file;
       errors.push(`${source.kind}: unsupported image format`);
     } catch (e) { errors.push(`${source.kind}: ${errorText(e)}`); }
@@ -213,7 +221,8 @@ export async function resolveArtworkFile(sources: ArtworkDropSource[]): Promise<
 }
 
 /** Transferencia retenida que aún puede confirmarse (RECONCILE / tiempo agotado): nunca se reenvía. */
-export const pendingTransferNotice = (name: string) => `The upload of "${name}" is still being confirmed. Nothing is resent or deleted: the beat will appear if it was received; otherwise you'll be told.`;
+export const pendingTransferNotice = (name: string) =>
+  `The upload of "${name}" is still being confirmed. Nothing is resent or deleted: the beat will appear if it was received; otherwise you'll be told.`;
 
 const drawerConflict = "This beat changed on another device. Your changes are still here: review them and save again.";
 const artworkChanged = (shown: Beat, updated: Beat) =>
@@ -225,10 +234,14 @@ function readDrawer(outcome: TransferOutcome | PatchOutcome, errorMessage: Drawe
   if (result.reading === "pending") return editFailure(result, pendingTransferNotice(name));
   if (result.status === "conflict") return editFailure(result, drawerConflict);
   if (result.status === "error") return editFailure(result, errorMessage(result.error));
-  return editFailure(result, `Not saved: ${result.error ? errorMessage(result.error) : `the operation ended as ${result.status}`}. Your changes are still here.`);
+  return editFailure(result, `Not saved: ${result.error
+    ? errorMessage(result.error)
+    : `the operation ended as ${result.status}`}. Your changes are still here.`);
 }
 
-async function saveFiles(deps: DrawerSaveDeps, detail: Detail, { original: shown, updated, files, onProgress }: DrawerSaveInput): Promise<EditSuccess | EditFailure> {
+async function saveFiles(
+  deps: DrawerSaveDeps, detail: Detail, { original: shown, updated, files, onProgress }: DrawerSaveInput,
+): Promise<EditSuccess | EditFailure> {
   const target = versionedDetail(detail);
   const project = files.PROJECT ? await prepareProjectForBeat({
     beatName: detail.name, incoming: files.PROJECT, hasProject: Boolean(detail.hasProject), loadExisting: () => deps.loadProject(detail.id),
@@ -267,7 +280,9 @@ async function editDrawer(deps: DrawerSaveDeps, input: DrawerSaveInput): Promise
       second = await saveFiles(deps, confirmed, { ...input, updated: { ...updated, image_base64: null } });
     } catch (e) { second = thrownFailure(e); }
     if (second.reading === "success") return { ...second, status: "committed", artworkRemoved: true };
-    return { ...second, partial: true, message: `The artwork was removed and the details were saved, but the files were not: ${second.message}` };
+    return {
+      ...second, partial: true, message: `The artwork was removed and the details were saved, but the files were not: ${second.message}`
+    };
   } catch (e) { return thrownFailure(e, errorText(e), true); }
 }
 

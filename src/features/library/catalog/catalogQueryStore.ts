@@ -7,7 +7,10 @@
 //    startOrdinal y continuidad de ordinales; un ID distinto para el mismo ordinal/revisión es STOP-INTEGRITY.
 //  - 409 CURSOR_STALE → una recuperación automática por generación (recarga del primer bloque conservando filtros).
 //  - Snapshots inmutables estables para useSyncExternalStore. Nunca toda la biblioteca; nunca re-sort/filtro local.
-import type { CatalogApi, CatalogBeatDto, CatalogContext, CatalogContextResolution, CatalogLegacyPage, CatalogOrder, CatalogPage, CatalogQueryFilters, CatalogSort } from "./catalogApi";
+import type {
+  CatalogApi, CatalogBeatDto, CatalogContext, CatalogContextResolution, CatalogLegacyPage, CatalogOrder, CatalogPage, CatalogQueryFilters,
+  CatalogSort
+} from "./catalogApi";
 import { DEFAULT_FILTERS, filtersKey, isCatalogApiError } from "./catalogApi";
 import { sleep } from "../../../lib/async";
 
@@ -83,7 +86,9 @@ interface CatalogQueryStoreOptions {
   maxBytes?: number;
   onIntegrity?: (detail: Record<string, unknown>) => void;
   /** Primer bloque (ordinal 0) recibido de PostgreSQL para la consulta vigente: permite guardar la copia local de arranque. */
-  onFirstPage?: (page: CatalogPage, query: { filters: CatalogQueryFilters; sort: CatalogSort; order: CatalogOrder; queryKey: string }) => void;
+  onFirstPage?: (page: CatalogPage, query: {
+    filters: CatalogQueryFilters; sort: CatalogSort; order: CatalogOrder; queryKey: string
+  }) => void;
 }
 
 /** Copia local del primer bloque ya validada contra la identidad (cuenta/vault/era/época/generación) y la consulta. */
@@ -110,7 +115,10 @@ function sameData(a: unknown, b: unknown): boolean {
 const failureStatus = (e: CatalogEdgeError | null): CatalogStoreStatus => (e?.code === "OFFLINE" ? "offline" : e?.status === 503 ? "unavailable" : "error");
 const errorOf = (error: unknown, direction: CatalogEdgeError["direction"]): CatalogEdgeError =>
   isCatalogApiError(error) ? { code: error.code, status: error.status, message: error.message, direction }
-    : { code: (error as { name?: string })?.name === "CatalogNetworkError" ? "OFFLINE" : "ERROR", status: null, message: error instanceof Error ? error.message : String(error), direction };
+    : {
+      code: (error as { name?: string })?.name === "CatalogNetworkError" ? "OFFLINE" : "ERROR", status: null,
+      message: error instanceof Error ? error.message : String(error), direction
+    };
 
 export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   const { api, accountId } = options;
@@ -124,11 +132,16 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   let inflight: { forward?: Promise<void>; backward?: Promise<void>; first?: Promise<void> } = {};
   let protectedRange: { start: number; end: number } = { start: 0, end: 0 }; // ordinales protegidos (viewport + overscan)
   let destroyed = false;
-  const metrics: CatalogStoreMetrics = { residentBlocks: 0, residentItems: 0, residentBytes: 0, maxResidentBlocks: 0, maxResidentItems: 0, maxResidentBytes: 0, inflight: 0, maxInflight: 0, requests: 0, discardedLate: 0, evictions: 0, staleRecoveries: 0, integrityStops: 0 };
+  const metrics: CatalogStoreMetrics = {
+    residentBlocks: 0, residentItems: 0, residentBytes: 0, maxResidentBlocks: 0, maxResidentItems: 0, maxResidentBytes: 0, inflight: 0,
+    maxInflight: 0, requests: 0, discardedLate: 0, evictions: 0, staleRecoveries: 0, integrityStops: 0
+  };
 
   const base = (filters: CatalogQueryFilters, sort: CatalogSort, order: CatalogOrder): CatalogStoreSnapshot => ({
-    status: "idle", accountId, context: null, filters, sort, order, queryKey: filtersKey(filters, sort, order), queryGeneration: generation, revision: null, totalMatched: null, totalLibrary: null,
-    blocks: [], firstOrdinal: 0, endOrdinal: 0, hasBefore: false, hasAfter: false, loadingForward: false, loadingBackward: false, edgeError: null, staleReset: false, resumeCursor: null, legacy: null, provisional: false, previous: false, shownFilters: filters,
+    status: "idle", accountId, context: null, filters, sort, order, queryKey: filtersKey(filters, sort, order),
+    queryGeneration: generation, revision: null, totalMatched: null, totalLibrary: null,
+    blocks: [], firstOrdinal: 0, endOrdinal: 0, hasBefore: false, hasAfter: false, loadingForward: false, loadingBackward: false,
+    edgeError: null, staleReset: false, resumeCursor: null, legacy: null, provisional: false, previous: false, shownFilters: filters,
     metrics: { ...metrics },
   });
   let snapshot: CatalogStoreSnapshot = base(options.initialFilters ?? DEFAULT_FILTERS, options.initialSort ?? "rating", "asc");
@@ -163,26 +176,47 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   // Validación de una página contra el contexto vigente antes de publicarla (V04 §11).
   function validatePage(page: CatalogPage, expectStart: number | null, direction: "forward" | "backward" | "first"): CatalogEdgeError | null {
     const ctx = snapshot.context;
-    if (ctx && (page.authorityEra !== ctx.authority_era || page.epoch !== ctx.authority_epoch || page.generationId !== ctx.generation_id)) return { code: "CONTEXT_MISMATCH", status: null, message: "page belongs to another era/epoch/generation", direction };
+    if (ctx
+      && (page.authorityEra !== ctx.authority_era || page.epoch !== ctx.authority_epoch
+        || page.generationId !== ctx.generation_id)) return {
+          code: "CONTEXT_MISMATCH", status: null, message: "page belongs to another era/epoch/generation", direction
+        };
     // Un bloque provisional (copia local) no fija revisión: la primera página de PostgreSQL lo sustituye aunque la revisión haya cambiado.
     // Tampoco una página «first»: sustituye a todos los bloques residentes (carga inicial o `refreshResident`), no se une a ellos.
-    if (direction !== "first" && !snapshot.provisional && snapshot.revision !== null && page.revision !== snapshot.revision && snapshot.blocks.length > 0) return { code: "CURSOR_STALE", status: 409, message: "revision changed between blocks", direction };
-    if (expectStart !== null && page.startOrdinal !== expectStart) return { code: "ORDINAL_GAP", status: null, message: `expected ordinal ${expectStart}, got ${page.startOrdinal}`, direction };
-    if (page.items.length > blockSize) return { code: "BLOCK_TOO_LARGE", status: null, message: "server returned more than a block", direction };
+    if (direction !== "first" && !snapshot.provisional && snapshot.revision !== null && page.revision !== snapshot.revision
+      && snapshot.blocks.length > 0) return { code: "CURSOR_STALE", status: 409, message: "revision changed between blocks", direction };
+    if (expectStart !== null && page.startOrdinal !== expectStart) return {
+      code: "ORDINAL_GAP", status: null, message: `expected ordinal ${expectStart}, got ${page.startOrdinal}`, direction
+    };
+    if (page.items.length > blockSize) return {
+      code: "BLOCK_TOO_LARGE", status: null, message: "server returned more than a block", direction
+    };
     const ids = new Set<string>();
-    for (const it of page.items) { if (ids.has(it.id)) return { code: "DUPLICATE_ID", status: null, message: `duplicate id ${it.id} in block`, direction }; ids.add(it.id); }
+    for (const it of page.items) {
+      if (ids.has(it.id)) return { code: "DUPLICATE_ID", status: null, message: `duplicate id ${it.id} in block`, direction };
+      ids.add(it.id);
+    }
     return null;
   }
   function integrityStop(detail: Record<string, unknown>): void {
     metrics.integrityStops++;
     options.onIntegrity?.(detail);
-    publish({ status: "integrity", edgeError: { code: "STOP_INTEGRITY", status: null, message: String(detail.message ?? "integrity violation"), direction: "first" } });
+    publish({
+      status: "integrity",
+      edgeError: { code: "STOP_INTEGRITY", status: null, message: String(detail.message ?? "integrity violation"), direction: "first" }
+    });
   }
   // Un DTO ya residente para el mismo ordinal debe ser el mismo ID (misma revisión): si no, STOP-INTEGRITY.
   function checkOverlap(page: CatalogPage): boolean {
     for (let k = 0; k < page.items.length; k++) {
       const existing = itemAt(page.startOrdinal + k);
-      if (existing && existing.id !== page.items[k].id) { integrityStop({ message: "different id for the same ordinal and revision", ordinal: page.startOrdinal + k, existing: existing.id, incoming: page.items[k].id }); return false; }
+      if (existing && existing.id !== page.items[k].id) {
+        integrityStop({
+          message: "different id for the same ordinal and revision", ordinal: page.startOrdinal + k, existing: existing.id,
+          incoming: page.items[k].id
+        });
+        return false;
+      }
     }
     return true;
   }
@@ -192,7 +226,10 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     const resident = new Map<string, CatalogBeatDto>();
     for (const b of snapshot.blocks) for (const it of b.items) resident.set(it.id, it);
     const items = page.items.map((it) => { const old = resident.get(it.id); return old && sameData(old, it) ? old : it; });
-    return { startOrdinal: page.startOrdinal, items: Object.freeze(items), nextCursor: page.nextCursor, previousCursor: page.previousCursor, resumeCursor: page.resumeCursor, bytes: bytesOf(page.items) };
+    return {
+      startOrdinal: page.startOrdinal, items: Object.freeze(items), nextCursor: page.nextCursor, previousCursor: page.previousCursor,
+      resumeCursor: page.resumeCursor, bytes: bytesOf(page.items)
+    };
   }
   // Evicción solo en extremos, nunca dentro de la protección; libera referencias al confirmar (plan B §5).
   function evict(blocks: CatalogBlock[]): CatalogBlock[] {
@@ -216,7 +253,10 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     return null;
   }
 
-  async function run(direction: "forward" | "backward" | "first", gen: number, fn: (signal: AbortSignal) => Promise<CatalogPage>, apply: (page: CatalogPage) => void): Promise<void> {
+  async function run(
+    direction: "forward" | "backward" | "first", gen: number,
+    fn: (signal: AbortSignal) => Promise<CatalogPage>, apply: (page: CatalogPage) => void,
+  ): Promise<void> {
     if (destroyed) return;
     if (inflight[direction]) return inflight[direction];
     if (Object.values(inflight).filter(Boolean).length >= MAX_INFLIGHT) return; // nunca una cola ilimitada
@@ -231,7 +271,10 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
       } catch (error) {
         if (destroyed || gen !== generation || ctrl.signal.aborted) { metrics.discardedLate++; return; }
         if (isCatalogApiError(error) && error.code === "CURSOR_STALE") { await recoverFromStale(gen); return; }
-        if (isCatalogApiError(error) && error.status === 401) { publish({ status: "unauthenticated", edgeError: errorOf(error, direction) }); return; }
+        if (isCatalogApiError(error) && error.status === 401) {
+          publish({ status: "unauthenticated", edgeError: errorOf(error, direction) });
+          return;
+        }
         const e = errorOf(error, direction);
         publish({ status: snapshot.blocks.length ? snapshot.status : failureStatus(e), edgeError: e });
       } finally {
@@ -246,28 +289,49 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   // Una recuperación automática por generación; conserva filtros y vuelve al primer bloque con aviso (plan B §7).
   async function recoverFromStale(gen: number): Promise<void> {
     if (gen !== generation) return;
-    if (staleRecoveredInGeneration) { publish({ status: "error", edgeError: { code: "CURSOR_STALE", status: 409, message: "revision changed again; reload required", direction: "first" } }); return; }
+    if (staleRecoveredInGeneration) {
+      publish({
+        status: "error",
+        edgeError: { code: "CURSOR_STALE", status: 409, message: "revision changed again; reload required", direction: "first" }
+      });
+      return;
+    }
     staleRecoveredInGeneration = true;
     metrics.staleRecoveries++;
     controller?.abort(); controller = null; inflight = {};
-    publish({ blocks: [], revision: null, totalMatched: null, staleReset: true, edgeError: null, status: "loading", provisional: false, previous: false });
+    publish({
+      blocks: [], revision: null, totalMatched: null, staleReset: true, edgeError: null, status: "loading", provisional: false,
+      previous: false
+    });
     await loadFirst({ keepGeneration: true });
   }
   /** Sustituye los bloques residentes por `page` (y, en una actualización en el sitio, por las páginas contiguas que la siguen). */
   function applyFirst(page: CatalogPage, legacy: CatalogStoreSnapshot["legacy"] = null, cacheable = false, following: CatalogPage[] = []): void {
     let end = page.startOrdinal;
     for (const p of [page, ...following]) {
-      const err = validatePage(p, p === page ? null : end, "first") ?? (p.revision !== page.revision ? { code: "REVISION_MIXED", message: "pages of one refresh belong to different revisions" } : null);
+      const err = validatePage(p, p === page ? null : end, "first") ?? (p.revision !== page.revision
+        ? { code: "REVISION_MIXED", message: "pages of one refresh belong to different revisions" }
+        : null);
       if (err) { integrityStop({ message: err.message, code: err.code }); return; }
       end = p.startOrdinal + p.items.length;
     }
     const blocks = evict([page, ...following].map(toBlock));
     const status: CatalogStoreStatus = page.items.length === 0 ? (page.totalLibrary === 0 ? "empty" : "no-results") : "ready";
-    publish({ status, blocks, revision: page.revision, totalMatched: page.totalMatched, totalLibrary: page.totalLibrary, edgeError: null, legacy, provisional: false, previous: false });
-    if (cacheable && page.startOrdinal === 0) { try { options.onFirstPage?.(page, { filters: snapshot.filters, sort: snapshot.sort, order: snapshot.order, queryKey: snapshot.queryKey }); } catch { /* la copia local nunca rompe la Gallery */ } }
+    publish({
+      status, blocks, revision: page.revision, totalMatched: page.totalMatched, totalLibrary: page.totalLibrary, edgeError: null, legacy,
+      provisional: false, previous: false
+    });
+    if (cacheable && page.startOrdinal === 0) {
+      try {
+        options.onFirstPage?.(page, { filters: snapshot.filters, sort: snapshot.sort, order: snapshot.order, queryKey: snapshot.queryKey });
+      } catch { /* la copia local nunca rompe la Gallery */ }
+    }
   }
   function listRequest(extra: { cursor?: string | null; edge?: "last" | null; includeTotal?: boolean }) {
-    return { ...snapshot.filters, sort: snapshot.sort, order: snapshot.order, limit: blockSize, includeTotal: extra.includeTotal ?? true, cursor: extra.cursor ?? null, edge: extra.edge ?? null };
+    return {
+      ...snapshot.filters, sort: snapshot.sort, order: snapshot.order, limit: blockSize, includeTotal: extra.includeTotal ?? true,
+      cursor: extra.cursor ?? null, edge: extra.edge ?? null
+    };
   }
 
   // ---------- API pública ----------
@@ -289,18 +353,35 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     const gen = generation;
     const keep = !opts.keepGeneration && snapshot.blocks.length > 0 && !snapshot.provisional && snapshot.status === "ready";
     if (keep) publish({ status: "loading", legacy: null, previous: true });
-    else publish({ status: snapshot.context ? "loading" : snapshot.status, blocks: [], revision: null, totalMatched: null, legacy: null, provisional: false, previous: false });
+    else publish({
+      status: snapshot.context ? "loading" : snapshot.status, blocks: [], revision: null, totalMatched: null, legacy: null,
+      provisional: false, previous: false
+    });
     await run("first", gen, (signal) => api.listBeats(listRequest({}), signal), (page) => applyFirst(page, null, true));
     // Still showing the previous query's cards after the request: it failed (an update in place that took over keeps them until it lands).
     if (!destroyed && gen === generation && snapshot.previous && snapshot.edgeError) {
-      publish({ blocks: [], revision: null, totalMatched: null, previous: false, status: snapshot.status === "unauthenticated" || snapshot.status === "integrity" ? snapshot.status : failureStatus(snapshot.edgeError) });
+      publish({
+        blocks: [], revision: null, totalMatched: null, previous: false,
+        status: snapshot.status === "unauthenticated" || snapshot.status === "integrity"
+          ? snapshot.status
+          : failureStatus(snapshot.edgeError)
+      });
     }
   }
   // Siembra la copia local (solo con el store recién creado y vacío). Queda `provisional` hasta `revalidate()`.
   function seedFirst(seed: CatalogSeed): boolean {
-    if (destroyed || snapshot.blocks.length || (snapshot.status !== "idle" && snapshot.status !== "loading") || seed.page.startOrdinal !== 0 || seed.page.items.length === 0 || seed.page.items.length > blockSize) return false;
-    const block: CatalogBlock = { startOrdinal: 0, items: Object.freeze(seed.page.items.slice()), nextCursor: seed.page.nextCursor, previousCursor: seed.page.previousCursor, resumeCursor: seed.page.resumeCursor, bytes: bytesOf(seed.page.items) };
-    publish({ status: "ready", filters: seed.filters, sort: seed.sort, order: seed.order, queryKey: filtersKey(seed.filters, seed.sort, seed.order), blocks: [block], revision: seed.revision, totalMatched: seed.totalMatched, totalLibrary: seed.totalLibrary, edgeError: null, legacy: null, provisional: true });
+    if (destroyed || snapshot.blocks.length || (snapshot.status !== "idle" && snapshot.status !== "loading") || seed.page.startOrdinal !== 0
+      || seed.page.items.length === 0
+      || seed.page.items.length > blockSize) return false;
+    const block: CatalogBlock = {
+      startOrdinal: 0, items: Object.freeze(seed.page.items.slice()), nextCursor: seed.page.nextCursor,
+      previousCursor: seed.page.previousCursor, resumeCursor: seed.page.resumeCursor, bytes: bytesOf(seed.page.items)
+    };
+    publish({
+      status: "ready", filters: seed.filters, sort: seed.sort, order: seed.order,
+      queryKey: filtersKey(seed.filters, seed.sort, seed.order), blocks: [block], revision: seed.revision,
+      totalMatched: seed.totalMatched, totalLibrary: seed.totalLibrary, edgeError: null, legacy: null, provisional: true
+    });
     return true;
   }
   // Revalida el bloque provisional con PostgreSQL SIN vaciar la Gallery: éxito → bloque vigente (cambie o no); error → se retira la copia y
@@ -318,7 +399,12 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     const gen = generation;
     await run("first", gen, (signal) => api.listBeats(listRequest({}), signal), (page) => applyFirst(page, null, true));
     if (!destroyed && gen === generation && snapshot.provisional) {
-      publish({ blocks: [], revision: null, totalMatched: null, totalLibrary: null, provisional: false, status: snapshot.status === "unauthenticated" || snapshot.status === "integrity" ? snapshot.status : failureStatus(snapshot.edgeError) });
+      publish({
+        blocks: [], revision: null, totalMatched: null, totalLibrary: null, provisional: false,
+        status: snapshot.status === "unauthenticated" || snapshot.status === "integrity"
+          ? snapshot.status
+          : failureStatus(snapshot.edgeError)
+      });
     }
   }
   async function loadLast(): Promise<void> {
@@ -338,7 +424,10 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   async function loadLegacy(offset: number): Promise<void> {
     newGeneration();
     const gen = generation;
-    publish({ status: "loading", blocks: [], revision: null, totalMatched: null, previous: false, filters: DEFAULT_FILTERS, order: "asc", queryKey: filtersKey(DEFAULT_FILTERS, snapshot.sort) });
+    publish({
+      status: "loading", blocks: [], revision: null, totalMatched: null, previous: false, filters: DEFAULT_FILTERS, order: "asc",
+      queryKey: filtersKey(DEFAULT_FILTERS, snapshot.sort)
+    });
     return run("first", gen, (signal) => api.legacyNavigation(offset, snapshot.sort, signal), (page) => {
       const lp = page as CatalogLegacyPage;
       applyFirst(lp, { requestedOffset: lp.requestedOffset, resolution: lp.resolution, resolvedOffset: lp.resolvedOffset });
@@ -350,7 +439,11 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     const gen = generation; const cursor = last.nextCursor; const expect = last.startOrdinal + last.items.length;
     return run("forward", gen, (signal) => api.listBeats(listRequest({ cursor, includeTotal: false }), signal), (page) => {
       const err = validatePage(page, expect, "forward");
-      if (err) { if (err.code === "CURSOR_STALE") { void recoverFromStale(gen); return; } integrityStop({ message: err.message, code: err.code }); return; }
+      if (err) {
+        if (err.code === "CURSOR_STALE") { void recoverFromStale(gen); return; }
+        integrityStop({ message: err.message, code: err.code });
+        return;
+      }
       if (!checkOverlap(page)) return;
       const blocks = evict([...snapshot.blocks, toBlock(page)]);
       publish({ blocks, totalMatched: page.totalMatched ?? snapshot.totalMatched, edgeError: null });
@@ -364,11 +457,21 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
       // "first" devuelve el bloque 0 completo (puede solapar): se deduplica por ordinal exacto.
       const overlapEnd = Math.min(page.startOrdinal + page.items.length, first.startOrdinal);
       const err = validatePage(page, null, "backward");
-      if (err) { if (err.code === "CURSOR_STALE") { void recoverFromStale(gen); return; } integrityStop({ message: err.message, code: err.code }); return; }
+      if (err) {
+        if (err.code === "CURSOR_STALE") { void recoverFromStale(gen); return; }
+        integrityStop({ message: err.message, code: err.code });
+        return;
+      }
       if (!checkOverlap(page)) return;
-      if (page.startOrdinal + page.items.length < first.startOrdinal) { integrityStop({ message: "gap between previous block and resident range", code: "ORDINAL_GAP" }); return; }
+      if (page.startOrdinal + page.items.length < first.startOrdinal) {
+        integrityStop({ message: "gap between previous block and resident range", code: "ORDINAL_GAP" });
+        return;
+      }
       const trimmed: CatalogPage = { ...page, items: page.items.slice(0, Math.max(0, overlapEnd - page.startOrdinal)), nextCursor: null };
-      if (trimmed.items.length === 0) { publish({ blocks: [{ ...first, previousCursor: page.previousCursor }, ...snapshot.blocks.slice(1)] }); return; }
+      if (trimmed.items.length === 0) {
+        publish({ blocks: [{ ...first, previousCursor: page.previousCursor }, ...snapshot.blocks.slice(1)] });
+        return;
+      }
       const blocks = evict([toBlock(trimmed), ...snapshot.blocks]);
       publish({ blocks, edgeError: null });
     });
@@ -383,7 +486,8 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   function observeViewport(input: { firstOrdinal: number; lastOrdinal: number; perViewport: number; prefetchViewports?: number }): void {
     const pv = Math.min(PREFETCH_VIEWPORTS_MAX, Math.max(PREFETCH_VIEWPORTS_MIN, input.prefetchViewports ?? PREFETCH_VIEWPORTS_DEFAULT));
     protectedRange = { start: input.firstOrdinal, end: input.lastOrdinal + 1 };
-    if (snapshot.status !== "ready" || snapshot.provisional || refreshing) return; // sin prefetch con cursores de la copia local ni con los que una actualización va a sustituir
+    // Sin prefetch con cursores de la copia local ni con los que una actualización va a sustituir.
+    if (snapshot.status !== "ready" || snapshot.provisional || refreshing) return;
     const lead = pv * Math.max(1, input.perViewport);
     if (snapshot.hasAfter && input.lastOrdinal + lead >= snapshot.endOrdinal) void loadNext();
     if (snapshot.hasBefore && input.firstOrdinal - lead < snapshot.firstOrdinal) void loadPrevious();
@@ -438,11 +542,15 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
         if (destroyed || gen !== generation) { metrics.discardedLate++; return; }
         if (pages.length && page.revision !== pages[0].revision) return "interrupted";
         pages.push(page); cursor = page.nextCursor;
-      } while (cursor && pages.length < maxBlocks && pages[pages.length - 1].startOrdinal + pages[pages.length - 1].items.length < targetEnd);
+      } while (cursor && pages.length < maxBlocks
+        && pages[pages.length - 1].startOrdinal + pages[pages.length - 1].items.length < targetEnd);
     } catch (error) {
       if (destroyed || gen !== generation || ctrl.signal.aborted) { metrics.discardedLate++; return; }
       if (isCatalogApiError(error) && error.code === "CURSOR_STALE") return "interrupted";
-      if (isCatalogApiError(error) && error.status === 401) { publish({ status: "unauthenticated", edgeError: errorOf(error, "first") }); return; }
+      if (isCatalogApiError(error) && error.status === 401) {
+        publish({ status: "unauthenticated", edgeError: errorOf(error, "first") });
+        return;
+      }
       // Las tarjetas de esta consulta se conservan (siguen siendo lo último confirmado). Sin ellas, o si son de la consulta anterior
       // (esta actualización había tomado el relevo de su carga), el estado de error normal.
       if (snapshot.blocks.length && !snapshot.previous) return;
@@ -466,7 +574,8 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     /** true si el store arrancó desde la copia local (su revalidación sustituye a la carga inicial). */
     startedFromSeed: () => seededRevalidation !== null || snapshot.provisional,
     itemAt,
-    resolve, loadFirst, seedFirst, revalidate, loadLast, loadResume, loadLegacy, loadNext, loadPrevious, retry, observeViewport, setQuery, setSort, notifyLibraryChanged, teardown,
+    resolve, loadFirst, seedFirst, revalidate, loadLast, loadResume, loadLegacy, loadNext, loadPrevious, retry, observeViewport,
+    setQuery, setSort, notifyLibraryChanged, teardown,
     limits: Object.freeze({ blockSize, maxBlocks, maxBytes, maxInflight: MAX_INFLIGHT }),
   });
 }

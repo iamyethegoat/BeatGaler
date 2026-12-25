@@ -123,7 +123,11 @@ export function createGalleryBeatEditor({
   }
 
   // A saved copy keeps the author's files and cover (Galer Cloud refuses too: COPY_READ_ONLY): said here, before asking or sending anything.
-  const refusesCopy = (beatId: string) => { if (!knownDto(beatId)?.copy) return false; setNotice(errorNotice(COPY_READ_ONLY_TEXT)); return true; };
+  const refusesCopy = (beatId: string) => {
+    if (!knownDto(beatId)?.copy) return false;
+    setNotice(errorNotice(COPY_READ_ONLY_TEXT));
+    return true;
+  };
 
   async function replaceAudioByDrop(beatId: string, file: File) {
     if (refusesCopy(beatId)) return;
@@ -134,7 +138,9 @@ export function createGalleryBeatEditor({
     const effects = effectsFor("audio", result);
     if (effects.finishBusy) setBusy(beatId, false, effects.complete);
     if (result.reading === "success") setNotice(result.message ? successNotice(result.message) : null);
-    else if (result.reading === "not-started") setNotice(result.why === "unsupported" ? errorNotice("Only MP3 or WAV files can be dropped here.") : null);
+    else if (result.reading === "not-started") setNotice(result.why === "unsupported"
+      ? errorNotice("Only MP3 or WAV files can be dropped here.")
+      : null);
     else setNotice(errorNotice(`Couldn't replace the audio: ${result.message}`));
     if (effects.refresh) refreshAfterMutation();
   }
@@ -153,8 +159,10 @@ export function createGalleryBeatEditor({
     finally { if (effects.finishBusy) setBusy(beatId, false, effects.complete === true); }
   }
 
-  return { deleteBeat, saveDrawerToCatalog, replaceAudioByDrop, replaceArtworkByDrop, rateBeat,
-    ...createGalleryCopies({ mutations, knownDto, setDrawer, setNotice, refresh: refreshAfterMutation }) };
+  return {
+    deleteBeat, saveDrawerToCatalog, replaceAudioByDrop, replaceArtworkByDrop, rateBeat,
+    ...createGalleryCopies({ mutations, knownDto, setDrawer, setNotice, refresh: refreshAfterMutation })
+  };
 }
 
 type WebDrawerRequest = Parameters<WebDrawerSave>[0];
