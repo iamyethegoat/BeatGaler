@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { getBeatGalerPlanCatalog, type BeatGalerPlanDefinition } from "../../auth/webSession";
+import { getBeatGalerPlanCatalog } from "../../auth/accountApi";
+import type { BeatGalerPlanDefinition } from "../../auth/accountTypes";
 import { planPrice } from "../../billing/billingPresentation";
 
 /** One line per plan, with the prices the app sells at. They are asked for when the visitor gets near; without an answer nothing is shown. */

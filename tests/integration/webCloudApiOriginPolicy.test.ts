@@ -72,7 +72,7 @@ describe("Web Cloud API origin policy", () => {
     const fetchSpy = vi.fn(async () => new Response("{}", { status: 500 }));
     vi.doMock("../../src/platform", () => ({ platform: { kind: "web", external: {}, account: {} } }));
     window.fetch = fetchSpy as unknown as typeof window.fetch;
-    window.localStorage.setItem(API_KEY, "https://desktop-7l93a0j.tailabe8ff.ts.net");
+    window.localStorage.setItem(API_KEY, "https://old-cloud.example.test");
     const session = await import("../../src/features/auth/webSession");
     const proxy = `${window.location.origin}/beatgaler-api`;
     expect(await session.resolveBeatGalerCloudApi()).toBe(proxy);

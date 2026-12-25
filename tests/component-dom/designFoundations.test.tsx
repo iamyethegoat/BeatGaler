@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { Button, Close, GlassObject, Menu, Overlay } from "../../src/design-system/components";
-import { AuthField, AuthNote, SubmitButton } from "../../src/features/auth/authEntryParts";
+import { AuthField, AuthNote, SubmitButton } from "../../src/features/auth/entry/entryParts";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

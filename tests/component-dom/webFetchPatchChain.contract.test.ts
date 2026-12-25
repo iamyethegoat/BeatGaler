@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WEB_CSRF_SESSION_KEY } from "../../src/lib/webCsrfToken";
 
 const CSRF_COOKIE = "__Host-beatgaler_csrf";
-const REMOTE_HOST = "desktop-7l93a0j.tailabe8ff.ts.net";
 
 type Call = { input: RequestInfo | URL; init: RequestInit | undefined };
 let cookieHeader = "";
@@ -38,7 +37,6 @@ beforeEach(async () => {
   Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
   nativeResponses = [];
   native = vi.fn(async () => (nativeResponses.shift() ?? (() => json(200, { ok: true })))());
-  vi.spyOn(console, "warn").mockImplementation(() => {});
   await installLikeProduction();
 });
 
@@ -133,6 +131,19 @@ describe("cadena de parches de fetch (orden de producción)", () => {
     expect(c.init?.credentials).toBe("include");
   });
 
+  it("la cookie se descodifica y basta aunque sessionStorage falle", async () => {
+    cookieHeader = `otra=1; ${CSRF_COOKIE}=a%2Fb`;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("sin sitio"); });
+    await window.fetch(`${origin()}/beatgaler-api/x`, { method: "POST" });
+    expect(hdr(calls()[0], "X-BeatGaler-CSRF")).toBe("a/b");
+  });
+
+  it("el cuerpo de un 403 de la API sigue entero para quien llamó", async () => {
+    nativeResponses = [() => json(403, { code: "FORBIDDEN", error: "No." })];
+    const r = await window.fetch(`${origin()}/beatgaler-api/x`, { method: "POST" });
+    expect(await r.json()).toEqual({ code: "FORBIDDEN", error: "No." });
+  });
+
   describe("otros orígenes y rutas: ni CSRF ni credenciales ni Client", () => {
     const untouched: Array<[string, string]> = [
       ["Telegram", "https://api.telegram.org/bot1/sendDocument"],
@@ -143,6 +154,8 @@ describe("cadena de parches de fetch (orden de producción)", () => {
       ["http otro puerto del mismo host de la página", "http://localhost:9/other"],
       ["same-origin fuera de /beatgaler-api", "/other/api"],
       ["prefijo parecido sin barra", "/beatgaler-apix/x"],
+      ["dirección imposible", "http://"],
+      ["una computadora cualquiera de una red privada", "https://una-computadora.red-privada.ts.net/auth/x"],
     ];
     it.each(untouched)("POST a %s pasa intacto", async (_n, url) => {
       cookieHeader = `${CSRF_COOKIE}=csrf-A`;
@@ -196,24 +209,13 @@ describe("cadena de parches de fetch (orden de producción)", () => {
       expect(c.init?.credentials).toBeUndefined();
     });
 
-    it("host remoto tailnet (https, cualquier ruta): CSRF sí, Client y credentials no", async () => {
-      cookieHeader = `${CSRF_COOKIE}=csrf-A`;
-      await window.fetch(`https://${REMOTE_HOST}/auth/x`, { method: "POST" });
-      const [c] = calls();
-      expect(hdr(c, "X-BeatGaler-CSRF")).toBe("csrf-A");
-      expect(hdr(c, "X-BeatGaler-Client")).toBeNull();
-      expect(c.init?.credentials).toBeUndefined();
-    });
-
-    it("GET a 127.0.0.1 / host remoto: no recibe nada", async () => {
+    it("GET a 127.0.0.1: no recibe nada", async () => {
       cookieHeader = `${CSRF_COOKIE}=csrf-A`;
       await window.fetch("http://127.0.0.1:4000/health");
-      await window.fetch(`https://${REMOTE_HOST}/health`);
-      for (const c of calls()) {
-        expect(hdr(c, "X-BeatGaler-CSRF")).toBeNull();
-        expect(hdr(c, "X-BeatGaler-Client")).toBeNull();
-        expect(c.init?.credentials).toBeUndefined();
-      }
+      const [c] = calls();
+      expect(hdr(c, "X-BeatGaler-CSRF")).toBeNull();
+      expect(hdr(c, "X-BeatGaler-Client")).toBeNull();
+      expect(c.init?.credentials).toBeUndefined();
     });
   });
 
@@ -232,6 +234,19 @@ describe("cadena de parches de fetch (orden de producción)", () => {
       expect(hdr(calls()[1], "X-BeatGaler-CSRF")).toBe("csrf-new");
       expect(calls()[1].init?.credentials).toBe("include");
       expect(hdr(calls()[1], "X-BeatGaler-Client")).toBe("web");
+    });
+
+    it("el reintento repite el cuerpo y las cabeceras del llamador, sin tocar lo que él pasó", async () => {
+      cookieHeader = `${CSRF_COOKIE}=csrf-old`;
+      nativeResponses = [
+        () => { cookieHeader = `${CSRF_COOKIE}=csrf-new`; return json(403, { code: "CSRF_REQUIRED" }); },
+        () => json(200, {}),
+      ];
+      const init = { method: "POST", body: '{"a":1}', headers: { "Content-Type": "application/json", "Idempotency-Key": "k1" } };
+      await window.fetch(`${origin()}/beatgaler-api/x`, init);
+      expect(calls().map(c => [c.init?.body, hdr(c, "Content-Type"), hdr(c, "Idempotency-Key")]))
+        .toEqual(Array(2).fill(['{"a":1}', "application/json", "k1"]));
+      expect(init.headers).toEqual({ "Content-Type": "application/json", "Idempotency-Key": "k1" });
     });
 
     it("si el segundo intento también es CSRF_REQUIRED, no hay tercero y se devuelve el 403", async () => {
@@ -296,7 +311,7 @@ describe("cadena de parches de fetch (orden de producción)", () => {
       expect(native).toHaveBeenCalledTimes(1);
     });
 
-    it("403 SESSION_EXPIRED en POST: sin reintento y sin degradar", async () => {
+    it("403 SESSION_EXPIRED en POST: sin reintento", async () => {
       cookieHeader = `${CSRF_COOKIE}=csrf-A`;
       nativeResponses = [() => json(403, { code: "SESSION_EXPIRED" })];
       const r = await window.fetch(`${origin()}/beatgaler-api/x`, { method: "POST" });
@@ -309,38 +324,6 @@ describe("cadena de parches de fetch (orden de producción)", () => {
       native.mockRejectedValueOnce(new TypeError("Failed to fetch"));
       await expect(window.fetch(`${origin()}/beatgaler-api/x`, { method: "POST" })).rejects.toThrow("Failed to fetch");
       expect(native).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe("events/ticket", () => {
-    it("403 de /events/ticket (online) se convierte en 200 degradado + evento", async () => {
-      const events: unknown[] = [];
-      const on = (e: Event) => events.push((e as CustomEvent).detail);
-      window.addEventListener("beatgaler:event-sync-status", on);
-      nativeResponses = [() => json(403, { code: "EVENT_FORBIDDEN" })];
-      const r = await window.fetch(`${origin()}/beatgaler-api/events/ticket`);
-      window.removeEventListener("beatgaler:event-sync-status", on);
-      expect(r.status).toBe(200);
-      expect(await r.json()).toEqual({ ok: false, ticket: null, event_sync_status: "degraded", code: "EVENT_FORBIDDEN" });
-      expect(events).toEqual([{ state: "degraded", source: "event_ticket", status: 403, code: "EVENT_FORBIDDEN" }]);
-    });
-
-    it("offline: el 403 de /events/ticket NO se degrada", async () => {
-      Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
-      nativeResponses = [() => json(403, { code: "X" })];
-      const r = await window.fetch(`${origin()}/beatgaler-api/events/ticket`);
-      expect(r.status).toBe(403);
-    });
-
-    it("/events/ticket 200 y 403 en otra ruta no se tocan", async () => {
-      expect((await window.fetch(`${origin()}/beatgaler-api/events/ticket`)).status).toBe(200);
-      nativeResponses = [() => json(403, { code: "X" })];
-      expect((await window.fetch(`${origin()}/beatgaler-api/events/other`)).status).toBe(403);
-    });
-
-    it("/events/ticket de un tercero no se degrada", async () => {
-      nativeResponses = [() => json(403, { code: "X" })];
-      expect((await window.fetch("https://third.example.com/events/ticket")).status).toBe(403);
     });
   });
 

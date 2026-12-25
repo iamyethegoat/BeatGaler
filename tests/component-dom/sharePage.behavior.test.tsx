@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { readBlobAsArrayBuffer } from "../../src/features/audio/mp3Metadata";
 import { SHARE_TEXT, ShareGone, SharePackPage, ShareSkeleton } from "../../src/share/SharePackPage";
 import { createShareApi, type SharePage } from "../../src/share/shareApi";
-import { WEB_SESSION_MARKER_KEY } from "../../src/features/auth/webSessionBootstrap";
+import { WEB_SESSION_MARKER_KEY } from "../../src/lib/sessionMarker";
 import { stubPhoneMedia } from "./phoneMedia";
 import { beat, mp3File, savedFiles, sessionDouble } from "../helpers/shareDoubles";
 
