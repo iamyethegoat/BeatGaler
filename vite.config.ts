@@ -114,6 +114,8 @@ export default defineConfig(async () => ({
   preview: {
     proxy: cloudProxy(),
   },
+  // Every Worker is one classic script. The MP3 encoder carries an import() that only Node uses: it goes inside, not in a file of its own.
+  worker: { rollupOptions: { output: { inlineDynamicImports: true } } },
   build: {
     // Web transport dependencies use native BigInt.
     target: "es2020",
