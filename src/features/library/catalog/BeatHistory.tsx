@@ -18,6 +18,7 @@ import { userAvatar } from "../../social/userAvatar";
 import { CatalogApiError } from "./catalogHttp";
 import type { CatalogHistoryApi, HistoryChanged, HistoryDetail, HistoryPage, HistoryRestoreResult } from "./catalogHistoryApi";
 import type { CatalogMediaClient, MediaGrant, MediaLease } from "./catalogMediaClient";
+import "./beatHistory.css";
 
 export interface BeatHistoryPorts {
   /** Without `restore` nothing offers to restore. */

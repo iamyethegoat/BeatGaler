@@ -13,9 +13,18 @@
 .bg-card img { -webkit-user-drag: none; }
 .bg-card[data-selectable]:not([data-selected]) .bg-card-cover > div:first-child { opacity: .55; }
 
+/* A touch screen has no pointer to bring the play symbol out. */
+@media (hover: none), (pointer: coarse) {
+  .bg-product-gallery [data-beat-artwork-id][aria-label^="Play"]::after { content: "▶"; position: absolute; left: 8px; bottom: 8px; width: 32px; height: 32px;
+    display: grid; place-items: center; border: 1px solid #ffffff42; border-radius: 50%; background: #000a; color: #fff; font-size: 12px; pointer-events: none;
+    }
+}
+
 /* Title: the prototype's name, as a real button so the keyboard reaches it. */
-.bg-card .bg-card-title { min-width: 0; height: 20px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bg-card .bg-card-title:focus-visible, .bg-card .bg-card-more:focus-visible, .bg-card .bg-card-tags:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 1px; border-radius: 6px; }
+.bg-card .bg-card-title { min-width: 0; height: 20px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left;
+  cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bg-card .bg-card-title:focus-visible, .bg-card .bg-card-more:focus-visible, .bg-card .bg-card-tags:focus-visible { outline: 2px solid var(--bg-ring);
+  outline-offset: 1px; border-radius: 6px; }
 .bg-card .bg-card-more:disabled { visibility: hidden; }
 .bg-card .bg-card-tags[data-hidden-tags]:not([data-hidden-tags="[]"]) { cursor: pointer; }
 /* What only shows under the pointer also shows for the keyboard. */
@@ -23,39 +32,41 @@
 
 /* Upload in progress / finished: the mark takes the place of the play symbol. */
 @keyframes beatgaler-upload-spin { to { transform: rotate(360deg); } }
-@keyframes beatgaler-upload-success { 0% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; } 28% { transform: translateY(-3px) scale(1.08) rotate(8deg); opacity: 1; } 100% { transform: translateY(34px) scale(.82) rotate(20deg); opacity: 0; } }
+@keyframes beatgaler-upload-success { 0% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; }
+28% { transform: translateY(-3px) scale(1.08) rotate(8deg); opacity: 1; } 100% { transform: translateY(34px) scale(.82) rotate(20deg); opacity: 0; } }
 @keyframes beatgaler-upload-glow { 0% { opacity: 0; } 25% { opacity: .52; } 100% { opacity: 0; } }
 .bg-card[data-busy] .bg-card-cover > .bg-icon, .bg-card[data-busy] .bg-card-cover::after { display: none; }
-.bg-card-busy { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; pointer-events: none; background: rgba(0, 0, 0, .66); backdrop-filter: blur(1.5px); -webkit-backdrop-filter: blur(1.5px); transition: background-color var(--bg-normal) var(--bg-ease); }
+.bg-card-busy { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  background: rgba(0, 0, 0, .66); backdrop-filter: blur(1.5px); -webkit-backdrop-filter: blur(1.5px);
+  transition: background-color var(--bg-normal) var(--bg-ease); }
 .bg-card-busy[data-state="done"] { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
-.bg-card-busy-glow { position: absolute; inset: 0; background: color-mix(in srgb, var(--bg-green) 26%, transparent); animation: beatgaler-upload-glow 900ms cubic-bezier(.22, .8, .2, 1) forwards; }
+.bg-card-busy-glow { position: absolute; inset: 0; background: color-mix(in srgb, var(--bg-green) 26%, transparent);
+  animation: beatgaler-upload-glow 900ms cubic-bezier(.22, .8, .2, 1) forwards; }
 .bg-card-busy-mark { width: 44px; height: 44px; background: var(--bg-text-1); will-change: transform, opacity;
-  -webkit-mask: url("../../../assets/upload-status/upload-symbol.png") center / contain no-repeat; mask: url("../../../assets/upload-status/upload-symbol.png") center / contain no-repeat;
+  -webkit-mask: url("../../../assets/upload-status/upload-symbol.png") center / contain no-repeat;
+    mask: url("../../../assets/upload-status/upload-symbol.png") center / contain no-repeat;
   animation: beatgaler-upload-spin 1.15s linear infinite; }
 .bg-card-busy-mark[data-done] { background: var(--bg-green); animation: beatgaler-upload-success 900ms cubic-bezier(.2, .78, .22, 1) forwards; }
 
 /* Files dragged over the card. Green = image (new cover), yellow = audio (replace), as the tokens say. */
 .bg-card[data-drop="image"] .bg-card-cover { box-shadow: 0 0 0 2px var(--bg-green); }
 .bg-card[data-drop="audio"] .bg-card-cover { box-shadow: 0 0 0 2px var(--bg-yellow); }
-.bg-card-drop { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; padding: 8px; text-align: center; font-size: 12px; font-weight: 600; color: var(--bg-text-1); background: color-mix(in srgb, var(--bg-green) 22%, rgba(0, 0, 0, .5)); pointer-events: none; }
+.bg-card-drop { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; padding: 8px; text-align: center;
+  font-size: 12px; font-weight: 600; color: var(--bg-text-1); background: color-mix(in srgb, var(--bg-green) 22%, rgba(0, 0, 0, .5)); pointer-events: none; }
 
 /* The beat has its DAW project: the green box, after the stars (as before the design port). */
 .bg-card-project { width: 13px; height: 13px; margin-left: 6px; flex: none; object-fit: contain; }
 /* On the light page the pale green box needs an edge to be seen. */
-:root[data-theme="light"] .bg-card-project { filter: saturate(1.4) brightness(.85) drop-shadow(0 0 .6px rgba(0, 0, 0, .6)) drop-shadow(0 1px 1.5px rgba(0, 0, 0, .25)); }
+:root[data-theme="light"] .bg-card-project { filter: saturate(1.4) brightness(.85) drop-shadow(0 0 .6px rgba(0, 0, 0, .6)) drop-shadow(0 1px 1.5px rgba(0, 0,
+  0, .25)); }
 
-/* Ola 6: a friend's beat shared with me: MY stars (everyone rates for themselves, owner's decision 2026-12-19), then its owner's face, small. */
+/* A friend's beat shared with me: MY stars (everyone rates for themselves, owner's decision 2026-12-19), then its owner's face, small. */
 .bg-card-owner { width: 16px; height: 16px; flex: none; border-radius: 50%; object-fit: cover; box-shadow: var(--bg-edge); }
 .bg-card-line > .bg-card-owner { width: 14px; height: 14px; margin-left: 6px; }
 
 /* Marks over the cover: HQ, a conflict to resolve, a failed upload with its diagnostic. */
-.bg-card-hq { position: absolute; right: 8px; top: 8px; z-index: 3; height: 18px; padding: 0 6px; border-radius: var(--bg-r-pill); display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; color: var(--bg-text-1); background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); pointer-events: none; }
+.bg-card-hq { position: absolute; right: 8px; top: 8px; z-index: 3; height: 18px; padding: 0 6px; border-radius: var(--bg-r-pill); display: inline-flex;
+  align-items: center; font-size: 11px; font-weight: 600; color: var(--bg-text-1); background: var(--bg-glass-float);
+  backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); pointer-events: none; }
 
-/* Card menus: the system's Menu, placed where the pointer or the «···» is. An entry that is not available yet is off. */
-.bg-card-menu { position: fixed; z-index: 9999; }
-
-/* Tag peek: one delayed, anchored reveal of the tags that did not fit. No panel, no layout shift. */
-.bg-card-peek { position: fixed; z-index: 111; pointer-events: none; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 5px; max-height: 48px; overflow: hidden; animation: bg-card-peek-in var(--bg-fast) var(--bg-ease) both; }
-.bg-card-peek[data-keyboard="true"] { animation: none; }
-@keyframes bg-card-peek-in { from { opacity: 0; transform: translateY(2px); } }
-@media (prefers-reduced-motion: reduce) { .bg-card-peek, .bg-card-busy-mark, .bg-card-busy-glow { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .bg-card-busy-mark, .bg-card-busy-glow { animation: none; } }

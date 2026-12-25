@@ -7,8 +7,6 @@ import type { MenuItem } from "../design-system/components";
 import type { AudioClock } from "../hooks/useAudio";
 import type { Beat } from "../types";
 import { Artwork } from "./ui";
-import "../design-system/tokens.css";
-import "../design-system/system.css";
 import "./player.css";
 
 export type PlaybarAction = Extract<MenuItem, { kind?: "item" }> & { run: () => void };

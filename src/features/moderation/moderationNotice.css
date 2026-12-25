@@ -1,0 +1,3 @@
+/* «Hidden from others» on the owner's own beat or folder, and why. */
+.bgr-hidden { display: inline-flex; align-items: center; color: var(--bg-red); }
+.bg-row-text > small:has(.bgr-detail) { white-space: normal; overflow-wrap: anywhere; }

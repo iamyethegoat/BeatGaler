@@ -21,7 +21,6 @@ import { beatsOf } from "./CatalogFolderHeader";
 import { isCatalogApiError } from "./catalogApi";
 import type { CatalogCoworkApi, SharedFolder } from "./catalogCoworkApi";
 import type { SharedItems } from "./catalogSharedItems";
-import "./folders.css";
 
 const COVERS = 3;
 const MENU: MenuItem[] = [{ id: "open", label: "Open", icon: "folder" }, { id: "leave", label: "Leave", icon: "out", danger: true }];

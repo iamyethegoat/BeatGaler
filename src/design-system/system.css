@@ -1,16 +1,21 @@
 /* BeatGaler — base components of the unified design system. One component per function; every value comes from tokens.css. */
 .bg-root { font: 500 14px/1.4 var(--bg-font); color: var(--bg-text-1); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
-/* A page that is both a design-system root and a `.bg-design` one (Gallery, profile, flows) keeps the system ink: `.bg-design` alone sets the always-dark Landing ink and made light mode white-on-white. */
-.bg-root.bg-design { color: var(--bg-text-1); }
+/* A whole page (Landing, legal texts, Gallery, profile, «Create profile») is `.bg-design`: running text, a little lighter than a piece's. It goes after
+   `.bg-root`, which most of them also are. */
+.bg-design { font: 400 14px/1.5 var(--bg-font-page); color: var(--bg-text-1); -webkit-font-smoothing: antialiased; }
 .bg-root *, .bg-root *::before, .bg-root *::after { box-sizing: border-box; }
 .bg-root.bg-status-center { display: grid; align-content: center; justify-items: center; gap: 16px; text-align: center; }
-.bg-icon { width: 20px; height: 20px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.bg-icon { width: 20px; height: 20px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round;
+  stroke-linejoin: round; }
 .bg-icon[data-solid] { fill: currentColor; stroke: none; }
 
 /* Button: one piece. Variants: normal, primary (white, one per screen), danger, confirm, ghost. `data-float` when it floats over the gallery. */
-.bg-btn { height: var(--bg-h-44); padding: 0 18px; border: 0; border-radius: var(--bg-r-pill); font: inherit; font-weight: 600; color: var(--bg-text-1); background: var(--bg-fill-1);
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; white-space: nowrap; user-select: none; touch-action: manipulation; flex: none;
-  transition: background-color var(--bg-fast) var(--bg-ease), color var(--bg-fast) var(--bg-ease), transform var(--bg-fast) var(--bg-ease), opacity var(--bg-fast) var(--bg-ease); }
+.bg-btn { height: var(--bg-h-44); padding: 0 18px; border: 0; border-radius: var(--bg-r-pill); font: inherit; font-weight: 600; color: var(--bg-text-1);
+  background: var(--bg-fill-1);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; white-space: nowrap; user-select: none;
+    touch-action: manipulation; flex: none;
+  transition: background-color var(--bg-fast) var(--bg-ease), color var(--bg-fast) var(--bg-ease), transform var(--bg-fast) var(--bg-ease),
+    opacity var(--bg-fast) var(--bg-ease); }
 @media (hover: hover) and (pointer: fine) { .bg-btn:hover:not(:disabled) { background: var(--bg-fill-2); } }
 .bg-btn[data-pressed] { transform: scale(.94); }
 .bg-btn:disabled { color: var(--bg-text-off); cursor: default; }
@@ -33,37 +38,50 @@
 .bg-btn[data-variant="bare"] { background: transparent; color: var(--bg-text-2); }
 @media (hover: hover) { .bg-btn[data-variant="bare"]:hover:not(:disabled) { background: var(--bg-fill-2); color: var(--bg-text-1); } }
 .bg-btn:is([data-variant="bare"], [data-variant="ghost"], [data-variant="danger"]):disabled { color: var(--bg-text-off); }
-.bg-btn[data-float] { background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
+.bg-btn[data-float] { background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur);
+  box-shadow: var(--bg-edge), var(--bg-shadow-float); }
 @media (hover: hover) { .bg-btn[data-float]:hover:not(:disabled) { background: var(--bg-glass-float-hover); } }
 .bg-btn[data-float][data-variant="primary"] { background: var(--bg-primary); backdrop-filter: none; }
 .bg-btn[data-tone="youtube"] { color: var(--bg-youtube); }
 a.bg-btn { text-decoration: none; }
 
 /* Sliding pill: a sunk channel and a grey piece that slides. Equal columns, so the piece never has to be measured. */
-.bg-seg { position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: var(--bg-h-44); padding: 4px; border-radius: var(--bg-r-pill); background: var(--bg-well); box-shadow: var(--bg-sunk); user-select: none; }
-.bg-seg > button { position: relative; z-index: 1; min-width: 84px; padding: 0 16px 1px; border: 0; background: none; border-radius: var(--bg-r-pill); font: inherit; font-weight: 600; font-size: 13px; color: var(--bg-text-3); cursor: pointer; transition: color var(--bg-slow) var(--bg-ease); }
+.bg-seg { position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: var(--bg-h-44); padding: 4px;
+  border-radius: var(--bg-r-pill); background: var(--bg-well); box-shadow: var(--bg-sunk); user-select: none; }
+.bg-seg > button { position: relative; z-index: 1; min-width: 84px; padding: 0 16px 1px; border: 0; background: none; border-radius: var(--bg-r-pill);
+  font: inherit; font-weight: 600; font-size: 13px; color: var(--bg-text-3); cursor: pointer; transition: color var(--bg-slow) var(--bg-ease); }
 .bg-seg > button[aria-pressed="true"] { color: #fff; }
 .bg-seg > button:focus-visible { outline-offset: -2px; }
-.bg-seg > i { position: absolute; left: 4px; top: 4px; bottom: 4px; width: calc((100% - 8px) / var(--n)); border-radius: var(--bg-r-pill); background: var(--bg-fill-3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 2px 6px rgba(0, 0, 0, .35); transform: translateX(calc(var(--i) * 100%)); transition: transform var(--bg-slow) var(--bg-ease); }
+.bg-seg > i { position: absolute; left: 4px; top: 4px; bottom: 4px; width: calc((100% - 8px) / var(--n)); border-radius: var(--bg-r-pill);
+  background: var(--bg-fill-3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 2px 6px rgba(0, 0, 0, .35); transform: translateX(calc(var(--i) * 100%));
+  transition: transform var(--bg-slow) var(--bg-ease); }
 .bg-seg[data-size="36"] { height: var(--bg-h-36); }
 .bg-seg[data-size="36"] > button { min-width: 64px; padding: 0 12px 1px; }
 /* Floating: a glass pill whose thumb is the primary colour (white on black, ink on white), as in the study. */
-.bg-seg[data-float] { background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
+.bg-seg[data-float] { background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur);
+  box-shadow: var(--bg-edge), var(--bg-shadow-float); }
 .bg-seg[data-float] > i { background: var(--bg-primary); box-shadow: 0 2px 6px rgba(0, 0, 0, .3); }
 .bg-seg[data-float] > button[aria-pressed="true"] { color: var(--bg-on-primary); }
 
 /* Switch: the same sunk channel; on = the piece turns white. */
-.bg-switch { width: 46px; height: 28px; padding: 0; border: 0; border-radius: var(--bg-r-pill); background: var(--bg-well); box-shadow: var(--bg-sunk); position: relative; cursor: pointer; flex: none; transition: background-color var(--bg-slow) var(--bg-ease); }
-.bg-switch::after { content: ""; position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: rgba(255, 255, 255, .42); box-shadow: 0 2px 5px rgba(0, 0, 0, .45); transition: transform var(--bg-slow) var(--bg-ease), background-color var(--bg-slow) var(--bg-ease); }
+.bg-switch { width: 46px; height: 28px; padding: 0; border: 0; border-radius: var(--bg-r-pill); background: var(--bg-well); box-shadow: var(--bg-sunk);
+  position: relative; cursor: pointer; flex: none; transition: background-color var(--bg-slow) var(--bg-ease); }
+.bg-switch::after { content: ""; position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: rgba(255, 255, 255, .42);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, .45); transition: transform var(--bg-slow) var(--bg-ease), background-color var(--bg-slow) var(--bg-ease); }
 .bg-switch[aria-checked="true"] { background: rgba(255, 255, 255, .2); }
 .bg-switch[aria-checked="true"]::after { transform: translateX(18px); background: #fff; }
 
 /* Menu: transparent glass, the Publisher's shape (16 outside, 12 inside), rows of 40 with a symbol. */
-.bg-menu { color: var(--bg-text-1); width: 240px; padding: 8px; border-radius: var(--bg-r-24); background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu); font-size: 14px; }
-.bg-menu[data-pop] { position: absolute; z-index: 60; transform-origin: var(--origin, top left); animation: bg-menu-in var(--bg-normal) var(--bg-ease) backwards; }
+.bg-menu { color: var(--bg-text-1); width: 240px; padding: 8px; border-radius: var(--bg-r-24); background: var(--bg-glass-menu);
+  backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu);
+  font-size: 14px; }
+.bg-menu[data-pop] { position: absolute; z-index: var(--bg-z-menu); transform-origin: var(--origin, top left);
+  animation: bg-menu-in var(--bg-normal) var(--bg-ease) backwards; }
 @keyframes bg-menu-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
 .bg-menu > h5 { margin: 0; padding: 8px 12px 6px; font-size: 12px; font-weight: 500; color: var(--bg-text-3); }
-.bg-menu > :is(button, a) { text-decoration: none; width: 100%; height: 44px; border: 0; border-radius: var(--bg-r-16); background: transparent; display: flex; align-items: center; gap: 12px; padding: 0 14px; font: inherit; font-weight: 600; color: var(--bg-text-1); text-align: left; cursor: pointer; transition: background-color 120ms var(--bg-ease); }
+.bg-menu > :is(button, a) { text-decoration: none; width: 100%; height: 44px; border: 0; border-radius: var(--bg-r-16); background: transparent; display: flex;
+  align-items: center; gap: 12px; padding: 0 14px; font: inherit; font-weight: 600; color: var(--bg-text-1); text-align: left; cursor: pointer;
+  transition: background-color 120ms var(--bg-ease); }
 .bg-menu > button > .bg-icon { width: 18px; height: 18px; color: var(--bg-text-2); }
 .bg-menu > :is(button, a):hover:not(:disabled), .bg-menu > :is(button, a):focus-visible { background: var(--bg-fill-2); outline: none; }
 .bg-menu > button:disabled, .bg-menu > button:disabled > .bg-icon { color: var(--bg-text-off); cursor: default; }
@@ -71,15 +89,20 @@ a.bg-btn { text-decoration: none; }
 .bg-menu > button[aria-current="true"] { background: var(--bg-fill-3); }
 .bg-menu > button > em { margin-left: auto; font-style: normal; font-size: 12px; font-weight: 500; color: var(--bg-text-3); display: inline-flex; }
 .bg-menu > button > em[data-tone="new"] { color: var(--bg-blue); }
-.bg-menu > button > em > .bg-icon { width: 16px; height: 16px; color: var(--bg-text-1); stroke-width: 2.4; transition: transform var(--bg-slow) var(--bg-ease); }
+.bg-menu > button > em > .bg-icon { width: 16px; height: 16px; color: var(--bg-text-1); stroke-width: 2.4; transition: transform var(--bg-slow) var(--bg-ease);
+  }
 .bg-menu > button > em[data-flip] > .bg-icon { transform: rotate(180deg); }
 .bg-menu > button[data-danger], .bg-menu > button[data-danger] > .bg-icon { color: var(--bg-red); }
 .bg-menu > hr { border: 0; border-top: 1px solid rgba(255, 255, 255, .08); margin: 4px 8px; }
 
 /* Glass object: one container for everything that opens. Radii step down inside: 40 → 24 → 16 → 8. */
-.bg-scrim { position: fixed; inset: 0; z-index: 40; background: var(--bg-scrim); display: grid; place-items: center; animation: bg-fade var(--bg-normal) var(--bg-ease) backwards; }
+.bg-scrim { position: fixed; inset: 0; z-index: var(--bg-z-scrim); background: var(--bg-scrim); display: grid; place-items: center;
+  animation: bg-fade var(--bg-normal) var(--bg-ease) backwards; }
 @keyframes bg-fade { from { opacity: 0; } }
-.bg-object { position: relative; border-radius: var(--bg-r-40); padding: 16px; background: var(--bg-glass-object); backdrop-filter: var(--bg-glass-object-blur); -webkit-backdrop-filter: var(--bg-glass-object-blur); box-shadow: var(--bg-edge-object), var(--bg-shadow-object); max-width: calc(100vw - 32px); }
+@keyframes bg-pulse { 50% { opacity: .35; } }
+.bg-object { position: relative; border-radius: var(--bg-r-40); padding: 16px; background: var(--bg-glass-object);
+  backdrop-filter: var(--bg-glass-object-blur); -webkit-backdrop-filter: var(--bg-glass-object-blur);
+  box-shadow: var(--bg-edge-object), var(--bg-shadow-object); max-width: calc(100vw - 32px); }
 .bg-scrim > .bg-object { animation: bg-object-in var(--bg-slow) var(--bg-ease) backwards; }
 @keyframes bg-object-in { from { opacity: 0; transform: scale(.96) translateY(10px); } }
 .bg-object[data-size="small"] { width: 420px; }
@@ -87,13 +110,15 @@ a.bg-btn { text-decoration: none; }
 .bg-object[data-size="large"] { width: 1020px; }
 .bg-object > .bg-object-close { position: absolute; right: 18px; top: 18px; z-index: 2; }
 .bg-object > .bg-object-tint { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
-.bg-object > .bg-object-tint > i { position: absolute; inset: -120px; background-size: cover; background-position: center; filter: blur(120px) saturate(1.4); opacity: .1; }
+.bg-object > .bg-object-tint > i { position: absolute; inset: -120px; background-size: cover; background-position: center; filter: blur(120px) saturate(1.4);
+  opacity: .1; }
 .bg-object > :not(.bg-object-tint):not(.bg-object-close) { position: relative; }
 .bg-object-title { font-size: 26px; font-weight: 600; letter-spacing: -.4px; line-height: 1.2; margin: 10px 64px 14px 12px; }
 
 /* List and row: picture · text · end. No lines; rows light up under the pointer. */
 .bg-list { background: var(--bg-well-soft); border-radius: var(--bg-r-24); padding: 8px; }
-.bg-row { display: flex; align-items: center; gap: 12px; min-height: var(--bg-h-56); padding: 8px; border-radius: var(--bg-r-16); position: relative; transition: background-color 120ms var(--bg-ease); }
+.bg-row { display: flex; align-items: center; gap: 12px; min-height: var(--bg-h-56); padding: 8px; border-radius: var(--bg-r-16); position: relative;
+  transition: background-color 120ms var(--bg-ease); }
 .bg-row[data-hover]:hover, .bg-row[aria-current="true"] { background: var(--bg-fill-1); }
 .bg-row[data-size="large"] { min-height: 72px; padding: 8px 12px; gap: 16px; }
 .bg-row > img { width: 40px; height: 40px; border-radius: var(--bg-r-8); object-fit: cover; flex: none; }
@@ -101,20 +126,31 @@ a.bg-btn { text-decoration: none; }
 .bg-row[data-size="large"] > img { width: 56px; height: 56px; border-radius: 10px; }
 .bg-row-text { flex: 1; min-width: 0; }
 .bg-row-text > b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bg-row-text > small { display: block; font-size: 12px; font-weight: 500; color: var(--bg-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bg-row-text > small { display: block; font-size: 12px; font-weight: 500; color: var(--bg-text-3); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
 /* A row whose title and note may take two lines each (a long name next to its buttons) instead of being cut on one. */
-.bg-row[data-wrap] .bg-row-text > b, .bg-row[data-wrap] .bg-row-text > small { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.bg-row[data-wrap] .bg-row-text > b, .bg-row[data-wrap] .bg-row-text > small { white-space: normal; overflow-wrap: anywhere; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .bg-row-meta { font-size: 12px; color: var(--bg-text-3); flex: none; }
 .bg-row-meta[data-tone="money"] { color: var(--bg-green); font-weight: 600; font-size: 14px; }
-.bg-row-dot { position: absolute; left: -1px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--bg-blue); box-shadow: 0 0 10px 1px rgba(109, 180, 255, .8); }
+.bg-row-meta[data-tone="done"] { color: var(--bg-green); font-weight: 600; }
+.bg-row-dot { position: absolute; left: -1px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--bg-blue);
+  box-shadow: 0 0 10px 1px rgba(109, 180, 255, .8); }
 .bg-row > .bg-row-remove { opacity: 0; }
 /* In an object its place would read as a crooked margin, and a finger has no hover to bring it out: there it is always in sight. */
 .bg-object .bg-row > .bg-row-remove { opacity: .45; }
 @media (hover: none) { .bg-row > .bg-row-remove { opacity: .45; } }
 .bg-row:hover > .bg-row-remove, .bg-object .bg-row:hover > .bg-row-remove, .bg-row > .bg-row-remove:focus-visible { opacity: 1; }
+/* A row that is a button. */
+button.bg-row { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.bg-row:disabled { cursor: default; }
+button.bg-row:disabled:not([data-busy]) > .bg-row-text { opacity: .45; }
+button.bg-row:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: -2px; }
+button.bg-row[data-size="large"] .bg-row-text > small { white-space: normal; }
 
 /* Field: sunk inside an object, glass when it floats. */
-.bg-field { height: var(--bg-h-44); border-radius: var(--bg-r-16); background: var(--bg-well); box-shadow: var(--bg-sunk); display: inline-flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--bg-text-3); min-width: 0; transition: box-shadow var(--bg-fast) var(--bg-ease); }
+.bg-field { height: var(--bg-h-44); border-radius: var(--bg-r-16); background: var(--bg-well); box-shadow: var(--bg-sunk); display: inline-flex;
+  align-items: center; gap: 10px; padding: 0 14px; color: var(--bg-text-3); min-width: 0; transition: box-shadow var(--bg-fast) var(--bg-ease); }
 .bg-field > input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--bg-text-1); font: inherit; padding: 0; }
 /* Under a finger no text to write is smaller than 16px: iOS would zoom the page when it takes the focus. */
 @media (pointer: coarse) { .bg-field > input { font-size: max(16px, 1em); } }
@@ -123,20 +159,24 @@ a.bg-btn { text-decoration: none; }
 .bg-field > input:-webkit-autofill { -webkit-text-fill-color: var(--bg-text-1); caret-color: var(--bg-text-1); transition: background-color 100000s; }
 .bg-field:focus-within { box-shadow: var(--bg-sunk), inset 0 0 0 1.5px var(--bg-ring); }
 .bg-field[data-pill] { border-radius: var(--bg-r-pill); }
-.bg-field[data-float] { background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-float); }
+.bg-field[data-float] { background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur);
+  box-shadow: var(--bg-edge), var(--bg-shadow-float); }
 .bg-field[data-float]:focus-within { box-shadow: var(--bg-edge), var(--bg-shadow-float), inset 0 0 0 1.5px var(--bg-ring); }
 .bg-field > .bg-btn { margin-right: -10px; }
 .bg-field[data-price] { border-radius: var(--bg-r-pill); padding: 0 18px; gap: 3px; color: var(--bg-green); font-weight: 600; }
 .bg-field[data-price] > input { flex: none; width: 11ch; color: var(--bg-green); font-weight: 600; transition: width var(--bg-slow) var(--bg-ease); }
 .bg-field[data-price] > input::placeholder { color: rgba(95, 208, 138, .55); }
 
-/* Tag chip. The text is centred by weight: lowercase sits low when centred by its box. */
 /* «Beta» beside BeatGaler's name: quiet, the size of the smallest type whatever the size of the name. */
-.bg-brand { margin-right: auto; color: var(--bg-text-1); font-size: 26px; font-weight: 730; letter-spacing: -.085em; line-height: 1; white-space: nowrap; text-decoration: none; }
+.bg-brand { margin-right: auto; color: var(--bg-text-1); font-size: 26px; font-weight: 730; letter-spacing: -.085em; line-height: 1; white-space: nowrap;
+  text-decoration: none; }
 /* On a phone the name goes alone: beside it there is only room for the page's buttons. */
 @media (max-width: 760px) { .bg-brand { font-size: 22px; } .bg-brand > .bg-beta { display: none; } }
-.bg-beta { display: inline-block; margin-left: 8px; padding: 3px 7px 4px; border-radius: var(--bg-r-pill); background: var(--bg-fill-2); color: var(--bg-text-2); font: 600 11px/1 var(--bg-font); letter-spacing: .02em; vertical-align: middle; }
-.bg-chip { height: var(--bg-h-28); padding: 0 12px 1.5px; border-radius: var(--bg-r-pill); background: var(--bg-fill-2); display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; color: var(--bg-text-1); }
+.bg-beta { display: inline-block; margin-left: 8px; padding: 3px 7px 4px; border-radius: var(--bg-r-pill); background: var(--bg-fill-2);
+  color: var(--bg-text-2); font: 600 11px/1 var(--bg-font); letter-spacing: .02em; vertical-align: middle; }
+/* Tag chip. The text is centred by weight: lowercase sits low when centred by its box. */
+.bg-chip { height: var(--bg-h-28); padding: 0 12px 1.5px; border-radius: var(--bg-r-pill); background: var(--bg-fill-2); display: inline-flex;
+  align-items: center; font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; color: var(--bg-text-1); }
 .bg-chip[data-size="20"] { height: 20px; padding: 0 8px 1.5px; font-size: 11px; }
 
 /* State dot: green = public, yellow = other people can see it (cowork, Quick Pack). */
@@ -147,18 +187,24 @@ a.bg-btn { text-decoration: none; }
 
 /* Beat card: name, «···» and stars always (stars on the left); BPM, key and tags only under the pointer. */
 .bg-card { width: 150px; position: relative; text-align: left; }
-.bg-card-cover { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: #161617; cursor: pointer; transition: transform var(--bg-slow) var(--bg-ease), box-shadow var(--bg-slow) var(--bg-ease), opacity var(--bg-normal) var(--bg-ease); }
+.bg-card-cover { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 10px; overflow: hidden;
+  background: var(--bg-cover-empty); cursor: pointer; transition: transform var(--bg-slow) var(--bg-ease), box-shadow var(--bg-slow) var(--bg-ease),
+  opacity var(--bg-normal) var(--bg-ease); }
 .bg-card-cover > img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.bg-card-cover::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, .42); opacity: 0; transition: opacity var(--bg-normal) var(--bg-ease); }
-.bg-card-cover > .bg-icon { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; z-index: 1; color: #fff; opacity: 0; transition: opacity var(--bg-normal) var(--bg-ease); }
+.bg-card-cover::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, .42); opacity: 0;
+  transition: opacity var(--bg-normal) var(--bg-ease); }
+.bg-card-cover > .bg-icon { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; z-index: 1; color: #fff; opacity: 0;
+  transition: opacity var(--bg-normal) var(--bg-ease); }
 .bg-card:hover .bg-card-cover, .bg-card[data-hover] .bg-card-cover { transform: translateY(-3px) scale(1.02); box-shadow: 0 24px 36px -20px #000; }
-.bg-card:hover .bg-card-cover::after, .bg-card[data-hover] .bg-card-cover::after, .bg-card:hover .bg-card-cover > .bg-icon, .bg-card[data-hover] .bg-card-cover > .bg-icon, .bg-card[data-playing] .bg-card-cover > .bg-icon, .bg-card[data-playing] .bg-card-cover::after { opacity: 1; }
+.bg-card:hover .bg-card-cover::after, .bg-card[data-hover] .bg-card-cover::after, .bg-card:hover .bg-card-cover > .bg-icon,
+  .bg-card[data-hover] .bg-card-cover > .bg-icon, .bg-card[data-playing] .bg-card-cover > .bg-icon, .bg-card[data-playing] .bg-card-cover::after { opacity: 1; }
 .bg-card-name { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 13px; font-weight: 600; }
 .bg-card-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bg-card-more { margin-left: auto; width: 24px; height: 20px; padding: 0; border: 0; background: none; border-radius: 6px; color: var(--bg-text-3); font: inherit; letter-spacing: 1px; cursor: pointer; flex: none; }
+.bg-card-more { margin-left: auto; width: 24px; height: 20px; padding: 0; border: 0; background: none; border-radius: 6px; color: var(--bg-text-3);
+  font: inherit; letter-spacing: 1px; cursor: pointer; flex: none; }
 @media (hover: hover) { .bg-card-more:hover { color: var(--bg-text-1); background: var(--bg-fill-1); } }
 .bg-card-line { display: flex; align-items: center; height: 18px; margin-top: 1px; }
-.bg-stars { display: inline-flex; align-items: center; gap: 2px; color: #fff; }
+.bg-stars { display: inline-flex; align-items: center; gap: 2px; color: var(--bg-stars); }
 .bg-stars svg { width: 11px; height: 11px; fill: currentColor; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; opacity: .88; }
 .bg-stars svg[data-off] { opacity: .18; }
 /* Clickable stars (every card of the Gallery: mine rate the beat, a shared one my own stars) look exactly the same. */
@@ -173,16 +219,19 @@ a.bg-btn { text-decoration: none; }
 .bg-card:hover .bg-card-meta, .bg-card[data-hover] .bg-card-meta, .bg-card:hover .bg-card-tags, .bg-card[data-hover] .bg-card-tags { opacity: 1; }
 .bg-card-sub { font-size: 12px; color: var(--bg-text-3); margin-top: 1px; display: flex; align-items: center; gap: 6px; height: 18px; }
 /* Selection: a circle on each cover; the ones not chosen dim. */
-.bg-card[data-selectable] .bg-card-cover::before { content: ""; position: absolute; left: 8px; top: 8px; z-index: 2; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .9), 0 2px 8px rgba(0, 0, 0, .5); background: rgba(0, 0, 0, .25); }
+.bg-card[data-selectable] .bg-card-cover::before { content: ""; position: absolute; left: 8px; top: 8px; z-index: 2; width: 24px; height: 24px;
+  border-radius: 50%; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .9), 0 2px 8px rgba(0, 0, 0, .5); background: rgba(0, 0, 0, .25); }
 .bg-card[data-selectable]:not([data-selected]) .bg-card-cover > img { opacity: .55; }
-.bg-card[data-selectable][data-selected] .bg-card-cover::before { box-shadow: 0 2px 8px rgba(0, 0, 0, .5); background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 12.5l3.2 3.2L17 9' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.bg-card[data-selectable][data-selected] .bg-card-cover::before { box-shadow: 0 2px 8px rgba(0, 0, 0, .5);
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 12.5l3.2 3.2L17 9' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 .bg-card[data-selectable] .bg-card-cover { transform: none !important; box-shadow: none !important; }
 .bg-card[data-selectable] .bg-card-cover::after, .bg-card[data-selectable] .bg-card-cover > .bg-icon { display: none; }
 
 /* Pile of covers: folders and Quick Packs are the beat card with a pile instead of one cover. */
 .bg-pile { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; background: none; cursor: pointer; }
 /* At rest the covers sit almost straight; with the mouse over the card (or a Quick Pack's row) the two behind open like a fan and the top one straightens. */
-.bg-pile > img { position: absolute; inset: 6%; width: 88%; height: 88%; object-fit: cover; border-radius: 10px; background: var(--bg-page); box-shadow: 0 10px 22px -10px #000; transition: transform var(--bg-slow) var(--bg-ease); }
+.bg-pile > img { position: absolute; inset: 6%; width: 88%; height: 88%; object-fit: cover; border-radius: 10px; background: var(--bg-page);
+  box-shadow: 0 10px 22px -10px #000; transition: transform var(--bg-slow) var(--bg-ease); }
 .bg-pile > img:nth-last-child(3) { transform: translateX(-4%) rotate(-5deg); }
 .bg-pile > img:nth-last-child(2) { transform: translateX(4%) rotate(5deg); }
 .bg-pile > img:last-child { transform: rotate(-2deg); }
@@ -194,13 +243,12 @@ a.bg-btn { text-decoration: none; }
   .bg-root *, .bg-root *::before, .bg-root *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; }
 }
 
-/* Light: the few places where a value was white by design. */
-/* Light: a solid ink button (Play, Save) casts the same soft shadow as the glass float buttons; on dark the page itself is the shadow. */
+/* Light: the few places where a value was white by design. A solid ink button (Play, Save) casts the same soft shadow as the glass float buttons; on dark the
+   page itself is the shadow. */
 :root[data-theme="light"] .bg-btn[data-variant="primary"]:not(:disabled) { box-shadow: var(--bg-shadow-float); }
-:root[data-theme="light"] .bg-seg > i { background: #16161a; box-shadow: 0 2px 6px rgba(40, 50, 80, .3); }
+:root[data-theme="light"] .bg-seg > i { background: var(--bg-text-1); box-shadow: 0 2px 6px rgba(40, 50, 80, .3); }
 :root[data-theme="light"] .bg-switch::after { background: #fff; }
-:root[data-theme="light"] .bg-switch[aria-checked="true"] { background: #16161a; }
-:root[data-theme="light"] .bg-stars { color: #16161a; }
+:root[data-theme="light"] .bg-switch[aria-checked="true"] { background: var(--bg-text-1); }
 :root[data-theme="light"] .bg-menu > hr { border-top-color: rgba(22, 22, 26, .08); }
 :root[data-theme="light"] .bg-card-cover, :root[data-theme="light"] .bg-pile > img { box-shadow: 0 18px 34px -18px rgba(40, 50, 80, .45); }
 :root[data-theme="light"] .bg-card-cover { background: #dfe2e8; }

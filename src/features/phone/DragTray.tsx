@@ -1,8 +1,8 @@
 // Phone: the tray of folders that comes down while a beat is carried (useBeatDrag marks the root). Its chips are drop places like
-// the piles of the Gallery (`data-folder-card`), plus «New folder» (`data-new-folder`). Styles: phone-drag.css.
+// the piles of the Gallery (`data-folder-card`), plus «New folder» (`data-new-folder`). Styles: drag-tray.css.
 import { Icon } from "../../design-system/components";
 import type { useGalleryFolders } from "../library/catalog/useGalleryFolders";
-import "./phone-drag.css";
+import "./drag-tray.css";
 
 /** As many folders as two rows hold beside «New folder»; the rest are one tap away in «Add to folder». */
 const CHIPS = 7;

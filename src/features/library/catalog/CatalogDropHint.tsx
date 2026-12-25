@@ -1,8 +1,6 @@
 // The notice shown while a file is dragged over the gallery, away from any beat: dropping it there adds a new beat.
 import { Icon } from "../../../design-system/components";
-import "../../../design-system/tokens.css";
-import "../../../design-system/system.css";
-import "../../../components/objects.css";
+import "./dropHint.css";
 
 export function CatalogDropHint({ bottom, onBeats }: { bottom: number; /** Whether dropping on a beat does something too. */ onBeats: boolean }) {
   return (

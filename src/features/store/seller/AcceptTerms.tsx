@@ -5,7 +5,6 @@ import { FormStatus } from "../../../components/settingsParts";
 import { Button } from "../../../design-system/components";
 import { usePageReturn } from "../../../lib/pageReturn";
 import { paidBy, sellerErrorText, type Seller, type SellerApi, type SellerStatus } from "./sellerApi";
-import "./selling.css";
 
 export function TermsBox({ accepted, onChange, name }: { accepted: boolean; onChange: (accepted: boolean) => void; /** Absent while it is still being written over the box. */ name?: string }) {
   return <label className="bgst-check bgsl-accept"><input type="checkbox" checked={accepted} onChange={(event) => onChange(event.target.checked)} />

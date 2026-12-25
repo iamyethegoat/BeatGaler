@@ -1,18 +1,18 @@
 // Phone: the menu of a beat. Held, the card lifts off the Gallery over a blurred veil, as large as the menu under it leaves room for;
 // from its «···» the menu hangs there and nothing lifts. A finger that moves after the lift takes the card with it: the drag asks
-// for it (`takeLift`) and from then on the card follows the finger, small, until it is let go. Styles: phone-drag.css.
+// for it (`takeLift`) and from then on the card follows the finger, small, until it is let go. Styles: phone-hold.css.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cloneDrawn } from "../../design-system/cloneDrawn";
 import { leave, still } from "../../design-system/phoneLayers";
 import type { BeatDragPicture } from "../library/catalog/useBeatDrag";
-import "./phone-drag.css";
+import "./phone-hold.css";
 
 const PAD = 12;
 /** The lifted card: a little larger than in the grid, or as small as the menu under it needs. */
 const LIFT_MIN = .45, LIFT_MAX = 1.04;
 const DRAG_SCALE = .78;
-/** phone-drag.css: --hold-move. */
+/** phone-hold.css: --hold-move. */
 const LEAVE_MS = 320;
 
 /** When what leaves has finished moving (at once, without motion). */

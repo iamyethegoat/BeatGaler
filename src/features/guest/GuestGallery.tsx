@@ -24,9 +24,7 @@ import { GalleryHeader } from "../design/GALLERY/GalleryChrome";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { Brand } from "../../design-system/Brand";
 import { Button, GlassObject } from "../../design-system/components";
-import "../library/catalog/catalog-gallery.css";
 import { PhonePlayer } from "../phone/PhonePlayer";
-import "../phone/phone-gallery.css";
 
 const noop = () => {};
 const metaOf = (beat: Beat): GuestBeatMeta => ({

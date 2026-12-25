@@ -1,0 +1,20 @@
+/* Tags are written: a sunk box with the chosen tags and the text being typed, and a few suggestions below. */
+.bgo-tags { display: grid; gap: 12px; }
+.bgo-tags-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 48px; padding: 10px 12px; border-radius: var(--bg-r-16);
+  background: var(--bg-well); box-shadow: var(--bg-sunk); cursor: text; transition: box-shadow var(--bg-fast) var(--bg-ease); }
+.bgo-tags-box:focus-within { box-shadow: var(--bg-sunk), inset 0 0 0 1.5px var(--bg-ring); }
+.bgo-tags-box[data-invalid] { box-shadow: var(--bg-sunk), inset 0 0 0 1.5px var(--bg-red); }
+.bgo-tags-box > input { flex: 1; min-width: 140px; height: 28px; padding: 0 4px; background: none; border: 0; outline: 0; color: var(--bg-text-1);
+  font: inherit; }
+@media (pointer: coarse) { .bgo-tags-box > input { font-size: 16px; } }
+.bgo-tags-box > input::placeholder { color: var(--bg-text-3); }
+.bgo-tags .bg-chip { border: 0; font-family: inherit; cursor: pointer; gap: 6px; }
+.bgo-tags .bg-chip > .bg-icon { width: 10px; height: 10px; opacity: .6; }
+/* The label is trimmed to its capital height and centred in the pill, whatever the font's own spacing (the system's chip lifts it 1.5px);
+   the + of a suggestion sits on the right, like the × of a chosen tag. */
+.bgo-tags .bg-chip { padding: 0 10px 0 12px; }
+.bgo-tags .bg-chip > span { display: block; text-box: trim-both cap alphabetic; }
+.bgo-tags-ideas { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px; }
+.bgo-tags-ideas > .bg-chip { background: var(--bg-fill-1); color: var(--bg-text-3);
+  transition: color var(--bg-fast) var(--bg-ease), background-color var(--bg-fast) var(--bg-ease); }
+.bgo-tags-ideas > .bg-chip:hover { background: var(--bg-fill-2); color: var(--bg-text-1); }

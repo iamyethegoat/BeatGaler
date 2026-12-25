@@ -29,7 +29,6 @@ import type { ReportSubject } from "../moderation/ReportObject";
 import ProfileSendBeat, { useProfileSend } from "./ProfileSendBeat";
 import { BeatStore } from "../store/buy/BeatStore";
 import "./publicProfile.css";
-import "../phone/phone-gallery.css"; // the phone look of this same page, also for someone who never opened a Gallery
 
 const VisitorReportObject = lazy(() => import("../moderation/VisitorReportObject"));
 

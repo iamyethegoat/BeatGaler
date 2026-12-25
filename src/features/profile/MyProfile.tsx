@@ -15,8 +15,6 @@ import { LookPieces, useLookDraft, type LookDraft } from "../looks/LookEditor";
 import { ProfileLook } from "../looks/ProfileLook";
 import { PlanTags, type PlanTag } from "./PlanTags";
 import type { LooksApi, LooksMe } from "../looks/looksApi";
-import "../../components/objects.css";
-import "../looks/looks.css";
 import "./profile.css";
 
 /** The shape of an @ (the server's own rule): 3–20 of a–z, 0–9, dot and _, no dot at the ends and no two dots together. */

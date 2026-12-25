@@ -12,12 +12,6 @@ import { useSocialView } from "../../social/socialView";
 import type { CatalogOrder } from "../../library/catalog/catalogApi";
 import type { Beat } from "../../../types";
 // The page's styles come here, after every control's own, as they always did (GalleryHeader takes the same files).
-import "../shared/tokens.css";
-import "./gallery.css";
-import "./product-gallery.css";
-import "../../../design-system/tokens.css";
-import "../../../design-system/system.css";
-import "../../library/shell/shell.css";
 import { GalleryHeader } from "../../library/shell/GalleryHeader";
 
 export { GalleryHeader };

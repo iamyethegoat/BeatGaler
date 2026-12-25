@@ -198,7 +198,7 @@ export function PointerMenu({ point, items, label, onPick, onClose }: {
       window.removeEventListener("scroll", onClose, true);
     };
   }, [onClose]);
-  return createPortal(<div ref={host} className="bg-root" style={{ position: "fixed", zIndex: 230,
+  return createPortal(<div ref={host} className="bg-root" style={{ position: "fixed", zIndex: "var(--bg-z-pointer-menu)",
     left: Math.max(8, Math.min(point.x, window.innerWidth - 248)),
     top: Math.max(8, Math.min(point.y, window.innerHeight - items.length * 44 - 24)) }}>
     <Menu pop autoFocus label={label} items={items} onPick={id => { onClose(); onPick(id); }} />

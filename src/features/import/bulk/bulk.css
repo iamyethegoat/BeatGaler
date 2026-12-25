@@ -1,6 +1,7 @@
 /* A whole folder of beats: one window, one skeleton for every step (BulkWindow.tsx). */
 .bgu { display: flex; flex-direction: column; height: 420px; max-height: calc(100vh - 80px); }
-.bgu-say { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 20px 12px; }
+.bgu-say { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  padding: 24px 20px 12px; }
 .bgu-say > h2, .bgu-say > p { text-wrap: balance; }
 .bgu-say > h2 { margin: 0; font-size: 34px; line-height: 1.15; font-weight: 600; letter-spacing: -.8px; font-variant-numeric: tabular-nums; }
 .bgu-say > p { margin: 10px 0 0; max-width: 300px; font-size: 14px; line-height: 1.5; color: var(--bg-text-2); }
@@ -20,7 +21,7 @@
 .bgu-shelf { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .bgu .bgu-shelf > .bg-row { min-height: var(--bg-h-48); padding: 4px 6px 4px 12px; content-visibility: auto; contain-intrinsic-size: auto 48px; }
 
-.bgu-pill { position: fixed; z-index: 45; right: 24px; bottom: 24px; }
+.bgu-pill { position: fixed; z-index: var(--bg-z-add); right: 24px; bottom: 24px; }
 .bgu-pill[data-lifted] { bottom: 104px; }
-.bgu-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--bg-yellow); animation: bg-floating-notice-pulse 1.2s var(--bg-ease) infinite; }
+.bgu-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--bg-yellow); animation: bg-pulse 1.2s var(--bg-ease) infinite; }
 @media (prefers-reduced-motion: reduce) { .bgu-bar > i, .bgu-pill-dot { animation: none; transition: none; } }

@@ -3,6 +3,7 @@
 import { Button, List, PriceField, Row, Switch } from "../../../design-system/components";
 import { FILE_NAME, fileWord, LICENSES, missingFiles, type FileClass, type LicenseTier } from "../licenses";
 import type { Prices } from "./prices";
+import "./selling.css"; // the whole producer's side: every one of its screens has these rows or opens one that does
 
 /** «the WAV and stems». */
 const needed = (files: readonly FileClass[]) => files.map((file) => (file === "STEMS" ? "stems" : `the ${file}`)).join(" and ");

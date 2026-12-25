@@ -18,10 +18,6 @@ import { LookEditor } from "./LookEditor";
 import { playLookSound, prepareLookSounds } from "./lookSounds";
 import { PieceReveal, revealGroups, unlockedText, type RevealGroup } from "./PieceReveal";
 import { isLooksError, type LookLayer, type LooksApi, type LooksMe, type LooksPalette, type OwnedPiece } from "./looksApi";
-import "../../design-system/tokens.css";
-import "../../design-system/system.css";
-import "../../components/objects.css";
-import "./looks.css";
 
 export type FlowStep = "wall" | "roll" | "reveal" | "pieces" | "line" | "editor";
 const LINE_MAX = 80;

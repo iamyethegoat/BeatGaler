@@ -1,3 +1,5 @@
+import "./site.css";
+
 export function SiteFooter() {
   return <footer className="lab-site-footer">
     <div className="lab-site-footer-brand"><a href="/">beat galer</a><small>© 2026 BeatGaler</small></div>

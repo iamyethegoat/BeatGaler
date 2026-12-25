@@ -4,8 +4,6 @@
 //  - pick one friend (search) and «Invite <name>»; it waits in their Inbox for seven days.
 //  - who is in: Remove (collaborating) or Cancel (invited, or the open link).
 // Every write carries its own idempotency key (one per action until it succeeds) and, on a grant, If-Match of the version read.
-import "./cowork.css";
-import "../../../components/objects.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Field, GlassObject, Icon, List, Row } from "../../../design-system/components";
 import { successNotice, type Notice } from "../../../lib/notice";
@@ -14,7 +12,8 @@ import type { CatalogCoworkApi, CoworkGrant, CoworkScope } from "../../library/c
 import { actionKeys, socialApi, type SocialApi, type UserCard } from "../socialApi";
 import { loadFriends } from "../send/sendToFriend";
 import { userAvatar } from "../userAvatar";
-import { COWORK_CAN, COWORK_FOLDER_LATER, COWORK_OWNER_ONLY, codeOf, coworkErrorText, type CoworkTargetKind } from "./coworkText";
+import { CoworkCan } from "./CoworkCan";
+import { COWORK_OWNER_ONLY, codeOf, coworkErrorText, type CoworkTargetKind } from "./coworkText";
 
 /** What is shared: one of my folders, as the object's first row shows it (only folders are shared). */
 export interface InviteSubject { kind: Extract<CoworkTargetKind, "FOLDER">; id: string; name: string; image: string | null; note: string }
@@ -126,13 +125,7 @@ export function InviteToCollaborate({ api, subject, social = socialApi(), notify
         })}
         {!matches?.length && <Row hover={false} title={friends ? (friends.length ? "No friends found" : "Add friends in People to invite them") : "Loading friends…"} />}
       </List>
-      <div className="bgc-can">
-        <span>{who} will be able to</span>
-        <ul>
-          {COWORK_CAN.map((line) => <li key={line}><Icon name="check" />{line}</li>)}
-          {subject.kind === "FOLDER" && <li><Icon name="check" /><b>{COWORK_FOLDER_LATER}</b></li>}
-        </ul>
-      </div>
+      <CoworkCan title={`${who} will be able to`} folder={subject.kind === "FOLDER"} />
       {error && <div className="bgc-alert" role="alert">{error}</div>}
       <Button className="bgo-wide" variant="primary" size={48} disabled={!picked || Boolean(busy)} onClick={() => { if (picked) void invite(picked); }}>
         {busy?.startsWith("invite:") ? "Inviting…" : picked ? `Invite ${nameOf(picked)}` : "Invite"}

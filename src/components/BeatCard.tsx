@@ -1,9 +1,6 @@
 // The real BeatCard. Markup and classes are the design system's card (`.bg-card*`, src/design-system), so one set of
 // rules styles the prototype and the product; here live the real behaviours: playback, selection, file drop targets,
 // upload states and the card menus.
-import "../design-system/tokens.css";
-import "../design-system/system.css";
-import "../features/design/shared/beatCard.css";
 import { isBeatCloudUpdateBusy } from "../features/cloud/beatCloudUpdateBusy";
 import { BeatTagRow } from "../features/design/shared/BeatTagRow";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -309,7 +306,7 @@ function BeatCard({
 
       <div className="bg-card-name">
         {showPublic ? <Dot tone="public" /> : shared && <Dot tone="shared" />}
-        <button type="button" className="bg-card-title bg-beat-detail" title={beat.name}
+        <button type="button" className="bg-card-title" title={beat.name}
           // While selecting, the whole card selects: the click goes on to the card.
           onClick={e => { if (selectMode) return; e.stopPropagation(); if (interactive) onEdit(beat); }}>{beat.name}</button>
         <button type="button" ref={node => { dotsRef.current = node; }} className="bg-card-more" aria-label={`More options for ${beat.name}`} disabled={!interactive} onClick={openMenu}>···</button>

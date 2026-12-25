@@ -9,8 +9,6 @@ import { useCatalogVirtualRows, type VirtualRowsMeasure } from "./useCatalogVirt
 import { LEGACY_GO_TO_START_ACTION, LEGACY_UNRESOLVABLE_COPY } from "./catalogNavigation";
 import { LIBRARY_BLOCKED_COPY } from "./catalogComposition";
 import { Button } from "../../../design-system/components";
-import "../../../design-system/tokens.css";
-import "../../../design-system/system.css";
 import "./catalog-gallery.css";
 
 interface CatalogVirtualGalleryProps {

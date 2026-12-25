@@ -1,4 +1,6 @@
 /* The small pages outside the Gallery: "Page not found" and the error screen. The page's colour, the system's type and buttons. */
-.bg-public-note { min-height: 100vh; min-height: 100dvh; padding: 40px; display: flex; flex-direction: column; align-items: flex-start; gap: 16px; background: var(--bg-page); }
+.bg-public-note { min-height: 100vh; min-height: 100dvh; padding: 40px; display: flex; flex-direction: column; align-items: flex-start; gap: 16px;
+  background: var(--bg-page); }
 .bg-public-note > h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.4px; line-height: 1.2; }
-.bg-public-note > pre { margin: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; line-height: 1.6; color: var(--bg-red); }
+.bg-public-note > pre { margin: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; line-height: 1.6; color: var(--bg-red); }
