@@ -13,6 +13,9 @@ if (!config?.ports?.web || !config.envDir) {
 
 const server = await createServer({
   root, mode: 'web', envDir: config.envDir, clearScreen: false, logLevel: 'warn',
+  // Busca las dependencias en todo src (también lo que se carga bajo demanda y los Workers): si no, Vite las descubre a mitad
+  // de uso y recarga la página, que aquí es cortar el sonido o una subida.
+  optimizeDeps: { entries: ['index.html', 'share.html', 'src/**/*.{ts,tsx}'] },
   server: { host: '127.0.0.1', port: config.ports.web, strictPort: true, open: false },
 });
 await server.listen();
