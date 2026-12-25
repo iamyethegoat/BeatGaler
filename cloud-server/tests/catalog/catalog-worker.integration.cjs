@@ -279,6 +279,8 @@ test('cancelar lo ya enviado termina: sin búsqueda en el proveedor el worker ci
   assert.deepEqual((await worker.runOnce()).map((r) => r.outcome), ['done']);
   assert.deepEqual(await seen(uncertain), ['CANCELED', 'RELEASED', 'DISPATCHED', 0], 'plaza libre y evidencia del envío intacta');
   await assert.rejects(ops.putReceipt({ ...uncertain, partKey: 'm0', receipt: { messageId: 5, size: 1000 } }), { code: 'OPERATION_TRANSITION_INVALID' });
+  assert.deepEqual((await worker.runOnce()).map((r) => r.outcome), ['done'], 'el recibo tardío se verifica');
+  assert.deepEqual(await seen(uncertain), ['CANCELED', 'RELEASED', 'VERIFIED', 0], 'queda anotado sin reabrir la operación');
   // (2) sin cancelar, un envío incierto sigue parado para revisión: nunca se cierra solo ni se reenvía
   const open = await start('abierto');
   const jobId = `job-reconcile-${open.operationId}-m0`;
