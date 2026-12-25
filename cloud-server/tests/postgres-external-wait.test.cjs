@@ -237,6 +237,9 @@ test('el worker continúa con las acciones y reintenta el inbox en el ciclo sigu
 async function startServer(t, { nodeEnv, databaseUrl = env.DATABASE_URL }) {
   const serverPath = require.resolve('../server');
   const bootstrapPath = require.resolve('../postgres-bootstrap');
+  // server.js and the billing pieces it starts: both run for real over the doubles.
+  const billingPath = require.resolve('../cloud-billing-boot');
+  const bootPaths = new Set([serverPath, billingPath]);
   const constructed = [];
   const configured = new Map();
   const events = [];
@@ -304,13 +307,13 @@ async function startServer(t, { nodeEnv, databaseUrl = env.DATABASE_URL }) {
   // Las funciones de los demás módulos no hacen nada.
   const inert = new Proxy({}, { get: () => () => {} });
   const original = Module._load;
-  const passthrough = new Set(['./postgres-bootstrap', './postgres-runtime-config', 'node:timers/promises']);
+  const passthrough = new Set(['./postgres-bootstrap', './cloud-billing-boot', './postgres-runtime-config', 'node:timers/promises']);
   t.mock.method(Module, '_load', (id, parent, isMain) => {
     if (parent?.filename === bootstrapPath && id === 'pg') return { Pool: FakePool };
     if (parent?.filename === bootstrapPath && id === './postgres-migrations') {
       return { async applyMigrations() {}, async assertKnownMigrations() {} };
     }
-    if (parent?.filename === serverPath && !passthrough.has(id)) return mocks[id] ?? inert;
+    if (bootPaths.has(parent?.filename) && !passthrough.has(id)) return mocks[id] ?? inert;
     return original(id, parent, isMain);
   });
   t.mock.method(console, 'error', (message, detail) => {
@@ -319,14 +322,14 @@ async function startServer(t, { nodeEnv, databaseUrl = env.DATABASE_URL }) {
   const originalExitCode = process.exitCode;
   t.after(() => {
     process.exitCode = originalExitCode;
-    delete require.cache[serverPath];
+    for (const file of bootPaths) delete require.cache[file];
     for (const [signal, previous] of [['SIGTERM', baseSignal], ['SIGINT', baseInterrupt]]) {
       for (const listener of process.listeners(signal)) {
         if (!previous.includes(listener)) process.removeListener(signal, listener);
       }
     }
   });
-  delete require.cache[serverPath];
+  for (const file of bootPaths) delete require.cache[file];
   require(serverPath);
   return {
     result: await outcome.promise, events, constructed, configured, settings,
