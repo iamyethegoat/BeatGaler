@@ -376,6 +376,24 @@ test('Billing V1 reconciliation repairs only authoritative provider facts and lo
       assert.equal(new Date(row.paid_through).toISOString(), '2026-10-01T00:00:00.000Z');
     });
 
+    await t.test('a user with an open exception is not asked about in every sweep, and seeing it again is not another audit row', async () => {
+      const f = await fixture('sweep_stuck', { local: false });
+      await insertCheckout(pool, { userId: f.userId, checkoutId: 'co_sweep_stuck' });
+      provider.subscriptionsByUser.get(f.userId).push(subFixture({ id: 'sub_sweep_stuck_b', customerId: f.customerId }));
+      const attempts = async sweepId => {
+        await service.runPendingSweep({ limit: 100, sweepId });
+        return (await exceptionRows(pool, f.userId))[0].attempt_count;
+      };
+      assert.equal(await attempts('stuck:1'), 1);
+      assert.equal(await attempts('stuck:2'), 1, 'too soon');
+      await pool.query("UPDATE billing_reconciliation_exceptions SET updated_at=now()-interval '2 minutes' WHERE user_id=$1", [f.userId]);
+      assert.equal(await attempts('stuck:3'), 2);
+      await pool.query("UPDATE billing_reconciliation_exceptions SET updated_at=now()-interval '2 minutes' WHERE user_id=$1", [f.userId]);
+      assert.equal(await attempts('stuck:4'), 2, 'each wait is longer');
+      const audits = (await auditRows(pool, f.userId)).filter(row => row.event_type === 'reconciliation_mismatch');
+      assert.equal(audits.length, 1);
+    });
+
     await t.test('pending sweep applies a replaced checkout paid without its webhook, and keeps two paid ones open for the operator', async () => {
       const replace = (userId, age = '1 hour') => pool.query(`UPDATE billing_checkout_requests
         SET state='EXPIRED',last_error_code='BILLING_CHECKOUT_REPLACED',updated_at=now()-$2::interval WHERE user_id=$1`, [userId, age]);
