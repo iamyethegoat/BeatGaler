@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Button, Row } from "../design-system/components";
 import {
-  deleteBeatGalerAccount, exportBeatGalerAccount, listBeatGalerSessions, regenerateMfaRecoveryCodes,
-  revokeAllBeatGalerSessions, revokeBeatGalerSession, type BeatGalerAccount, type BeatGalerSessionInfo,
-} from "../features/auth/webSession";
+  deleteBeatGalerAccount, exportBeatGalerAccount, listBeatGalerSessions, regenerateMfaRecoveryCodes, revokeAllBeatGalerSessions,
+  revokeBeatGalerSession,
+} from "../features/auth/accountApi";
+import type { BeatGalerAccount, BeatGalerSessionInfo } from "../features/auth/accountTypes";
 import MfaRecoveryCodes, { downloadTextFile } from "./MfaRecoveryCodes";
 import type { CurrentPlan } from "../features/billing/billingPresentation";
 import type { AccountSettings } from "./SettingsAccount";

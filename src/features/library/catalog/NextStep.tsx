@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../../../design-system/components";
 import { errorNotice, type Notice } from "../../../lib/notice";
 import { track } from "../../analytics/analytics";
-import { canEmailAppLink, emailAppLink } from "../../auth/webSession";
+import { canEmailAppLink, emailAppLink } from "../../auth/accountApi";
 
 const FEW_BEATS = 3;
 export const showsNextStep = (beats: number | null) => beats !== null && beats >= 1 && beats <= FEW_BEATS;

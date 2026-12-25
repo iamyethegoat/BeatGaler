@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Button, Icon, List, Row, Segmented } from "../../design-system/components";
 import { Pane } from "../../components/settingsParts";
-import type { BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId } from "../auth/webSession";
+import type { BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId } from "../auth/accountTypes";
 import { track } from "../analytics/analytics";
 import { planFeatures, planIsBest, planLine, planDiscount, planOffer, planPrice, planPriceParts, planStatus, yearlyAvailable } from "./billingPresentation";
 import type { PlansEntry } from "./checkout";

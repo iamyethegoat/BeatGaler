@@ -12,7 +12,7 @@ import { SearchToggle } from "../library/shell/SearchToggle";
 import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
 import { FloatingNotice } from "../../components/FloatingNotice";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../lib/notice";
-import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
+import { hasPossibleWebSession } from "../../lib/sessionMarker";
 import { ProfileAura } from "./ProfileAura";
 import { ProfileLook } from "../looks/ProfileLook";
 import { PlanTags } from "./PlanTags";

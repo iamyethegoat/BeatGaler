@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { Beat } from "../../types";
-import { getBeatGalerAccountInfo } from "../auth/webSession";
+import { getBeatGalerAccountInfo } from "../auth/accountApi";
 import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
 import type { BeatMetadata } from "./publishPlan";
 import { createPublishQueue, type PublishItem, type PublishQueue } from "./publishQueue";

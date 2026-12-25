@@ -4,11 +4,11 @@
 import { useEffect, useState } from "react";
 import { Button, Icon, List, Row, Switch } from "../design-system/components";
 import {
-  beginMfaSetup, changeBeatGalerPassword, confirmBeatGalerEmailChange, disableMfa, disconnectOAuthProvider,
-  enableMfa, getBeatGalerAccountInfo, oauthBeatGalerAccount,
-  reauthenticateBeatGalerPassword, reauthenticateBeatGalerProvider, resendBeatGalerEmailChange, startBeatGalerEmailChange,
-  type BeatGalerAccount, type OAuthProvider,
-} from "../features/auth/webSession";
+  beginMfaSetup, changeBeatGalerPassword, confirmBeatGalerEmailChange, disableMfa, disconnectOAuthProvider, enableMfa,
+  getBeatGalerAccountInfo, oauthBeatGalerAccount, reauthenticateBeatGalerPassword, reauthenticateBeatGalerProvider,
+  resendBeatGalerEmailChange, startBeatGalerEmailChange,
+} from "../features/auth/accountApi";
+import type { BeatGalerAccount, OAuthProvider } from "../features/auth/accountTypes";
 import { BetaLinks } from "../features/billing/BetaLinks";
 import { planStatus } from "../features/billing/billingPresentation";
 import { ProfileLook } from "../features/looks/ProfileLook";

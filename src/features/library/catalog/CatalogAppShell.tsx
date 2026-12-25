@@ -49,7 +49,7 @@ import { useOwnerBeatEdit } from "./useOwnerBeatEdit";
 import { publicProfilePath } from "../../profile/publicProfileApi";
 import { useMyProfile } from "../../profile/useMyProfile";
 import { useOwnerModeration } from "../../moderation/useOwnerModeration";
-import { getBeatGalerAccountInfo } from "../../auth/webSession";
+import { getBeatGalerAccountInfo } from "../../auth/accountApi";
 import { useSharedGallery } from "./useSharedGallery";
 import { useSharedFolders } from "./useSharedFolders";
 import { useGalleryBeatDrag } from "./useGalleryBeatDrag";

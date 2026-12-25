@@ -1,7 +1,8 @@
 // The owner's row in Settings → Account (owner, 23-dic): «Create beta link» makes a personal link, good for one account,
 // and copies it; the list says which ones were used and by whom. Settings mounts it only for the account whose plan says `beta_links`.
 import { useEffect, useState } from "react";
-import { createBeatGalerBetaLink, listBeatGalerBetaLinks, type BeatGalerBetaLink } from "../auth/webSession";
+import { createBeatGalerBetaLink, listBeatGalerBetaLinks } from "../auth/accountApi";
+import type { BeatGalerBetaLink } from "../auth/accountTypes";
 import { Button, Row } from "../../design-system/components";
 import { betaAddress } from "./betaLink";
 

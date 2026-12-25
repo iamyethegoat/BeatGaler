@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactElement } from "react";
 import { captureOAuthReturn } from "../features/auth/oauthReturn";
-import { hasPossibleWebSession } from "../features/auth/webSessionBootstrap";
+import { hasPossibleWebSession } from "../lib/sessionMarker";
 import { parsePublicProfileRoute } from "../features/profile/publicProfileApi";
 import { galleryLocation } from "./galleryLocation";
 import { PublicProfileUnavailable } from "./PublicProfileUnavailable";
