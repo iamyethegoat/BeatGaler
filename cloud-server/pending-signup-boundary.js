@@ -1,49 +1,5 @@
 'use strict';
 
-const SIGNUP_COOKIE = '__Host-beatgaler_signup';
-
-const { isWebClient: webSignupRequest } = require('./session-security');
-
-function appendCookie(res, value) {
-  const previous = res.getHeader?.('Set-Cookie');
-  const values = previous == null ? [] : Array.isArray(previous) ? previous : [previous];
-  res.setHeader('Set-Cookie', [...values, value]);
-}
-
-function signupCookie(req) {
-  if (!webSignupRequest(req)) return null;
-  const part = String(req?.headers?.cookie || '').split(';').map(value => value.trim())
-    .find(value => value.startsWith(`${SIGNUP_COOKIE}=`));
-  if (!part) return null;
-  let raw;
-  try { raw = decodeURIComponent(part.slice(SIGNUP_COOKIE.length + 1)); }
-  catch { return null; }
-  const separator = raw.indexOf('.');
-  if (separator < 1) return null;
-  return { signupId: raw.slice(0, separator), continuationSecret: raw.slice(separator + 1) };
-}
-
-function signupInput(req) {
-  if (webSignupRequest(req)) return signupCookie(req) || { signupId: '', continuationSecret: '' };
-  return {
-    signupId: req?.body?.signup_id ?? '',
-    continuationSecret: req?.body?.continuation_secret ?? '',
-  };
-}
-
-function setSignupCookie(res, result) {
-  const expires = new Date(result.expires_at).getTime();
-  const seconds = Number.isFinite(expires)
-    ? Math.max(60, Math.min(86_400, Math.ceil((expires - Date.now()) / 1000)))
-    : 86_400;
-  const value = encodeURIComponent(`${result.signup_id}.${result.continuation}`);
-  appendCookie(res, `${SIGNUP_COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`);
-}
-
-function clearSignupCookie(res) {
-  appendCookie(res, `${SIGNUP_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
-}
-
 function statusForError(error) {
   const code = String(error?.code || '');
   if (code === 'SIGNUP_RESEND_COOLDOWN' || code === 'SIGNUP_RESEND_LIMIT' || code === 'SIGNUP_CHALLENGE_LOCKED') return 429;
@@ -89,4 +45,4 @@ function publicError(error) {
     code: safeMessages.has(code) ? code : 'SIGNUP_UNAVAILABLE' };
 }
 
-module.exports = { signupCookie, signupInput, setSignupCookie, clearSignupCookie, statusForError, publicError, setRetryAfter };
+module.exports = { statusForError, publicError, setRetryAfter };

@@ -8,7 +8,8 @@ const { normalizeEmail, sha256String, validEmailAsProvided } = require('./auth-h
 const { sessionClientName } = require('./session-client-name');
 const { createAccountRouteGuards } = require('./account-request-adapter');
 const { actorFromRequest, requestSession } = require('./session-authority');
-const { parseCookies, SESSION_COOKIE, CSRF_COOKIE, clearBrowserCookies, isWebClient } = require('./session-security');
+const { clearBrowserCookies, clearSignupCookie, credentialFields, hasWebHeader, isWebClient, setSignupCookie, signupCookie } =
+  require('./account-request-credentials');
 const boundaries = require('./pending-signup-boundary');
 const { createPendingSignupService } = require('./pending-signup-service');
 const { createSignupActivationCoordinator } = require('./signup-activation-coordinator');
@@ -36,7 +37,7 @@ const webClientRequired = Object.freeze({ error: 'Use BeatGaler on the web.', co
 // a session, or starts or finishes a signup; a cookie alone is not enough. This retires Desktop; it is not access
 // control (any client can send the header). The Web always sends it (AccountGate.tsx, authRequest).
 function requireWebHeader(req, res, next) {
-  if (String(req?.headers?.['x-beatgaler-client'] || '').trim().toLowerCase() === 'web') return next();
+  if (hasWebHeader(req)) return next();
   return res.status(403).json(webClientRequired);
 }
 
@@ -53,7 +54,6 @@ const field = (name, max, read, decode = value => value) => ({
 });
 const body = (name, max, read = value => value[name], decode) => field(name, max, req => read(req.body ?? {}), decode);
 const header = (name, max) => field(name, max, req => req.headers[name] ?? '');
-const cookie = name => field(name, 512, req => parseCookies(req)[name] ?? '');
 const password = (name, min = 0) => body(name, 200, b => b[name] ?? '', value => {
   if (value.length < min) invalid(name);
   return value;
@@ -68,20 +68,9 @@ const installation = max => ({
   decode: value => value == null ? null : text('installationId', max, typeof value === 'string' ? value.trim() : value),
 });
 const adoptFlag = { read: req => req.body?.adoptInstallation === true, decode: value => value };
-const early = {
-  authorization: header('authorization', 512),
-  client: header('x-beatgaler-client', 64),
-  csrfHeader: header('x-beatgaler-csrf', 512),
-  installationHeader: field('installationId', 2000, req => {
-    const value = req.headers['x-beatgaler-installation-id'] ?? '';
-    return typeof value === 'string' ? value.trim() : value;
-  }),
-  sessionCookie: cookie(SESSION_COOKIE),
-  csrfCookie: cookie(CSRF_COOKIE),
-};
 const continuation = {
-  signupId: field('signupId', 256, req => boundaries.signupCookie(req)?.signupId ?? '', value => value || invalid('signupId')),
-  continuation: field('continuation', 256, req => boundaries.signupCookie(req)?.continuationSecret ?? '',
+  signupId: field('signupId', 256, req => signupCookie(req)?.signupId ?? '', value => value || invalid('signupId')),
+  continuation: field('continuation', 256, req => signupCookie(req)?.continuationSecret ?? '',
     value => value || invalid('continuation')),
 };
 const registrationBody = {
@@ -143,7 +132,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
     router.post(path, ...guard({
       path,
       ...options,
-      early: { ...early, ...options.early },
+      early: { ...credentialFields, ...options.early },
       reject: (_req, res, error) => rejectInput(path, res, error),
       bodyError: (_req, res, status) => bodyError(path, res, status),
       handler: (req, res) => {
@@ -163,7 +152,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
   async function renderSession(req, res, userId, token, { details, extra } = {}) {
     function ended() {
       if (!details) return security.respondAuthorityError(req, res, { code: 'SESSION_INVALID' });
-      boundaries.clearSignupCookie(res);
+      clearSignupCookie(res);
       return res.json({ ...details, session_required: true });
     }
     const hash = sha256String(token);
@@ -177,7 +166,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
     const record = await sessions.resolve(hash);
     if (record?.user_id !== userId) return ended();
     if (res.destroyed) return;
-    if (details) boundaries.clearSignupCookie(res);
+    if (details) clearSignupCookie(res);
     return security.sendSession(req, res, details ? { ...details, ...payload, account: payload } : { ...payload, ...extra }, token);
   }
 
@@ -187,7 +176,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
       const result = await signup.register({ email: address, usernameBase, password: secret, installationId,
         mailAllowed: deliveryConfigured && !req.beatgalerEmailQuotaUsedUp });
       if (!result.created) return res.status(202).json(signupAccepted);
-      boundaries.setSignupCookie(res, result);
+      setSignupCookie(res, result);
       return res.status(202).json({ ok: true, signup_pending: true, signup_id: result.signup_id,
         status: result.status, expires_at: result.expires_at, challenge_expires_at: result.challenge_expires_at });
     } catch (error) {
@@ -208,7 +197,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
         const active = result.status === 'ACTIVE';
         const details = { ok: true, signup_pending: !active, ...result };
         if (session) return await renderSession(req, res, result.user_id, session.token, { details });
-        if (active) boundaries.clearSignupCookie(res);
+        if (active) clearSignupCookie(res);
         return res.status(name === 'status' || active ? 200 : 202).json(details);
       } catch (error) {
         return signupError(res, error);

@@ -3,7 +3,8 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const express = require('express');
-const { createSessionSecurityRuntime, SESSION_COOKIE } = require('../session-security');
+const { SESSION_COOKIE } = require('../account-request-credentials');
+const { createSessionSecurityRuntime } = require('../session-security');
 const { createSessionAuthority } = require('../session-authority');
 const { sha256String } = require('../auth-helpers');
 const { createMemoryFixture } = require('./helpers/identity-memory.cjs');

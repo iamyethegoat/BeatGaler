@@ -5,12 +5,11 @@ const { performance } = require('node:perf_hooks');
 const { addRoute, actorWithPermit, authorityUnavailable, failure, permitBody, permitHeader,
   sendError, textInput, unavailableCodes,
 } = require('./account-sensitive-http');
+const { flowCookies, setFlowCookie } = require('./account-request-credentials');
 const { decodeProviderIdentity, pgText } = require('./identity-input');
-const { sameHash, secretHash } = require('./oauth-flow-primitives');
+const { FLOW_ID, sameHash, secretHash } = require('./oauth-flow-primitives');
 const { recordError } = require('./error-log');
 
-const COOKIE_PREFIX = '__Host-beatgaler_oauth_';
-const FLOW_ID = /^[A-Za-z0-9_-]{43}$/;
 // The page where the provider's window or tab ends, with the look of the Web's entry and nothing to load. The headers every
 // answer carries allow nothing; this one also allows its own style, by hash.
 const RESULT_STYLE = `:root{color-scheme:dark}
@@ -50,22 +49,6 @@ const MAX_TRACKED_FLOWS = 30_000;
 
 function proveAccountOAuthCookie({ expectedHash, proof }) {
   return typeof proof === 'string' && FLOW_ID.test(proof) && sameHash(secretHash(proof), expectedHash);
-}
-
-function flowCookies(header) {
-  const cookies = new Map();
-  for (const part of (header ?? '').split(';')) {
-    const pair = part.trim();
-    if (!pair.startsWith(COOKIE_PREFIX)) continue;
-    const [id, value, suffix] = pair.slice(COOKIE_PREFIX.length).split('=');
-    if (FLOW_ID.test(id)) cookies.set(id, !cookies.has(id) && suffix === undefined &&
-      typeof value === 'string' && FLOW_ID.test(value) ? value : undefined);
-  }
-  return cookies;
-}
-
-function setFlowCookie(res, id, value, ttl) {
-  res.append('Set-Cookie', `${COOKIE_PREFIX}${id}=${value}; Path=/; Max-Age=${ttl}; HttpOnly; Secure; SameSite=Lax`);
 }
 
 function oauthHeaders(res) {

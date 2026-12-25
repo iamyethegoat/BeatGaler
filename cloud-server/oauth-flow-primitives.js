@@ -2,6 +2,9 @@
 
 const { createHash, timingSafeEqual } = require('node:crypto');
 
+// A flow id, and the secret of its cookie: 32 random bytes in base64url.
+const FLOW_ID = /^[A-Za-z0-9_-]{43}$/;
+
 function randomSecret(randomBytes) {
   const bytes = randomBytes(32);
   if (!Buffer.isBuffer(bytes) || bytes.length !== 32) throw new TypeError('OAuth requires 32 random bytes');
@@ -23,4 +26,4 @@ function remainingMs({ startedAt, now, limitMs }) {
   return Math.max(0, limitMs - Math.max(0, now - startedAt));
 }
 
-module.exports = { randomSecret, secretHash, sameHash, remainingMs };
+module.exports = { FLOW_ID, randomSecret, secretHash, sameHash, remainingMs };

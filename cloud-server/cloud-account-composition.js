@@ -22,15 +22,13 @@ const { createAccountLifecycleRoutes } = require('./account-lifecycle');
 const { startAccountMailWorker } = require('./account-mail-worker');
 const { routerModule } = require('./account-modules-mount');
 const { createSessionAuthority, requestSession } = require('./session-authority');
-const { createSessionSecurityRuntime, clearBrowserCookies, isWebClient, parseCookies, requestHost: sessionRequestHost,
-  SESSION_COOKIE, CSRF_COOKIE } =
-  require('./session-security');
+const { createSessionSecurityRuntime } = require('./session-security');
+const { clearBrowserCookies, credentialFields, isWebClient, requestHost: credentialHost } = require('./account-request-credentials');
 const { createDurableAuthAbuseControls, withTargetConcurrency } = require('./auth-durable-abuse-controls');
 const { deadlineQuery } = require('./identity-transaction');
 const { createAuthAbuseControls } = require('./auth-abuse-controls');
 const { createPublicDeliveryWindow } = require('./identity-account-delivery');
 const { entryAccountPayload } = require('./access-consumer-handlers');
-const { pgText } = require('./identity-input');
 const { formatManualCode } = require('./pending-signup-runtime');
 
 const PUBLIC = 'IPd > IPm > A > S? > CSRF n/a';
@@ -178,7 +176,7 @@ function withinBudget(work, ms) {
 
 function createAccountComposition({
   identity, express, env = {}, pool = null, durableStore, storage, resolveUserPlan, registrationOpen,
-  sesNotifier = null, alert = () => {}, fetchImpl, requestHost = sessionRequestHost,
+  sesNotifier = null, alert = () => {}, fetchImpl, requestHost = credentialHost,
   production = String(env.NODE_ENV || '').trim().toLowerCase() === 'production',
 } = {}) {
   if (!identity?.port || typeof identity.isOpen !== 'function' || identity.isOpen() !== true) {
@@ -247,20 +245,8 @@ function createAccountComposition({
         : res.status(400).json({ error: 'Malformed JSON body.' });
     });
   };
-  const text = (field, max, read) => ({ read, decode: value => pgText(value, { field, max }) });
-  const credentialFields = () => ({
-    authorization: text('authorization', 512, req => req.headers.authorization ?? ''),
-    clientHeader: text('client', 64, req => req.headers['x-beatgaler-client'] ?? ''),
-    csrfHeader: text('csrf', 512, req => req.headers['x-beatgaler-csrf'] ?? ''),
-    installationHeader: text('installationId', 2000, req => {
-      const value = req.headers['x-beatgaler-installation-id'] ?? '';
-      return typeof value === 'string' ? value.trim() : value;
-    }),
-    sessionCookie: text('sessionCookie', 512, req => parseCookies(req)[SESSION_COOKIE] ?? ''),
-    csrfCookie: text('csrfCookie', 512, req => parseCookies(req)[CSRF_COOKIE] ?? ''),
-  });
-  const common = { express, ipQuota, sessionGuard, csrfGuard, parseJson, bodyGuards, credentialFields, clearSession,
-    accounts };
+  const common = { express, ipQuota, sessionGuard, csrfGuard, parseJson, bodyGuards, clearSession,
+    credentialFields: () => credentialFields, accounts };
 
   const { origin, base } = oauthOrigin(env, production);
   const configs = providerConfigs(env, base);

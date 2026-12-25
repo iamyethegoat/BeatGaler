@@ -3,7 +3,7 @@
 const { requiredEnv } = require('./runtime-env');
 const crypto = require('node:crypto');
 const { isIP } = require('node:net');
-const { signupInput } = require('./pending-signup-boundary');
+const { signupInput } = require('./account-request-credentials');
 const { recordError } = require('./error-log');
 
 const APP_LINK_ROUTE = '/auth/email/app-link';
