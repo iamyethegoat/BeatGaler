@@ -308,10 +308,10 @@ test('una subida larga y viva no se toca: mientras su sesión renueve la clave, 
     // Un recibo que costó guardar deja su ticket UNCERTAIN, pero su parte ya no lo está: la otra puede seguir enviándose durante horas.
     lib.session = await openSession(m, lib.userId, webOf('two'));
     const two = await m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { kind: 'IMPORT', metadata: { name: 'Two' },
-      parts: [part('m0', master, 'MASTER', 'MASTER'), part('p0', Buffer.alloc(900, 6), 'PROJECT', 'PROJECT')] } });
+      parts: [part('m0', master, 'MASTER', 'MASTER'), part('a0', Buffer.alloc(900, 6), 'ARTWORK', 'ARTWORK')] } });
     await sendPartDirect(m, lib, two.operationId, 'm0', master);
     await pool.query("UPDATE catalog_transfer_capabilities SET outcome = 'UNCERTAIN', last_error = 'RECEIPT_PERSIST_FAILED' WHERE operation_id = $1", [two.operationId]);
-    await m.direct.issueSendTicket({ ...(await tk(m, lib)), operationId: two.operationId, partKey: 'p0' });
+    await m.direct.issueSendTicket({ ...(await tk(m, lib)), operationId: two.operationId, partKey: 'a0' });
     await age(pool, lib, two.operationId, 3);
     await alive(lib.session.sessionId);
     await sweeps(m, 0);
