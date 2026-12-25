@@ -10,6 +10,7 @@
 // Sin biblioteca POSTGRES, read/deriveWrite cierran y liberan la conexión y responden con resolveContext (404/409).
 // Cada llamador elige solo plazos: statement_timeout y, en las lecturas, un tope total.
 
+const { setTimeout: delay } = require('node:timers/promises');
 const { requireUserId } = require('./contract');
 const { canonicalJson, CatalogAuthorityError, assertNotQuarantined } = require('./authority');
 const { CatalogQueryError } = require('./cursor');
@@ -114,6 +115,17 @@ async function transact(client, begin, timeoutMs, fn) {
   }
 }
 
+// Bloqueo mutuo (40P01) o conflicto de serie (40001): PostgreSQL ya deshizo la transacción entera. Solo para las que no hacen nada más
+// que SQL: `run` se repite completo. Cada intento queda en el registro.
+async function retryDeadlock(run, attempts = 3) {
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await run(); } catch (error) {
+      if (attempt >= attempts || !['40P01', '40001'].includes(error?.detail?.sqlstate ?? error?.code)) throw error;
+      await delay(Math.random() * 50 * attempt);
+    }
+  }
+}
+
 // Transacción corta sobre tablas compartidas entre bibliotecas (cajones y arriendos de sesión): sin biblioteca, cuarentena ni contexto.
 async function sharedTx(pool, variant, fn, { timeoutMs = STATEMENT_TIMEOUT_MS } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw unavailable('POSTGRES_UNAVAILABLE');
@@ -183,4 +195,4 @@ function createLibraryTx({ pool, authority, variant, timeoutMs = STATEMENT_TIMEO
   });
 }
 
-module.exports = { createLibraryTx, sharedTx, PurgeStepError, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS };
+module.exports = { createLibraryTx, sharedTx, retryDeadlock, PurgeStepError, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS };

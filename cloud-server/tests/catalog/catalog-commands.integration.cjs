@@ -467,3 +467,23 @@ test('rename global r4 §6: preview ACTIVE/TRASH, operación por lotes sobre amb
   await pool.query('UPDATE catalog_events SET event_seq = event_seq - 20000 WHERE user_id = $1', [lib.userId]);
   await assertConsistent(pool, lib);
 }));
+
+test('restaurar varios: un nombre ocupado deja fuera ese beat y los demás vuelven (antes el lote entero fallaba y quedaba BLOCKED)', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool); const { cmd, q } = mk(pool);
+  const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
+  await seedBeats(pool, lib, gen(4));
+  const items = ['b0000', 'b0001', 'b0002'].map((beatId) => ({ beatId, expectedVersion: '1' }));
+  await cmd.trashBeats({ ...hdr, idempotencyKey: key(), items });
+  const taken = JSON.parse((await pool.query("SELECT legacy_json FROM catalog_beats WHERE user_id = $1 AND beat_id = 'b0001'", [lib.userId])).rows[0].legacy_json).name;
+  await cmd.patchBeat({ ...hdr, beatId: 'b0003', idempotencyKey: key(), expectedVersion: '1', patch: { name: taken } });
+  const set = await q.createQuerySet({ userId: lib.userId, query: { state: 'TRASH' }, consumer: { id: 't', kind: 'OPERATION' } });
+  while ((await q.stepQuerySet({ userId: lib.userId, setId: set.setId })).status === 'BUILDING');
+  const sel = await cmd.createSelection({ ...hdr, setId: set.setId, sort: 'manual', defaultSelected: true, consumerId: 't' });
+  const op = await cmd.createOperation({ ...hdr, idempotencyKey: key(), kind: 'BULK_RESTORE', selectionId: sel.selectionId, selectionVersion: '0' });
+  let step; do step = await cmd.stepOperation({ ...hdr, operationId: op.operationId }); while (['QUEUED', 'RUNNING'].includes(step.status));
+  assert.equal(step.status, 'PARTIAL');
+  assert.deepEqual((await pool.query('SELECT beat_id, result, detail FROM catalog_operation_batch_items WHERE user_id = $1 AND operation_id = $2 ORDER BY beat_id', [lib.userId, op.operationId])).rows,
+    [{ beat_id: 'b0000', result: 'APPLIED', detail: null }, { beat_id: 'b0001', result: 'NOT_EXECUTED', detail: 'NAME_TAKEN' }, { beat_id: 'b0002', result: 'APPLIED', detail: null }]);
+  assert.deepEqual((await pool.query('SELECT beat_id, state FROM catalog_beats WHERE user_id = $1 ORDER BY beat_id', [lib.userId])).rows.map((r) => r.state), ['ACTIVE', 'TRASH', 'ACTIVE', 'ACTIVE']);
+  await assertConsistent(pool, lib);
+}));

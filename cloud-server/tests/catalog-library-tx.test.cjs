@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const { test } = require('node:test');
-const { createLibraryTx, PurgeStepError } = require('../catalog/library-tx');
+const { createLibraryTx, retryDeadlock, PurgeStepError } = require('../catalog/library-tx');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createCatalogMedia } = require('../catalog/media');
@@ -146,6 +146,18 @@ test('errores SQL: timeout 503, reglas nativas 409, resto 503 con SQLSTATE; el J
   const begin = fake({ fail: (sql) => { if (sql.startsWith('BEGIN')) throw Object.assign(new Error('x'), { code: '57014' }); } });
   await assert.rejects(tx(begin).mutate('u', H, assert.fail), { code: 'CATALOG_QUERY_TIMEOUT' });
   assert.deepEqual(begin.events, ['availability', 'connect', 'BEGIN', 'release']);
+});
+
+test('retryDeadlock: repite entera la transacción que PostgreSQL deshizo por un bloqueo mutuo, tres veces como mucho, y nada más', async () => {
+  const run = async (codes, wrap = (code) => ({ code })) => {
+    let calls = 0;
+    const result = await retryDeadlock(async () => { const code = codes[calls]; calls += 1; if (code) throw Object.assign(new Error(code), wrap(code)); return 'ok'; }).catch((e) => e.message);
+    return [result, calls];
+  };
+  assert.deepEqual(await run(['40P01', '40001']), ['ok', 3]);
+  assert.deepEqual(await run(['40P01'], (sqlstate) => ({ code: 'CATALOG_UNAVAILABLE', detail: { sqlstate } })), ['ok', 2]);
+  assert.deepEqual(await run(['40P01', '40P01', '40P01']), ['40P01', 3]);
+  for (const code of ['23505', '57014', '08006', 'LEASE_FENCED']) assert.deepEqual(await run([code]), [code, 1], code);
 });
 
 test('publish: contadores en lista blanca y secuencias en orden con la revisión vigente', async () => {

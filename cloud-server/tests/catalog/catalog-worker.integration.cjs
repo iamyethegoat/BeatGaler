@@ -90,6 +90,14 @@ function fakeGateway({ verifyDelayMs = 0, messages = new Map() } = {}) {
   };
 }
 
+// Espera a que el efecto remoto esté en curso, tarde lo que tarde el equipo; si la pasada acaba antes, su error sale aquí.
+async function inFlight(gw, runs) {
+  const finished = Promise.all(runs);
+  while (gw.calls.inflight < 1) if (await Promise.race([finished, new Promise((r) => setTimeout(r, 5, null))])) assert.fail('la pasada terminó sin efecto remoto');
+}
+// Una comprobación fallida no puede cerrar el pool con el worker en marcha: su «pool cerrado» taparía el fallo real.
+async function settled(gw, runs) { gw.release(); await Promise.allSettled(runs); }
+
 test('dos workers: cada job lo adquiere exactamente uno; lease vencido → generación +1 y el worker retrasado no confirma; recibo → verificación por worker → commit automático; health', () => withDb(async (pool, h) => {
   const lib = await nativeLibrary(pool); const { ops } = modules(pool, 10);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
@@ -105,17 +113,18 @@ test('dos workers: cada job lo adquiere exactamente uno; lease vencido → gener
   assert.deepEqual(jobs.map((j) => j.kind).sort(), ['TRANSFER_COMMIT', 'TRANSFER_VERIFY']);
   // dos workers en pools distintos reclaman a la vez: cada job va a uno solo
   const pools = [new Pool({ ...h.config, max: 4 }), new Pool({ ...h.config, max: 4 })];
+  let runs = [];
   try {
     gw.hold();
     const workers = pools.map((p, i) => createCatalogWorker({ pool: p, operations: keyedOperations(operations, { pool: p, authority: auth(p), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: `w${i}`, options: { globalConcurrency: 2, renewEveryMs: 50 } }));
-    const runs = workers.map((w) => w.runOnce());
-    await new Promise((r) => setTimeout(r, 100));
+    runs = workers.map((w) => w.runOnce());
+    await inFlight(gw, runs);
     const leased = await jobsOf(pool, lib.userId);
     const verifyJob = leased.find((j) => j.kind === 'TRANSFER_VERIFY');
     assert.deepEqual([verifyJob.state, Boolean(verifyJob.lease_owner)], ['LEASED', true], 'la verificación está arrendada por exactamente un worker mientras el proveedor no responde');
     assert.ok(leased.every((j) => j.state !== 'LEASED' || /^w[01]$/.test(j.lease_owner)));
     // mientras el verificador espera al proveedor, ningún cliente SQL del worker está retenido (C1.5)
-    assert.ok(pools.every((p) => p.totalCount - p.idleCount <= 0), 'sin conexiones retenidas durante el efecto remoto');
+    assert.deepEqual(await Promise.all(pools.map((p) => settlesIdle(p))), [true, true], 'sin conexiones retenidas durante el efecto remoto');
     gw.release();
     const results = (await Promise.all(runs)).flat();
     const outcomes = Object.fromEntries(results.map((r) => [r.jobId, r.outcome]));
@@ -141,7 +150,7 @@ test('dos workers: cada job lo adquiere exactamente uno; lease vencido → gener
     assert.equal((await jobsOf(pool, lib.userId)).find((j) => j.job_id === 'job-late').g, '2');
     const health = await workers[0].health();
     assert.deepEqual([health.running, health.backlog, health.blocked, health.leased], [0, 0, 0, 0]);
-  } finally { await Promise.all(pools.map((p) => p.end())); }
+  } finally { await settled(gw, runs); await Promise.all(pools.map((p) => p.end())); }
 }));
 
 test('fake lento: con el proveedor pausado, una mutación de metadata de otra biblioteca completa en paralelo y el pool del worker no retiene clientes; FLOOD_WAIT respeta Retry-After', () => withDb(async (pool, h) => {
@@ -154,11 +163,12 @@ test('fake lento: con el proveedor pausado, una mutación de metadata de otra bi
   await ops.markDispatched({ ...hdrA, operationId: op.operationId, partKey: 'm0' });
   await ops.putReceipt({ ...hdrA, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 7, size: 1000 } });
   const wpool = new Pool({ ...h.config, max: 2 });
+  let run = null;
   try {
     const w = createCatalogWorker({ pool: wpool, operations: keyedOperations(operations, { pool: wpool, authority: auth(wpool), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: 'slow', options: { renewEveryMs: 30 } });
     gw.hold();
-    const run = w.runOnce();
-    await new Promise((r) => setTimeout(r, 80));
+    run = w.runOnce();
+    await inFlight(gw, [run]);
     assert.equal(gw.calls.inflight, 1, 'el efecto remoto está en curso');
     assert.ok(await settlesIdle(wpool), 'ningún cliente SQL retenido por el efecto remoto (la renovación de lease usa un cliente propio y breve)');
     const patched = await cmd.patchBeat({ ...hdrB, beatId: 'b0000', idempotencyKey: key(), expectedVersion: '1', patch: { rating: 3 } });
@@ -179,7 +189,7 @@ test('fake lento: con el proveedor pausado, una mutación de metadata de otra bi
     assert.equal(rf.find((x) => x.jobId === `job-verify-${op2.operationId}-m0`).outcome, 'retry');
     const next = (await pool.query("SELECT next_attempt_at > now() + interval '110 seconds' AS later, state FROM catalog_jobs WHERE job_id = $1", [`job-verify-${op2.operationId}-m0`])).rows[0];
     assert.deepEqual([next.later, next.state], [true, 'QUEUED']);
-  } finally { await wpool.end(); }
+  } finally { await settled(gw, [run]); await wpool.end(); }
 }));
 
 test('reparto por turnos: un lote de 500 no hace esperar a otra biblioteca; dos workers no repiten job; diez esperas no gastan intentos', () => withDb(async (pool) => {
@@ -251,6 +261,59 @@ test('caídas en cada frontera: antes/después de claim, tras despacho sin recib
   const counts = (await pool.query('SELECT active_count::int AS a, pending_count::int AS p FROM catalog_libraries WHERE user_id = $1', [lib.userId])).rows[0];
   assert.deepEqual(counts, { a: 2, p: 0 }, 'contadores exactos tras ambas recuperaciones');
   assert.equal(gw.calls.search, 2);
+}));
+
+test('cancelar lo ya enviado termina: sin búsqueda en el proveedor el worker cierra la operación y devuelve la plaza; lo verificado y un conflicto se cancelan al momento', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool); const { ops } = modules(pool, 10);
+  const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
+  const transport = { async searchByRandomId() { throw Object.assign(new Error('no search'), { code: 'SEARCH_UNSUPPORTED', transient: false }); },
+    async verifyMessage({ messageId }) { return { size: 1000, documentId: String(messageId) }; } };
+  const worker = createCatalogWorker({ pool, operations: ops, transport, owner: 'w', options: { renewEveryMs: 10_000 } });
+  const start = async (name, extra = {}) => {
+    const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [master()], metadata: { name }, ...extra } });
+    await ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: 'm0' });
+    return { ...hdr, operationId: op.operationId };
+  };
+  const seen = async (h) => {
+    const o = await ops.getOperation({ userId: lib.userId, operationId: h.operationId });
+    const pending = (await pool.query('SELECT pending_count::int AS n FROM catalog_libraries WHERE user_id = $1', [lib.userId])).rows[0].n;
+    return [o.status, o.reservation.state, o.parts[0].dispatchState, pending];
+  };
+  // (1) envío incierto: RECONCILE hasta que el worker pregunta y no se puede buscar
+  const uncertain = await start('incierto');
+  assert.equal((await ops.cancelOperation(uncertain)).status, 'RECONCILE');
+  assert.deepEqual((await worker.runOnce()).map((r) => r.outcome), ['done']);
+  assert.deepEqual(await seen(uncertain), ['CANCELED', 'RELEASED', 'DISPATCHED', 0], 'plaza libre y evidencia del envío intacta');
+  await assert.rejects(ops.putReceipt({ ...uncertain, partKey: 'm0', receipt: { messageId: 5, size: 1000 } }), { code: 'OPERATION_TRANSITION_INVALID' });
+  // (2) sin cancelar, un envío incierto sigue parado para revisión: nunca se cierra solo ni se reenvía
+  const open = await start('abierto');
+  const jobId = `job-reconcile-${open.operationId}-m0`;
+  await ops.enqueueJob({ userId: lib.userId, kind: 'TRANSFER_RECONCILE', operationId: open.operationId, payload: { partKey: 'm0' }, jobId });
+  assert.deepEqual((await worker.runOnce()).map((r) => r.outcome), ['blocked']);
+  assert.deepEqual(await seen(open), ['TRANSFERRING', 'HELD', 'DISPATCHED', 1]);
+  // …y cancelarlo después vuelve a poner en marcha ese mismo trabajo
+  assert.equal((await ops.cancelOperation(open)).status, 'RECONCILE');
+  assert.deepEqual((await worker.runOnce()).map((r) => r.outcome), ['done']);
+  assert.deepEqual(await seen(open), ['CANCELED', 'RELEASED', 'DISPATCHED', 0]);
+  // (3) todo verificado: no hay nada incierto
+  const verified = await start('verificado');
+  await ops.putReceipt({ ...verified, partKey: 'm0', receipt: { messageId: 6, size: 1000 } });
+  await ops.recordVerification({ ...verified, partKey: 'm0', evidence: { size: 1000, documentId: '6' } });
+  assert.equal((await ops.cancelOperation(verified)).status, 'CANCELED');
+  assert.deepEqual(await seen(verified), ['CANCELED', 'RELEASED', 'VERIFIED', 0]);
+  // (4) CONFLICT: la regla SQL no admite CONFLICT → RECONCILE y antes respondía 503
+  const beat = await start('beat');
+  await ops.putReceipt({ ...beat, partKey: 'm0', receipt: { messageId: 7, size: 1000 } });
+  await ops.recordVerification({ ...beat, partKey: 'm0', evidence: { size: 1000, documentId: '7' } });
+  const { operation } = await ops.commitOperation(beat);
+  const replace = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'REPLACE', beatId: operation.beatId, expectedVersion: '1', parts: [master()] } });
+  const conflict = { ...hdr, operationId: replace.operationId };
+  await ops.markDispatched({ ...conflict, partKey: 'm0' });
+  await ops.putReceipt({ ...conflict, partKey: 'm0', receipt: { messageId: 8, size: 1000 } });
+  await ops.recordVerification({ ...conflict, partKey: 'm0', evidence: { size: 1000, documentId: '8' } });
+  await pool.query('UPDATE catalog_beats SET version = version + 1 WHERE user_id = $1 AND beat_id = $2', [lib.userId, operation.beatId]);
+  await assert.rejects(ops.commitOperation(conflict), { code: 'VERSION_CONFLICT' });
+  assert.equal((await ops.cancelOperation(conflict)).status, 'CANCELED');
 }));
 
 test('conjuntos y bulk reanudan tras "reinicio" del worker sin recalcular miembros: jobs encadenados, checkpoint por frontera, health con backlog y BLOCKED', () => withDb(async (pool) => {
