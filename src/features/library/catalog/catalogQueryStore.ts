@@ -12,6 +12,7 @@ import type {
   CatalogSort
 } from "./catalogApi";
 import { DEFAULT_FILTERS, filtersKey, isCatalogApiError } from "./catalogApi";
+import { bytesOf, errorOf, evict, itemAt, toBlock, validatePage, type CatalogBlock, type CatalogEdgeError } from "./catalogBlocks";
 import { sleep } from "../../../lib/async";
 
 const BLOCK_SIZE = 240;
@@ -28,15 +29,6 @@ type CatalogStoreStatus =
   | "idle" | "resolving" | "loading" | "ready" | "empty" | "no-results"
   | "reset_required" | "quarantined" | "unavailable" | "unauthenticated" | "offline" | "error" | "integrity";
 
-interface CatalogBlock {
-  startOrdinal: number;
-  items: readonly CatalogBeatDto[];
-  nextCursor: string | null;
-  previousCursor: string | null;
-  resumeCursor: string;
-  bytes: number;
-}
-interface CatalogEdgeError { code: string; status: number | null; message: string; direction: "forward" | "backward" | "first" }
 interface CatalogStoreMetrics {
   residentBlocks: number; residentItems: number; residentBytes: number;
   maxResidentBlocks: number; maxResidentItems: number; maxResidentBytes: number;
@@ -102,24 +94,8 @@ interface CatalogSeed {
   page: Pick<CatalogPage, "items" | "startOrdinal" | "nextCursor" | "previousCursor" | "resumeCursor">;
 }
 
-const bytesOf = (items: readonly CatalogBeatDto[]): number => new TextEncoder().encode(JSON.stringify(items)).length;
-/** Mismo contenido JSON (los DTO llegan del servidor como objetos nuevos en cada petición aunque nada haya cambiado). */
-function sameData(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => sameData(x, b[i]));
-  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(b)) return false;
-  const ka = Object.keys(a); const ob = b as Record<string, unknown>;
-  return ka.length === Object.keys(ob).length && ka.every((k) => sameData((a as Record<string, unknown>)[k], ob[k]));
-}
 /** El estado de una Gallery sin tarjetas cuya petición falló. */
 const failureStatus = (e: CatalogEdgeError | null): CatalogStoreStatus => (e?.code === "OFFLINE" ? "offline" : e?.status === 503 ? "unavailable" : "error");
-const errorOf = (error: unknown, direction: CatalogEdgeError["direction"]): CatalogEdgeError =>
-  isCatalogApiError(error) ? { code: error.code, status: error.status, message: error.message, direction }
-    : {
-      code: (error as { name?: string })?.name === "CatalogNetworkError" ? "OFFLINE" : "ERROR", status: null,
-      message: error instanceof Error ? error.message : String(error), direction
-    };
-
 export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   const { api, accountId } = options;
   const blockSize = options.blockSize ?? BLOCK_SIZE;
@@ -173,31 +149,6 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     for (const l of listeners) l();
   }
 
-  // Validación de una página contra el contexto vigente antes de publicarla (V04 §11).
-  function validatePage(page: CatalogPage, expectStart: number | null, direction: "forward" | "backward" | "first"): CatalogEdgeError | null {
-    const ctx = snapshot.context;
-    if (ctx
-      && (page.authorityEra !== ctx.authority_era || page.epoch !== ctx.authority_epoch
-        || page.generationId !== ctx.generation_id)) return {
-          code: "CONTEXT_MISMATCH", status: null, message: "page belongs to another era/epoch/generation", direction
-        };
-    // Un bloque provisional (copia local) no fija revisión: la primera página de PostgreSQL lo sustituye aunque la revisión haya cambiado.
-    // Tampoco una página «first»: sustituye a todos los bloques residentes (carga inicial o `refreshResident`), no se une a ellos.
-    if (direction !== "first" && !snapshot.provisional && snapshot.revision !== null && page.revision !== snapshot.revision
-      && snapshot.blocks.length > 0) return { code: "CURSOR_STALE", status: 409, message: "revision changed between blocks", direction };
-    if (expectStart !== null && page.startOrdinal !== expectStart) return {
-      code: "ORDINAL_GAP", status: null, message: `expected ordinal ${expectStart}, got ${page.startOrdinal}`, direction
-    };
-    if (page.items.length > blockSize) return {
-      code: "BLOCK_TOO_LARGE", status: null, message: "server returned more than a block", direction
-    };
-    const ids = new Set<string>();
-    for (const it of page.items) {
-      if (ids.has(it.id)) return { code: "DUPLICATE_ID", status: null, message: `duplicate id ${it.id} in block`, direction };
-      ids.add(it.id);
-    }
-    return null;
-  }
   function integrityStop(detail: Record<string, unknown>): void {
     metrics.integrityStops++;
     options.onIntegrity?.(detail);
@@ -209,7 +160,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   // Un DTO ya residente para el mismo ordinal debe ser el mismo ID (misma revisión): si no, STOP-INTEGRITY.
   function checkOverlap(page: CatalogPage): boolean {
     for (let k = 0; k < page.items.length; k++) {
-      const existing = itemAt(page.startOrdinal + k);
+      const existing = itemAt(snapshot.blocks, page.startOrdinal + k);
       if (existing && existing.id !== page.items[k].id) {
         integrityStop({
           message: "different id for the same ordinal and revision", ordinal: page.startOrdinal + k, existing: existing.id,
@@ -220,37 +171,11 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     }
     return true;
   }
-  // Un beat que ya estaba residente y no cambió conserva su objeto (una comparación por beat y petición): quien lo pinta compara por
-  // identidad y no lo vuelve a dibujar tras una actualización en el sitio o la revalidación de la copia local.
-  function toBlock(page: CatalogPage): CatalogBlock {
-    const resident = new Map<string, CatalogBeatDto>();
-    for (const b of snapshot.blocks) for (const it of b.items) resident.set(it.id, it);
-    const items = page.items.map((it) => { const old = resident.get(it.id); return old && sameData(old, it) ? old : it; });
-    return {
-      startOrdinal: page.startOrdinal, items: Object.freeze(items), nextCursor: page.nextCursor, previousCursor: page.previousCursor,
-      resumeCursor: page.resumeCursor, bytes: bytesOf(page.items)
-    };
-  }
-  // Evicción solo en extremos, nunca dentro de la protección; libera referencias al confirmar (plan B §5).
-  function evict(blocks: CatalogBlock[]): CatalogBlock[] {
-    const out = blocks.slice();
-    const over = () => out.length > maxBlocks || out.reduce((n, b) => n + b.bytes, 0) > maxBytes;
-    while (out.length > 1 && over()) {
-      const first = out[0]; const last = out[out.length - 1];
-      const firstProtected = first.startOrdinal + first.items.length > protectedRange.start && first.startOrdinal < protectedRange.end;
-      const lastProtected = last.startOrdinal + last.items.length > protectedRange.start && last.startOrdinal < protectedRange.end;
-      if (firstProtected && lastProtected) break; // STOP-BUDGET: no se crece; el llamador decide
-      // extremo más alejado de la protección
-      const dFirst = protectedRange.start - (first.startOrdinal + first.items.length);
-      const dLast = last.startOrdinal - protectedRange.end;
-      if (!lastProtected && (firstProtected || dLast >= dFirst)) out.pop(); else out.shift();
-      metrics.evictions++;
-    }
-    return out;
-  }
-  function itemAt(ordinal: number): CatalogBeatDto | null {
-    for (const b of snapshot.blocks) if (ordinal >= b.startOrdinal && ordinal < b.startOrdinal + b.items.length) return b.items[ordinal - b.startOrdinal];
-    return null;
+  /** The blocks that fit in memory; the ones let go are only counted. */
+  function fit(blocks: readonly CatalogBlock[]): CatalogBlock[] {
+    const kept = evict(blocks, protectedRange, { maxBlocks, maxBytes });
+    metrics.evictions += blocks.length - kept.length;
+    return kept;
   }
 
   async function run(
@@ -309,13 +234,13 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
   function applyFirst(page: CatalogPage, legacy: CatalogStoreSnapshot["legacy"] = null, cacheable = false, following: CatalogPage[] = []): void {
     let end = page.startOrdinal;
     for (const p of [page, ...following]) {
-      const err = validatePage(p, p === page ? null : end, "first") ?? (p.revision !== page.revision
+      const err = validatePage(p, snapshot, { expectStart: p === page ? null : end, direction: "first", blockSize }) ?? (p.revision !== page.revision
         ? { code: "REVISION_MIXED", message: "pages of one refresh belong to different revisions" }
         : null);
       if (err) { integrityStop({ message: err.message, code: err.code }); return; }
       end = p.startOrdinal + p.items.length;
     }
-    const blocks = evict([page, ...following].map(toBlock));
+    const blocks = fit([page, ...following].map((p) => toBlock(p, snapshot.blocks)));
     const status: CatalogStoreStatus = page.items.length === 0 ? (page.totalLibrary === 0 ? "empty" : "no-results") : "ready";
     publish({
       status, blocks, revision: page.revision, totalMatched: page.totalMatched, totalLibrary: page.totalLibrary, edgeError: null, legacy,
@@ -341,7 +266,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     const r = await api.resolveContext();
     if (destroyed || gen !== generation) return r;
     if (r.status === "ready") publish({ context: r.context, status: "loading" });
-    else publish({ status: r.status, edgeError: r.status === "offline" ? errorOf(r.error, "first") : errorOf(r.error, "first") });
+    else publish({ status: r.status, edgeError: errorOf(r.error, "first") });
     return r;
   }
   // A new query (sort, filter, folder, reload) keeps the confirmed cards of the previous one on show (`previous`) until its first block
@@ -438,14 +363,14 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     if (!last || !last.nextCursor) return;
     const gen = generation; const cursor = last.nextCursor; const expect = last.startOrdinal + last.items.length;
     return run("forward", gen, (signal) => api.listBeats(listRequest({ cursor, includeTotal: false }), signal), (page) => {
-      const err = validatePage(page, expect, "forward");
+      const err = validatePage(page, snapshot, { expectStart: expect, direction: "forward", blockSize });
       if (err) {
         if (err.code === "CURSOR_STALE") { void recoverFromStale(gen); return; }
         integrityStop({ message: err.message, code: err.code });
         return;
       }
       if (!checkOverlap(page)) return;
-      const blocks = evict([...snapshot.blocks, toBlock(page)]);
+      const blocks = fit([...snapshot.blocks, toBlock(page, snapshot.blocks)]);
       publish({ blocks, totalMatched: page.totalMatched ?? snapshot.totalMatched, edgeError: null });
     });
   }
@@ -456,7 +381,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     return run("backward", gen, (signal) => api.listBeats(listRequest({ cursor, includeTotal: false }), signal), (page) => {
       // "first" devuelve el bloque 0 completo (puede solapar): se deduplica por ordinal exacto.
       const overlapEnd = Math.min(page.startOrdinal + page.items.length, first.startOrdinal);
-      const err = validatePage(page, null, "backward");
+      const err = validatePage(page, snapshot, { expectStart: null, direction: "backward", blockSize });
       if (err) {
         if (err.code === "CURSOR_STALE") { void recoverFromStale(gen); return; }
         integrityStop({ message: err.message, code: err.code });
@@ -472,7 +397,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
         publish({ blocks: [{ ...first, previousCursor: page.previousCursor }, ...snapshot.blocks.slice(1)] });
         return;
       }
-      const blocks = evict([toBlock(trimmed), ...snapshot.blocks]);
+      const blocks = fit([toBlock(trimmed, snapshot.blocks), ...snapshot.blocks]);
       publish({ blocks, edgeError: null });
     });
   }
@@ -573,7 +498,7 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     getSnapshot: () => snapshot,
     /** true si el store arrancó desde la copia local (su revalidación sustituye a la carga inicial). */
     startedFromSeed: () => seededRevalidation !== null || snapshot.provisional,
-    itemAt,
+    itemAt: (ordinal: number) => itemAt(snapshot.blocks, ordinal),
     resolve, loadFirst, seedFirst, revalidate, loadLast, loadResume, loadLegacy, loadNext, loadPrevious, retry, observeViewport,
     setQuery, setSort, notifyLibraryChanged, teardown,
     limits: Object.freeze({ blockSize, maxBlocks, maxBytes, maxInflight: MAX_INFLIGHT }),
