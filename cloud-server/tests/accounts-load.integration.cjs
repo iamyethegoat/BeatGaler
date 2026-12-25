@@ -54,10 +54,10 @@ function call(port, route, { method = 'POST', body = {}, token, ip, host, header
       res.on('data', chunk => { text += chunk; });
       res.on('end', () => resolve({ status: res.statusCode, ms: performance.now() - started, text, retryAfter: res.headers['retry-after'],
         cookies: [].concat(res.headers['set-cookie'] ?? []) }));
-      res.on('error', () => resolve({ status: 'ERR', ms: performance.now() - started, text: '' }));
+      res.on('error', error => resolve({ status: `ERR ${error.code} a media respuesta`, ms: performance.now() - started, text: '' }));
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', error => resolve({ status: error.message === 'timeout' ? 'TIMEOUT' : 'ERR',
+    req.on('error', error => resolve({ status: error.message === 'timeout' ? 'TIMEOUT' : `ERR ${error.code}${req.reusedSocket ? ' en conexión reutilizada' : ''}`,
       ms: performance.now() - started, text: '' }));
     req.end(payload || undefined);
   });

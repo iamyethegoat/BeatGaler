@@ -33,3 +33,14 @@ it.each([300, 340])("crops exactly the square on screen when it measures %i px",
   expect([crop.y, crop.w, crop.h]).toEqual([0, 0.5, 1]);
   await act(async () => root.unmount());
 });
+
+it("keeps the crop on a press outside; Escape cancels it", async () => {
+  const onCancel = vi.fn();
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(<ImageCropModal imageSrc="data:image/png;base64,AA" onCancel={onCancel} onConfirm={() => {}} />));
+  await act(async () => { document.querySelector(".bg-scrim")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+  expect(onCancel).not.toHaveBeenCalled();
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+});

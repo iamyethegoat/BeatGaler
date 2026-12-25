@@ -69,7 +69,7 @@ export default function ImageCropModal({ imageSrc, onCancel, onConfirm }: Props)
   };
 
   return (
-    <OverLayer onClose={onCancel}>
+    <OverLayer onClose={onCancel} dismissable={false}>
       <GlassObject size="small" title="Crop cover (1:1)">
         <div ref={square} className="bgo-crop" data-dragging={dragging ? "" : undefined}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={stopDragging} onPointerLeave={stopDragging}>
