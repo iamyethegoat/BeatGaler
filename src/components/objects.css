@@ -47,7 +47,7 @@
 /* Cancel and the confirmation, side by side (Studio: .o45-pair). */
 .bgo-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
 /* The cover's crop square (ImageCropModal), and its zoom. */
-.bgo-crop { position: relative; width: 340px; max-width: 100%; aspect-ratio: 1; margin: 0 auto; border-radius: var(--bg-r-16); overflow: hidden;
+.bgo-crop { position: relative; aspect-ratio: 1; border-radius: var(--bg-r-16); overflow: hidden;
   background: var(--bg-well); cursor: grab; touch-action: none; }
 .bgo-crop[data-dragging] { cursor: grabbing; }
 .bgo-crop > img { position: absolute; left: 50%; top: 50%; max-width: none; transform-origin: center; user-select: none; pointer-events: none; }

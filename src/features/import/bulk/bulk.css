@@ -10,7 +10,7 @@
 .bgu-bar[data-busy] > i { width: 35%; animation: bgu-look 1.4s var(--bg-ease) infinite alternate; }
 @keyframes bgu-look { from { transform: translateX(-20%); } to { transform: translateX(206%); } }
 .bgu .bg-list > .bg-row:not(button) { padding-inline: 12px 8px; min-height: var(--bg-h-48); }
-.bgu-link { min-height: var(--bg-h-48); padding: 0 12px; }
+.bgu .bgu-link { min-height: var(--bg-h-48); padding: 0 12px; }
 .bgu-link > .bg-icon { width: 16px; height: 16px; transform: rotate(180deg); color: var(--bg-text-3); }
 .bgu-do { display: grid; gap: 8px; margin-top: 16px; }
 .bgu-do > .bg-btn { width: 100%; }
