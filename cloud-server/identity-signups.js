@@ -7,7 +7,7 @@ const { digest, normalizeManualCode, randomManualCode, safeEqualHex, pendingPubl
 const { stableUserId, usernameSeed } = require('./signup-activation-coordinator');
 const { pgText } = require('./identity-input');
 const { failure } = require('./identity-command');
-const { lockUser } = require('./identity-account-auth');
+const { lockUser } = require('./identity-proofs');
 const { writeDeliveryIntent } = require('./identity-account-delivery');
 const { emailKey, nameKey, provisionalKey, lockIdentityKeys, compareIdentitySet, retryIdentityCommand } = require('./identity-keys');
 const { canReuseSignup, ownsProvisional, ownsUnusedVault } = require('./identity-account-inventory');

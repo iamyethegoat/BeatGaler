@@ -7,8 +7,8 @@ const { decryptSecretFromStorage, encryptSecretForStorage } = require('./secret-
 const { normalizeSecretKeyring } = require('./secret-keyring');
 const { failure } = require('./identity-command');
 const { requireRowCount } = require('./identity-transaction');
-const { addNotice, lockUser, requireProof, requireSession, spendRecoveryCode,
-  requireOAuthEpoch } = require('./identity-account-auth');
+const { addNotice } = require('./identity-account-writes');
+const { lockUser, requireOAuthEpoch, requireProof, requireSession, spendRecoveryCode } = require('./identity-proofs');
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const SETUP_TTL_MS = 900_000;

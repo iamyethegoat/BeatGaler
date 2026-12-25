@@ -21,7 +21,10 @@ const { ACTIVE_PENDING_STATES, deterministicId, digest, stableUserId } = require
 const { formatManualCode, normalizeManualCode, randomManualCode } = require('./pending-signup-runtime');
 const { decryptSecretFromStorage, encryptSecretForStorage } = require('./secret-envelope');
 const { normalizeSecretKeyring } = require('./secret-keyring');
-const auth = require('./identity-account-auth');
+const { createIdentityAccountAuth } = require('./identity-account-auth');
+const { emailCandidate, loginCandidate, resetCandidate, tokenCandidate } = require('./identity-account-reads');
+const { lockUser, oauthSnapshot, requireProof, requireSession, sameHash, spendRecoveryCode } = require('./identity-proofs');
+const { LIVE_USER, NOW_MS, UNIQUE_EMAIL, ms } = require('./identity-sql');
 const { createIdentityAccountMfa } = require('./identity-account-mfa');
 const { createDeliveryPreparer, createDeliveryProcessor } = require('./identity-account-delivery');
 const { createIdentityAccountProviders } = require('./identity-account-providers');
@@ -36,17 +39,10 @@ const MAX_SESSIONS_PER_ACCOUNT = 500;
 const OAUTH_RESERVATION_MS = 300_000;
 const HASH = /^[0-9a-f]{64}$/;
 const SQLSTATE = /^[0-9A-Z]{5}$/;
-const LIVE_USER = `u.provisional_id IS NULL
-  AND NOT EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id = u.id)`;
-const UNIQUE_EMAIL = `NOT EXISTS (SELECT 1 FROM users other
-  WHERE other.id <> u.id AND lower(btrim(other.email)) = lower(btrim(u.email)))`;
 const LIVE_SESSION = `FROM auth_sessions s JOIN users u ON u.id = s.user_id
   LEFT JOIN account_installations i ON i.installation_id = s.installation_id AND i.user_id = s.user_id
   LEFT JOIN vaults v ON v.user_id = s.user_id
   WHERE s.expires_at > statement_timestamp() AND ${LIVE_USER}`;
-const ms = column => `(extract(epoch from ${column}) * 1000)::float8`;
-const NOW_MS = `SELECT ${ms('clock_timestamp()')} AS now`;
-
 // pending_signups: the P4 store speaks database milliseconds; PostgreSQL keeps timestamptz.
 const SIGNUP_TIMES = new Set(['challenge_expires_at', 'last_requested_at', 'last_sent_at', 'verified_at', 'expires_at',
   'created_at', 'updated_at', 'activation_until', 'archived_at']);
@@ -591,7 +587,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
         AND ($4::text IS NULL OR subject_ref = $4)`, [userId, signupId, kind, subjectRef]);
     return rowCount;
   }
-  const accountAuth = auth.createIdentityAccountAuth({ prepareDelivery, enqueue, cancelDeliveries,
+  const accountAuth = createIdentityAccountAuth({ prepareDelivery, enqueue, cancelDeliveries,
     lockEmail: (tx, email) => lockIdentityKeys(tx, [emailKey(email)]) });
   // P2-A prepares every account mail ({ email, token }, read by P2-C and the worker).
   const prepareMail = input => accountAuth.prepareMail(input);
@@ -742,8 +738,8 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
   const noticeOf = noticeId => noticeId ?? `ntc_${randomUUID()}`;
 
   async function lockActor(tx, actor) {
-    if (!await auth.lockUser(tx, actor.userId)) throw failure('SESSION_INVALID');
-    return auth.requireSession(tx, actor);
+    if (!await lockUser(tx, actor.userId)) throw failure('SESSION_INVALID');
+    return requireSession(tx, actor);
   }
 
   async function requestVerification({ actor = null, email, noticeId, timeoutMs }, kind = 'email_verification') {
@@ -756,7 +752,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
       return ms;
     };
     async function lookup(query) {
-      const candidate = await auth.emailCandidate(query, address);
+      const candidate = await emailCandidate(query, address);
       if (!candidate || (actor && actor.userId !== candidate.userId)) return null;
       const now = Number((await query(NOW_MS)).rows[0].now);
       return { ...candidate, now };
@@ -807,7 +803,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
 
   async function tokenOwner(kind, token) {
     const tokenHash = sha256String(pgText(token, { max: 512, field: 'token' }));
-    const candidate = await read(query => auth.tokenCandidate(query, kind, tokenHash));
+    const candidate = await read(query => tokenCandidate(query, kind, tokenHash));
     if (!candidate) throw failure('ACCOUNT_TOKEN_INVALID');
     return { ...candidate, tokenHash };
   }
@@ -817,10 +813,10 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
   async function resetOwner(email, token) {
     const address = pgText(email ?? '', { max: 254, field: 'email' });
     const code = typedCode(token);
-    const candidate = await read(query => auth.resetCandidate(query, address));
+    const candidate = await read(query => resetCandidate(query, address));
     if (!candidate) throw failure('ACCOUNT_TOKEN_INVALID');
     const tokenHash = code === null ? null : codeHash('password-reset-code', candidate.userId, code);
-    if (tokenHash !== null && auth.sameHash(candidate.tokenHash, tokenHash)) return { ...candidate, tokenHash };
+    if (tokenHash !== null && sameHash(candidate.tokenHash, tokenHash)) return { ...candidate, tokenHash };
     settle(await command(candidate.userId, {}, tx => accountAuth.rejectResetCode(tx, { userId: candidate.userId,
       tokenHash: candidate.tokenHash, limit: RESET_CODE_LIMIT, windowMs: resetTtlMs })));
     throw failure('ACCOUNT_TOKEN_INVALID');
@@ -848,15 +844,15 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
       const sessionHash = sha256String(token);
       return command(userId, { evidence: tx => hasSession(tx, { userId, sessionHash, installationId }) }, async tx => {
         if (proof?.userId !== userId || proof.kind !== 'password') throw failure('IDENTITY_PROOF_INVALID');
-        if (!await auth.lockUser(tx, userId)) throw failure('IDENTITY_PROOF_INVALID');
-        await auth.requireProof(tx, proof);
+        if (!await lockUser(tx, userId)) throw failure('IDENTITY_PROOF_INVALID');
+        await requireProof(tx, proof);
         if (installationId !== null) {
           await viaInstallations(tx, async query => {
             await lockInstallationRow(query, installationId);
             await bindInstallation(query, { installationId, userId, token: reservationToken });
           });
         }
-        if (proof.recoveryHash) await auth.spendRecoveryCode(tx, userId, proof.recoveryHash);
+        if (proof.recoveryHash) await spendRecoveryCode(tx, userId, proof.recoveryHash);
         await store.insertSession(tx, { userId, sessionHash, installationId, clientKind });
         return token;
       });
@@ -866,8 +862,8 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
     // associated with that installation (or one without any), so a repeated logout never undoes another sign-in.
     revoke({ actor, target, installationId = null }) {
       return command(actor?.userId, {}, async tx => {
-        if (!await auth.lockUser(tx, actor.userId)) throw failure('SESSION_INVALID');
-        if (target !== actor.sessionHash) await auth.requireSession(tx, actor);
+        if (!await lockUser(tx, actor.userId)) throw failure('SESSION_INVALID');
+        if (target !== actor.sessionHash) await requireSession(tx, actor);
         if (installationId !== null) {
           if (target !== actor.sessionHash) throw failure('IDENTITY_INPUT_INVALID');
           await viaInstallations(tx, query => lockInstallationRow(query, installationId));
@@ -915,7 +911,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
   };
 
   const accounts = {
-    loginCandidate: email => read(query => auth.loginCandidate(query, email)),
+    loginCandidate: email => read(query => loginCandidate(query, email)),
     profile: actor => read(async query => {
       const { rows } = await query(`SELECT u.id, u.username, u.username_source, u.email, ${ms('u.created_at')} AS created_at,
           u.password_hash IS NOT NULL AS has_password, ${UNIQUE_EMAIL} AS unique_email, ver.email_hash, ver.verified_at,
@@ -1180,7 +1176,7 @@ async function publicNameOf(query, userId) {
 
 // P5's readStart: the epoch (checked as the live guard holder) and the exact autocommit snapshot, before any flow exists.
 function createOAuthStart(pool, epoch) {
-  return async () => ({ epoch, snapshot: await auth.oauthSnapshot((sql, values) => pool.query(sql, values), epoch) });
+  return async () => ({ epoch, snapshot: await oauthSnapshot((sql, values) => pool.query(sql, values), epoch) });
 }
 
 module.exports = { CONTRACT_CODES, MAX_COMMAND_ATTEMPTS, contractError, createAccountStore, createOAuthFlow,

@@ -11,7 +11,7 @@
 const { failure } = require('./identity-command');
 const { requireRowCount } = require('./identity-transaction');
 const { stableUserId } = require('./identity-primitives');
-const { lockUser, requireProof, requireSession, requireOAuthEpoch, requirePublicOAuthProof } = require('./identity-account-auth');
+const { lockUser, requireProof, requireSession, requireOAuthEpoch, requirePublicOAuthProof } = require('./identity-proofs');
 
 // How long an admission renews the reservation of an installation or the concession of a signup.
 const LEASE_MS = 120_000;
