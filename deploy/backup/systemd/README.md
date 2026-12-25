@@ -1,4 +1,4 @@
-# Preparación de programación G4 (sin despliegue)
+# Timer de la copia diaria: plantillas
 
 Estos archivos son **plantillas** para un servidor Linux con systemd. No se ejecutan ni activan al quedar en Git. El destino S3 todavía necesita una autorización específica de AWS. No inspeccionar ni modificar producción sin permiso.
 

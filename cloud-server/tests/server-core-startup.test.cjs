@@ -22,7 +22,7 @@ async function checkStartup() {
     return lookup(host, options, callback);
   };
 
-  // P10: server-core only serves a boot that server.js prepared with the PostgreSQL authority; here the P8-A memory port
+  // server-core only serves a boot that server.js prepared with the PostgreSQL authority; here the memory port
   // is injected explicitly into that real composition (no pool opens).
   const { injectMemoryAuthority, memoryCloudEnv } = require('./helpers/identity-memory-authority.cjs');
   Object.assign(process.env, memoryCloudEnv());

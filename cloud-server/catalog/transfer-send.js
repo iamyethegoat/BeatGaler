@@ -1,5 +1,5 @@
 'use strict';
-// El envío de cada parte: remitente, marca de despacho, recibo del navegador y verificación del proveedor (C7.5, C7.8).
+// El envío de cada parte: remitente, marca de despacho, recibo del navegador y verificación del proveedor.
 
 const { ID_RE, requireUserId, partJobId } = require('./contract');
 const { canonicalJson, sha256Hex } = require('./authority');
@@ -19,7 +19,7 @@ const {
 function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWorker }) {
   const { translateError: sqlError } = libraryTx;
 
-  // Marca de despacho (gateway T11): evidencia de que se intentó el envío; sin ella un cancel es CANCELED limpio.
+  // Marca de despacho: evidencia de que se intentó el envío; sin ella un cancel es CANCELED limpio.
   async function markDispatched({ userId, era, epoch, operationId, partKey } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId) || typeof partKey !== 'string') throw inputInvalid('OPERATION_OR_PART');
     return libraryTx.mutate(userId, { era, epoch }, (tx) => dispatchInTx(tx, operationId, partKey));
@@ -29,7 +29,7 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
     if (!o || (o.delegated && !actorId)) throw notFound('operation');
     if (!['PREPARED', 'TRANSFERRING', 'VERIFYING'].includes(o.status))
       throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
-    // C7.8: solo una parte con remitente fijado (ticket u operador) se despacha.
+    // Solo una parte con remitente fijado (ticket u operador) se despacha.
     const r = await client.query(
       `UPDATE catalog_operation_parts
         SET dispatch_state = 'DISPATCHED', dispatched_at = coalesce(dispatched_at, now()), attempts = attempts + 1
@@ -48,7 +48,7 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
   }
 
   // Ata la parte al bot que la va a enviar, dentro de la transacción del llamador (el ticket, con la parte ya bloqueada o no). Una parte que
-  // nunca pudo llegar al proveedor cambia de remitente con un random_id nuevo; una que pudo enviarse queda fijada a su bot (C7.8).
+  // nunca pudo llegar al proveedor cambia de remitente con un random_id nuevo; una que pudo enviarse queda fijada a su bot.
   async function bindSenderInTx(client, { uid, operationId, partKey, senderId } = {}) {
     if (typeof senderId !== 'string' || !SENDER_RE.test(senderId) || senderId === UNBOUND) throw inputInvalid('SENDER_ID');
     const p = (
@@ -99,7 +99,7 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
     if (!Number.isSafeInteger(size) || size <= 0) throw inputInvalid('RECEIPT_SIZE');
     const documentId = receipt.documentId == null ? null : String(receipt.documentId);
     if (documentId !== null && !DOCUMENT_ID_RE.test(documentId)) throw inputInvalid('RECEIPT_DOCUMENT_ID');
-    // T12: hash calculado por el gateway sobre los bytes entregados al proveedor (nivel GATEWAY). No es verificación de bytes remotos.
+    // Hash calculado por el gateway sobre los bytes entregados al proveedor (nivel GATEWAY). No es verificación de bytes remotos.
     const bytesSha256 = receipt.bytesSha256 == null ? null : String(receipt.bytesSha256);
     if (bytesSha256 !== null && !SHA_RE.test(bytesSha256)) throw inputInvalid('RECEIPT_BYTES_SHA256');
     const canonical = canonicalJson({
@@ -113,7 +113,7 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
     const hash = sha256Hex(canonical);
     return collaboratorTx ? persist(collaboratorTx) : libraryTx.mutate(userId, { era, epoch }, persist);
     async function persist({ client, uid, enqueue }) {
-      // Fencing atómico (T10): un worker con lease perdido/reasignado no persiste recibos; la fila del job queda bloqueada hasta el COMMIT.
+      // Fencing atómico: un worker con lease perdido/reasignado no persiste recibos; la fila del job queda bloqueada hasta el COMMIT.
       if (lease) {
         const j = (
           await client.query(`SELECT state, lease_owner, lease_generation::text AS g FROM catalog_jobs WHERE job_id = $1 FOR UPDATE`, [
@@ -137,14 +137,14 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
         )
       ).rows[0];
       if (!p) throw notFound('part');
-      // Recibo de otra cuenta/vault/parte se rechaza: sender y chat deben coincidir con la identidad persistida (C7.5).
+      // Recibo de otra cuenta/vault/parte se rechaza: sender y chat deben coincidir con la identidad persistida.
       if (receipt.senderId != null && !/^-?[0-9]{1,20}$/.test(String(receipt.senderId))) throw inputInvalid('RECEIPT_SENDER_ID');
       if (receipt.chatId != null && String(receipt.chatId) !== p.chat_id)
         throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'receipt chat does not match the operation chat', {});
-      // T12: si la identidad persistida ya es un id numérico del proveedor (p. ej. MASTER asignado), el remitente del recibo debe coincidir.
+      // Si la identidad persistida ya es un id numérico del proveedor (p. ej. MASTER asignado), el remitente del recibo debe coincidir.
       if (receipt.senderId != null && /^-?[0-9]{1,20}$/.test(p.sender_id) && String(receipt.senderId) !== p.sender_id)
         throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'receipt sender does not match the persisted sender identity', {});
-      // Ola 2: un bot con id de Telegram conocido exige ese id en el recibo (en un cajón un canal no siempre muestra el remitente).
+      // Un bot con id de Telegram conocido exige ese id en el recibo (en un cajón un canal no siempre muestra el remitente).
       if (p.bot_user_id != null && String(receipt.senderId ?? '') !== p.bot_user_id)
         throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'receipt sender does not match the bot bound to the part', {});
       if (p.receipt_hash) {
@@ -172,13 +172,13 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
           uid,
           operationId,
         ]);
-      // T10: el worker verifica con el proveedor fuera de SQL; el job nace en la misma transacción que el recibo.
+      // El worker verifica con el proveedor fuera de SQL; el job nace en la misma transacción que el recibo.
       await enqueue({ jobId: partJobId('verify', operationId, partKey), kind: 'TRANSFER_VERIFY', operationId, payload: { partKey } });
       return opDto(client, uid, operationId, { replay: false, partKey });
     }
   }
 
-  // Verificación del proveedor (gateway T11 / worker T10), independiente del recibo del cliente, con fencing de lease (C7.5, C8). La
+  // Verificación del proveedor (el worker, con el gateway), independiente del recibo del cliente, con fencing de lease. La
   // evidencia trae el id del documento que vio el proveedor: queda fijado en la parte (después en el objeto) y las lecturas lo comprueban.
   // Un recibo con otro documento no se acepta (VERIFICATION_MISMATCH).
   const recordVerification = (h) => retryDeadlock(() => verifyPart(h));

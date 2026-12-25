@@ -1,8 +1,8 @@
 'use strict';
 
 // Compuertas de catálogo en server.js con autoridad de cuentas inyectada y sin pool real.
-// Fija HOY qué hace el arranque en cada combinación, para que M4.1 (ensamblado) no cambie ninguna compuerta.
-// Cubre G-b (Direct en producción sin G2), G-a sin PG, la guarda propia del gateway (G-c en producción) y G-e (línea de estado).
+// Fija qué hace el arranque en cada combinación de compuertas.
+// Cubre Direct en producción sin G2, sin PostgreSQL, la guarda propia del gateway y la línea de estado.
 // Producción se simula con BEATGALER_DEPLOYMENT_ENV=production (lo acepta directProd y evita las guardas de NODE_ENV=production).
 const test = require('node:test');
 const assert = require('node:assert/strict');

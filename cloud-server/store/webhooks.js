@@ -1,5 +1,5 @@
 'use strict';
-// La bandeja de avisos de la tienda (CONTRATO §8 y §13), igual para todos los proveedores: recibir primero, procesar después. Leer un aviso y lo
+// La bandeja de avisos de la tienda, igual para todos los proveedores: recibir primero, procesar después. Leer un aviso y lo
 // que significa es de cada uno (stripe-notices.js, paypal-orders.js); lo que un pago le hace a un pedido, de payments.js.
 //  - receive: su proveedor comprueba la firma del cuerpo tal como llegó y el evento se guarda una vez (su id es la clave). Sin firma válida no
 //    se guarda nada.

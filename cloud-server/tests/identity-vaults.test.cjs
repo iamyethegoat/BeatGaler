@@ -10,10 +10,10 @@ const { deterministicId } = require('../identity-primitives');
 
 const userId = 'unit-user';
 const at = new Date('2026-12-01T12:34:56.789Z');
-// Ola 2: a new vault is only the anchor of a library; it has no chat. An older vault keeps its id and title.
+// A new vault is only the anchor of a library; it has no chat. An older vault keeps its id and title.
 const fresh = { id: deterministicId('vlt', userId), title: null, created_at: at };
 const legacy = { id: 'vlt_legacy', title: 'Vault', created_at: new Date(0) };
-// E5 §4.3: create exige una admisión cerrada; aquí, la sesión viva del actor.
+// Create exige una admisión cerrada; aquí, la sesión viva del actor.
 const input = { userId, admission: { kind: 'account', proof: { sessionHash: 'c'.repeat(64) } } };
 const unavailable = { code: 'SESSION_AUTHORITY_UNAVAILABLE', message: 'SESSION_AUTHORITY_UNAVAILABLE' };
 const aborted = { code: 'IDENTITY_TX_ABORTED', message: 'IDENTITY_TX_ABORTED' };

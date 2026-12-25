@@ -1,5 +1,5 @@
 'use strict';
-// T03 — Contrato del esquema (guard), repositorio sin DB y aislamiento de transporte.
+// Contrato del esquema (guard), repositorio sin DB y aislamiento de transporte.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -13,29 +13,30 @@ const core = all.find((m) => m.name === '0026_catalog_core.sql');
 const withCore = (sql) => [...all.filter((m) => m !== core), { ...core, sql }];
 
 test('0026 (T03), 0027 (T05-N) y 0028 (T06) son las migraciones del catálogo y el guard reconoce el contrato', () => {
-  // T05-N añade 0027_catalog_native.sql; T06 añade 0028_catalog_queries.sql (colación ICU, proyecciones, índices). 0026/0027 intactas: checksum del runner.
-  // X111 añade 0043_account_tombstones.sql (identidad, aditiva); el catálogo no cambia.
-  // X80C-E3a añade 0045_account_installations.sql (identidad, aditiva); el catálogo no cambia.
-  // X80C-E4b añade 0046_vault_creations.sql (identidad, aditiva).
-  // P-4b añade 0048_catalog_publisher_presets.sql (catálogo, aditiva): presets del Publisher.
-  // P-6/P-7 añade 0049_catalog_publish_permits.sql (catálogo, aditiva): permisos de publicación.
+  // 0027_catalog_native.sql y 0028_catalog_queries.sql (colación ICU, proyecciones, índices). 0026/0027 intactas: checksum del runner.
+  // 0043_account_tombstones.sql (identidad, aditiva); el catálogo no cambia.
+  // 0045_account_installations.sql (identidad, aditiva); el catálogo no cambia.
+  // 0046_vault_creations.sql (identidad, aditiva).
+  // 0048_catalog_publisher_presets.sql (catálogo, aditiva): presets del Publisher.
+  // 0049_catalog_publish_permits.sql (catálogo, aditiva): permisos de publicación.
   // 0050_session_client_name.sql (identidad, aditiva): nombre del navegador de cada sesión.
-  // Ola 2 (additive, inert until switched on): drawers, BGE1 file keys, drawer storage, access doors and the document of a verified part.
-  // Ola 3 (0060 Quick Packs y enlaces, 0061 arriendos de visitante) y Ola 4 (0070 perfiles públicos y peticiones idempotentes, 0071 carpetas,
-  // 0072 moderación, 0073 foto de perfil). Cada ola numera en su bloque (Ola 3 = 0060–0069, Ola 4 = 0070–0079, Ola 5 = 0080–0089): el runner
+  // Drawers, BGE1 file keys, drawer storage, access doors and the document of a verified part.
+  // 0060 Quick Packs y enlaces, 0061 arriendos de visitante, 0070 perfiles públicos y peticiones idempotentes, 0071 carpetas,
+  // 0072 moderación, 0073 foto de perfil. Los números dejan huecos entre bloques: el runner
   // ordena por nombre y acepta huecos.
-  // Ola 5 (additive, inert until switched on): social graph, Inbox, requires_friend on door kinds and saved copies (0080–0083).
-  // Ola 6 (0090–0094): historial, Cowork, barrera de mensajes, cierre de enlaces abiertos al romper una amistad y estrellas personales.
-  // Ola 8 (0110): la foto de perfil por capas (piezas, colección, foto puesta, metas y códigos).
-  // Ola 8 (0111): invitaciones por mes con premios que rotan. (0112): cuentan con el correo verificado y 5 beats subidos. (0113): desbloqueos con una sola medida, avisos y temporadas.
-  // Beta testers (0114): personal beta links and one beta grant per account for life. Crecimiento (0115): meses gratis por invitar. Ola 7 (0120): la tienda de beats.
+  // Social graph, Inbox, requires_friend on door kinds and saved copies (0080–0083).
+  // Historial, Cowork, barrera de mensajes, cierre de enlaces abiertos al romper una amistad y estrellas personales.
+  // La foto de perfil por capas (piezas, colección, foto puesta, metas y códigos).
+  // Invitaciones por mes con premios que rotan. (0112): cuentan con el correo verificado y 5 beats subidos. (0113): desbloqueos con una sola medida, avisos y temporadas.
+  // Beta testers (0114): personal beta links and one beta grant per account for life. Crecimiento (0115): meses gratis por invitar. Tienda (0120): la tienda de beats.
   // Borrar cuenta (0117): lo que termina con la cuenta y la cancelación de su suscripción.
   // Tienda (0123): los samples sin limpiar que declara el productor. (0124): PayPal como segundo proveedor de pago. (0125): el impuesto del comprador y sus dos cobros.
-  // Vigilancia de lo atascado (0126): el latido del worker, los problemas abiertos y su correo.
-  assert.equal(all.length, 83);
-  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083', '0084', '0090', '0091', '0092', '0093', '0094', '0110', '0111', '0112', '0113', '0114', '0115', '0117', '0120', '0123', '0124', '0125', '0126']);
+  // Vigilancia de lo atascado (0126): el latido del worker, los problemas abiertos y su correo. (0127): el impuesto que vuelve, listo ya.
+  assert.equal(all.length, 84);
+  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083', '0084', '0090', '0091', '0092', '0093', '0094', '0110', '0111', '0112', '0113', '0114', '0115', '0117', '0120', '0123', '0124', '0125', '0126', '0127']);
   const named = new Set(all.map((m) => m.name));
   const expected = [
+    '0127_store_tax_back_due.sql',
     '0126_operations_watch.sql',
     '0117_account_close.sql',
     '0115_referral_months.sql',
@@ -211,7 +212,7 @@ test('partJobId conserva los IDs largos con un separador NUL en el hash', () => 
   }
 });
 
-// E77 — El Cloud no transporta bytes de archivos: el gateway solo expone RPC de metadatos y el router rechaza las rutas de bytes.
+// El Cloud no transporta bytes de archivos: el gateway solo expone RPC de metadatos y el router rechaza las rutas de bytes.
 test('E77: el router montado rechaza las rutas retiradas de bytes', async (t) => {
   const gateway = require('../../catalog/transport-gateway.js');
   const g = gateway.createTelegramGateway({ client: { invoke: async () => ({}) }, sdk: { Api: {}, bigInt: () => 0 }, senderId: '20', resolvePeer: async () => ({}) });

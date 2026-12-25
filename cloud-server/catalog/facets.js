@@ -1,5 +1,5 @@
 'use strict';
-// Facetas incrementales por delta (T20-N, STOP-PERF a 1M filas: el recuento completo por norm_key costaba O(tamaño del grupo)
+// Facetas incrementales por delta (el recuento completo por norm_key costaba O(tamaño del grupo)
 // en cada mutación; ahora una mutación cuesta O(beats afectados × tags), sin escanear el grupo).
 //
 // Modelo (sin cambios): catalog_beat_tag_groups = una fila por (beat, norm_key, projection_version) con state/manual_rank
@@ -144,7 +144,7 @@ async function rebuildFacets(client, uid, gen, normKeys, revision) {
 }
 
 // Reconstrucción completa de TODAS las proyecciones derivadas de una generación (texto de búsqueda 0037, grupos por tag y facetas):
-// para cargas masivas (benchmark T20, siembras de prueba) y reparación; nunca en caminos de mutación en línea.
+// para cargas masivas (mediciones, siembras de prueba) y reparación; nunca en caminos de mutación en línea.
 async function rebuildDerivedProjections(client, { userId, generationId }) {
   await client.query(`UPDATE catalog_beats b SET search_text = b.name_search || chr(31) || b.key_search || chr(31) || b.bpm_display
       || coalesce((SELECT chr(31) || string_agg(t.search_key, chr(31) ORDER BY t.position) FROM catalog_beat_tags t

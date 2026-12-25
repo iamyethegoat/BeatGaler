@@ -1,6 +1,6 @@
 'use strict';
 
-// O1-2: a confirmed purchase is counted from the server, once per processed `order.paid` event of the durable
+// A confirmed purchase is counted from the server, once per processed `order.paid` event of the durable
 // webhook inbox. The event carries the account id, the plan and the billing reason, never an email, an amount or
 // Polar customer data. Sending happens after the billing transaction, outside it, and never fails the caller.
 const crypto = require('crypto');
@@ -10,7 +10,7 @@ const PROJECT_KEY = 'phc_oHHnSp8N5itWhuKhjEMK73dfR9b2Carw4ydFVWLghw8N';
 const CAPTURE_URL = 'https://eu.i.posthog.com/i/v0/e/';
 const DEFAULT_TIMEOUT_MS = 5_000;
 
-// T16: a fixed id derived from the order and its date, so a resend of the same purchase carries the same id.
+// A fixed id derived from the order and its date, so a resend of the same purchase carries the same id.
 function purchaseEventId(orderId, paidAt) {
   const hex = crypto.createHash('sha256').update(`beatgaler:purchase:${orderId}:${paidAt}`).digest('hex');
   const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);

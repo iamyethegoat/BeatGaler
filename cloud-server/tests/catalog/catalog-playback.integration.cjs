@@ -1,9 +1,9 @@
 'use strict';
-// T14 — Rondas Shuffle persistidas y acceso a medios contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con el servidor
-// Telegram FAKE detrás del adaptador real del gateway (T11), el transporte T12 y el worker T10. Cubre r4 §5 (N=0/1/2/240/grande, cada
+// Rondas Shuffle persistidas y acceso a medios contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con el servidor
+// Telegram FAKE detrás del adaptador real del gateway, el transporte y el worker. Cubre las rondas (N=0/1/2/240/grande, cada
 // miembro una vez por ronda, replay idempotente, sequence CAS, consume explícito, equivalencia con el modelo puro, STALE por revisión y
-// reconstrucción preservando consumidos) y TAREAS §T14.4 (acceso por referencia, Range, multipart completo con hash, denegado en TRASH,
-// recuperado al restaurar, otra cuenta, cierre de sesión). Etiqueta FAKE: sin proveedor real. N=100k/1M se miden en T20 (perf), no aquí.
+// reconstrucción preservando consumidos) y los medios (acceso por referencia, Range, multipart completo con hash, denegado en TRASH,
+// recuperado al restaurar, otra cuenta, cierre de sesión). Etiqueta FAKE: sin proveedor real. N=100k/1M no se miden aquí.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -22,7 +22,7 @@ const { rebuildDerivedProjections } = require('../../catalog/facets.js');
 const { createCatalogWorker } = require('../../catalog/worker.js');
 const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
-const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // E77: los archivos se siembran como el navegador (Direct B)
+const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // Los archivos se siembran como el navegador (Direct B)
 const pb = require('../../catalog/playback.js');
 const mediaMod = require('../../catalog/media.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
@@ -281,7 +281,7 @@ test('medios (E77): acceso por referencia directa (caché por época/revisión, 
   const fileId = (await pool.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'MASTER'", [lib.userId, op.beatId])).rows[0].file_id;
   const access = await media.issueAccess({ userId: lib.userId, fileId, epoch: lib.epoch });
   const enc = access.encryption;
-  // §2.4: tamaños en claro y cifrados por parte, la clave BGE1 del archivo; sin sizeBytes/partsTotalBytes/sha256/parts de primer nivel.
+  // Tamaños en claro y cifrados por parte, la clave BGE1 del archivo; sin sizeBytes/partsTotalBytes/sha256/parts de primer nivel.
   assert.deepEqual([access.beatId, access.role, access.slotKey, enc.parts.length, access.plainSize, enc.parts.map((p) => [p.partIndex, p.plainSize, p.cipherSize]), enc.parts.map((p) => p.bytesVerified)],
     [op.beatId, 'MASTER', 'MASTER', 2, 299_920 + 119_968, [[0, 299_920, 300_000], [1, 119_968, 120_000]], [false, false]]);
   assert.deepEqual([enc.scheme, enc.keyId, enc.key], ['BGE1', staged.key_id, rawKey], 'la clave preparada con la operación, desenvuelta solo para el dueño');

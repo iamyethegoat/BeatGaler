@@ -1,6 +1,6 @@
 'use strict';
-// T02 — DB efímera de pruebas del catálogo, con guardas antes de conectar y antes de borrar.
-// Reglas (TAREAS T02 §3–4, §6):
+// DB efímera de pruebas del catálogo, con guardas antes de conectar y antes de borrar.
+// Reglas:
 //  - Solo se acepta CATALOG_TEST_ADMIN_URL cuyo host/puerto/rol/base coinciden con el descriptor aprobado,
 //    y CATALOG_TEST_INSTANCE_ID con el formato del descriptor. Se valida sin abrir conexión.
 //  - Tras conectar se verifica la identidad: versión mayor, encoding, collation, current_user y sentinel
@@ -183,7 +183,7 @@ async function cleanupCatalogTestDb(handle) {
   return { dropped: h.name };
 }
 
-// Instrumentación de cliente/transacción por operación (TAREAS T02 §5).
+// Instrumentación de cliente/transacción por operación.
 function instrumentPool(pool) {
   const stats = { acquired: 0, released: 0, begin: 0, commit: 0, rollback: 0, queries: 0, byOperation: {} };
   let current = null;

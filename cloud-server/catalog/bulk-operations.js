@@ -9,7 +9,7 @@ const { idempotency } = require('./operation-log');
 const { sharingOf } = require('./beat-edit');
 const { SELECTION_SQL } = require('./selection');
 
-// ---------- operaciones bulk (C12-r4 §4) y rename como operación ----------
+// ---------- operaciones bulk y rename como operación ----------
 const OP_SQL = `SELECT o.operation_id, o.kind, o.status, o.set_id, o.selection_id, o.selection_version::text AS selection_version,
   o.expected_revision::text AS expected_revision, o.committed_revision::text AS committed_revision,
   o.total_frozen::text AS total_frozen, o.confirmed::text AS confirmed, o.not_executed::text AS not_executed,
@@ -40,7 +40,7 @@ const opDto = (o, extra = {}) => ({
 });
 
 function createBulkOperations({ libraryTx, lookGate, recordOperation }) {
-  // ---------- rename de tags (C12-r4 §6) ----------
+  // ---------- rename de tags ----------
   async function previewTagRename({ userId, from, to } = {}) {
     if (typeof from !== 'string' || !from.trim()) throw inputInvalid('RENAME_FROM');
     const target = rules.validateTag(to);
@@ -107,7 +107,7 @@ function createBulkOperations({ libraryTx, lookGate, recordOperation }) {
           hint: 'bulk patch cannot replace tags; use TAG_RENAME for one tag or tagsOp add/remove for a batch',
         });
       validatedPatch = v.set;
-      // Bulk add/remove de tags (C12-V-INTERACTION: "bulk desde Drawer con reporte por lote"); nunca reemplaza el conjunto.
+      // Bulk add/remove de tags ("bulk desde Drawer con reporte por lote"); nunca reemplaza el conjunto.
       if (tagsOp !== null && tagsOp !== undefined) {
         if (typeof tagsOp !== 'object' || Array.isArray(tagsOp) || !['add', 'remove'].includes(tagsOp.op))
           throw inputInvalid('BULK_TAGS_OP', { reason: 'tagsOp must be {op:"add"|"remove", tags:[...]}' });
@@ -203,7 +203,7 @@ function createBulkOperations({ libraryTx, lookGate, recordOperation }) {
         status: 'QUEUED',
         extra,
       });
-      // T10: los lotes los ejecuta el worker (job idempotente por operación).
+      // Los lotes los ejecuta el worker (job idempotente por operación).
       await enqueue({ jobId: `job-op-${operationId}`, kind: 'OPERATION_STEP', operationId, payload: { operationId } });
       const o = (await client.query(OP_SQL, [uid, operationId])).rows[0];
       return opDto(o, { replay: false, created: true });

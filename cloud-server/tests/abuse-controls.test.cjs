@@ -98,7 +98,7 @@ async function invoke(control, req, status = 200) {
     assert.deepEqual(delays, [7, 14], "failed credentials must receive progressive non-blocking delays");
   }
 
-  // E18: two compositions in one process do not share rate-limit counters.
+  // Two compositions in one process do not share rate-limit counters.
   {
     const env = { BEATGALER_AUTH_RATE_IP_MAX: "1", BEATGALER_AUTH_FAILURE_DELAY_MS: "0" };
     const controlsA = createAuthAbuseControls({ env });

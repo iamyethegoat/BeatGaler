@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P6. The projection must give exactly the two public formats: the account payload (with the lifecycle status on
+// The projection must give exactly the two public formats: the account payload (with the lifecycle status on
 // the routes that add it) and the body of `/auth/account/export`.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -28,7 +28,7 @@ function currentUser(overrides = {}) {
   };
 }
 
-// The projection input that P9-B will build from PostgreSQL: the same visible fields, plus booleans instead of secrets.
+// The projection input that the PostgreSQL port builds: the same visible fields, plus booleans instead of secrets.
 // The secrets stay in it on purpose: the projection must ignore them.
 function sourceOf(user, extra = {}) {
   return {

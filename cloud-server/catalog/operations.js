@@ -1,11 +1,11 @@
 'use strict';
-// T09 — Intenciones de transferencia, reservas y máquina de estados (CONTRATO C7/C8, C1.10; NATIVO r2.1 §10 T09 simplificada).
+// Intenciones de transferencia, reservas y máquina de estados.
 //  - IMPORT/REPLACE crean una operación durable en SQL bajo el lock de la biblioteca: cuota = active+trash+purging+pending < Access
 //    (resolver inyectado), tombstone, Access; reserva de 15 min renovable hasta 24 h; partes con random_id (int64 firmado como texto),
 //    cajón (drawers.writeDrawerFor), partKey, tamaños en claro y cifrado y hash cifrado, y la clave BGE1 de cada slot envuelta (file-keys.js),
 //    persistidos ANTES de cualquier envío. El remitente nace 'UNBOUND' y se fija en el ticket (bindSenderInTx) o con bindSender (operador).
 //    Nunca bootstrap desde INDEX ni ledger legacy.
-//  - Recibo candidato (RECEIPT) ≠ verificación (VERIFIED): el verificador (gateway T11) registra la evidencia con fencing
+//  - Recibo candidato (RECEIPT) ≠ verificación (VERIFIED): el verificador (el worker, con el gateway) registra la evidencia con fencing
 //    epoch/lease_generation/operation. Mismo recibo → replay; distinto → 409 RECEIPT_CONFLICT.
 //  - commit: idempotente; 202 si falta verificación; 200 COMMITTED (instala archivos/objetos, beat nuevo o versión nueva, contadores,
 //    claves de archivo, contadores del cajón, reserva CONSUMED, eventos y resultado en la misma transacción, sin red); 409 ante conflicto
@@ -14,9 +14,9 @@
 //    que el worker lo resuelva (finishCancelled si el proveedor no permite buscar); si no → CANCELED y la reserva se libera. Una reserva HELD vencida
 //    no bloquea el commit: la cuota se vuelve a comprobar al confirmar (esa es la readmisión); el worker termina CANCELED las importaciones
 //    abandonadas (reserva vencida y nada enviado) con expireAbandonedImports.
-//  - Jobs C8: claim FOR UPDATE SKIP LOCKED (lote ≤10, lease 60 s, lease_generation creciente), renew en transacción propia,
-//    checkpoint con fencing; backoff exponencial con jitter ≤15 min; 8 fallos transitorios → BLOCKED. El bucle del worker es T10.
-// PURGE se adscribe a T15 (501 en la API hasta entonces). Sin transporte: solo SQL + crypto.
+//  - Jobs: claim FOR UPDATE SKIP LOCKED (lote ≤10, lease 60 s, lease_generation creciente), renew en transacción propia,
+//    checkpoint con fencing; backoff exponencial con jitter ≤15 min; 8 fallos transitorios → BLOCKED. El bucle está en worker.js.
+// Sin transporte: solo SQL + crypto.
 
 const crypto = require('crypto');
 const { ID_RE } = require('./contract');
@@ -66,7 +66,7 @@ function createCatalogOperations({
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'operations' });
 
-  // Ola 6 · S8: `cowork` = { doorStore, lockUsers } (S6). Solo con las dos banderas un colaborador crea o avanza una operación delegada.
+  // `cowork` = { doorStore, lockUsers }. Solo con las dos banderas un colaborador crea o avanza una operación delegada.
   // Toda lectura sabe si la operación es delegada, también con Cowork apagado: el trigger de 0091 sigue rechazando que el dueño la avance,
   // así que apagado se cierra (FAILED, COWORK_CLOSED) en vez de quedar varada (sin cancelar, sin reconciliar y bloqueando la purga).
   const coworkOn = coworkEnabled(catalogConfig) && !!cowork;
@@ -135,7 +135,7 @@ function createCatalogOperations({
     renewReservation,
     expireAbandonedImports,
     getOperation,
-    // Ola 6 · S8: las mismas operaciones para un colaborador (h lleva además grantId); null con Cowork apagado. asCollaborator, dispatchInTx y
+    // Las mismas operaciones para un colaborador (h lleva además grantId); null con Cowork apagado. asCollaborator, dispatchInTx y
     // putReceiptInTx son para direct.js (ticket y recibo dentro de la misma transacción autorizada).
     cowork: coworkOn
       ? Object.freeze({

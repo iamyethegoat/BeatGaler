@@ -1,5 +1,5 @@
 'use strict';
-// T15 — Unidad: reglas puras de bloqueo (C9), clasificación de errores del proveedor (nada prueba ausencia), journal externo (memoria y
+// Unidad: reglas puras de bloqueo, clasificación de errores del proveedor (nada prueba ausencia), journal externo (memoria y
 // disco: append + verify + list, fallos), gateway deleteMessage/probeAbsence sobre el fake (MessageEmpty = ausencia; sin entrada/403/timeout
 // = no probado) y rutas HTTP de purge con módulo falso (loopback). Sin DB.
 const test = require('node:test');

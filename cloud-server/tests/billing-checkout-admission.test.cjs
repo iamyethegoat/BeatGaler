@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 §8 (FASE2 punto 7). El checkout admite al actor (U FOR SHARE + sesión viva) en el cliente externo antes de pedir
+// El checkout admite al actor (U FOR SHARE + sesión viva) en el cliente externo antes de pedir
 // nada a Polar y otra vez antes de entregar la URL. Doble scriptado: cada admisión responde según `admissions`.
 const test = require('node:test');
 const assert = require('node:assert/strict');

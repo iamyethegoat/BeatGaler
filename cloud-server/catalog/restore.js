@@ -30,7 +30,7 @@ function createCatalogRestore({ pool, fileKeys = null, log = () => {} } = {}) {
     // Un permiso pudo retirarse después de la copia: se cierran todos, con sus puertas.
     await q("UPDATE catalog_cowork SET state='CLOSED',reason='RESTORE',closed_at=now(),version=version+1 WHERE state<>'CLOSED'");
     await q("UPDATE access_doors SET state='REVOKED',revoked_at=now(),version=version+1 WHERE kind='COWORK' AND state='ACTIVE'");
-    // Ola 6: una operación delegada en vuelo ya no tiene permiso que la respalde; se cierra como un permiso retirado (FAILED, COWORK_CLOSED)
+    // Una operación delegada en vuelo ya no tiene permiso que la respalde; se cierra como un permiso retirado (FAILED, COWORK_CLOSED)
     // en vez de esperar a que alguien la toque: nadie la instala y no bloquea la purga. Lo que pudo enviarse va a reconciliación (nunca se
     // reenvía). El trigger de 0091 exige la marca de la operación en cada fila; se pone y se quita operación a operación.
     const delegated = (await q(`SELECT o.user_id, o.operation_id FROM catalog_transfer_operations o
@@ -49,12 +49,12 @@ function createCatalogRestore({ pool, fileKeys = null, log = () => {} } = {}) {
     if (delegated.length) await q("SELECT set_config('beatgaler.cowork_operation', '', true)");
     const bumped = (await q('UPDATE catalog_libraries SET restore_hold = true, authority_epoch = authority_epoch + 1, updated_at = now()')).rowCount;
     await q("UPDATE catalog_transfer_capabilities SET status = 'REVOKED', resolved_at = now(), last_error = 'RESTORE' WHERE status = 'ISSUED'");
-    // E77: un ticket de envío directo en curso al tomar el backup (REDEEMED) tiene efecto desconocido: queda INCIERTO (nunca se reenvía, C7.8).
+    // Un ticket de envío directo en curso al tomar el backup (REDEEMED) tiene efecto desconocido: queda INCIERTO (nunca se reenvía).
     // (REVOKED no es un estado válido para una fila ya redimida: el CHECK de 0031 lo rechazaba y abortaba el restore.)
     await q("UPDATE catalog_transfer_capabilities SET status = 'CONSUMED', outcome = 'UNCERTAIN', resolved_at = now(), last_error = 'RESTORE' WHERE status = 'REDEEMED'");
     await q("UPDATE catalog_media_grants SET status = 'REVOKED' WHERE status = 'ACTIVE'");
     await q("UPDATE catalog_jobs SET state = 'QUEUED', lease_owner = NULL, lease_until = NULL, next_attempt_at = now() WHERE state = 'LEASED'");
-    // Ola 2: ninguna sesión Direct de antes del backup sigue viva; el intervalo de atribución (created_at → expires_at) no cambia.
+    // Ninguna sesión Direct de antes del backup sigue viva; el intervalo de atribución (created_at → expires_at) no cambia.
     await q("UPDATE direct_session_leases SET status = 'EXPIRED' WHERE status IN ('RESERVED', 'ACTIVE')");
     await q(`INSERT INTO catalog_restore_runs(restore_id, backup_id, manifest_sha256, source_taken_at, status, libraries_epoch_bumped) VALUES ($1, $2, $3, $4, 'HELD', $5)`, [restoreId, backupId, manifestSha256, takenAt, bumped]);
     return bumped;

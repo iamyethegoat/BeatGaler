@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 — Unidad sin DB: claves de archivo BGE1 (envolver/desenvolver con el anillo del servidor), errores sin clave, tamaños BGE1,
+// Unidad sin DB: claves de archivo BGE1 (envolver/desenvolver con el anillo del servidor), errores sin clave, tamaños BGE1,
 // propósito por slot y la creación de operaciones (clave envuelta antes de la transacción, nunca en claro en SQL ni en logs). Sin red.
 const test = require('node:test');
 const assert = require('node:assert/strict');

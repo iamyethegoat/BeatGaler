@@ -1,13 +1,13 @@
 'use strict';
-// T06 — Consultas paginadas del catálogo (CONTRATO C5, C12-DECISION-RECORD §3.4, §4, §5.2; C12-r4 §3, §6; MATRIZ-V V02).
+// Consultas paginadas del catálogo.
 //  - Solo lectura sobre PostgreSQL: una transacción breve REPEATABLE READ READ ONLY por petición, statement_timeout 1000 ms,
 //    tope total 2000 ms → 503 CATALOG_QUERY_TIMEOUT. Nunca 200 vacío ante error; nunca transporte ni INDEX.
 //  - Filtros globales en SQL (q = proyección search-js-v1, tags exactos, ANY/ALL, exclusión vence) antes de LIMIT.
 //  - Keyset con tupla completa y comparación de filas, en ambas direcciones; cursores HMAC (cursor.js) ligados a tenant,
 //    era, época, generación, revisión, perfiles, filtros, sort, order y limit. `edge=last` lee en orden inverso. resumeCursor inclusivo.
 //    `order=desc` es el espejo exacto de la tupla completa: mismos índices leídos al revés; la paginación se expresa en la secuencia mostrada.
-//  - Resolver legacy acotado (§5.2): único OFFSET permitido, ≤ 10.000; fuera de rango → último bloque por índice inverso.
-//  - Conjuntos de consulta (C12-r4 §3): create/step/cancel/release con lotes ≤ 240 invocables por el arnés; T10 los programa.
+//  - Resolver legacy acotado: único OFFSET permitido, ≤ 10.000; fuera de rango → último bloque por índice inverso.
+//  - Conjuntos de consulta: create/step/cancel/release con lotes ≤ 240 ; los programa el worker.
 // Sin importar transporte: solo SQL + crypto.
 
 const crypto = require('crypto');
@@ -41,7 +41,7 @@ function createCatalogQueries({
   const signer = createCursorSigner({ keys: keyring.keys });
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'queries', readDeadlineMs: API_TIMEOUT_MS });
-  // Ola 6: galería mixta solo con Cowork encendido y el plan de los dueños resoluble (sin resolveAccess, lo de siempre).
+  // Galería mixta solo con Cowork encendido y el plan de los dueños resoluble (sin resolveAccess, lo de siempre).
   const mixOn = coworkEnabled(catalogConfig) && typeof resolveAccess === 'function';
   async function loadOwners(userId) {
     const uid = requireUserId(userId);
@@ -83,14 +83,14 @@ function createCatalogQueries({
       const row = r.rows[0];
       if (!row) throw new CatalogQueryError('NOT_FOUND', 404, 'beat is not accessible', {});
       const dto = itemDto(row);
-      // Ola 5: procedencia de una copia guardada; source null si el autor borró su cuenta (la Web dice «Deleted account»).
+      // Procedencia de una copia guardada; source null si el autor borró su cuenta (la Web dice «Deleted account»).
       const src = row.copy_source;
       const copy = dto.copy && {
         ...dto.copy,
         sourceBeatId: src.sourceBeatId,
         source: src.userId === null ? null : { userId: src.userId, handle: src.handle },
       };
-      // Ola 4: su carpeta (como mucho una) o null.
+      // Su carpeta (como mucho una) o null.
       return {
         ...dto,
         copy,

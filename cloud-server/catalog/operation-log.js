@@ -5,7 +5,7 @@ const { canonicalJson } = require('./authority');
 const { CatalogQueryError } = require('./cursor');
 const { requireIdempotencyKey } = require('./requests');
 
-// Idempotencia C5: misma clave y mismo hash → resultado persistido; distinto → 409 sin efectos.
+// Idempotencia: misma clave y mismo hash → resultado persistido; distinto → 409 sin efectos.
 async function idempotency(client, uid, key, hash) {
   requireIdempotencyKey(key);
   const r = (

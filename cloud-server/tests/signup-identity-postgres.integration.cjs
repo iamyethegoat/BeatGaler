@@ -303,7 +303,7 @@ test('H8: terminar el alta y confirmar el cambio de email disputan la misma dire
   const proof = { kind: 'password', userId: holder.userId, generation: candidate.generation };
   const sessionToken = await f.sessions.issue({ userId: holder.userId, proof });
   const actor = { userId: holder.userId, sessionHash: sha256String(sessionToken) };
-  // P9-B: emitir la sesión sella al usuario; el permiso se pide con la generación vigente (como la suite común del puerto).
+  // Emitir la sesión sella al usuario; el permiso se pide con la generación vigente (como la suite común del puerto).
   const { generation } = await f.accounts.loginCandidate(holder.email);
   const permit = await f.accounts.issueReauth({ actor, proof: { ...proof, generation, sessionHash: actor.sessionHash,
     factorId: null, recoveryHash: null } }); // sin segundo factor ni código de recuperación (forma del puerto)

@@ -39,7 +39,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
       throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
     const parts = (await client.query(PARTS_SQL, [uid, operationId])).rows;
     if (parts.some((p) => p.dispatch_state !== 'VERIFIED')) {
-      // T10: el commit solicitado se completa por el worker cuando todas las partes estén verificadas (202 ahora).
+      // El commit solicitado se completa por el worker cuando todas las partes estén verificadas (202 ahora).
       await enqueue({ jobId: `job-commit-${operationId}`, kind: 'TRANSFER_COMMIT', operationId, payload: { reason: 'CLIENT_COMMIT' } });
       return {
         status: 202,
@@ -57,7 +57,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
     if (gen !== ctx.generation_id || o.authority_epoch !== ctx.authority_epoch)
       throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'operation belongs to a previous epoch/generation', {});
     const intent = JSON.parse(o.intent_json);
-    // Revalidación: versión/estado, Access/cuota y reserva HELD (C7.6). Vencida no importa: comprobar aquí la cuota ES la readmisión
+    // Revalidación: versión/estado, Access/cuota y reserva HELD. Vencida no importa: comprobar aquí la cuota ES la readmisión
     // (subida larga, cliente suspendido o ausente); el barrido nunca toca lo verificado.
     if (o.kind === 'IMPORT') {
       const res = (
@@ -113,7 +113,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
       if (!b || b.state !== 'ACTIVE')
         throw new CatalogQueryError('BEAT_NOT_ACTIVE', 409, 'beat is no longer ACTIVE', { state: b ? b.state : null });
       if (b.version !== o.expected_version) {
-        // Conflicto: la versión ganadora no se sobrescribe; los objetos nuevos quedan sin vincular para resolución/cleanup (C7.6).
+        // Conflicto: la versión ganadora no se sobrescribe; los objetos nuevos quedan sin vincular para resolución/cleanup.
         await client.query(
           `UPDATE catalog_transfer_operations
             SET status = 'CONFLICT', last_error = 'VERSION_CONFLICT'
@@ -130,7 +130,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
       }
       if (typeof intent.metadata?.name === 'string')
         await assertNameFree(client, uid, gen, intent.metadata.name, o.beat_id, { revealOwner: !o.delegated });
-      // Ola 6: `metadata.artwork: null` retira la portada vigente en esta misma versión (como el PATCH: sale del slot, queda RETIRED y su
+      // `metadata.artwork: null` retira la portada vigente en esta misma versión (como el PATCH: sale del slot, queda RETIRED y su
       // recorte se borra); el resto de los metadatos se aplica igual.
       if (metadata && 'artwork' in metadata) {
         const { artwork: _removed, ...rest } = metadata;
@@ -188,7 +188,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
         )
       ).rows[0].v;
     }
-    // Instalación de vínculos: objetos verificados (PRESENT solo tras verificación del proveedor, NATIVO §7), partes, ubicaciones KNOWN, versiones
+    // Instalación de vínculos: objetos verificados (PRESENT solo tras verificación del proveedor), partes, ubicaciones KNOWN, versiones
     // VERIFIED, slots actuales; anteriores RETIRED.
     const bySlot = new Map();
     for (const p of parts) {
@@ -280,7 +280,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
       }
       installed.push({ slotKey, fileId, retired: prev && prev.file_id !== fileId ? prev.file_id : null });
     }
-    // Ola 2: cada archivo instalado recibe la clave preparada con la operación; los cajones cuentan sus objetos y bytes guardados (cifrados).
+    // Cada archivo instalado recibe la clave preparada con la operación; los cajones cuentan sus objetos y bytes guardados (cifrados).
     await fileKeysMod.installKeysAtCommit(client, {
       userId: uid,
       operationId,
@@ -302,7 +302,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
         "UPDATE catalog_reservations SET state = 'CONSUMED', resolved_at = now() WHERE user_id = $1 AND operation_id = $2",
         [uid, operationId],
       );
-    // Ola 8 (0113): subir un beat puede cumplir metas de la foto de perfil de quien lo subió (el colaborador, si es delegada): las que ya
+    // Subir un beat puede cumplir metas de la foto de perfil de quien lo subió (el colaborador, si es delegada): las que ya
     // cumple se regalan en esta misma transacción (look_reach_due, la misma regla que /me). Idempotente; sin metas no hace nada.
     if (o.kind === 'IMPORT') await client.query('SELECT look_reach_due($1)', [o.delegated && actorId ? actorId : uid]);
     const {

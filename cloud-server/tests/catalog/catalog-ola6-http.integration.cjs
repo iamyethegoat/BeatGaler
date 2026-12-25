@@ -1,5 +1,5 @@
 'use strict';
-// Ola 6 — historial y Cowork por HTTP contra PostgreSQL real aislado (suite integration de scripts/catalog-check.cjs): el router del
+// Historial y Cowork por HTTP contra PostgreSQL real aislado (suite integration de scripts/catalog-check.cjs): el router del
 // catálogo sobre los servicios que arma catalog-assembly.assembleOla6 con las puertas reales (shared-media.buildDoors) y el Inbox real.
 // Las peticiones entran a la aplicación Express en el mismo proceso, sin socket (la política de red de la suite solo deja PostgreSQL).
 // Recorrido: el dueño invita a un amigo → el amigo acepta → lee el beat (ETag) y lo edita con If-Match → una edición con la versión

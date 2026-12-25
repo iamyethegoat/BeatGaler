@@ -1,5 +1,5 @@
 'use strict';
-// T03 — Restricciones de 0041, 0042 y Ola 2 (0051–0055) en PostgreSQL aislado, vía catalog-check.
+// Restricciones de 0041, 0042 y 0051–0055 en PostgreSQL aislado, vía catalog-check.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -109,7 +109,7 @@ test('0042: la activación acepta REUSED_UNROTATED y ROTATED y rechaza un valor 
   });
 }));
 
-// ---------- Ola 2 (0051–0054): drawers, file keys, drawer storage and doors ----------
+// ---------- drawers, file keys, drawer storage and doors ----------
 // Each statement runs in its own transaction; the result is 'OK' or the SQLSTATE.
 async function tx(pool, fn) {
   const client = await pool.connect();
@@ -190,7 +190,7 @@ test('0052/0054: file keys and beats keep their owner; keys go only ACTIVE → D
   assert.equal(await pack(3, [17, hash, crypto.randomUUID(), 'BGE1', null, 1, 1]), '23514', 'a key is complete or absent');
   assert.equal(await pack(4, [16, hash, crypto.randomUUID(), 'BGE1', 'wrapped', 1, 1]), '23514', 'size is the encrypted size');
 
-  // Staged keys (C7.8 extended) never change; they go with their operation.
+  // Staged keys never change; they go with their operation.
   const stagedKey = crypto.randomUUID();
   await pool.query("INSERT INTO catalog_operation_keys(user_id, operation_id, slot_key, key_id, scheme, wrapped_key, kek_version, plain_sha256) VALUES ('u1', 'top-1', 'PROJECT', $1, 'BGE1', 'wrapped', 1, $2)", [stagedKey, hash]);
   assert.equal(await one(pool, "UPDATE catalog_operation_keys SET kek_version = 2 WHERE operation_id = 'top-1'"), 'BGN04');
@@ -246,7 +246,7 @@ test('0053: a library moves to drawers when its CURRENT chat retires; then it wr
   assert.equal(await one(pool, "UPDATE catalog_media_objects SET status = 'DELETING' WHERE object_id = 'm1'"), 'OK', 'rows in the retired chat stay valid');
   assert.equal(await one(pool, "UPDATE vaults SET telegram_chat_id = NULL WHERE user_id = 'u1'"), 'BGR03', 'the old chat stays on the vault as history');
 
-  // A library created after Ola 2: a vault without a private chat and no library chat at all.
+  // A library of today: a vault without a private chat and no library chat at all.
   await pool.query("INSERT INTO users(id, email) VALUES ('u3', 'u3@fake.invalid'), ('u4', 'u4@fake.invalid')");
   assert.equal(await one(pool, "INSERT INTO vaults(id, user_id) VALUES ('v3', 'u3'), ('v4', 'u4')"), 'OK', 'NULL chats do not collide');
   await nativeLibrary(pool, 'u3', 'v3', null);

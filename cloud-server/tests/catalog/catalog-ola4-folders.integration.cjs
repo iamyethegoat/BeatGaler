@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S1 (migraciones 0070–0073) y S4 (carpetas, listBeats?folder=, visibilidad en la proyección) contra PostgreSQL real aislado
+// Migraciones 0070–0073 y carpetas (listBeats?folder=, visibilidad en la proyección) contra PostgreSQL real aislado
 // (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera. Beats escritos por SQL de prueba con la proyección JS; sin Telegram.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,7 +13,7 @@ const mods = (pool) => {
   return { q: queries.createCatalogQueries({ pool, authority: a, cursorKeys: KEYS }), folders: createFolders({ libraryTx: createLibraryTx({ pool, authority: a, variant: 'folders' }) }) };
 };
 
-// ---------------------------------------------------------------- S1 ----------------------------------------------------------------
+// ---------- migraciones ----------
 
 test('S1: 0070–0073 sobre una base en 0055 con datos; una fila PUBLIC previa recibe published_at', () => withDb(async (pool) => {
   const all = mig.listMigrations();
@@ -100,7 +100,7 @@ test('S1: perfil con su puerta PROFILE (OPEN), @ único en minúsculas; foto con
   assert.deepEqual((await pool.query('SELECT reporter_user_id, state FROM moderation_reports')).rows, [{ reporter_user_id: null, state: 'OPEN' }]);
 }));
 
-// ---------------------------------------------------------------- S4 ----------------------------------------------------------------
+// ---------- carpetas ----------
 
 test('S4: crear, renombrar y borrar carpetas sin tocar los beats; nombre tomado; If-Match; idempotencia; FOLDERS_CHANGED y revisión + 1', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = mods(pool);

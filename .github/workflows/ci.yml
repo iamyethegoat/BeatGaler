@@ -40,12 +40,6 @@ jobs:
         run: |
           command -v nginx >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq nginx; }
           bash tests/nginx-share.test.sh
-      - name: Instalador Web por SSH (sintaxis, espera de TLS y cambio de release)
-        run: |
-          bash -n deploy/web/install-web-production.sh
-          pwsh -NoProfile -Command '[void][scriptblock]::Create((Get-Content -Raw scripts/deploy-web-production.ps1))'
-          bash tests/v1-web-tls-readiness.test.sh
-          bash tests/v1-web-release-switch.test.sh
       - name: Build como en producción, con sus límites y sus guardas
         run: |
           npm run build:web

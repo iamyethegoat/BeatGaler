@@ -1,5 +1,5 @@
 'use strict';
-// Caracterización del arranque real de cloud-server/server.js (M4.1a): lanza `node cloud-server/server.js` en un proceso hijo con
+// Caracterización del arranque real de cloud-server/server.js: lanza `node cloud-server/server.js` en un proceso hijo con
 // un entorno por allowlist y guard de red, y devuelve cómo terminó el arranque (falló con qué mensaje, o llegó a listen).
 const fs = require('node:fs');
 const os = require('node:os');

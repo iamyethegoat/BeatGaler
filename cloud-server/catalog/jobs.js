@@ -1,5 +1,5 @@
 'use strict';
-// Trabajos del worker (C8): encolar, despertar, reclamar con arriendo, renovar, completar y fallar.
+// Trabajos del worker: encolar, despertar, reclamar con arriendo, renovar, completar y fallar.
 
 const { requireUserId } = require('./contract');
 const { CatalogQueryError, inputInvalid } = require('./cursor');
@@ -22,7 +22,7 @@ function backoffMs(attempts, retryAfterMs = 0, jitter = Math.random) {
 function createCatalogJobs({ pool, libraryTx, randomUUID }) {
   const { translateError: sqlError } = libraryTx;
 
-  // ---------- Jobs C8 (primitivas; el bucle es T10) ----------
+  // ---------- primitivas (el bucle está en worker.js) ----------
   async function enqueueJob({ userId, kind, operationId = null, payload = {}, jobId = `job-${randomUUID()}` } = {}) {
     const uid = requireUserId(userId);
     if (!['TRANSFER_VERIFY', 'TRANSFER_COMMIT', 'TRANSFER_RECONCILE', 'QUERY_SET_BUILD', 'OPERATION_STEP', 'PURGE'].includes(kind))
@@ -56,8 +56,8 @@ function createCatalogJobs({ pool, libraryTx, randomUUID }) {
           params.push(kinds);
           kindSql = ' AND kind = ANY($2::text[])';
         }
-        // T12: paréntesis explícitos; sin ellos el filtro de tipos solo aplicaba a los leases vencidos y un claim por tipo reclamaba cualquier
-        // QUEUED. T19-N: una corrida de restore sin reconciliar (HELD/BLOCKED) apaga el reclamo de jobs en toda la instancia (§11: workers apagados).
+        // Paréntesis explícitos; sin ellos el filtro de tipos solo aplicaba a los leases vencidos y un claim por tipo reclamaba cualquier
+        // QUEUED. Una corrida de restore sin reconciliar (HELD/BLOCKED) apaga el reclamo de jobs en toda la instancia (workers apagados).
         // Por turnos entre bibliotecas: dentro de una, por orden de llegada; lo que ya tiene en marcha le gasta turno. A igual turno decide el azar:
         // con la antigüedad, dos lotes grandes dejarían esperando a quien acaba de subir un beat. `ready` se repite sobre la fila bloqueada
         // porque otro worker puede haberla tomado entre la lectura y el bloqueo.
@@ -101,7 +101,7 @@ function createCatalogJobs({ pool, libraryTx, randomUUID }) {
             attempts: j.attempts,
           });
         }
-        await client.query('COMMIT'); // COMMIT y release antes de ejecutar (C8)
+        await client.query('COMMIT'); // COMMIT y release antes de ejecutar
         return claimed;
       } catch (error) {
         await client.query('ROLLBACK').catch(() => {});

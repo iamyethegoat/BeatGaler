@@ -18,7 +18,7 @@ function requiredHeaders(req, names, message, detailOf = (missing) => ({ missing
 const idempotencyHeader = (req) => requiredHeaders(req, ['Idempotency-Key'], 'Idempotency-Key header is required');
 const eraHeaders = (req) =>
   requiredHeaders(req, ['X-Catalog-Era', 'X-Catalog-Epoch'], 'X-Catalog-Era and X-Catalog-Epoch headers are required', () => ({}));
-// Cabeceras de escritura C5: Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch.
+// Cabeceras de escritura: Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch.
 const writeHeaders = (req) =>
   requiredHeaders(req, Object.keys(FIELD_OF_HEADER), 'Idempotency-Key, X-Catalog-Era and X-Catalog-Epoch headers are required');
 

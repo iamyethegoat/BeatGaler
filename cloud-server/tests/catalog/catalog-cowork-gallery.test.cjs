@@ -1,5 +1,5 @@
 'use strict';
-// Ola 6 · galería mixta con pool falso (sin red ni DB): parseo de shared, bandera apagada sin rastro de Cowork, cursores, plan del dueño,
+// Galería mixta con pool falso (sin red ni DB): parseo de shared, bandera apagada sin rastro de Cowork, cursores, plan del dueño,
 // fichas sin datos privados y el operador de la rama propia. Lo que hace la SQL lo mide catalog-cowork-gallery.integration.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');

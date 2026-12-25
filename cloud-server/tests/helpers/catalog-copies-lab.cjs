@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 — laboratorio de copias guardadas sobre un PostgreSQL ya migrado: bibliotecas nativas, beats subidos como el navegador (Direct B sobre el
+// Laboratorio de copias guardadas sobre un PostgreSQL ya migrado: bibliotecas nativas, beats subidos como el navegador (Direct B sobre el
 // Telegram FAKE) y las piezas reales (door-store, saved-copies, file-keys, media, queries, purge, Inbox). Lo comparten la suite del catálogo
 // (catalog-saved-copies.integration.cjs) y el recorrido por HTTP (catalog-copies-http.integration.cjs). Etiqueta FAKE: sin proveedor real.
 const assert = require('node:assert/strict');
@@ -101,7 +101,7 @@ async function purchaseDoor(pool, m, lib, beatId, memberUserIds) {
     return door;
   });
 }
-// Ola 3: los enlaces y los packs los crea share-store (door-store responde KIND_MANAGED); el token sale de su ruta /l/<token> o /p/<token>.
+// Los enlaces y los packs los crea share-store (door-store responde KIND_MANAGED); el token sale de su ruta /l/<token> o /p/<token>.
 const tokenOf = (share) => share.path.split('/').pop();
 const linkFor = async (m, lib, beatId) => { const { link } = await m.shares.linkForBeat({ ...hdrOf(lib), idempotencyKey: key(), beatId }); return { ...link, doorToken: tokenOf(link) }; };
 const packFor = async (m, lib, beatIds) => { const { pack } = await m.shares.createPack({ ...hdrOf(lib), idempotencyKey: key(), title: 'Pack', beatIds, expires: 'never' }); return { ...pack, doorToken: tokenOf(pack) }; };

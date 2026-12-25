@@ -1,17 +1,17 @@
 'use strict';
-// Ola 4 · S2 perfiles (DISENO-OLA4 §2.2 con las decisiones del propietario del 16-dic, §8 D8 y D11).
-//  - Toda cuenta tiene perfil (D11): nace la primera vez que hace falta (PUT /me/profile o el primer paso a PUBLIC, S3 → ensureProfileInTx),
+// Perfiles.
+//  - Toda cuenta tiene perfil: nace la primera vez que hace falta (PUT /me/profile o el primer paso a PUBLIC → ensureProfileInTx),
 //    con su puerta PROFILE (OPEN). Desde fuera se ve salvo retirada (public-visibility.visibleProfileSql).
 //  - El @ (handle-rules.js): el @ de X tal cual para las cuentas de X; cualquier otro termina en las 4 cifras de la cuenta, que asigna
 //    BeatGaler y no cambian nunca (propietario, 23-dic: como Discord). Se cambia solo el nombre de delante; el @ de X no se cambia
 //    (400 HANDLE_LOCKED). Nunca reservado ni igual al
 //    `username` de otra cuenta, ni al @ de otro perfil. Se toma con el cerrojo de nombres de la identidad (identity-keys.lockIdentityKeys
 //    sobre nameKey), el mismo que usa el alta, así un alta y un perfil no se cruzan.
-//  - Cambio de @: una vez cada 30 días (429 HANDLE_CHANGE_COOLDOWN {retryAt}); el anterior queda libre al momento, sin redirección ni reserva
-//    (D8). Con una retirada PROFILE activa no se cambia (409 PROFILE_HELD).
+//  - Cambio de @: una vez cada 30 días (429 HANDLE_CHANGE_COOLDOWN {retryAt}); el anterior queda libre al momento, sin redirección ni reserva.
+//    Con una retirada PROFILE activa no se cambia (409 PROFILE_HELD).
 //  - PUT /me/profile: If-Match `W/"p-<versión>"` o `If-None-Match: *` (crear), idempotente con catalog_requests (requests.js). No toca la
 //    revisión del catálogo: el perfil no es parte de la galería del dueño.
-// La puerta la crea door-store.insertDoorInTx (S3). Contrato que se usa aquí (dobles en las pruebas hasta que S3 llegue):
+// La puerta la crea door-store.insertDoorInTx:
 //   insertDoorInTx(client, uid, { kind: 'PROFILE', mode: 'OPEN' }) → { doorId, ... }
 //   dentro de la transacción del llamador; sin idempotencia ni revisión propias; la fila de access_doors queda escrita antes de volver.
 // Sin red ni Telegram.
@@ -95,7 +95,7 @@ async function claimHandle(client, uid, account, h) {
 }
 
 // Crea el perfil de uid si no existe, con su puerta PROFILE (OPEN), en la transacción del llamador (su `mutate`, que ya tiene el lock
-// de la biblioteca). Para S3 (primer paso a PUBLIC) y para putMine. `handle`: el @ pedido (normalizado, y permitido: putMine lo comprueba
+// de la biblioteca). Para el primer paso a PUBLIC y para putMine. `handle`: el @ pedido (normalizado, y permitido: putMine lo comprueba
 // con assertMayTake); sin él, el primero libre.
 // → { profile: OwnerProfile, created }
 async function ensureProfileInTx(client, { uid, insertDoorInTx, handle = null, randomUUID = crypto.randomUUID }) {
@@ -111,7 +111,7 @@ async function ensureProfileInTx(client, { uid, insertDoorInTx, handle = null, r
 }
 
 // Perfil visible desde fuera con ese @ (ya normalizado o en bruto), o null: no existe, está reservado o retirado.
-// `ownerId` es interno: nunca sale en una respuesta pública. Sin historial de @ (D8): un @ viejo ya no resuelve.
+// `ownerId` es interno: nunca sale en una respuesta pública. Sin historial de @: un @ viejo ya no resuelve.
 // → { ownerId, profileId, handle } | null
 async function resolveHandle(queryable, handle) {
   const h = rules.normalizeHandle(handle);

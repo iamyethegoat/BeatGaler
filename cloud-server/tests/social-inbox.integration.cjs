@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S3 (social/inbox.js) against the throwaway PostgreSQL that `node scripts/run-cloud-tests.mjs --integration` creates for this
+// social/inbox.js against the throwaway PostgreSQL that `node scripts/run-cloud-tests.mjs --integration` creates for this
 // file (DATABASE_URL). No network, no provider.
 // Covers: notify bumps the summary version (the ETag; unchanged when nothing changes); a grouped notice adds up and goes back to the top;
 // markRead; dismiss (the X); no notice to oneself or across a block; retract; the 500 cap (oldest read first); the hourly sweep (expired

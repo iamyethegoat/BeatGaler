@@ -1,18 +1,18 @@
 'use strict';
-// Ola 4 · S5 galería pública de un perfil (DISENO-OLA4 §2.5 con las decisiones del propietario del 16-dic, §8 D0, D1, D2/Q7 y D11). Sin rutas:
-// S8 las monta bajo /catalog/v1/public con sesión opcional, límite de peticiones y no-store.
+// Galería pública de un perfil. Sin rutas:
+// public-routes.js las monta bajo /catalog/v1/public con sesión opcional, límite de peticiones y no-store.
 //  - Se entra por el @ (profiles.resolveHandle) y se lee en la instantánea del DUEÑO (libraryTx.read(ownerId)), con su cuarentena; dentro se
 //    vuelve a comprobar que el perfil sigue visible. Todo lo que sale pasa por el único predicado (public-visibility.js).
 //  - Cualquier ausencia, privacidad, retirada, @ reservado o biblioteca no disponible responde el MISMO 404 NOT_FOUND (sin enumeración).
 //  - Nunca sale `usr_…`, el correo ni el username: el dueño se muestra como metadato con su @ (`owner: { handle }`); los cursores llevan `pf-…`.
-//  - Perfil: carpetas públicas de la más nueva a la más vieja (created_at; ≤200, una lectura) y beats públicos sueltos (fuera de toda carpeta,
-//    D1) por published_at DESC, beat_id DESC. Con `tag` la rejilla filtra todos los beats públicos, también los de carpetas (como el prototipo).
-//    Dentro de una carpeta: sus beats públicos por published_at DESC, beat_id DESC (la carpeta manda la visibilidad, Q7).
+//  - Perfil: carpetas públicas de la más nueva a la más vieja (created_at; ≤200, una lectura) y beats públicos sueltos (fuera de toda
+//    carpeta) por published_at DESC, beat_id DESC. Con `tag` la rejilla filtra todos los beats públicos, también los de carpetas (como el prototipo).
+//    Dentro de una carpeta: sus beats públicos por published_at DESC, beat_id DESC (la carpeta manda la visibilidad).
 //  - Cursor HMAC (cursor.js) sin revisión: el keyset (published_at, beat_id) es estable y el cliente quita duplicados por beatId. Lleva la
 //    petición (perfil, carpeta, tag, límite); otra petición u otro perfil → 400 CURSOR_INVALID.
-//  - Acceso en lote a portada y MASTER: solo para beats que salen; el resto se decide en sharedMedia.issueSharedAccessMany (S3, que vuelve a
-//    pasar por decideAccess con la puerta PROFILE). El dueño no entra por aquí (D4 de la Ola 2).
-// Contrato de S3 que se usa (dobles en las pruebas hasta que S3 llegue):
+//  - Acceso en lote a portada y MASTER: solo para beats que salen; el resto se decide en sharedMedia.issueSharedAccessMany (que vuelve a
+//    pasar por decideAccess con la puerta PROFILE). El dueño no entra por aquí.
+// Lo que usa de shared-media.js:
 //   sharedMedia.issueSharedAccessMany({ viewerId, ownerId, items: [{ beatId, slotKey }] /* ≤48, MASTER ≤2 */, doorToken: null })
 //     → [{ beatId, slotKey, access: AccessDto | null }]   (en el mismo orden)
 // Sin red ni Telegram.
@@ -66,7 +66,7 @@ const profileDto = (r) => ({
 // Sin estrellas: son personales (decisión del propietario, 2026-12-19); ninguna vista pública las ve.
 const beatDto = (r, handle) => ({
   beatId: r.beat_id, name: r.name, bpm: r.bpm, key: r.key, tags: r.tags || [], color: r.color, color2: r.color2,
-  artwork: r.artwork_revision ? { revision: r.artwork_revision } : null, publishedOn: r.published_key.slice(0, 10), price: null, // price: Ola 7
+  artwork: r.artwork_revision ? { revision: r.artwork_revision } : null, publishedOn: r.published_key.slice(0, 10), price: null, // el precio llega aparte, de la tienda
   owner: { handle },
 });
 const folderDto = (r) => ({ folderId: r.folder_id, name: r.name, beatCount: r.beat_count, coverBeatIds: r.cover_beat_ids || [] });
@@ -116,9 +116,9 @@ function accessItemsOf(raw) {
   return raw.map(({ beatId, slotKey }) => ({ beatId, slotKey }));
 }
 
-// looks (Ola 8, con BEATGALER_LOOKS_ENABLED): { looksInTx, hasInTx }. El perfil lleva la foto del dueño (look: {layers} | null) y, como nada
+// looks (con BEATGALER_LOOKS_ENABLED): { looksInTx, hasInTx }. El perfil lleva la foto del dueño (look: {layers} | null) y, como nada
 // sale en público sin «Create profile» (decisión del dueño, 19-dic), el perfil de quien aún no la creó responde el mismo 404. null: como antes.
-// store (Ola 7): true con la tienda encendida; el perfil lo anuncia (capabilities.store) para que la página pública pida precios.
+// store: true con la tienda encendida; el perfil lo anuncia (capabilities.store) para que la página pública pida precios.
 function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks = null, planTagOf = null, store = false } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createPublicGallery requires the pool');
   if (!libraryTx || typeof libraryTx.read !== 'function') throw new Error('createPublicGallery requires the library transaction');
@@ -194,7 +194,7 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
   }
 
   // ---------- GET /public/profiles/:handle/beats?cursor&limit&tag&q ----------
-  // Sin tag ni q: los sueltos (fuera de toda carpeta, D1). Con tag: todos los que salen con ese tag. Con q (el buscador del perfil): todos
+  // Sin tag ni q: los sueltos (fuera de toda carpeta). Con tag: todos los que salen con ese tag. Con q (el buscador del perfil): todos
   // los que salen, también los de carpetas, cuyo nombre, tonalidad, BPM o algún tag contiene q.
   async function beats({ handle, cursor, limit, tag, q } = {}) {
     const lim = limitOf(limit);
@@ -275,11 +275,11 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
   }
 
   // ---------- POST /public/profiles/:handle/access {items} ----------
-  // → { items: [{ beatId, slotKey, access | null }] } en el orden pedido. Un beat que no sale → access null, sin llegar a S3.
+  // → { items: [{ beatId, slotKey, access | null }] } en el orden pedido. Un beat que no sale → access null, sin llegar a sharedMedia.
   async function access({ handle, viewerId = null, items } = {}) {
     const wanted = accessItemsOf(items);
     const { ownerId, allowed } = await open(handle, async ({ client, uid }) => {
-      if (viewerId !== null && viewerId === uid) throw hidden(); // el dueño usa su propio acceso (D4 de la Ola 2)
+      if (viewerId !== null && viewerId === uid) throw hidden(); // el dueño usa su propio acceso
       const ids = [...new Set(wanted.map((it) => it.beatId))];
       const rows = (await client.query(`SELECT s.beat_id ${BEATS_FROM} AND s.beat_id = ANY($2::text[])`, [uid, ids])).rows;
       return { ownerId: uid, allowed: new Set(rows.map((x) => x.beat_id)) };

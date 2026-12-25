@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S8 — rutas HTTP de perfiles, carpetas, foto, denuncias y galería pública sobre el router del catálogo, en 127.0.0.1 (política
+// Rutas HTTP de perfiles, carpetas, foto, denuncias y galería pública sobre el router del catálogo, en 127.0.0.1 (política
 // loopback). Servicios dobles que registran lo que reciben; las precondiciones (If-Match, If-None-Match) las decide el servicio real.
 // Sin DB ni Telegram. El contrato del manifiesto contra las rutas montadas está en catalog-share-mount.test.cjs.
 const test = require('node:test');

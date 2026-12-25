@@ -1,5 +1,5 @@
 'use strict';
-// T14 — Unidad: RNG uniforme por rejection sampling (sin módulo sesgado), modelo puro del Fisher–Yates perezoso (cada ronda contiene cada
+// Unidad: RNG uniforme por rejection sampling (sin módulo sesgado), modelo puro del Fisher–Yates perezoso (cada ronda contiene cada
 // miembro exactamente una vez; caminos RNG exhaustivos para N pequeño; inverso/consume sin doble descuento; prueba estadística con umbral
 // prerregistrado), Range/token de medios y rutas HTTP de rondas y medios con módulos falsos (loopback). Sin DB ni Telegram.
 const test = require('node:test');
@@ -105,7 +105,7 @@ test('rutas T14: rondas (start/next/consume/release) con era/época, vecino de o
     r = await raw(port, 'POST', '/catalog/v1/files/f-1/access', { headers: { authorization: 'Bearer ok', 'x-catalog-epoch': '1' } });
     assert.deepEqual([r.status, r.body.parts[0].size, calls.at(-1)[1]], [201, 16, { userId: 'u1', fileId: 'f-1', epoch: '1' }]);
     assert.deepEqual(r.body.parts[0].direct, { chatId: '-1001', messageId: 7 });
-    // E77: el Cloud no sirve bytes de medios
+    // El Cloud no sirve bytes de medios
     assert.equal((await raw(port, 'GET', `/catalog/v1/media/${'T'.repeat(43)}`, { headers: { authorization: 'Bearer ok' } })).status, 501);
     assert.equal((await raw(port, 'POST', '/catalog/v1/files/f-1/access', {})).status, 401);
   } finally { server.close(); }

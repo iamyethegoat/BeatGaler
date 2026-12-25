@@ -1,5 +1,5 @@
 'use strict';
-// T14 — Rondas Shuffle persistidas y vecinos de orden (C12-r4 §5 e I2; T06-A Q4; TAREAS §T14; MATRIZ-T §T14-B).
+// Rondas Shuffle persistidas y vecinos de orden.
 //  - Fisher–Yates PEREZOSO sobre los slots densos [0, N) de un conjunto READY: mapping disperso posición→slot (ausencia = identidad),
 //    inverso por UNIQUE(slot), `remaining = m`. Cada sorteo: j uniforme en [0, m) por rejection sampling (crypto, RNG inyectable
 //    solo en pruebas), slot = mapping(j), tail = mapping(m−1), mapping(j) = tail, retirar m−1, consumir el beat del slot, guardar el
@@ -10,7 +10,7 @@
 //  - Cambio de filtros → ronda nueva; cambio de revisión → ronda nueva sobre el conjunto READY nuevo reconstruida en lotes ≤240
 //    preservando los consumidos por beatId (BUILDING → ACTIVE). Revisión distinta de la esperada → STALE (409), nunca mezcla.
 //  - El cliente nunca recibe la permutación ni los IDs del conjunto: solo beatId/versión (y su MASTER vigente) del sorteo, remaining y sequence.
-//  - neighbor: siguiente/anterior en el orden del conjunto (slot ± 1); fuera del query → primero/último (r4 I2). También con su MASTER vigente.
+//  - neighbor: siguiente/anterior en el orden del conjunto (slot ± 1); fuera del query → primero/último. También con su MASTER vigente.
 // Solo SQL + crypto. Sin transporte.
 
 const crypto = require('crypto');
@@ -250,12 +250,12 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
       const atEdge = { setId, beatId: null, version: null, slot: null, member: Boolean(cur), total: n, revision: s.base_revision, sort, order, edge: direction === 'next' ? 'end' : 'start' };
       let row;
       if (sort === 'manual') {
-        // el conjunto se construye en orden manual: slot ± 1; fuera del query → primero/último (r4 I2)
+        // el conjunto se construye en orden manual: slot ± 1; fuera del query → primero/último
         const target = cur ? cur.slot + (ascending ? 1 : -1) : ascending ? 0 : n - 1;
         if (target < 0 || target >= n) return atEdge;
         const m = await memberAtSlot(client, uid, setId, target); row = m;
       } else {
-        // otros sorts: keyset sobre miembros ∪ beats con la misma tupla de orden que la Gallery (T06), sin cargar el conjunto
+        // otros sorts: keyset sobre miembros ∪ beats con la misma tupla de orden que la Gallery, sin cargar el conjunto
         const tuple = `ROW(${TUPLES[sort].join(', ')})`;
         const base = `FROM catalog_query_members m JOIN catalog_beats b ON b.user_id = m.user_id AND b.generation_id = m.generation_id AND b.beat_id = m.beat_id WHERE m.user_id = $1 AND m.set_id = $2`;
         const orderBy = TUPLES[sort].map((c) => `${c}${ascending ? '' : ' DESC'}`).join(', ');

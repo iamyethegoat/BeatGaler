@@ -1,7 +1,7 @@
 'use strict';
 
-// Corte R1 (revisión eb345af, H1/H2/H3/H6/H7). The OAuth routes as composed for server.js (cloud-account-composition)
-// over the P8-A memory authority, mounted with mountAccountModules and called over real HTTP with the hosts of production:
+// The OAuth routes as composed for server.js (cloud-account-composition)
+// over the memory authority, mounted with mountAccountModules and called over real HTTP with the hosts of production:
 // the Web starts and collects on its own host, the provider returns to the public callback host.
 
 const assert = require('node:assert/strict');

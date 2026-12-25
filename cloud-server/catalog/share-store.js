@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · S2 — órdenes del dueño sobre sus Quick Packs y enlaces de un beat (DISENO-OLA3 §1, §3.1, §3.2; D1, D3, D5).
+// Órdenes del dueño sobre sus Quick Packs y enlaces de un beat.
 //  - Un pack es una puerta PACK (OPEN, con título en access_door_packs y sus beats en access_door_beats, en orden); un enlace, una puerta
 //    LINK de un solo beat (access_door_links: uno por beat, para siempre; se apaga, no se sustituye). Encendido = ACTIVE, apagado = PAUSED
 //    (el mismo enlace), borrado = REVOKED (definitivo). Un pack caducado (expires_at ≤ now()) ni sirve, ni cuenta, ni se vuelve a encender.

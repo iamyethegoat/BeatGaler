@@ -1,5 +1,5 @@
 'use strict';
-// T10 — Unidad del worker con operaciones/transporte falsos: concurrencia acotada, clasificación transitorio/permanente, lease fenced,
+// Unidad del worker con operaciones/transporte falsos: concurrencia acotada, clasificación transitorio/permanente, lease fenced,
 // reglas de reconciliación (0 → incierto sin reenvío, 1 → adopta, >1 → BLOCKED), shutdown sin borrar jobs. Sin red ni DB.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -145,7 +145,7 @@ test('reconciliación: 0 coincidencias → incierto (retry 60 s, sin reenvío), 
   assert.ok(f.jobs.some((j) => j.kind === 'TRANSFER_COMMIT' && j.operationId === 'top-2'));
   assert.equal(w.metrics.reconcileUncertain, 1);
   assert.equal(f.log.filter((l) => l[0] === 'receipt' && l[1] === 'c').length, 0, 'ambiguo: no se elige ni se borra');
-  // E5 opción A: sin prueba de unicidad (gateway real de búsqueda) una sola coincidencia NO se adopta: bloqueo para revisión, sin recibo/commit/borrado.
+  // Sin prueba de unicidad (gateway real de búsqueda) una sola coincidencia NO se adopta: bloqueo para revisión, sin recibo/commit/borrado.
   const h = fakeOps({ jobs: [job('n0', 'TRANSFER_RECONCILE', { partKey: 'a' }), job('n1', 'TRANSFER_RECONCILE', { partKey: 'b' }, { userId: 'u2', operationId: 'top-2' })] });
   h.setPart('top-1', 'a', { part_key: 'a', random_id: '11', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'DISPATCHED', receipt_json: null });
   h.setPart('top-2', 'b', { part_key: 'b', random_id: '11', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'DISPATCHED', receipt_json: null });
@@ -247,7 +247,79 @@ test('verificación sin documento del proveedor: no se registra (VERIFY_INCONCLU
   assert.equal(f.log.some((l) => l[0] === 'verify'), false);
 });
 
-// ---------- Ola 6 · S8: instalación de la operación de un colaborador ----------
+// ---------- Con la página cerrada, el proceso del catálogo termina la subida solo ----------
+test('si el commit no llegó a encolarse tras la última verificación, el reintento lo encola; con partes por verificar, no', async () => {
+  for (const kind of ['TRANSFER_VERIFY', 'TRANSFER_RECONCILE']) {
+    const f = fakeOps({ jobs: [job('v', kind, { partKey: 'm0' })] });
+    const part = { part_key: 'm0', dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}', declared_size: '10', operation_status: 'DISPATCHED' };
+    if (kind === 'TRANSFER_RECONCILE') Object.assign(part, { dispatch_state: 'DISPATCHED', receipt_json: null });
+    f.setPart('top-1', 'm0', part);
+    const { enqueueJob, recordVerification } = f.ops;
+    f.ops.recordVerification = async (a) => { Object.assign(part, { dispatch_state: 'VERIFIED', operation_status: 'READY' }); return recordVerification(a); };
+    f.ops.enqueueJob = async () => { throw new Error('la base se cortó'); };
+    const provider = [];
+    const transport = { async verifyMessage() { provider.push('verify'); return { size: 10, documentId: '1' }; },
+      async searchByRandomId() { provider.push('search'); return [{ messageId: 1, documentId: '1', size: 10 }]; }, async proveUniqueMatch() { return true; } };
+    const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport, owner: 'w1' });
+    assert.equal((await w.runOnce())[0].outcome, 'retry');
+    const asked = provider.length;
+    f.ops.enqueueJob = enqueueJob;
+    assert.equal((await w.runOnce())[0].outcome, 'done');
+    assert.equal(provider.length, asked, 'lo verificado no se vuelve a pedir al proveedor');
+    assert.deepEqual((await w.runOnce()).map((r) => [r.jobId, r.outcome]), [['job-commit-top-1', 'done']]);
+    const g = fakeOps({ jobs: [job('v', kind, { partKey: 'm0' })] });
+    g.setPart('top-1', 'm0', { ...part, operation_status: 'DISPATCHED' });
+    assert.equal((await createCatalogWorker({ pool: g.pool, operations: g.ops, transport, owner: 'w1' }).runOnce())[0].outcome, 'done');
+    assert.equal(g.jobs.length, 1);
+  }
+});
+
+test('un commit con la base caída insiste cerca de un día; un rechazo definitivo se para al momento', async () => {
+  let error = Object.assign(new Error('db down'), { code: 'CATALOG_UNAVAILABLE' });
+  const f = fakeOps({ jobs: [job('c', 'TRANSFER_COMMIT')], commit: () => { throw error; } });
+  const w = createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1' });
+  for (let i = 1; i < OUTAGE_ATTEMPTS; i++) { await w.runOnce(); assert.equal(f.jobs[0].state, 'QUEUED'); }
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'BLOCKED');
+  Object.assign(f.jobs[0], { state: 'QUEUED', attempts: 0 });
+  error = Object.assign(new Error('v'), { code: 'VERSION_CONFLICT' });
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'BLOCKED');
+});
+
+test('subida masiva: mientras avanza no espera la pausa entera, y nunca pasa de globalConcurrency llamadas al proveedor por pollMs', async () => {
+  const run = async (jobs, transport) => {
+    const f = fakeOps({ jobs });
+    for (const { payload: { partKey } } of jobs) {
+      f.setPart('top-1', partKey, { part_key: partKey, dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}', declared_size: '10' });
+    }
+    let clock = 0; const pauses = [];
+    const setTimeoutImpl = (fn, ms) => {
+      if (ms <= 1000 && pauses.length < 6) { pauses.push(ms); clock += ms; setImmediate(fn); } // lo más largo es la renovación del lease
+      return null;
+    };
+    const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport: transport((ms) => { clock += ms; }), owner: 'w1', now: () => clock,
+      options: { globalConcurrency: 2, pollMs: 1000 }, setTimeoutImpl, clearTimeoutImpl() {} });
+    w.start();
+    for (let i = 0; i < 500 && pauses.length < 6; i++) await new Promise((r) => setImmediate(r));
+    await w.stop();
+    return pauses;
+  };
+  const verifies = (users) => users.map((userId, i) => job(`v${i}`, 'TRANSFER_VERIFY', { partKey: `m${i}` }, { userId }));
+  const ok = (spend) => ({ async verifyMessage() { spend(150); return { size: 10, documentId: '1' }; } });
+  // Una biblioteca, una llamada por pasada: medio segundo entre llamadas; sin más trabajo, la pausa entera.
+  assert.deepEqual((await run(verifies(['u1', 'u1', 'u1']), ok)).slice(0, 4), [350, 350, 350, 1000]);
+  // Los commits no llaman al proveedor: van seguidos (dos por pasada).
+  const commits = ['a', 'b', 'c'].map((id) => job(id, 'TRANSFER_COMMIT', { partKey: id }));
+  assert.deepEqual((await run(commits, ok)).slice(0, 3), [0, 0, 1000]);
+  // Dos bibliotecas: dos llamadas por pasada y un segundo entre pasadas, lo mismo que antes.
+  assert.deepEqual((await run(verifies(['u1', 'u2']), ok)).slice(0, 1), [700]);
+  // Si nada avanza, la pausa entera.
+  const down = () => ({ async verifyMessage() { throw new Error('caído'); } });
+  assert.deepEqual((await run(verifies(['u1']), down)).slice(0, 3), [1000, 1000, 1000]);
+});
+
+// ---------- instalación de la operación de un colaborador ----------
 test('S8 el commit de una operación delegada usa el actor y el permiso persistidos y no recurre al dueño; apagado, ni consulta ni colaborador', async () => {
   for (const [cowork, delegated] of [[true, true], [true, false], [false, true]]) {
     const f = fakeOps({ jobs: [job('commit', 'TRANSFER_COMMIT', { actorId: 'intruder', grantId: 'other' })] });

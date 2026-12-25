@@ -1,6 +1,6 @@
 'use strict';
 
-// X80-C §2.5 / §3 (unión 2, U1). Golden HTTP over the REAL server.js, with the P8-A memory port injected explicitly
+// Golden HTTP over the REAL server.js, with the memory port injected explicitly
 // into its composition (cloud-authority-boot.injectAccountAuthorityForTests). Per method and route of A and B:
 //   429 IP before the parser · 401 session before CSRF · 403 CSRF before the parser · 413/400 before the target quota ·
 //   429 target quota with Retry-After.

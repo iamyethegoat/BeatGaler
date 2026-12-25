@@ -9,7 +9,7 @@ const { NAME_COLLATION, likePattern } = require('./list-sql');
 const facetDto = (f) => ({ key: f.norm_key, label: f.rep_label, count: Number(f.beat_count), representativeBeatId: f.rep_beat_id });
 
 function createFacetLists({ libraryTx, signer, mixOn, loadOwners, verifyCursor }) {
-  // Ola 6 (galería mixta, ACTIVE): los contadores suman los tags de lo compartido conmigo (merged) y la respuesta añade la pseudo-faceta
+  // Los contadores suman los tags de lo compartido conmigo (merged) y la respuesta añade la pseudo-faceta
   // fija SHARED (cuántos beats compartidos veo; su filtro es shared=only en /beats). Sin permisos, el camino de siempre más SHARED = 0.
   async function listFacets({ userId, query = {} } = {}) {
     const parsed = parseFacetsRequest(query);

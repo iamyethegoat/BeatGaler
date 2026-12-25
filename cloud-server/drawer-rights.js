@@ -47,7 +47,7 @@ async function promoteInDrawer(master, channel, bot, role) {
   return master.invoke(new Api.channels.EditAdmin({ channel, userId: bot, adminRights: drawerAdminRights(role), rank: 'BeatGaler' }));
 }
 
-// Derechos que Telegram pone por su cuenta a todo admin de un canal aunque EditAdmin los pida en falso (M1, Telegram real 2026-12-16: un
+// Derechos que Telegram pone por su cuenta a todo admin de un canal aunque EditAdmin los pida en falso (Telegram real 2026-12-16: un
 // TRANSPORT pedido «solo publicar» vuelve con postMessages + banUsers + other). No se pueden quitar, así que no cuentan como deriva; en un
 // cajón privado sin suscriptores banUsers no toca mensajes.
 const TELEGRAM_IMPOSED_RIGHTS = Object.freeze(['banUsers']);

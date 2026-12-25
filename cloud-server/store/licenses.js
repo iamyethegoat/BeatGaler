@@ -1,5 +1,5 @@
 'use strict';
-// Las 5 licencias de la tienda (DISENO-OLA7 §8.4; propietario 19-dic: «solo 5 licencias, nada más»). Puro: sin SQL ni reloj.
+// Las 5 licencias de la tienda (propietario 19-dic: «solo 5 licencias, nada más»). Puro: sin SQL ni reloj.
 // Una sola tabla (LICENSES) de la que salen las tres cosas que ve la gente: el resumen de la hoja de compra (summaryOf), los archivos
 // que se entregan (filesOf) y el texto del contrato (renderTerms). Así el resumen y el contrato no pueden decir cosas distintas.
 // Cada productor pone el precio de cada licencia en cada beat; aquí solo está el sugerido.
@@ -124,7 +124,7 @@ function termOf(tier, sellerCountry) {
   const key = l.termYears !== null ? 'YEARS_10' : String(sellerCountry).toUpperCase() === 'MX' ? 'YEARS_15' : 'COPYRIGHT';
   return { key, label: TEXT.term[key][0], clause: TEXT.term[key][1], years: key === 'COPYRIGHT' ? null : key === 'YEARS_15' ? 15 : l.termYears };
 }
-// Las frases de los límites: las mismas en el resumen (highlights) y en el contrato (§2).
+// Las frases de los límites: las mismas en el resumen (highlights) y en el contrato.
 function limitLines(tier) {
   const { limits: l } = licenseOf(tier);
   if (l.exclusive) return [TEXT.noLimits];

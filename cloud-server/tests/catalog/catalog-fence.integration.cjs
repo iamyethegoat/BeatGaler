@@ -1,4 +1,4 @@
-// T16 — Disponibilidad del catálogo, recuperación del worker y guarda de esquema en PostgreSQL aislado.
+// Disponibilidad del catálogo, recuperación del worker y guarda de esquema en PostgreSQL aislado.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -77,7 +77,7 @@ test('Telegram caído (verificador nulo): el Cloud no mueve bytes (E77) y sin ve
   assert.deepEqual(r1.map((x) => [x.outcome, x.error]), [['retry', 'TRANSPORT_UNAVAILABLE']]);
   assert.equal((await pool.query("SELECT state FROM catalog_jobs WHERE user_id = $1 AND kind = 'TRANSFER_VERIFY'", [libA.userId])).rows[0].state, 'QUEUED');
   assert.equal((await ops.getOperation({ userId: libA.userId, operationId: op.operationId })).parts[0].dispatchState, 'RECEIPT', 'sin proveedor no hay VERIFIED');
-  // biblioteca aislada por cuarentena del flush (NATIVO §6.2; REVIEW no existe en nativo: 0027 exige IDLE): solo B queda cerrada
+  // biblioteca aislada por cuarentena del flush (REVIEW no existe en nativo: 0027 exige IDLE): solo B queda cerrada
   await pool.query("INSERT INTO control_plane_flush_quarantine(user_id, field, value_sha256) VALUES ($1, 'telegram_chat_id', $2)", [libB.userId, crypto.createHash('sha256').update(libB.chatId).digest('hex')]);
   await rejects(cmd.createSelection({ ...hdrB, setId: 'qs-x', sort: 'rating', defaultSelected: true, consumerId: 'c' }), 'VAULT_QUARANTINED');
   await rejects(q.listBeats({ userId: libB.userId, query: {} }), 'VAULT_QUARANTINED');

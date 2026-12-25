@@ -1,6 +1,6 @@
 'use strict';
 
-// B9: los build* del catálogo son fábricas puras: devuelven la instancia (nueva en cada llamada),
+// Los build* del catálogo son fábricas puras: devuelven la instancia (nueva en cada llamada),
 // o null si falta la configuración mínima; no guardan estado de módulo.
 const assert = require('node:assert/strict');
 const test = require('node:test');

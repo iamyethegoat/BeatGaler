@@ -1,6 +1,6 @@
 'use strict';
-// T11 fase B — runner del sandbox real probado OFFLINE con el fake MTProto (sin red, sin credenciales).
-// Verifica: cercos de descriptor/aprobación/--execute, preflight de identidad y aislamiento ANTES de escribir, orquestación E2–E8,
+// Runner del sandbox real probado OFFLINE con el fake MTProto (sin red, sin credenciales).
+// Verifica: cercos de descriptor/aprobación/--execute, preflight de identidad y aislamiento ANTES de escribir, orden de los experimentos,
 // limpieza limitada al ledger y que el informe nunca contenga secretos. No es evidencia de proveedor.
 const test = require('node:test');
 const assert = require('node:assert/strict');

@@ -1,5 +1,5 @@
 'use strict';
-// X120 — Caracterización (sin red, con dobles) de la excepción G2 «bots reutilizados sin rotar» en Cloud y worker.
+// Caracterización (sin red, con dobles) de la excepción G2 «bots reutilizados sin rotar» en Cloud y worker.
 // Fija el comportamiento ACTUAL: el Cloud exige la fila SQL REUSED_UNROTATED cuando se acepta el riesgo; el worker
 // solo exige que exista una fila de activación (authority.availability) y acepta la excepción por banderas.
 // Si un proceso empieza a exigir (o deja de exigir) la fila, esta prueba se pone roja: el cambio es decisión del propietario.
@@ -89,7 +89,7 @@ const GATEWAY_GATE = 'THROW STOP-GATE: BEATGALER_CATALOG_GATEWAY_ENABLED=true in
 // [caso, entorno, filas de activación, resultado worker, resultado Cloud]
 const CASES = [
   ['banderas + fila REUSED_UNROTATED', { ...PROD, ...OWNER }, [row('REUSED_UNROTATED')], 'GATEWAY', 'GATEWAY'],
-  // X120: el worker monta el gateway con una fila que NO registra la exposición reutilizada; el Cloud se niega.
+  // El worker monta el gateway con una fila que NO registra la exposición reutilizada; el Cloud se niega.
   ['banderas + fila ROTATED (sin REUSED_UNROTATED)', { ...PROD, ...OWNER }, [row('ROTATED')], 'GATEWAY', CLOUD_ROW],
   ['banderas + fila FRESH_BOTS (sin REUSED_UNROTATED)', { ...PROD, ...OWNER }, [row('FRESH_BOTS')], 'GATEWAY', CLOUD_ROW],
   // Sin ninguna fila de activación el worker tampoco arranca: lo para authority.availability(), no la guarda G2.

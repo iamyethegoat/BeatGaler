@@ -1,8 +1,8 @@
 # BeatGaler Direct — drawer leases and temporary MTProto
 
-The filename is retained for existing links. File bytes travel **browser ↔ Telegram** (Direct B, `@mtcute/web` worker). PostgreSQL is the catalog authority; the Cloud issues capabilities, confirms metadata and never carries file bytes. The Telegram INDEX was retired from the runtime (T25).
+The filename is retained for existing links. File bytes travel **browser ↔ Telegram** (Direct B, `@mtcute/web` worker). PostgreSQL is the catalog authority; the Cloud issues capabilities, confirms metadata and never carries file bytes. The Telegram INDEX was retired from the runtime.
 
-## PostgreSQL ownership (Ola 2)
+## PostgreSQL ownership
 
 No account has a private chat. Libraries store encrypted bytes (BGE1) in shared drawers (`transport_drawers`), and a browser session borrows a transport bot through a lease (`direct_session_leases`, `catalog/drawers.js`): reserve, bind with the temporary key, renew or hand over, release. A lease only takes an eligible bot (TRANSPORT role, active family, not quarantined, rotating or in flood wait, allowed by the native activation, and an ACTIVE member of every live drawer of its family). `transport_bots` stores public identity/state, never tokens or authorization secrets. See ADR 0005.
 

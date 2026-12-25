@@ -20,7 +20,7 @@ function readBlocks({ authority, queries, drawers, withCapabilities }) {
           'post',
           '/library/provision',
           async ({ userId }) => {
-            // Ola 2: sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503
+            // Sin grupo propio. La biblioteca guarda sus archivos en cajones compartidos; sin un cajón abierto y un bot elegible → 503
             // y no se crea nada.
             if (drawers) await drawers.assertReady();
             const r = await authority.provisionLibrary({ userId });
@@ -50,15 +50,15 @@ function readBlocks({ authority, queries, drawers, withCapabilities }) {
   ];
 }
 
-// T07 — mutaciones (C5/C6, r4 §4/§6). Validación antes de la transacción; errores estables; nunca Telegram.
+// Mutaciones. Validación antes de la transacción; errores estables; nunca Telegram.
 function commandBlocks({ commands, operations, purge, publicSide }) {
-  // Ola 4: `sharing` (público o privado) solo existe con el lado público montado; sin él, pedirlo es pedir algo que no existe.
+  // `sharing` (público o privado) solo existe con el lado público montado; sin él, pedirlo es pedir algo que no existe.
   const sharingOf = (b) => {
     if (b.sharing === undefined) return {};
     if (!publicSide) throw notFound('route');
     return { sharing: b.sharing };
   };
-  // Una operación por su tipo: purga (T15, C9: el worker enumera y borra), subida (C7) o lote de beats.
+  // Una operación por su tipo: purga (el worker enumera y borra), subida o lote de beats.
   function createOperation({ res, order, b }) {
     if (b.kind === 'PURGE') {
       if (!purge) return refuse(res, 501, { error: 'purge is not mounted', code: 'NOT_IMPLEMENTED' });

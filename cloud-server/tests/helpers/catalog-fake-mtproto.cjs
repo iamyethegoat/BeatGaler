@@ -1,5 +1,5 @@
 'use strict';
-// T11 — Servidor Telegram fake con la forma de gramjs (`client.invoke(request)`, `client.uploadFile`). Modela SOLO lo que el
+// Servidor Telegram fake con la forma de gramjs (`client.invoke(request)`, `client.uploadFile`). Modela SOLO lo que el
 // contrato de envío necesita y deja como PARÁMETRO (dedupWindowMs, legacyCanDelete) lo que el sandbox real debe demostrar.
 // Sin red. Varias "sesiones" comparten el estado del servidor; la revocación de un bot cierra todas sus sesiones (hipótesis a probar).
 const crypto = require('crypto');
@@ -16,7 +16,7 @@ function createFakeTelegramServer({ dedupWindowMs = null, legacyCanDelete = true
     const id = state.nextId++;
     const docId = String(state.nextDocId++);
     const m = { className: 'Message', id, out: true, fromId: { className: 'PeerUser', userId: selfId }, peer: peerKey(peer), message: request.message, date: Math.floor(clock() / 1000), media: { className: 'MessageMediaDocument', document: { className: 'Document', id: docId, size: upload.size, sha256: upload.sha256, attributes: [{ className: 'DocumentAttributeFilename', fileName: upload.name }] } }, randomId: request.randomId.toString(), deleted: false };
-    state.documents.set(docId, upload.bytes); // bytes solo en el fake (T14: descargas por rangos)
+    state.documents.set(docId, upload.bytes); // bytes solo en el fake (descargas por rangos)
     state.messages.push(m); state.counters.effects++;
     return m;
   }
@@ -35,7 +35,7 @@ function createFakeTelegramServer({ dedupWindowMs = null, legacyCanDelete = true
         state.uploads.set(id, { name: String(file?.name || 'file.bin'), size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), bytes: Buffer.from(bytes) });
         return { className: 'InputFile', id: { toString: () => id }, parts: 1, name: String(file?.name || 'file.bin'), md5Checksum: '' };
       },
-      // T14: descarga por rangos con la forma de gramjs (`for await (const chunk of client.iterDownload({ file, offset, limit, requestSize }))`).
+      // Descarga por rangos con la forma de gramjs (`for await (const chunk of client.iterDownload({ file, offset, limit, requestSize }))`).
       // `file` es el media del mensaje (MessageMediaDocument) o el propio Document. Trozos ≤ requestSize; respeta scripts 'downloadFail'.
       iterDownload({ file, offset = 0, limit = null, requestSize = 512 * 1024 } = {}) {
         const doc = file && file.className === 'MessageMediaDocument' ? file.document : file;
@@ -109,7 +109,7 @@ function createFakeTelegramServer({ dedupWindowMs = null, legacyCanDelete = true
     revokeBot(selfId) { state.revokedBots.add(String(selfId)); },
     messages() { return state.messages.filter((m) => !m.deleted).map((m) => ({ id: m.id, peer: m.peer, randomId: m.randomId, caption: m.message, size: m.media.document.size, fileName: m.media.document.attributes[0].fileName, sender: m.fromId.userId })); },
     counters() { return { ...state.counters }; },
-    // T16/V09: simula un proveedor que entrega menos bytes de los declarados (lectura corta) sin cambiar el tamaño anunciado.
+    // Simula un proveedor que entrega menos bytes de los declarados (lectura corta) sin cambiar el tamaño anunciado.
     truncateDocument(messageId, keepBytes) { const m = state.messages.find((x) => x.id === Number(messageId)); if (!m) throw new Error('no message'); const id = String(m.media.document.id); const bytes = state.documents.get(id); state.documents.set(id, bytes.subarray(0, Math.max(0, Math.min(bytes.length, Number(keepBytes))))); return bytes.length; },
     dedupWindowMs,
   });

@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S2 (reglas del @, entradas de perfiles) y S5 (entradas y cursores de la galería pública) sin DB: lo que se rechaza antes de abrir
+// Reglas del @, entradas de perfiles, y entradas y cursores de la galería pública, sin DB: lo que se rechaza antes de abrir
 // una transacción. El comportamiento con PostgreSQL está en catalog-ola4-public.integration.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');

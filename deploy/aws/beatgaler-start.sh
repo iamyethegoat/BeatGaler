@@ -40,7 +40,7 @@ source /etc/beatgaler-oauth.env
 set +a
 set -euo pipefail
 
-# A1: la API llega a través de nginx, un salto; así cada cliente tiene su propia IP en los límites. Un valor explícito
+# La API llega a través de nginx, un salto; así cada cliente tiene su propia IP en los límites. Un valor explícito
 # de los archivos de entorno se respeta. El valor por defecto del código sigue siendo 0.
 export BEATGALER_TRUST_PROXY_HOPS="${BEATGALER_TRUST_PROXY_HOPS:-1}"
 
@@ -72,7 +72,7 @@ if [ "${BEATGALER_MAIL_PROVIDER:-resend}" = resend ]; then
   export RESEND_API_KEY BEATGALER_MAIL_PROVIDER=resend
 fi
 
-# Ola 7 · tienda de beats: solo con BEATGALER_STORE_ENABLED=true (production.env) y solo el Cloud. Las claves de cobro viven en
+# Tienda de beats: solo con BEATGALER_STORE_ENABLED=true (production.env) y solo el Cloud. Las claves de cobro viven en
 # Secrets Manager (JSON {"STRIPE_SECRET_KEY","STRIPE_CONNECT_WEBHOOK_SECRET"} y, si hay países de PayPal, {"PAYPAL_CLIENT_ID",
 # "PAYPAL_CLIENT_SECRET"}), nunca en un archivo. Sin las dos de un proveedor, el Cloud arranca igual con ese proveedor cerrado y lo avisa:
 # un secreto mal puesto no tumba el resto de la aplicación. Con la tienda apagada no se consulta.
@@ -127,7 +127,7 @@ export BEATGALER_CATALOG_DIRECT_ENABLED=true
 export BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED=true
 # Un login permanente de bot al arrancar evita el primer Direct frío (~4-5 s); acotado a 1 para no insistir contra Telegram.
 export BEATGALER_CATALOG_DIRECT_PREWARM_BOTS=1
-# Eliminación física: SIN journal configurado ningún delete puede ejecutarse (C9). No se habilita aquí.
+# Eliminación física: SIN journal configurado ningún delete puede ejecutarse. No se habilita aquí.
 
 # Vuelta atrás: esta release ya no lee estas banderas, pero la anterior no arranca sin ellas, y el rollback manual solo cambia
 # el enlace `current`, no este script. Se borran cuando la release anterior tampoco las lea (el segundo despliegue).
@@ -142,7 +142,7 @@ case "$ROLE" in
   close-sessions) exec node cloud-server/scripts/close-all-sessions.cjs "${@:2}" ;;
   drawers) OPERATOR=cloud-server/operator/drawers-cli.js ;;
   native) OPERATOR=cloud-server/operator/catalog-cli.js ;;
-  # Ola 8: la foto de perfil (sync del catálogo de piezas, launch, regalos y códigos); ver docs/operations/looks-launch.md.
+  # La foto de perfil (sync del catálogo de piezas, launch, regalos y códigos); ver docs/operations/looks-launch.md.
   looks) OPERATOR=cloud-server/operator/looks-cli.js ;;
   # Vaciar la papelera de una biblioteca con la purga de la app; ver cloud-server/operator/trash-cli.js.
   trash) OPERATOR=cloud-server/operator/trash-cli.js ;;

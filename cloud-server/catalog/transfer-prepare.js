@@ -113,7 +113,7 @@ function createTransferPrepare({
     if (v.kind === 'IMPORT') {
       await assertQuota(client, uid, v);
       await assertNameFree(client, uid, gen, v.metadata.name); // pronto: antes de reservar y de subir bytes (el commit lo revalida bajo el lock)
-      beatId = `b-${randomUUID()}`; // servidor, dentro de ^[A-Za-z0-9._:@+-]{1,192}$ (NATIVO §7)
+      beatId = `b-${randomUUID()}`; // servidor, dentro de ^[A-Za-z0-9._:@+-]{1,192}$
       const tomb = await client.query(`SELECT 1 FROM catalog_tombstones WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3`, [
         uid,
         gen,
@@ -146,7 +146,7 @@ function createTransferPrepare({
           current_version: b.version,
           expected_version: v.expectedVersion,
         });
-      // Ola 5: una copia guardada conserva los archivos del autor (el trigger de 0083 es el respaldo).
+      // Una copia guardada conserva los archivos del autor (el trigger de 0083 es el respaldo).
       if (
         (
           await client.query(
@@ -163,7 +163,7 @@ function createTransferPrepare({
     const { chatId } = await writeDrawerFor(client);
     const operationId = `top-${randomUUID()}`;
     const declaredBytes = v.parts.reduce((n, p) => n + p.size, 0);
-    // D6: sender_id de la operación es inmutable (0030), así que nace 'UNBOUND'; cada parte se ata al bot en su ticket.
+    // sender_id de la operación es inmutable (0030), así que nace 'UNBOUND'; cada parte se ata al bot en su ticket.
     await client.query(
       `INSERT INTO catalog_transfer_operations(user_id, operation_id, generation_id, authority_era, authority_epoch, kind,
         idempotency_key, request_hash, intent_json, status, beat_id, expected_version, chat_id, sender_id, declared_bytes)
@@ -185,7 +185,7 @@ function createTransferPrepare({
         declaredBytes,
       ],
     );
-    // C7.3/C7.8: identidad de envío por parte ANTES de cualquier efecto. UNIQUE (sender_id, random_id): un retry recupera la identidad; una operación
+    // Identidad de envío por parte ANTES de cualquier efecto. UNIQUE (sender_id, random_id): un retry recupera la identidad; una operación
     // nueva obtiene otra.
     for (const p of v.parts) {
       await client.query(
@@ -226,7 +226,7 @@ function createTransferPrepare({
       ]);
       await client.query('UPDATE catalog_libraries SET pending_count = pending_count + 1, updated_at = now() WHERE user_id = $1', [uid]);
     } else {
-      // REPLACE: versiones nuevas STAGED visibles como STAGED, las anteriores siguen vigentes (C7.2).
+      // REPLACE: versiones nuevas STAGED visibles como STAGED, las anteriores siguen vigentes.
       for (const p of v.parts) {
         if (p.partIndex !== 0) continue;
         const fileId = fileIdOf(operationId, p.slotKey);
@@ -258,7 +258,7 @@ function createTransferPrepare({
     const actorId = requireUserId(userId);
     if (typeof grantVersion !== 'string' || !/^[1-9][0-9]{0,17}$/.test(grantVersion)) throw inputInvalid('GRANT_VERSION');
     requireIdempotencyKey(idempotencyKey);
-    // Lo mismo que su PATCH (S7): solo REPLACE, campos editables y retirar la portada; audio, WAV, PROJECT o portada.
+    // Lo mismo que su PATCH: solo REPLACE, campos editables y retirar la portada; audio, WAV, PROJECT o portada.
     if (
       intent?.kind !== 'REPLACE' ||
       Object.keys(intent).some((k) => !COWORK_INTENT.includes(k)) ||
@@ -276,7 +276,7 @@ function createTransferPrepare({
     return libraryTx.mutate(owner, { era, epoch }, async (tx) => {
       const { client, uid, ctx } = tx;
       await requireCoworkEditInTx(tx, { ...cowork, plan, actorId, grantId, grantVersion, beatId: v.beatId });
-      // Idempotencia por actor (S6). La clave interna de la operación, única por biblioteca, no puede chocar con una del dueño ('/' no es pública).
+      // Idempotencia por actor. La clave interna de la operación, única por biblioteca, no puede chocar con una del dueño ('/' no es pública).
       const r = await coworkOnceInTx(client, { uid, actorId, idempotencyKey, hash }, async () => {
         const operationId = await prepareInTx(tx, {
           v,

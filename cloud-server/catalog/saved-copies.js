@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S6b — guardar una copia (ADR-0008 §2.7; propietario 16-dic). La copia es un beat NUEVO del receptor que apunta a los mismos
+// Guardar una copia (ADR-0008). La copia es un beat NUEVO del receptor que apunta a los mismos
 // mensajes de Telegram del autor: ningún byte pasa por el Cloud ni se vuelve a subir. Su clave es la del autor envuelta de nuevo para el
 // receptor (catalog_key_holds, file-keys.rewrapForHolder): la AAD de cada trozo BGE1 lleva la key_id, así que la copia no puede tener otra.
 // Reglas del propietario:
@@ -18,7 +18,7 @@
 //     mensajes, ubicaciones KNOWN, slots, retenciones y procedencia; contador, revisión, evento y facetas; aviso COPY_SAVED al autor.
 //     Orden de bloqueos: biblioteca del receptor → objetos del dueño (compartido) → Inbox del autor. La purga del dueño toma su biblioteca y el
 //     objeto (exclusivo) y solo lee tablas del receptor: no hay ciclo. Sin drawers.recordStored: no hay bytes nuevos.
-// La puerta INBOX «solo entre amigos» la impone doors.decideAccess (S5, requires_friend): aquí llega con los hechos de door-store.
+// La puerta INBOX «solo entre amigos» la impone doors.decideAccess (requires_friend): aquí llega con los hechos de door-store.
 
 const crypto = require('crypto');
 const { CatalogAuthorityError, sha256Hex } = require('./authority');
@@ -114,7 +114,7 @@ async function installFilesInTx(client, { uid, gen, beatId, copyId, files, wrapp
   return holds.map((h) => h.fileId);
 }
 
-// doorStore / decideAccess se inyectan para las pruebas (dobles de la firma de S5); por defecto, los reales sobre la misma transacción.
+// doorStore / decideAccess se inyectan para las pruebas ; por defecto, los reales sobre la misma transacción.
 function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, doorStore = null, catalogConfig, decideAccess = doors.decideAccess, inbox,
   now = () => new Date(), randomUUID = () => crypto.randomUUID() } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createSavedCopies requires a pool');
@@ -240,7 +240,7 @@ function createSavedCopies({ pool, authority, fileKeys = null, resolveAccess, do
       const { revision } = await publish({ counters: { active: 1 } });
       await publish({ events: [{ kind: 'BEAT_PATCHED', beatId: copyBeatId, version: '1', payload: { kind: 'COPY', slots } }] });
       await refreshBeatTagFacets(client, uid, gen, [copyBeatId], [], revision);
-      // P6: el autor ve quién guardó su beat (siempre con sesión), agrupado por beat y día. No se avisa si hay un bloqueo entre ambos.
+      // El autor ve quién guardó su beat (siempre con sesión), agrupado por beat y día. No se avisa si hay un bloqueo entre ambos.
       await inbox.notify(client, { userId: ownerId, kind: 'COPY_SAVED', actorUserId: uid, groupKey: `${beatId}|${new Date(now()).toISOString().slice(0, 10)}`,
         subject: { beatId, name: source.metadata.name } });
 

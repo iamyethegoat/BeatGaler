@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · HTTP público /share/v1 (DISENO-OLA3 §3.3; S3). Solo glue HTTP sobre share-public.js; sin sesión ni cookie. S5 lo monta ANTES del
+// HTTP público /share/v1. Solo glue HTTP sobre share-public.js; sin sesión ni cookie. server.js lo monta ANTES del
 // resolutor de sesión (security.requestMiddleware) y de los parsers globales: trae su propio parser JSON de 16 KiB y no lee cookies.
 //  - Siempre POST con Content-Type: application/json y X-BeatGaler-Share: 1 (fuerzan el preflight de CORS) → si no, 400.
 //  - Origin, si viene, igual al de la Web (isAllowedOrigin o el mismo host) → si no, 403 ORIGIN_FORBIDDEN.

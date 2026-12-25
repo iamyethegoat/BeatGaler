@@ -1,5 +1,5 @@
 'use strict';
-// T15 / E81 — Eliminación definitiva (CONTRATO C9; TAREAS §T15; NATIVO r2.1 §6.1/§7), separada en DOS fases independientes:
+// Eliminación definitiva, separada en DOS fases independientes:
 //  - Catálogo (requestPurge + enumerateStep, solo SQL, bajo el lock de la biblioteca): cada beat TRASH del alcance (límite de papelera
 //    capturado en la revisión de la intención) pasa DIRECTAMENTE a PURGED en la misma transacción en la que se registra su manifiesto de
 //    limpieza: versiones DELETED, tombstone CATALOG, papelera −1 (la cuota se libera: PURGED no ocupa), facetas por delta, revisión y evento.
@@ -18,11 +18,11 @@
 //  - Nada vuelve a la papelera ni queda en PURGING por un problema de Telegram. Lo diferido o aparcado se reanuda (resumeCleanup) solo ante un
 //    evento explícito (nueva purga del usuario, liberación de restore_hold, operador) y solo si su causa ya no aplica; REJECTED y el tope de
 //    intentos quedan para reconciliación del operador. Sin temporizadores ni políticas nuevas.
-//  - `releaseRestoreHold`: solo con el journal externo reconciliado y `cleanup_enabled` aprobado. Cleanup real: apagado (T24); aquí solo fakes.
-//  - Ola 5 · copias guardadas: la copia de otro usuario nombra los mismos mensajes con sus propias filas. Un objeto que una versión viva o retenida
+//  - `releaseRestoreHold`: solo con el journal externo reconciliado y `cleanup_enabled` aprobado. Cleanup real: apagado; aquí solo fakes.
+//  - Copias guardadas: la copia de otro usuario nombra los mismos mensajes con sus propias filas. Un objeto que una versión viva o retenida
 //    de OTRO usuario sigue usando (crossUserLiveRefs) queda KEPT, en las dos direcciones: el autor no borra lo que una copia lee, y purgar la
 //    copia solo borra el mensaje cuando el autor ya no lo usa. Purgar una copia libera sus retenciones de clave y cierra su procedencia.
-// Solo SQL + crypto. Gateway (T11) y journal se inyectan.
+// Solo SQL + crypto. Gateway y journal se inyectan.
 
 const crypto = require('crypto');
 const { ID_RE, requireUserId } = require('./contract');
@@ -60,7 +60,7 @@ function createCatalogPurge({
 
   const libraryTx = createLibraryTx({ pool, authority, variant: 'purge' });
   const { translateError: sqlError } = libraryTx;
-  // Los pasos del worker no traen cabeceras C5: la era/época vigentes se leen en una consulta corta (igual que worker.libraryHeaders).
+  // Los pasos del worker no traen las cabeceras de una petición: la era/época vigentes se leen en una consulta corta (igual que worker.libraryHeaders).
   async function libraryHeaders(userId) {
     const uid = requireUserId(userId);
     const r = await pool

@@ -1,12 +1,12 @@
 'use strict';
-// Ola 5 · Inbox (ADR-0008, §2.4, §2.9). Typed notices per user in social_notifications; the summary version is the ETag the Web
-// polls (§2.8). Every write that changes what a user sees bumps their version.
+// Inbox (ADR-0008). Typed notices per user in social_notifications; the summary version is the ETag the Web
+// polls. Every write that changes what a user sees bumps their version.
 //  - notify / retract / forgetActor run in the CALLER's transaction (graph, catalog): the notice commits or rolls back with its cause.
 //  - Lock order, the same for every write: an Inbox's social_inbox_state row before any of its notices, and several Inboxes in id order
 //    (lockInboxes, or notify's own upsert for one recipient). No write holds a notice and then waits for a state row, so two writers of
 //    one Inbox cannot deadlock. A caller that writes to several Inboxes in one transaction locks them all first (lockInboxes).
 //  - summary / list / markRead / dismiss / sweep open their own short transaction (sharedTx).
-// Actor user cards and blocked-actor filtering are the HTTP layer's job (S4): here notices carry ids only.
+// Actor user cards and blocked-actor filtering are the HTTP layer's job: here notices carry ids only.
 
 const { sharedTx } = require('../catalog/library-tx');
 const { canonicalJson } = require('../catalog/authority');

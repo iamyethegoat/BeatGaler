@@ -1,8 +1,8 @@
 'use strict';
-// Ola 3 · S3 — API pública /share/v1 sin base de datos: HTTP real en loopback (share-routes) sobre share-public, con el acceso compartido real
-// (shared-media + doors.decideAccess + media.toAccessDto + claves BGE1) y dobles de la resolución del token (door-store, S2), del SQL del
-// dueño y de los arriendos de visitante (S4). El SQL de share-public se prueba contra PostgreSQL en catalog-share-public.integration.cjs (CI).
-// Las 8 pruebas de DISENO-OLA3 §6 S3: open sin ids, 404 idéntico byte a byte, clave que descifra el vector, sin Set-Cookie, Origin y cabecera,
+// API pública /share/v1 sin base de datos: HTTP real en loopback (share-routes) sobre share-public, con el acceso compartido real
+// (shared-media + doors.decideAccess + media.toAccessDto + claves BGE1) y dobles de la resolución del token (door-store), del SQL del
+// dueño y de los arriendos de visitante. El SQL de share-public se prueba contra PostgreSQL en catalog-share-public.integration.cjs (CI).
+// Cubre: open sin ids, 404 idéntico byte a byte, clave que descifra el vector, sin Set-Cookie, Origin y cabecera,
 // 429 por exceso y por 404, played, y el token fuera de todo log.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -345,7 +345,7 @@ test('(6b) access items per visitor and per door, sessions per origin and flood 
   for (let i = 0; i < SHARE_LIMITS.report.max; i++) assert.deepEqual(await w.share.report(report), { accepted: true });
   await assert.rejects(w.share.report(report), (e) => e.code === 'RATE_LIMITED');
   await assert.rejects(w.share.report({ ...report, visitor: VISITOR2, code: 'OTHER' }), (e) => e.code === 'INPUT_INVALID');
-  // session and report carry door, origin and visitor hash to S4; stop needs no token
+  // session and report carry door, origin and visitor hash; stop needs no token
   const [, s] = w.leases.find(([k]) => k === 'session');
   assert.deepEqual([s.doorId, s.sessionId, s.tempAuthMetadata, s.rebind], [DOOR, null, null, false]);
   assert.deepEqual(await w.share.stop({ visitor: VISITOR, sessionId: 'ds-x', ip: 'e' }), { released: true });

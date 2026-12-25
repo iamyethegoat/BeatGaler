@@ -12,7 +12,7 @@ function fixture(overrides = {}) {
     owned_customer_id: 'cus_owned', owned_external_id: 'user_owned',
     ...overrides.row,
   };
-  // E5 §8: admitSession reads `U FOR SHARE` and then the live session; `admit` scripts each admission in order.
+  // admitSession reads `U FOR SHARE` and then the live session; `admit` scripts each admission in order.
   const admissions = [...(overrides.admissions ?? [true, true])];
   const pool = { async query(sql, params) {
     calls.queries.push({ sql, params });

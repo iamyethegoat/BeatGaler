@@ -70,7 +70,7 @@ const PLAN_DEFINITIONS = Object.freeze({
 
 // Tope de uso razonable para una cuota comercial sin límite: ningún productor real lo alcanza y evita usar una cuenta como almacén masivo.
 const FAIR_USE_MAX_BEATS = 5000;
-// Lo mismo para los vídeos del plan sin límite comercial (D11).
+// Lo mismo para los vídeos del plan sin límite comercial.
 const FAIR_USE_YOUTUBE_PER_DAY = 30;
 const FAIR_USE_YOUTUBE_PER_MONTH = 300;
 // Quick Packs sin cuota (un acceso sin plan): los de Studio. 500 es también el techo SQL de beats por puerta (0060).

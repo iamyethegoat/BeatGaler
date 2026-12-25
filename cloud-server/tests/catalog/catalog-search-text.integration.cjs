@@ -1,5 +1,5 @@
 'use strict';
-// T20-N / 0037 — search_text (un único LIKE) frente al predicado por campos, contra PostgreSQL real aislado.
+// 0037: search_text (un único LIKE) frente al predicado por campos, contra PostgreSQL real aislado.
 //  1. Equivalencia exacta sobre un corpus aleatorio con semilla (límites de campo, %, _, \, mayúsculas, Unicode, emoji, separador):
 //     listBeats con search_text poblado == listBeats con search_text = NULL (predicado antiguo), por q, en total y en la primera página.
 //  2. Los escritores (PATCH, bulk tags, import/replace vía operations no aplica aquí) mantienen search_text == recomputo desde tags.

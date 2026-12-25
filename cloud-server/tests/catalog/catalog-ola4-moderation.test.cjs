@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S6 sin base de datos (`node scripts/catalog-check.cjs unit`): las entradas inválidas se rechazan antes de tocar PostgreSQL, la CLI
+// Denuncias sin base de datos (`node scripts/catalog-check.cjs unit`): las entradas inválidas se rechazan antes de tocar PostgreSQL, la CLI
 // de moderación no aplica nada sin --apply y confirmación, y las plantillas de los avisos no llevan datos de la otra parte.
 const test = require('node:test');
 const assert = require('node:assert/strict');

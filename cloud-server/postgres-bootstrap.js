@@ -4,7 +4,7 @@ const { requiredEnv } = require('./runtime-env');
 const { createPostgresPool } = require('./postgres-runtime-config');
 const { recordError } = require('./error-log');
 
-// E5 · P10: pools only. Nothing migrates before the single-Cloud lock (cloud-authority-boot.js decides when).
+// Pools only. Nothing migrates before the single-Cloud lock (cloud-authority-boot.js decides when).
 async function openPostgresPools({ env = requiredEnv(), PoolCtor, enableExternalWait = true } = {}) {
   const Pool = PoolCtor || require('pg').Pool;
   const pool = createPostgresPool(Pool, env);

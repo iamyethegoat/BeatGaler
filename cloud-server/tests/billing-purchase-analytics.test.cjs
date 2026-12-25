@@ -1,6 +1,6 @@
 'use strict';
 
-// O1-2: la compra confirmada se cuenta una sola vez, desde el servidor, y nunca estorba al cobro.
+// La compra confirmada se cuenta una sola vez, desde el servidor, y nunca estorba al cobro.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { CAPTURE_URL, createPurchaseReporter, purchaseEvent } = require('../billing-purchase-analytics');

@@ -1,5 +1,5 @@
 'use strict';
-// Los avisos de Stripe Connect (CONTRATO §8): comprobar su firma, quedarse con lo justo y lo que significa cada uno. La bandeja que los guarda y
+// Los avisos de Stripe Connect: comprobar su firma, quedarse con lo justo y lo que significa cada uno. La bandeja que los guarda y
 // los repite es webhooks.js.
 
 const { sharedTx } = require('../catalog/library-tx');
@@ -85,7 +85,7 @@ function createStripeNotices({ store, delivery, secret = null, livemode = null }
   }
 
   // El país que emitió la tarjeta (llega con el cargo, antes o después del «pagado»). Si no es el declarado y está cerrado a compradores,
-  // se anota (COUNTRY_MISMATCH) para el operador; la venta no se toca (CONTRATO §3). Con países con impuesto ya se miró al pagar.
+  // se anota (COUNTRY_MISMATCH) para el operador; la venta no se toca. Con países con impuesto ya se miró al pagar.
   async function charged(payload) {
     const card = iso2(payload.object.payment_method_details?.card?.country);
     const orderId = card && await orderOfPayment(payload);

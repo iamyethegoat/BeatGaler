@@ -36,7 +36,7 @@ function barrier(name) {
   });
 }
 
-// El vault de una cuenta (Ola 2: un solo comando SQL, sin grupo de Telegram), con dos pausas: `create:<usuario>` antes del
+// El vault de una cuenta (un solo comando SQL, sin grupo de Telegram), con dos pausas: `create:<usuario>` antes del
 // comando (su admisión aún no se ha comprobado) y `vault:<usuario>` con el vault ya confirmado, antes de que el flujo siga.
 // Una caída se provoca deteniendo el proceso en una de ellas. Se cambia antes de que nadie importe el módulo.
 const vaultModule = require('../../identity-vaults');

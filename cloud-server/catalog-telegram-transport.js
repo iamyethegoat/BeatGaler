@@ -9,7 +9,7 @@ function createCatalogTelegramTransport({
   heartbeatIntervalMs,
   heartbeatTimeoutMs,
 }) {
-  // Catálogo nativo (gateway de servidor, NATIVO r2.1 §8.6): credencial vigente de un bot del pool, solo lectura y bajo demanda. El token
+  // Catálogo nativo (gateway de servidor): credencial vigente de un bot del pool, solo lectura y bajo demanda. El token
   // nunca se registra ni se persiste; la versión de credencial acompaña para que una rotación invalide la sesión del gateway.
   async function catalogBotCredential(botId) {
     const pool = loadPool();

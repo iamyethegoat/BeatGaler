@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S2 reglas del @ del perfil (DISENO-OLA4 §2.1 con las decisiones del propietario del 16-dic, §8 D8). Puras: sin DB ni red.
+// Reglas del @ del perfil. Puras: sin DB ni red.
 //  - Forma: 3–20 caracteres [a-z0-9._], sin punto al borde ni «..» (el mismo CHECK que catalog_public_profiles.handle en 0070).
 //  - El @ «real» solo existe conectando X: una cuenta de X puede usar su @ de X tal cual. Cualquier otro @ termina en 4 cifras («purp4821»).
 //  - Las 4 cifras las asigna BeatGaler y no se cambian nunca, como en Discord (propietario, 23-dic): el usuario solo elige el nombre que
@@ -14,8 +14,8 @@ const DIGITS = 4;
 const DIGITS_TAIL_RE = /[0-9]{4}$/;
 const BASE_MAX = 20 - DIGITS;
 
-// §2.1 más las rutas de la Ola 3 (/p/, /l/) [I-10], la de la Ola 6 (/collab, el enlace para colaborar) y /beta (el enlace de los beta testers).
-// Ola 7: /copyright. Sus otras rutas (/o/ y /store-terms) no caben en la forma de un @ (HANDLE_RE: 3 a 20 caracteres, sin guiones).
+// Nombres de la marca y del Cloud, y las rutas de la Web: /p/, /l/, /collab (el enlace para colaborar), /beta (el de los beta testers) y
+// /copyright. Sus otras rutas (/o/ y /store-terms) no caben en la forma de un @ (HANDLE_RE: 3 a 20 caracteres, sin guiones).
 const RESERVED_HANDLES = Object.freeze(new Set([
   'about', 'account', 'admin', 'api', 'app', 'assets', 'auth', 'b', 'beat', 'beats', 'beatgaler', 'beta', 'billing', 'blog', 'catalog', 'cloud', 'collab', 'copyright', 'create',
   'docs', 'download', 'explore', 'f', 'folder', 'folders', 'galer', 'gallery', 'help', 'home', 'inbox', 'l', 'legal', 'link', 'links', 'login',

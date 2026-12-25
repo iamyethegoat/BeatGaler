@@ -1,5 +1,5 @@
 'use strict';
-// T09 — Unidad: random_id int64, validación de intención C7, backoff C8 y precondiciones sin DB. Sin red.
+// Unidad: random_id int64, validación de la intención, backoff y precondiciones sin DB. Sin red.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
@@ -44,15 +44,15 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
         return { rows: rows.find(([pattern]) => pattern.test(sql))?.[1] ?? [] };
       }, release() {} };
       const authority = { availability: async () => {}, requireLibraryForMutation: async () => ({ migration_state: 'IDLE', generation_id: 'g1', authority_epoch: '1' }) };
-      // Ola 2: el commit instala la clave preparada y suma lo guardado al cajón (recordStored entra en la traza).
+      // El commit instala la clave preparada y suma lo guardado al cajón (recordStored entra en la traza).
       const drawers = { writeDrawerFor: async () => assert.fail('el commit no elige cajón'), recordStored: async (_c, rows) => { trace.push(['recordStored', rows]); } };
       const service = ops.createCatalogOperations({ pool: { connect: async () => client }, authority, resolveAccess: async () => ({ maxBeats: null }), drawers });
       const response = await service.commitOperation({ userId: 'u1', era: 'era-1', epoch: '1', operationId: operation.operation_id });
       assert.equal(response.status, 200);
       assert.equal(response.operation.result.version, version);
-      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2. Ola 5: la cuota de IMPORT descuenta las copias guardadas (solo cambia esa sentencia).
-      // Ola 6 S9: la lectura de la operación siempre dice si es delegada, también con Cowork apagado (solo cambia esa sentencia, OP_SQL).
-      // Ola 8: IMPORT añade una sola sentencia con el dueño: desde 0113 SELECT look_reach_due($1), todas las metas que ya cumple (antes
+      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado. La cuota de IMPORT descuenta las copias guardadas (solo cambia esa sentencia).
+      // La lectura de la operación siempre dice si es delegada, también con Cowork apagado (solo cambia esa sentencia, OP_SQL).
+      // IMPORT añade una sola sentencia con el dueño: desde 0113 SELECT look_reach_due($1), todas las metas que ya cumple (antes
       // look_reach($1, 'FIRST_BEAT'), huella 97a6429f…; sin ella, 8ccca083…).
       assert.equal(createHash('sha256').update(JSON.stringify([trace, response])).digest('hex'), golden);
     });
@@ -71,7 +71,7 @@ test('random_id: entero firmado de 64 bits como texto, uniforme en todo el rango
   assert.ok([...sample].some((s) => s.startsWith('-')) && [...sample].some((s) => !s.startsWith('-')), 'ambos signos aparecen');
 });
 
-// Ola 2 (BGE1): cada parte declara plainSize y su tamaño cifrado; cada slot trae su clave (keyId, clave en crudo, sha del claro).
+// Cada parte declara plainSize y su tamaño cifrado; cada slot trae su clave (keyId, clave en crudo, sha del claro).
 const sha = (c) => c.repeat(64);
 const keyOf = (slotKey, n = 1) => ({ slotKey, keyId: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, key: Buffer.alloc(32, n).toString('base64url'), plainSha256: sha('b') });
 const partOf = (slotKey, role, plainSize, extra = {}) => ({ slotKey, role, plainSize, size: cipherSizeOf(plainSize), sha256: sha('a'), ...extra });
@@ -263,7 +263,7 @@ test('failJob: un fallo al marcar la operación revierte también la escritura d
   assert.equal(fake.stored().operations['u1/op1'], 'RUNNING');
 });
 
-// ---------- Ola 6 · S8: transferencias de un colaborador (Cowork) con PostgreSQL simulado ----------
+// ---------- transferencias de un colaborador (Cowork) con PostgreSQL simulado ----------
 const GRANT = '00000000-0000-4000-8000-0000000000aa';
 // Biblioteca del dueño `owner`, colaborador `guest`, operación delegada `top-1` sobre el beat `b1`. `open` = el permiso sigue vigente.
 function coworkLab({ open = true, operation = {}, parts = [{}], rows = [], config = { historyEnabled: true, coworkEnabled: true } } = {}) {
@@ -324,7 +324,7 @@ test('S8 Cowork apagado: sin API de colaborador; metadata.artwork solo vale con 
     ['asCollaborator', 'cancelOperation', 'commitOperation', 'createOperation', 'dispatchInTx', 'getOperation', 'putReceiptInTx']);
   const replace = (metadata, parts = [partOf('MASTER', 'MASTER', 984)]) => ({ kind: 'REPLACE', beatId: 'b1', expectedVersion: '1', parts, keys: parts.map((p, i) => keyOf(p.slotKey, i + 1)), metadata });
   const invalid = (fn, reason) => assert.throws(fn, (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, reason);
-  invalid(() => transferIntent.validateIntent(replace({ artwork: null })), 'METADATA'); // como antes de la Ola 6
+  invalid(() => transferIntent.validateIntent(replace({ artwork: null })), 'METADATA'); // sin Cowork
   assert.deepEqual(transferIntent.validateIntent(replace({ artwork: null, name: 'N' }), { artworkRemoval: true }).metadata, { artwork: null, name: 'N' });
   invalid(() => transferIntent.validateIntent(replace({ artwork: null, crop: { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' } }), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
   invalid(() => transferIntent.validateIntent(replace({ artwork: null }, [partOf('MASTER', 'MASTER', 984), partOf('ARTWORK', 'ARTWORK', 10)]), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');

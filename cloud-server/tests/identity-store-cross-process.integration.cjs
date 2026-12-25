@@ -1,6 +1,6 @@
 'use strict';
 
-// M7.4d-d0 caracteriza dos Clouds de forma deliberada. El arnés con centinela
+// Dos Clouds a la vez, de forma deliberada. El arnés con centinela
 // omite la guarda d1 mediante una opción explícita del proceso de prueba.
 
 const assert = require('node:assert/strict');
@@ -18,7 +18,7 @@ test('X108: dos Cloud guardan instalaciones distintas de la misma cuenta sin per
     const account = await seedAccount(pool, 'cross-installations', 9);
     const installationA = `${account.installation}_a`;
     const installationB = `${account.installation}_b`;
-    // E3: PostgreSQL decide las instalaciones. Nadie usa ni cambia el estado heredado, aunque tenga un vínculo antiguo.
+    // PostgreSQL decide las instalaciones. Nadie usa ni cambia el estado heredado, aunque tenga un vínculo antiguo.
     const legacy = {
       beatTopics: { 'legacy-installation:beat': { topicId: 42 } },
       linkedAccounts: { [installationA]: { beatgalerAccountId: 'usr_legacy_owner' } },

@@ -1,6 +1,6 @@
 'use strict';
 
-// X80-C U2 · exportación y borrado HTTP sobre el puerto P8-A en memoria (mismas reglas observables que P2-A/P9-B).
+// Exportación y borrado HTTP sobre el puerto en memoria (mismas reglas observables que el de PostgreSQL).
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createMemoryFixture } = require('./helpers/identity-memory.cjs');

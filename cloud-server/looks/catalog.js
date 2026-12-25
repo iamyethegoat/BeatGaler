@@ -1,5 +1,5 @@
 'use strict';
-// Ola 8 · el catálogo de piezas de la foto de perfil como DATOS (looks/catalog.json), no como esquema: los colores y las piezas cambian
+// El catálogo de piezas de la foto de perfil como DATOS (looks/catalog.json), no como esquema: los colores y las piezas cambian
 // editando el archivo y volviéndolo a cargar (operator/looks-cli.js sync). Aquí solo reglas puras: validar el archivo y generar los tonos.
 //  - colors: los colores base del dueño y la fórmula (OKLCH) que da a cada uno un tono más oscuro y otro más claro; cada tono es un fondo
 //    (bg-<tono>) y una silueta (sil-<tono>). overrides cambia un tono suelto a mano. La cuenta guarda el id, nunca el color, así que
@@ -133,7 +133,7 @@ function parseInvites(raw, seen, fail) {
   return { epoch: raw.epoch, tiers };
 }
 
-// Piezas de temporada (DISENO-OLA8 §12; dueño, 19-dic): seasons: [{month:'AAAA-MM', item:'<id>'}]. La pieza de un mes solo se gana entrando
+// Piezas de temporada (dueño, 19-dic): seasons: [{month:'AAAA-MM', item:'<id>'}]. La pieza de un mes solo se gana entrando
 // a la app ese mes, así que no puede ser también del sorteo, de bienvenida, de una meta ni de un premio por invitar.
 // → [{month, item}] ordenadas por mes ([] sin la sección).
 function parseSeasons(raw, seen, milestones, invites, fail) {

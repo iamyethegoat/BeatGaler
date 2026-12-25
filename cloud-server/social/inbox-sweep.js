@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · hourly upkeep of the Inbox (ADR-0008; inbox.sweep says what it removes). It runs in the Cloud process, which
+// Hourly upkeep of the Inbox (ADR-0008; inbox.sweep says what it removes). It runs in the Cloud process, which
 // single-cloud-guard keeps unique, so only one sweep runs. A pass that fails is logged and the next one still runs on time.
 // → stop(): the Cloud calls it before closing PostgreSQL.
 const { startPeriodicPass } = require('../periodic-pass');

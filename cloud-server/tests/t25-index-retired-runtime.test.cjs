@@ -1,5 +1,5 @@
 'use strict';
-// T25 (separada de catalog/catalog-contract.test.cjs en el cierre de fase 4): arranca el Cloud por loopback, así que la ejecuta
+// Arranca el Cloud por loopback, así que la ejecuta
 // run-cloud-tests y no la suite t03 de catalog-check (red denegada).
 const test = require('node:test');
 const assert = require('node:assert/strict');

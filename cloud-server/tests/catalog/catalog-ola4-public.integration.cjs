@@ -1,6 +1,6 @@
 'use strict';
-// Ola 4 · S2 (perfiles y @) y S5 (galería pública) contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB
-// efímera. Dobles con el contrato de S3: insertDoorInTx (escribe la fila de access_doors en la transacción del llamador) e
+// Perfiles, @ y galería pública contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB
+// efímera. Dobles: insertDoorInTx (escribe la fila de access_doors en la transacción del llamador) e
 // issueSharedAccessMany (anota lo que recibe). Sin Telegram.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -41,7 +41,7 @@ async function allPages(fn, args) {
   return out;
 }
 
-// ---------------------------------------------------------------- S2 ----------------------------------------------------------------
+// ---------- perfiles y @ ----------
 
 test('S2: el perfil nace con una puerta PROFILE (OPEN); @ de X tal cual, el resto nombre + 4 cifras; idempotencia y If-Match', () => withDb(async (pool) => {
   const m = lab(pool);
@@ -115,7 +115,7 @@ test('S2: @ tomado (otro perfil o el username de otra cuenta), reservado o sin l
   await rejects(m.profiles.checkHandle({ userId: C.userId, handle: 'free1234' }), 'INPUT_INVALID', 400);
   assert.deepEqual(await m.profiles.checkHandle({ userId: C.userId, handle: 'free0042' }), { handle: 'free0042', available: true });
   assert.equal((await m.profiles.getMine({ userId: A.userId })).profile.handle, 'first1234');
-  // Primer cambio libre; el viejo queda libre al momento (D8: sin reserva de 90 días) y el siguiente cambio espera 30 días.
+  // Primer cambio libre; el viejo queda libre al momento (sin reserva de 90 días) y el siguiente cambio espera 30 días.
   const changed = await m.profiles.putMine({ ...hdr(A), ifMatch: 'W/"p-1"', handle: 'second1234' });
   assert.equal(changed.profile.handle, 'second1234'); assert.equal(changed.profile.version, '2');
   assert.ok(Date.parse(changed.profile.handleChangeAvailableAt) > Date.now() + 29 * 86400e3);
@@ -148,7 +148,7 @@ test('S2: dos altas simultáneas del mismo @ en PostgreSQL → gana una', () => 
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_public_profiles WHERE handle = 'same1234'")).rows[0].n, 1);
 }));
 
-// ---------------------------------------------------------------- S5 ----------------------------------------------------------------
+// ---------- galería pública ----------
 
 test('S5: orden estable con una publicación nueva entre páginas; carpetas y sus beats; cursor de otro perfil; acceso solo a lo público; 404 idéntico', () => withDb(async (pool) => {
   const m = lab(pool);
@@ -216,13 +216,13 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
   assert.equal(detail.beatId, 'a006');
   assert.equal('rating' in detail, false);
 
-  // Acceso: solo los que salen llegan a S3; el dueño no entra por aquí.
+  // Acceso: solo los que salen llegan a sharedMedia; el dueño no entra por aquí.
   const acc = await m.gallery.access({ handle, viewerId: B.userId, items: [{ beatId: 'a004', slotKey: 'MASTER' }, { beatId: 'z000', slotKey: 'ARTWORK' }, { beatId: 'nope', slotKey: 'ARTWORK' }] });
   assert.deepEqual(acc.items.map((x) => x.access && x.access.granted), ['a004:MASTER', null, null]);
   assert.deepEqual(m.calls.at(-1), { viewerId: B.userId, ownerId: A.userId, items: [{ beatId: 'a004', slotKey: 'MASTER' }], doorToken: null });
   await rejects(m.gallery.access({ handle, viewerId: A.userId, items: [{ beatId: 'a004', slotKey: 'ARTWORK' }] }), 'NOT_FOUND', 404);
 
-  // 404 idéntico: desconocido, reservado y retirado; un @ viejo tampoco resuelve (sin historial, D8).
+  // 404 idéntico: desconocido, reservado y retirado; un @ viejo tampoco resuelve (sin historial).
   const ref = await errorOf(m.gallery.profile({ handle: 'nobody1234' }));
   assert.equal(ref.status, 404);
   assert.deepEqual(await errorOf(m.gallery.profile({ handle: 'gallery' })), ref);
@@ -236,7 +236,7 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
   assert.equal((await m.profiles.getMine({ userId: A.userId })).profile.publicBeats, 0, 'el dueño ve lo mismo que un visitante');
 }));
 
-// §4: prueba de propiedades. Estados al azar (privado, público, papelera, purgado, retirada de beat, de carpeta o de perfil, carpeta pública o
+// Prueba de propiedades. Estados al azar (privado, público, papelera, purgado, retirada de beat, de carpeta o de perfil, carpeta pública o
 // privada, @ cambiado) y, en CADA lectura pública, nada de un beat que no sale: ni id, ni nombre, ni tag, ni recuento, ni portada, ni acceso.
 // El modelo esperado se calcula aquí, sin el predicado: quitar cualquier parte del predicado hace fallar la prueba.
 test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale', () => withDb(async (pool) => {

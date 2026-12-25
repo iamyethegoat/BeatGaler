@@ -1,5 +1,5 @@
 'use strict';
-// T16 — Unidad: compatibilidad de schema_migrations, bootstrap y montaje del router. Sin DB ni Telegram.
+// Unidad: compatibilidad de schema_migrations, bootstrap y montaje del router. Sin DB ni Telegram.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -18,7 +18,7 @@ test('guarda hacia delante: versiones conocidas → ok; una versión desconocida
   await assert.rejects(mig.assertKnownMigrations(aheadPool), (e) => e.code === 'CATALOG_SCHEMA_AHEAD' && e.unknown[0] === '0099');
 });
 
-// ---------- router con todos los módulos (T06–T15) montados ----------
+// ---------- router con todos los módulos montados ----------
 function listen(router) { const app = express(); app.use(express.json()); app.use(router); return new Promise((resolve) => { const server = http.createServer(app); server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })); }); }
 function raw(port, method, p, { headers = {}, body = null } = {}) { return new Promise((resolve, reject) => { const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => resolve({ status: res.statusCode, body: d ? JSON.parse(d) : null })); }); req.on('error', reject); if (body) req.write(JSON.stringify(body)); req.end(); }); }
 const anyAsync = () => new Proxy({}, { get: () => async () => ({}) });

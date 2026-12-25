@@ -1,5 +1,5 @@
 'use strict';
-// T06 — Cursores opacos firmados (C12-DECISION-RECORD §4.2, MATRIZ-V V02 §11).
+// Cursores opacos firmados.
 //  token = base64url(payloadCanónico) + '.' + base64url(HMAC-SHA256(payloadCanónico))
 //  - La firma se verifica en tiempo constante antes de confiar en cualquier campo.
 //  - HMAC autentica, no cifra: el payload nunca lleva rutas de medios, secretos ni raw.
@@ -26,7 +26,7 @@ const b64u = (buf) => Buffer.from(buf).toString('base64url');
 function hmac(secret, text) { return crypto.createHmac('sha256', secret).update(text, 'utf8').digest(); }
 
 // Claves desde el entorno: JSON [{kid, secret(hex|utf8), retired?}]. Sin variable → clave efímera del proceso
-// (válida solo en LOCAL/CI de un proceso; T16 exige la variable en entornos activados).
+// (válida solo en LOCAL/CI de un proceso; con el catálogo activado se exige la variable).
 function keysFromConfig(cursorKeys, { allowEphemeral = true, randomBytes = crypto.randomBytes } = {}) {
   if (cursorKeys) {
     if (cursorKeys.error) throw new Error(cursorKeys.error);

@@ -1,7 +1,7 @@
 'use strict';
-// T06 — Consultas paginadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera.
-// Cubre C12-Q01/Q02/B01/B02/L01, F01/F02/N01/U01/U02, facetas (r4 §6), conjuntos (r4 §3) y EXPLAIN ANALYZE/BUFFERS sobre 100k.
-// Bibliotecas NATIVAS (provisionadas por T05) con beats escritos por SQL de prueba usando la misma proyección JS (legacy-codec.projectBeat).
+// Consultas paginadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera.
+// Cubre lista, filtros, cursores, resolver antiguo, facetas, conjuntos y EXPLAIN ANALYZE/BUFFERS sobre 100k.
+// Bibliotecas NATIVAS con beats escritos por SQL de prueba usando la misma proyección JS (legacy-codec.projectBeat).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -36,7 +36,7 @@ async function activate(pool) {
 let seq = 0;
 const auth = (pool) => authority.createCatalogAuthority({ pool });
 const mk = (pool) => queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: KEYS });
-// Biblioteca nativa provisionada por la autoridad T05 (§3.4); devuelve {userId, generationId}.
+// Biblioteca nativa provisionada por la autoridad; devuelve {userId, generationId}.
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
@@ -66,7 +66,7 @@ async function seedBeats(pool, lib, beats, { state = 'ACTIVE', rankStart = 0 } =
     await rebuildDerivedProjections(c, lib);
     await c.query('COMMIT');
     // Práctica operativa tras una carga masiva: sin estadísticas PostgreSQL estima rows=1 y elige un Nested Loop que evalúa catalog_search_grams
-    // O(n²) (CI: 389 ms con 241 beats → CATALOG_QUERY_TIMEOUT intermitente cuando el autoanalyze aún no corrió). Ver GRAMPLAN y E50.
+    // O(n²) (CI: 389 ms con 241 beats → CATALOG_QUERY_TIMEOUT intermitente cuando el autoanalyze aún no corrió). Ver GRAMPLAN.
     await c.query('ANALYZE catalog_beats'); await c.query('ANALYZE catalog_beat_tags');
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
@@ -77,7 +77,7 @@ const digest = async (pool) => (await pool.query(`SELECT md5(coalesce(string_agg
   UNION ALL SELECT 'L' || user_id || revision::text || active_count::text FROM catalog_libraries
   UNION ALL SELECT 'S' || user_id || set_id || status || member_count::text FROM catalog_query_sets) x`)).rows[0].d;
 
-// ---------- oráculo JS (webLibrary.ts display + librarySelectors.ts filtro/orden; C12 §3.1/§3.4) ----------
+// ---------- oráculo JS (webLibrary.ts display + librarySelectors.ts filtro/orden) ----------
 const text = (v, d = '') => (typeof v === 'string' ? v : d);
 function display(b) {
   return { id: b.id, name: text(b.name, 'Untitled').trim() || 'Untitled', bpm: text(b.bpm), key: text(b.key), tags: Array.isArray(b.tags) ? b.tags.filter((t) => typeof t === 'string') : [],
@@ -278,7 +278,7 @@ test('F01/F02/N01: paridad SQL ↔ oráculo JS (search-js-v1) para búsqueda, ta
     assert.deepEqual(ids(page), oracle(f01.index.beats, { include: c.include || [], exclude: c.exclude || [], mode: query.includeMode }), JSON.stringify(c));
   }
   const f02 = fixture('c12-f02-search'); const l2 = await nativeLibrary(pool); await seedBeats(pool, l2, f02.index.beats);
-  // DIAGNÓSTICO (flake T06 CATALOG_QUERY_TIMEOUT): plan y estadísticas de la consulta de gramas ANTES de la primera búsqueda (sin ANALYZE explícito,
+  // DIAGNÓSTICO (CATALOG_QUERY_TIMEOUT a ratos): plan y estadísticas de la consulta de gramas ANTES de la primera búsqueda (sin ANALYZE explícito,
   // como en producción para una biblioteca recién creada) y, si una consulta agota statement_timeout, de nuevo en el momento del fallo.
   const gramPlan = async (label, { nestOff = false } = {}) => {
     try {

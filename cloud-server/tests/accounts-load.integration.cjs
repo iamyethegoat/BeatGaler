@@ -1,6 +1,6 @@
 'use strict';
 
-// X80-C corte P10+P11+E6 · R1 «agotamiento del pool», con el server.js REAL contra PostgreSQL efímero (solo
+// «Agotamiento del pool», con el server.js REAL contra PostgreSQL efímero (solo
 // `node scripts/run-cloud-tests.mjs --integration` y su centinela). Pool de producción: BEATGALER_POSTGRES_POOL_MAX por
 // defecto (10) y espera externa (3). El Cloud llega a PostgreSQL por un proxy TCP de esta prueba, que normalmente solo
 // reenvía y puede retener las conexiones que llevan los datos de una cuenta (PG lento o colgado para esa cuenta).

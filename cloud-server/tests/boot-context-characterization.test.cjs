@@ -1,6 +1,6 @@
 'use strict';
 
-// Caracterización del arranque del Cloud (M7.5b-B0): lo que debe seguir igual cuando el estado oculto
+// Caracterización del arranque del Cloud: lo que debe seguir igual cuando el estado oculto
 // `express.application.__beatgaler*` se sustituya por un contexto explícito. Cada escenario corre en un proceso hijo
 // (módulos y señales limpios, entorno por allowlist, loopback y puerto efímero) y se observa por HTTP o por el servidor
 // real, no por el texto fuente:
@@ -78,7 +78,7 @@ async function serverCoreScenario() {
   const guards = require('../account-route-guards').createGuardContext();
   require('../runtime-operability').installRuntimeOperability(guards, { env: process.env });
   require('../security-headers').installSecurityHeaders(guards);
-  // P10: the boot carries the open account authority and its composition (P8-A memory port, no pool).
+  // The boot carries the open account authority and its composition (memory port, no pool).
   const { identity, account } = require('./helpers/identity-memory-authority.cjs').composeMemoryAccount();
   require('../cloud-boot').prepareCloudBoot({ guards, identity, account });
   const { listenCloudServer } = require('../server-core');
@@ -116,7 +116,7 @@ async function catalogScenario() {
   const origWarn = console.warn; console.warn = () => {};
   const authenticate = (req, res) => {
     if (req.get('authorization') === 'Bearer fixture') {
-      // E5 (PD): the catalog takes its actor from what session-security resolved for this request.
+      // The catalog takes its actor from what session-security resolved for this request.
       req.beatgalerSessionSecurity = { ok: true, userId: 'catalog-user', innerHash: 'a'.repeat(64) };
       return { id: 'catalog-user' };
     }
@@ -145,7 +145,7 @@ async function catalogScenario() {
   mountCatalog(configuredApp, authenticate, takeCloudBoot().catalog);
   const configured = await context(configuredApp);
   // El traspaso se consume en el montaje: una segunda instancia vuelve a estar sin configurar.
-  // P10: a second take has no boot at all and refuses; a catalog mounted without one stays unconfigured.
+  // A second take has no boot at all and refuses; a catalog mounted without one stays unconfigured.
   let refused = false;
   try { takeCloudBoot(); } catch { refused = true; }
   if (!refused) throw new Error('a consumed cloud boot was handed out twice');

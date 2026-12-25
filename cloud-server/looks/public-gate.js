@@ -1,5 +1,5 @@
 'use strict';
-// Ola 8 · «nada público sin perfil» (decisión del dueño, 19-dic). Con BEATGALER_LOOKS_ENABLED, hacer público un beat o una carpeta
+// «nada público sin perfil» (decisión del dueño, 19-dic). Con BEATGALER_LOOKS_ENABLED, hacer público un beat o una carpeta
 // (PATCH del beat, BULK_PATCH, PATCH de la carpeta o meter beats en una carpeta pública) exige que la cuenta ya creó su perfil
 // («Create profile», fila en look_profiles). Si no: 409 LOOK_PROFILE_REQUIRED y nada cambia. Bandera apagada: no se mira nada.
 // Sin dependencias de looks.js. catalog-assembly la inyecta en commands.js y folders.js (catalog/ no importa looks/).

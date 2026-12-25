@@ -1,11 +1,11 @@
 'use strict';
-// T15 — Journal externo de borrados (CONTRATO C9: "antes de cada eliminación física escribir evidencia inmutable fuera de la línea de
+// Journal externo de borrados ("antes de cada eliminación física escribir evidencia inmutable fuera de la línea de
 // restauración de DB … y verificar persistencia. Si falla, no borrar"). Interfaz que consume catalog/purge.js:
 //   append(entry) → { ref, sha256 }        escribe una entrada inmutable y devuelve su referencia
 //   verify(ref, sha256) → true | false     relee la entrada persistida y comprueba su hash (persistencia demostrada, no asumida)
 //   list(userId) → entradas del usuario    reconciliación tras restore (restore_hold)
 // Dos adaptadores: en memoria (pruebas; con fallos programables) y en disco (JSON Lines + fsync + relectura). El de disco NO es el
-// almacenamiento de backups de producción: su destino lo fija el propietario (C12/G4); hasta entonces el cleanup real sigue apagado.
+// almacenamiento de backups de producción: su destino lo fija el propietario; hasta entonces el cleanup real sigue apagado.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');

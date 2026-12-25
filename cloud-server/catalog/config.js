@@ -43,7 +43,7 @@ function readCursorKeys(raw) {
 }
 
 function readCatalogConfig(env = requiredEnv()) {
-  // No existe tarea que lo habilite (NATIVO r2.1 §6.1): encenderlo detiene el arranque.
+  // No existe tarea que lo habilite: encenderlo detiene el arranque.
   if (['true', '1'].includes(trimmed(env[ACCOUNT_DELETION_FLAG_ENV]))) {
     throw new Error(`${ACCOUNT_DELETION_FLAG_ENV} cannot be enabled: controlled account deletion is not implemented (NATIVO r2.1 §6.1).`);
   }
@@ -61,15 +61,15 @@ function readCatalogConfig(env = requiredEnv()) {
     directEnabled: isTrue(env.BEATGALER_CATALOG_DIRECT_ENABLED),
     // Shared-access doors stay off by default; while off the door routes answer 404.
     doorsEnabled,
-    // Ola 5: friends and the Inbox, off by default; they also need the doors. While off, /social/v1 answers 404.
+    // Friends and the Inbox, off by default; they also need the doors. While off, /social/v1 answers 404.
     socialEnabled,
     historyEnabled,
     coworkEnabled: historyEnabled && socialEnabled && isTrue(env.BEATGALER_COWORK_ENABLED),
-    // Ola 8: the layered profile picture (/looks/v1), off by default; while off every /looks/v1 route answers 404.
+    // The layered profile picture (/looks/v1), off by default; while off every /looks/v1 route answers 404.
     looksEnabled: isTrue(env.BEATGALER_LOOKS_ENABLED),
-    // Ola 7: the beat store (/store/v1), off by default; it needs the doors. While off every store route answers 404.
+    // The beat store (/store/v1), off by default; it needs the doors. While off every store route answers 404.
     storeEnabled: doorsEnabled && isTrue(env.BEATGALER_STORE_ENABLED),
-    // Ola 4: where the moderation alerts go (a new report or appeal). Empty: the alert is skipped; the CLI still lists the reports.
+    // Where the moderation alerts go (a new report or appeal). Empty: the alert is skipped; the CLI still lists the reports.
     moderationAlertTo: String(env.BEATGALER_MODERATION_ALERT_TO || '').trim(),
     journalDir: String(env.BEATGALER_CATALOG_JOURNAL_DIR || '').trim(),
     directPrewarmBots: prewarm === undefined || prewarm === '' ? 3 : Number(prewarm),

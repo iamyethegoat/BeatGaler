@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S1 (SQL 0080–0082) and S2 (social/graph.js, social/limits.js) against the throwaway PostgreSQL that
+// SQL 0080–0082, social/graph.js and social/limits.js against the throwaway PostgreSQL that
 // `node scripts/run-cloud-tests.mjs --integration` creates for this file (DATABASE_URL). No network, no provider.
 // Covers: ordered pair and one PENDING request per pair; the block trigger; grouped ⇔ group_key and the kind foreign key;
 // requires_friend only on INBOX; request → accept; a crossed request accepts itself; silent decline with its 90-day shadow; block

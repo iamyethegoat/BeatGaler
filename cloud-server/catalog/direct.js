@@ -1,20 +1,20 @@
 'use strict';
-// Direct B (Web) — plano de datos navegador ↔ Telegram para el catálogo PostgreSQL (CONTRATO C7.3–C7.9; NATIVO r2.1 §8.5/§8.6 con la
+// Direct B (Web) — plano de datos navegador ↔ Telegram para el catálogo PostgreSQL (con una
 // excepción aprobada por el propietario: el cliente Web SÍ conoce chat y message_id; nunca recibe bot_token, api_hash ni la clave
 // permanente del bot). PostgreSQL sigue siendo la única autoridad; no hay INDEX, puntero ni ruteo en Telegram.
 //
-//  - Sesión (Ola 2): un arriendo de un bot de transporte (drawers.js), sin bot por biblioteca ni chat propio. El navegador genera su clave
+//  - Sesión: un arriendo de un bot de transporte (drawers.js), sin bot por biblioteca ni chat propio. El navegador genera su clave
 //    MTProto temporal y el servidor solo entrega el bloque cifrado que la vincula a la clave permanente del bot del arriendo. Un arriendo
 //    nuevo toma el bot elegible menos ocupado; la renovación conserva el bot y, si deja de ser elegible, responde con un relevo (handover).
 //    La sesión lista los cajones vivos: los bytes cifrados de todas las bibliotecas van a cajones compartidos.
-//  - E77: es el ÚNICO transporte de archivos (MASTER, WAV, portada, PROJECT y MAIN). El Cloud no envía ni descarga bytes.
+//  - Es el ÚNICO transporte de archivos (MASTER, WAV, portada, PROJECT y MAIN). El Cloud no envía ni descarga bytes.
 //  - Envío: el ticket ata la parte al bot del arriendo de la sesión y el servidor persiste ANTES del efecto la identidad (random_id,
 //    remitente, cajón) y marca el despacho; el navegador envía con ese random_id y el caption `catalog:v1 op=… part=…`; después PUT recibo.
-//    La verificación independiente del mensaje (worker T10, nivel PROVIDER) y el commit no cambian. Un recibo del navegador es un
-//    candidato, nunca una prueba (C7.4).
+//    La verificación independiente del mensaje (worker, nivel PROVIDER) y el commit no cambian. Un recibo del navegador es un
+//    candidato, nunca una prueba.
 //  - Reintentos: tras un fallo SIN efecto (rechazo/flood/subida fallida) se pide otro ticket; con el mismo bot se conserva el random_id y con
 //    otro bot (relevo) la parte cambia de remitente con un random_id nuevo, porque nunca pudo llegar al proveedor. Un envío incierto, un ticket
-//    sin informe o un recibo no persistido → RECONCILE; NO se reenvía (C7.8). Una parte que pudo enviarse queda fijada a su bot (PART_SENDER_PINNED).
+//    sin informe o un recibo no persistido → RECONCILE; NO se reenvía. Una parte que pudo enviarse queda fijada a su bot (PART_SENDER_PINNED).
 //  - Duplicados tardíos: un segundo mensaje con el mismo marcador nunca se convierte en referencia: putReceipt rechaza un recibo
 //    distinto (RECEIPT_CONFLICT) y la operación ya cerrada rechaza cualquier recibo (OPERATION_TRANSITION_INVALID).
 
@@ -57,7 +57,7 @@ function createCatalogDirect({
   if (!operations || ['markDispatched', 'putReceipt', 'bindSenderInTx'].some((f) => typeof operations[f] !== 'function'))
     throw new Error('createCatalogDirect requires catalog operations');
   if (drawers && typeof drawers.leaseForTicket !== 'function') throw new Error('createCatalogDirect drawers require leaseForTicket');
-  // Ola 6 · S8: `operations.cowork` existe solo con Cowork encendido. El colaborador usa SU sesión Direct (su arriendo y su bot) sobre una
+  // `operations.cowork` existe solo con Cowork encendido. El colaborador usa SU sesión Direct (su arriendo y su bot) sobre una
   // parte de la operación del dueño; cada paso pasa por operations.cowork.asCollaborator, que vuelve a comprobar su permiso.
   const coworkOps = operations.cowork || null;
   const metrics = {

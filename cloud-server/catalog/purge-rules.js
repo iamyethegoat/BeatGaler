@@ -35,7 +35,7 @@ function evaluateBeatBlock({ opaque = false, pendingOperations = 0 } = {}) {
 
 // Objeto de limpieza: referencias ajenas y retención (KEPT) antes que los flags de la biblioteca (DEFERRED).
 // Versiones vivas o retenidas de OTROS usuarios que apuntan al mismo mensaje (copias guardadas). También para el futuro borrado de cuentas:
-// MASTER no borrará esos mensajes. Ola 7: también los pedidos vivos de la tienda (pagados, en disputa o cobrándose con PayPal) que leen ese mensaje,
+// MASTER no borrará esos mensajes. También los pedidos vivos de la tienda (pagados, en disputa o cobrándose con PayPal) que leen ese mensaje,
 // sean de quien sean: el comprador conserva sus archivos aunque el vendedor purgue el beat. → número de referencias
 async function crossUserLiveRefs(queryable, { userId, chatId, messageId } = {}) {
   return (

@@ -1,7 +1,7 @@
 'use strict';
-// T05-N — Autoridad nativa, 0027 y cerco contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`).
-// Cubre los criterios PASS de NATIVO r2.1 §15 (1–13). Cada test crea su DB efímera y la borra. Sin skips.
-// Ola 2: la biblioteca nace sin chat (vault sin chat privado, ninguna fila en catalog_library_chats); sus archivos van a los cajones.
+// Autoridad nativa, 0027 y cerco contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`).
+// Cada test crea su DB efímera y la borra. Sin skips.
+// La biblioteca nace sin chat (vault sin chat privado, ninguna fila en catalog_library_chats); sus archivos van a los cajones.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -33,7 +33,7 @@ async function activate(pool, env = 'lab') {
   await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory)
     VALUES ($1, 'run-1', $2, 'FRESH_BOTS', $3, '[]')`, [env, BOTS, H]);
 }
-// `chat` null: un vault creado después de la Ola 2, sin chat privado.
+// `chat` null: un vault de hoy, sin chat privado.
 async function user(pool, id, chat, extra = '') {
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
   await pool.query(`INSERT INTO vaults(id, user_id, telegram_chat_id ${extra ? ',' + extra.split('=')[0] : ''}) VALUES ($1, $2, $3 ${extra ? ',' + extra.split('=')[1] : ''})`, [`v-${id}`, id, chat]);
@@ -56,7 +56,7 @@ test('PASS 1+2: vault elegible sin chat, GET /context nunca escribe y 20 provisi
   await activate(pool);
   const uid = await user(pool, 'u1', null, 'transport_bot_id=\'Bot20\'');
   assert.deepEqual((await pool.query('SELECT catalog_native_eligible, index_bootstrap_pending FROM vaults WHERE id=$1', ['v-u1'])).rows[0], { catalog_native_eligible: true, index_bootstrap_pending: false });
-  await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE id=$1', ['v-u1']); // las rutas de upsert lo ponen en true en INSERT nuevo (§3.2)
+  await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE id=$1', ['v-u1']); // las rutas de upsert lo ponen en true en INSERT nuevo
   await pool.query(`INSERT INTO direct_capabilities(capability_hash, internal_operation_id, user_id, tenant_id, installation_id, auth_session_hash, session_id, generation, vault_scope, operation_type, object_scope, status, issued_at, expires_at)
     VALUES ($1, 'op-1', $2, $2, 'inst', $3, 'sess', 1, 'v-u1', 'download', '{}', 'ACTIVE', now(), now() + interval '1 hour')`, [H, uid, H]);
   const a = auth(pool);
@@ -89,7 +89,7 @@ test('PASS 1+2: vault elegible sin chat, GET /context nunca escribe y 20 provisi
 }));
 
 test('PASS 3+4+5: no elegibles → RESET_REQUIRED con 0 escrituras; LEGACY → RESET; LEGACY tras activación y POSTGRES→LEGACY rechazados en DB; 503 sin flag/activación', () => withDb(async (pool) => {
-  // Vault existente antes de la activación y re-upsertado después: la marca sigue en false (§3.2).
+  // Vault existente antes de la activación y re-upsertado después: la marca sigue en false.
   const old = await user(pool, 'old', '-1000');
   await activate(pool);
   await pool.query(`INSERT INTO vaults(id,user_id,telegram_chat_id,index_bootstrap_pending,updated_at) VALUES('v-old2','old','-1000',true,now())
@@ -127,7 +127,7 @@ test('PASS 3+4+5: no elegibles → RESET_REQUIRED con 0 escrituras; LEGACY → R
     await seed(u);
     await expectReset(u, reason);
   }
-  // El chat antiguo de un vault ya no cuenta (Ola 2: la biblioteca no lo registra) y bot fuera de la lista de activación.
+  // El chat antiguo de un vault ya no cuenta (la biblioteca no lo registra) y bot fuera de la lista de activación.
   const owner = await user(pool, 'owner', '-3001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [owner]);
   assert.equal((await a.provisionLibrary({ userId: owner })).created, true);
   const other = await user(pool, 'other', '-3002'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [other]);
@@ -156,7 +156,7 @@ test('PASS 4 (LEGACY staging) + regresión T03/T04 por construcción: una fila L
   const u = await user(pool, 'leg', '-4001');
   await pool.query("INSERT INTO catalog_libraries(user_id, vault_id) VALUES ('leg','v-leg')");
   await pool.query("INSERT INTO catalog_generations(user_id, generation_id, snapshot_id) VALUES ('leg','g1','s1')");
-  // Sin activación ni origin nativo, 0027 no interfiere con T03/T04 (DELETE de LEGACY, LEGACY→POSTGRES, library_* libres).
+  // Sin activación ni origin nativo, 0027 no interfiere con una biblioteca LEGACY (DELETE de LEGACY, LEGACY→POSTGRES, library_* libres).
   assert.equal(await one(pool, "INSERT INTO library_beats(user_id,beat_id,state) VALUES ('leg','b','ACTIVE')"), 'OK');
   assert.equal(await one(pool, "DELETE FROM library_beats WHERE user_id='leg'"), 'OK');
   assert.equal(await one(pool, "UPDATE catalog_generations SET status='VALIDATED', source_hash=$1, validated_at=now() WHERE generation_id='g1'", [H]), 'OK');
@@ -199,7 +199,7 @@ test('PASS 6: capa 0: cada tabla legacy rechaza escrituras (BGL01) para un usuar
     assert.equal(err.detail, `user_id=${u}`);
     await run(legacy); // el usuario legacy sigue escribiendo normalmente
   }
-  // Operaciones y capacidades de datos (no INDEX) sí se permiten para el nativo (T12/T14 las usan con el gateway).
+  // Operaciones y capacidades de datos (no INDEX) sí se permiten para el nativo.
   await pool.query("INSERT INTO direct_operations(id,idempotency_key,vault_id,operation_type,state) VALUES ('od','okd','v-n','upload','PREPARED')");
   // DELETE/UPDATE de filas legacy preexistentes de un nativo también se rechazan (defensa del ledger, no cerco).
   assert.equal(await one(pool, "UPDATE library_beats SET state='TRASH' WHERE user_id='l'"), 'OK');
@@ -211,7 +211,7 @@ test('PASS 9+7d: cascadas y TRUNCATE rechazados; DELETE users sin §6.1 autoriza
   await activate(pool);
   const u = await user(pool, 'cas', '-7001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [u]);
   await auth(pool).provisionLibrary({ userId: u });
-  // Ola 2: los archivos de una biblioteca nueva están en un cajón vivo.
+  // Los archivos de una biblioteca nueva están en un cajón vivo.
   await pool.query("INSERT INTO transport_drawer_families(family_id) VALUES ('A')");
   await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state) VALUES ('dr-1', 'A', '-1003000000007', 'master', 'OPEN')");
   await pool.query("INSERT INTO catalog_media_objects(user_id,object_id,provider,chat_id,message_id,status) VALUES ('cas','m1','telegram','-1003000000007',10,'PRESENT')");
@@ -223,7 +223,7 @@ test('PASS 9+7d: cascadas y TRUNCATE rechazados; DELETE users sin §6.1 autoriza
     ["INSERT INTO catalog_media_objects(user_id,object_id,provider,chat_id,message_id,status) VALUES ('cas','m2','telegram','-9999',11,'PRESENT')", 'BGN04'],
   ]) assert.equal(await one(pool, sql), code, sql);
   assert.equal(await snapshot(pool), before, 'catálogo intacto');
-  // §6.1 deshabilitado: ningún código inserta; solo esta prueba simula el job autorizado para verificar la excepción.
+  // Ningún código inserta; solo esta prueba simula el job autorizado para verificar la excepción.
   assert.equal(await one(pool, "INSERT INTO catalog_account_deletions(deletion_id,user_id,state,actor) VALUES ('d1','cas','REQUESTED','OPERATOR')"), 'OK');
   assert.equal(await one(pool, "UPDATE catalog_account_deletions SET state='REQUESTED' WHERE deletion_id='d1'"), 'OK');
   assert.equal(await tx(pool, async (c) => { await c.query("SET LOCAL beatgaler.account_deletion_id='d1'"); await c.query("DELETE FROM users WHERE id='cas'"); }), 'BGC02', 'sin MEDIA_DELETED no basta la GUC');
@@ -241,7 +241,7 @@ test('PASS 10+7c: trigger de rebind, cuarentena abierta y ventana de rebind en l
   const u = await user(pool, 'rb', '-8001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [u]);
   const other = await user(pool, 'plain', '-8002');
   await auth(pool).provisionLibrary({ userId: u });
-  // Una biblioteca anterior a la Ola 2 conserva su chat CURRENT (la provisión actual ya no lo registra). La autoridad no tiene
+  // Una biblioteca antigua conserva su chat CURRENT (la provisión actual ya no lo registra). La autoridad no tiene
   // guarda de rebind ni hay CLI que abra la ventana: solo quedan las reglas de 0027/0034 en la base.
   assert.equal(authority.createCatalogAuthority({ pool }).assertVaultRebindAllowed, undefined);
   await pool.query("INSERT INTO catalog_library_chats(provider,chat_id,user_id,vault_id,state) VALUES ('telegram','-8001','rb','v-rb','CURRENT')");
@@ -254,7 +254,7 @@ test('PASS 10+7c: trigger de rebind, cuarentena abierta y ventana de rebind en l
   assert.equal(await one(pool, "UPDATE vaults SET title='t' WHERE user_id='rb'"), 'OK', 'otros campos siguen libres');
   // Una cuarentena anterior a E4d sigue bloqueando aunque el delta ya no escriba vaults.
   await pool.query("INSERT INTO control_plane_flush_quarantine(user_id, field, value_sha256) VALUES ($1, 'telegram_chat_id', $2)", [u, H]);
-  // §6.2.3 Fail-closed por usuario: el catálogo responde 409 VAULT_QUARANTINED mientras la cuarentena esté abierta.
+  // Fail-closed por usuario: el catálogo responde 409 VAULT_QUARANTINED mientras la cuarentena esté abierta.
   await assert.rejects(auth(pool).resolveContext({ userId: u }), (e) => e.code === 'VAULT_QUARANTINED' && e.status === 409);
   await assert.rejects(auth(pool).provisionLibrary({ userId: u }), (e) => e.code === 'VAULT_QUARANTINED');
   assert.equal((await auth(pool).resolveContext({ userId: other }).catch((e) => e)).code, 'LIBRARY_RESET_REQUIRED', 'el otro usuario no se ve afectado');
@@ -298,7 +298,7 @@ test('PASS 11+12: reglas DB §7 en generaciones nativas; era/época ausente o vi
   assert.equal(await one(pool, `INSERT INTO catalog_tombstones(user_id,generation_id,beat_id,source,sql_state) VALUES ('rules','${g}','gone','SQL','CONFIRMED')`), 'BGN04');
   assert.equal(await one(pool, `INSERT INTO catalog_tombstones(user_id,generation_id,beat_id,source) VALUES ('rules','${g}','gone','CATALOG')`), 'OK');
   assert.equal(await one(pool, `INSERT INTO catalog_generations(user_id,generation_id,snapshot_id,origin,raw_index,raw_index_sha256) VALUES ('rules','native-2','native:2','NATIVE','\\x01'::bytea,encode(sha256('\\x01'::bytea),'hex'))`), 'BGN04');
-  // La generación ACTIVE nativa no se borra; una RETIRED reciente tampoco (retención C9).
+  // La generación ACTIVE nativa no se borra; una RETIRED reciente tampoco (retención).
   assert.equal(await one(pool, `DELETE FROM catalog_generations WHERE generation_id='${g}'`), 'BGC02');
   assert.equal(await one(pool, `INSERT INTO catalog_generations(user_id,generation_id,snapshot_id,origin,status,source_hash,validated_at) VALUES ('rules','native-old','native:old','NATIVE','STAGING',$1,now())`, [H]), 'OK');
   assert.equal(await one(pool, "UPDATE catalog_generations SET status='RETIRED' WHERE generation_id='native-old'"), 'OK');

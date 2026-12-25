@@ -1,5 +1,5 @@
 'use strict';
-// E77 — Transporte de archivos 100 % navegador ↔ Telegram (Direct B) sobre PostgreSQL real aislado y Telegram FAKE. Sustituye a las pruebas del
+// Transporte de archivos 100 % navegador ↔ Telegram (Direct B) sobre PostgreSQL real aislado y Telegram FAKE. Sustituye a las pruebas del
 // transporte por Cloud (capacidad + PUT de bytes + PROJECT por MASTER), eliminado. El «navegador» es un cliente de operador con sesión propia en el
 // fake; el Cloud son los módulos reales y su gateway SOLO verifica metadatos. Prueba: IMPORT con MASTER + WAV + portada + PROJECT por tickets,
 // PROJECT con límites de plan y tamaño real comprobado en el proveedor, lectura por referencia directa, y cero bytes de archivos por el Cloud.
@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations, TEST_SESSION, testDrawers } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations, TEST_SESSION, testDrawers } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');

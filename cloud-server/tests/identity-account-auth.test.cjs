@@ -168,7 +168,7 @@ test('reset and verification request recheck the current email and leave no outb
   for (const kind of ['password_reset', 'email_verification']) {
     const args = { userId, email, kind, tokenHash, noticeId: 'notice', delivery: f.prepare(kind, tokenHash) };
     const insert = [/^INSERT INTO account_tokens/, 1, [tokenHash, userId, kind, date]];
-    // E2: a new reset code replaces the account's previous one (one live short code per account).
+    // A new reset code replaces the account's previous one (one live short code per account).
     const replace = kind === 'password_reset'
       ? [[/^DELETE FROM account_tokens WHERE user_id = \$1 AND kind = 'password_reset'$/, 1, [userId]]] : [];
     const before = f.mail.snapshot();

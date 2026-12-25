@@ -1,11 +1,11 @@
 'use strict';
-// F3 — PostgreSQL efímero de CI (T09), con despacho, recibos y verificación simulados.
+// PostgreSQL efímero de CI, con despacho, recibos y verificación simulados.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const commands = require('../../catalog/commands.js');

@@ -1,5 +1,5 @@
 'use strict';
-// Ola 6 — montaje del historial y de Cowork en /catalog/v1: con sus banderas apagadas (servicios null) cada ruta responde 404 NOT_FOUND
+// Montaje del historial y de Cowork en /catalog/v1: con sus banderas apagadas (servicios null) cada ruta responde 404 NOT_FOUND
 // antes de mirar cabeceras, cuerpo o SQL; encendidas, cada ruta llega a su servicio con el actor y la sesión web de la sesión, los campos
 // del cuerpo elegidos uno a uno, las cabeceras de orden (428 sin ellas) e If-Match tal cual. A quien no es el dueño, PLAN_REQUIRED se le
 // responde como el mismo 404. Con los servicios reales sobre dobles de SQL: el cuerpo nunca elige el actor ni el dueño.

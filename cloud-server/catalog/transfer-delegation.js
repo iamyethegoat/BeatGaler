@@ -9,9 +9,9 @@ const { OP_SQL, sentParts } = require('./transfer-rows');
 function createTransferDelegation({ pool, catalogConfig, cowork, coworkOn, resolveAccess, libraryTx }) {
   const { translateError: sqlError } = libraryTx;
 
-  // ---------- Cowork (Ola 6 · S8): un colaborador reemplaza archivos de un beat ajeno ----------
+  // ---------- Cowork: un colaborador reemplaza archivos de un beat ajeno ----------
   // La operación, sus archivos, sus claves y su almacenamiento son del dueño; el colaborador solo es el actor. Cada paso vuelve a comprobar
-  // su permiso (S6) bajo el lock de la biblioteca del dueño. El trigger de 0091 rechaza cualquier avance de una operación delegada que no
+  // su permiso bajo el lock de la biblioteca del dueño. El trigger de 0091 rechaza cualquier avance de una operación delegada que no
   // venga de aquí (colaborador autorizado) o del worker con lease (verificación y reconciliación internas).
   const allowDelegated = (client, operationId) => client.query("SELECT set_config('beatgaler.cowork_operation', $1, true)", [operationId]);
 
@@ -53,7 +53,7 @@ function createTransferDelegation({ pool, catalogConfig, cowork, coworkOn, resol
   }
 
   // Sin permiso la operación no se publicará nunca (FAILED). Lo que pudo llegar al proveedor queda para la reconciliación interna, que lo
-  // registra sin instalarlo (C7.8: ni reenvío ni pérdida de la identidad de envío); las partes con recibo ya tienen su verificación en cola.
+  // registra sin instalarlo (ni reenvío ni pérdida de la identidad de envío); las partes con recibo ya tienen su verificación en cola.
   async function closeDelegated({ client, uid, enqueue }, operationId) {
     await allowDelegated(client, operationId);
     const closed = await client.query(

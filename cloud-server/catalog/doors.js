@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · Doors base (DISENO-OLA2 §5): the single rule that decides whether a viewer may listen to or download a beat.
+// Doors base: the single rule that decides whether a viewer may listen to or download a beat.
 // Pure: no SQL, no I/O, no implicit clock. The caller (door-store / shared-media) loads the facts inside the owner's snapshot and answers
 // 404 NOT_FOUND for any deny, so a denied beat and a missing beat look the same. Malformed facts throw DoorInputError: never fail open.
 //
@@ -35,7 +35,7 @@ const LISTEN_SLOTS = Object.freeze(['MASTER', 'ARTWORK']);
 const BEAT_STATES = new Set(['ACTIVE', 'TRASH', 'PURGING', 'PURGED']);
 const DOOR_MODES = new Set(['OPEN', 'RESTRICTED']);
 const DOOR_SCOPES = new Set(['ITEMS', 'PROFILE_PUBLIC']);
-const DOOR_STATES = new Set(['ACTIVE', 'PAUSED', 'REVOKED']); // PAUSED (Ola 3): a pack or link turned off; like REVOKED, it never serves
+const DOOR_STATES = new Set(['ACTIVE', 'PAUSED', 'REVOKED']); // PAUSED: a pack or link turned off; like REVOKED, it never serves
 
 // Why the verdict came out as it did. For logs and metrics only: the client sees 404 for every deny.
 const REASONS = Object.freeze({

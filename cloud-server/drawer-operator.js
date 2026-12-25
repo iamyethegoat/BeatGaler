@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · operador de cajones (contrato §2.9). Un cajón es un canal de Telegram que guarda los bytes cifrados de muchas bibliotecas: MASTER
+// Operador de cajones. Un cajón es un canal de Telegram que guarda los bytes cifrados de muchas bibliotecas: MASTER
 // lo crea y nombra admins a los bots. Cada cambio sigue el mismo orden: primero SQL (un miembro PENDING, MISSING o REPAIRING ya no es
 // elegible) y después Telegram, siempre fuera de una transacción. Como mucho un EditAdmin cada 2 s por proceso.
 // Lo usan la CLI de operador (operator/drawers-cli.js, simulación por defecto) y el monitor de membresía del Cloud (startMembershipMonitor).

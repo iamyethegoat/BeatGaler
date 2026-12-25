@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 — drawers.js sin PostgreSQL: validación antes de tocar SQL, traducción de los resultados a errores (DRAWERS_NOT_READY, TRANSFER_BUSY,
+// drawers.js sin PostgreSQL: validación antes de tocar SQL, traducción de los resultados a errores (DRAWERS_NOT_READY, TRANSFER_BUSY,
 // SESSION_LEASE_INVALID) y forma de las escrituras. El comportamiento SQL real (regla de elegibilidad, menos ocupado, caducidad, relevo y
 // bloqueo) se prueba contra PostgreSQL en catalog-drawers.integration.cjs.
 const test = require('node:test');
@@ -167,7 +167,7 @@ test('bindLease: el primer vínculo solo vale sobre una reserva; un arriendo ya 
   }
 });
 
-// Ola 3 · S4: la misma instancia con papel VISITOR. El comportamiento SQL real está en catalog-visitor-leases.integration.cjs.
+// La misma instancia con papel VISITOR. El comportamiento SQL real está en catalog-visitor-leases.integration.cjs.
 test('drawers VISITOR: puerta y origen obligatorios (y prohibidos para una cuenta), cerrojo propio, bots VISITOR, topes y sin tickets', async () => {
   const at = new Date('2026-12-16T10:00:00Z');
   const DOOR = 'door-00000000-0000-4000-8000-000000000001'; const ORIGIN = 'c'.repeat(64);

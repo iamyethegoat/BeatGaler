@@ -1,5 +1,5 @@
 'use strict';
-// G4: la plantilla S3 y los scripts de backup/restore cumplen las propiedades de seguridad exigidas (sin tocar AWS ni PostgreSQL).
+// La plantilla S3 y los scripts de backup/restore cumplen las propiedades de seguridad exigidas (sin tocar AWS ni PostgreSQL).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');

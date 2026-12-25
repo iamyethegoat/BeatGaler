@@ -1,5 +1,5 @@
 'use strict';
-// T02 — Guard de red precargado (--require) en cada proceso de prueba del catálogo.
+// Guard de red precargado (--require) en cada proceso de prueba del catálogo.
 // Política por CATALOG_NET_POLICY:
 //   deny               ningún socket TCP/TLS ni DNS (unit, faults)
 //   loopback           solo 127.0.0.1 / ::1 / localhost (web: navegador + fakes locales)

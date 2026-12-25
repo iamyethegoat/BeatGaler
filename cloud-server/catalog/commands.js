@@ -1,5 +1,5 @@
 'use strict';
-// T07 — Mutaciones del catálogo (CONTRATO C5/C6, C12-r4 §4 selección/bulk y §6 rename, NATIVO r2.1 §7).
+// Mutaciones del catálogo: editar, papelera, selección, lotes y renombrar tags.
 //  - Toda mutación: validar antes de BEGIN → catalog_libraries FOR UPDATE → autoridad POSTGRES / IDLE / era+época → idempotencia
 //    (clave por usuario; mismo contenido → resultado persistido, distinto → 409 IDEMPOTENCY_MISMATCH) → beats FOR UPDATE en orden de
 //    beat_id → versión y estado → cambio → version+1, revision+1, evento, resultado → COMMIT. Sin red, sin Telegram, sin ID3.
@@ -8,8 +8,8 @@
 //  - Selección server-side (CAS selection_version + idempotencyKey), rangos inclusivos evaluados con el sort de creación.
 //  - Operaciones bulk/rename por lotes ≤50 invocables (stepOperation); journal + checkpoint + avance de revisión en la misma transacción;
 //    una escritura externa (revisión distinta de la esperada) detiene el siguiente lote con CONFLICT conservando lo confirmado.
-// El scheduling durable de los pasos es T10; aquí los pasos son funciones de módulo.
-// Ola 4 (S3, DISENO-OLA4 §2.3 y §8 D2/Q7): PATCH y BULK_PATCH aceptan `sharing: {privacy}` (público/privado del beat). Escribe la fila de
+// Los pasos los programa el worker; aquí son funciones de módulo.
+// PATCH y BULK_PATCH aceptan `sharing: {privacy}` (público/privado del beat). Escribe la fila de
 // catalog_beat_sharing bajo el lock del beat; published_at lo pone el trigger de 0071. Un beat en una carpeta toma la visibilidad de ella:
 // pedir otra → 409 FOLDER_CONTROLS_VISIBILITY (en lote, NOT_EXECUTED con ese detalle). Cambiar la privacidad sube versión y revisión aunque
 // el documento no cambie. El primer paso a PUBLIC crea el perfil (profiles.ensureProfileInTx) en el mismo mutate. A la papelera, el beat
@@ -61,7 +61,7 @@ function parseVersion(expectedVersion, ifMatch) {
 }
 
 // ---------- transacción de mutación ----------
-// lookGate: «nada público sin perfil» (Ola 8, looks/public-gate.lookGateOf; la arma catalog-assembly) o null (sin esa regla).
+// lookGate: «nada público sin perfil» (looks/public-gate.lookGateOf; la arma catalog-assembly) o null (sin esa regla).
 function createCatalogCommands({
   pool = null,
   authority = null,

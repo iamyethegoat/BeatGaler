@@ -1,8 +1,8 @@
 'use strict';
 
-// E5 · P1 con PostgreSQL efímero: H1, H2, H4, H6 y H7 y los cerrojos asesores de §3.2 tal como ocurren HOY, con server.js real
+// Cuentas con PostgreSQL efímero: carreras entre dos órdenes y cerrojos asesores, con server.js real
 // y barreras (sin esperas fijas). Los cerrojos se observan en pg_locks y pg_stat_activity (solo lectura).
-// Cada aserción que P10 debe invertir lleva «P10 INVIERTE (§…)». H8, H9, H10 y H11 quedan declarados en
+// Lo que no necesita base de datos está en
 // account-characterization.test.cjs. Solo con scripts/run-cloud-tests.mjs --integration y su centinela.
 //
 // El mismo archivo es el proceso del Cloud cuando recibe --e5-worker: añade una barrera a las del arnés
@@ -91,7 +91,7 @@ function withCloud(exercise, { seed = async () => null } = {}) {
     } finally {
       await barriers.close();
     }
-  }); // un solo Cloud: titular real de la época (E5 §1.5), sin la excepción de varios Cloud
+  }); // un solo Cloud: titular real de la época, sin la excepción de varios Cloud
 }
 
 async function resetToken(cloud, email) {
@@ -103,18 +103,18 @@ async function resetToken(cloud, email) {
   return { email, code: mail.at(-1).token };
 }
 
-// E2: el código corto va ligado a la cuenta, así que el formulario envía el correo con él.
+// El código corto va ligado a la cuenta, así que el formulario envía el correo con él.
 const completeReset = (cloud, reset, newPassword) => cloud.request('password/reset/complete',
   { body: { email: reset.email, code: reset.code, newPassword } });
 
 // Otra cuenta guarda el estado de cuentas (`mfa/setup` guarda siempre).
 const otherSaves = (cloud, token) => cloud.post('mfa/setup', {}, token);
 
-// H1, H2, H6 y H7 eran X130, X131, X135 y X136. El puente de `main` (1b7d1f9) ya los invierte antes de P10.
+// Las dos órdenes se cruzan a propósito: ninguna deshace lo que confirmó la otra.
 test('H1: un guardado de otra cuenta mientras el reset espera a PG no devuelve la clave antigua', { timeout: 150_000 }, async () => {
   await withCloud(async ({ barriers, cloud, seeded: { victim, otherToken } }) => {
     const token = await resetToken(cloud, victim.email);
-    // P10 INVIERTE (§2.2): el reset ya no lee las sesiones aparte (clave y revocación van en una transacción de P9-B); se
+    // El reset no lee las sesiones aparte (clave y revocación van en una transacción); se
     // detiene tras derivar la clave nueva, antes de su transacción, y la otra cuenta escribe en PostgreSQL entretanto.
     const paused = barriers.hold('hash:e5-h1-reset-password');
     const resetting = completeReset(cloud, token, 'e5-h1-reset-password');
@@ -122,14 +122,14 @@ test('H1: un guardado de otra cuenta mientras el reset espera a PG no devuelve l
     await otherSaves(cloud, otherToken);
     paused.release();
     assert.equal((await resetting).status, 200, 'el reset responde 200');
-    // X130 (§2.2 reset/complete, §1.2): la clave nueva vale y la antigua no.
+    // La clave nueva vale y la antigua no.
     await login(cloud, victim, { secret: password, status: 401 });
     await login(cloud, victim, { secret: 'e5-h1-reset-password', status: 200 });
   }, {
     async seed(pool) {
       const victim = await seedAccount(pool, 'e5-h1', 301);
       const other = await seedAccount(pool, 'e5-h1-other', 302);
-      // H1 solo necesita una sesión viva para que la otra cuenta ejecute mfa/setup.
+      // Solo hace falta una sesión viva para que la otra cuenta ejecute mfa/setup.
       // Sembrarla evita que la KDF, el vínculo y el COMMIT del primer login formen parte de la preparación HTTP.
       const otherToken = randomBytes(32).toString('base64url');
       await pool.query(`INSERT INTO auth_sessions (session_key_hash, user_id, created_at, expires_at)
@@ -165,7 +165,7 @@ test('H2: dos resets con un guardado después de cada uno no reviven la clave an
       assert.equal((await completeReset(cloud, await resetToken(cloud, victim.email), next)).status, 200);
       await otherSaves(cloud, otherToken);
     }
-    // X131 (§1.4 «clave K1→K2→K1», §2.2 reset/complete): solo vale la última clave.
+    // Solo vale la última clave.
     for (const [secret, status] of [[password, 401], ['e5-h2-reset-one', 401], ['e5-h2-reset-two', 200]]) {
       await login(cloud, victim, { secret, status });
     }
@@ -195,7 +195,7 @@ test('H6: un cambio de clave detenido en su KDF no deshace un reset que terminó
     assert.equal((await completeReset(cloud, token, 'e5-h6-reset-password')).status, 200);
     paused.release();
     assert.equal((await changing).status, 401, 'X135 (§2.2 password/change, §1.2): `S`/`G` cambiaron; rechazo sin escribir');
-    // X135 (§1.4): gana el reset; la clave del cambio no vale.
+    // Gana el reset; la clave del cambio no vale.
     await login(cloud, victim, { secret: 'e5-h6-change-password', status: 401 });
     await login(cloud, victim, { secret: 'e5-h6-reset-password', status: 200 });
   }, {
@@ -215,12 +215,12 @@ test('H7: una cuenta solo de Google fija clave por reset y el login la acepta', 
     const created = json(await flow.poll());
     const account = { id: created.user.id, email: flow.email, installation: 'e5-h7-installation' };
     assert.equal((await completeReset(cloud, await resetToken(cloud, account.email), 'e5-h7-reset-password')).status, 200);
-    // X136 (§2.2 reset/complete, §1.2 «clave nueva»): la clave del reset vale para entrar.
+    // La clave del reset vale para entrar.
     await login(cloud, account, { secret: 'e5-h7-reset-password', status: 200 });
   });
 });
 
-// ── §3.2: cerrojos asesores observados en PostgreSQL (solo lectura). Un cerrojo `bigint` de `hashtextextended(clave, 0)` aparece en
+// ── Cerrojos asesores observados en PostgreSQL (solo lectura). Un cerrojo `bigint` de `hashtextextended(clave, 0)` aparece en
 // pg_locks con objsubid 1, classid = 32 bits altos y objid = 32 bits bajos.
 async function advisory(pool, key) {
   const { rows } = await pool.query(`SELECT l.pid, l.granted, a.application_name, a.wait_event_type
@@ -246,7 +246,7 @@ async function identityKeyLocks(pool, key) {
     AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`, [key])).rows;
 }
 
-// P10 INVIERTE (§3.2): ya no hay cerrojo de sesión `pending-signup:<email>`; la KDF corre sin ningún cerrojo de PostgreSQL y
+// No hay cerrojo de sesión `pending-signup:<email>`; la KDF corre sin ningún cerrojo de PostgreSQL y
 // la clave `email` de identity-keys solo se toma dentro de la transacción corta que escribe el alta.
 test('§3.2 (P10): la KDF del registro no retiene cerrojos de PostgreSQL; otro registro del mismo email no espera en PG', { timeout: 150_000 }, async () => {
   await withCloud(async ({ pool, barriers, cloud }) => {
@@ -267,8 +267,8 @@ test('§3.2 (P10): la KDF del registro no retiene cerrojos de PostgreSQL; otro r
   });
 });
 
-// P10 INVIERTE (§3.2, §4): sin cerrojo de alta: la activación se reserva con una concesión con plazo (activation_until).
-// Ola 2: crear la bóveda ya no toma la capacidad `(2, 0)` (no hay grupos que contar).
+// Sin cerrojo de alta: la activación se reserva con una concesión con plazo (activation_until).
+// Crear la bóveda ya no toma la capacidad `(2, 0)` (no hay grupos que contar).
 test('§3.2 (P10): la activación se sostiene con su concesión, sin cerrojo de sesión ni de capacidad, mientras crea su bóveda', { timeout: 150_000 }, async () => {
   await withCloud(async ({ pool, barriers, cloud }) => {
     const name = 'e5-lock-activate';

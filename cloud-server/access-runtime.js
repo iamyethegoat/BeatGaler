@@ -1,6 +1,6 @@
 'use strict';
 
-// P5 · Plan access: the one place that answers what a user's plan allows (Account, /plans, catalog quotas, PROJECT).
+// Plan access: the one place that answers what a user's plan allows (Account, /plans, catalog quotas, PROJECT).
 // PostgreSQL (subscription projection + grants) is the authority; without a pool (accounts in
 // memory, tests only) nobody has subscription nor grants: everyone is on Free.
 
@@ -86,7 +86,7 @@ function catalogLimits(access) {
   };
 }
 
-// PROJECT: the plan must allow upload_project with a positive byte ceiling (the former project-access.js retired in E2-D5).
+// PROJECT: the plan must allow upload_project with a positive byte ceiling.
 function projectAllowance(access) {
   const maxBytes = access && access.quotas ? access.quotas.max_project_zip_bytes : null;
   if (!access || !access.capabilities || !access.capabilities.upload_project || !Number.isSafeInteger(maxBytes) || maxBytes <= 0) {

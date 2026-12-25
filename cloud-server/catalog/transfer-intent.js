@@ -12,7 +12,7 @@ const SLOT_RE = /^(MASTER|ARTWORK|PROJECT|FILES:[0-9]{1,6})$/;
 const ROLES = Object.freeze(['MASTER', 'WAV', 'ARTWORK', 'PROJECT', 'SAMPLES', 'STEMS', 'LOOP']);
 const SLOT_ROLE = Object.freeze({ MASTER: ['MASTER'], ARTWORK: ['ARTWORK'], PROJECT: ['PROJECT'] });
 
-// ---------- validación de la intención (C5/C7) ----------
+// ---------- validación de la intención ----------
 // BGE1: cada parte declara su tamaño en claro y su tamaño y hash cifrados (los bytes que guarda Telegram). Dentro de un slot las partes van
 // de 0 a n-1 y la parte i lleva el claro [Σ plainSize_j<i, +plainSize_i), cifrado con su partIndex y la clave del slot.
 function validateParts(parts) {
@@ -78,7 +78,7 @@ function validateKeys(keys, parts) {
   }
   return out.sort((a, b) => (a.slotKey < b.slotKey ? -1 : 1));
 }
-// `artworkRemoval` (Ola 6, con historial): un REPLACE admite `metadata.artwork: null` = retirar la portada en la misma versión, como el PATCH.
+// `artworkRemoval` (con historial): un REPLACE admite `metadata.artwork: null` = retirar la portada en la misma versión, como el PATCH.
 function validateIntent(input, { artworkRemoval = false } = {}) {
   const kind = input?.kind;
   if (!['IMPORT', 'REPLACE', 'PURGE'].includes(kind)) throw inputInvalid('OPERATION_KIND');

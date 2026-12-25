@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const path = require('path');
 const { Readable } = require('stream');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, testKeyring, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, testKeyring, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -16,7 +16,7 @@ const commands = require('../../catalog/commands.js');
 const { createCatalogWorker } = require('../../catalog/worker.js');
 const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
-const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // E77: los archivos se siembran como el navegador (Direct B)
+const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // Los archivos se siembran como el navegador (Direct B)
 const mediaMod = require('../../catalog/media.js');
 const purgeMod = require('../../catalog/purge.js');
 const { createCatalogRestore } = require('../../catalog/restore.js');
@@ -65,7 +65,7 @@ async function nativeLibrary(pool, { cleanup = true, hold = false } = {}) {
   await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id) VALUES ($1, $2, $3, 'Bot20')", [`v-${id}`, id, `-100${seq}`]);
   await pool.query('UPDATE vaults SET index_bootstrap_pending = true WHERE id = $1', [`v-${id}`]);
   const ctx = (await auth(pool).provisionLibrary({ userId: id })).context;
-  // flags de propietario (T24): en el laboratorio se fijan directamente y se etiquetan como tales
+  // flags de propietario: en el laboratorio se fijan directamente y se etiquetan como tales
   await pool.query('UPDATE catalog_libraries SET cleanup_enabled = $2, restore_hold = $3 WHERE user_id = $1', [id, cleanup, hold]);
   return { userId: id, era: ctx.authority_era, epoch: ctx.authority_epoch, generationId: ctx.generation_id, chatId: `-100${seq}` };
 }
@@ -258,7 +258,7 @@ test('tras adoptar, una copia guardada sigue abriendo con su clave', () => withD
   const beat = await importBeat(m, A, 'Shared', [900]);
   const { shares } = buildDoors({ enabled: true, pool: src, authority: m.a, fileKeys: testFileKeys(), keyring: testKeyring(), resolveAccess: async () => ({}) });
   await src.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy) VALUES ($1, $2, 'PRIVATE')", [A.userId, beat.beatId]);
-  // Ola 3: el enlace lo crea share-store; el token sale de su ruta /l/<token>.
+  // El enlace lo crea share-store; el token sale de su ruta /l/<token>.
   const link = { doorToken: (await shares.linkForBeat({ ...hdrOf(A), idempotencyKey: key(), beatId: beat.beatId })).link.path.split('/').pop() };
   const copies = createSavedCopies({ pool: src, authority: m.a, fileKeys: testFileKeys(), resolveAccess: async () => ({ maxBeats: null }), inbox: createInbox({ pool: src }) });
   const saved = await copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat.beatId, doorToken: link.doorToken });

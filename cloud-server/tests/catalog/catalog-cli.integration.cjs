@@ -31,7 +31,7 @@ const snapshot = async (pool) => (await pool.query("SELECT md5(string_agg(x::tex
 
 test('allow-bots: dry-run sin efectos; bot desconocido o en cuarentena → STOP sin escribir; apply amplía la lista al final, conserva manifest_sha256, deja audit_events y el bot ya es elegible para los arriendos de los cajones; repetir = no-op', () => withDb(async (pool) => {
   const { createDrawers } = require('../../catalog/drawers.js');
-  // Ola 2: los tres bots son miembros ACTIVE del cajón abierto de la familia A; solo la lista de la activación los separa.
+  // Los tres bots son miembros ACTIVE del cajón abierto de la familia A; solo la lista de la activación los separa.
   await pool.query("INSERT INTO transport_drawer_families(family_id) VALUES ('A')");
   await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state, opened_at) VALUES ('dr-a1', 'A', '-1009000000001', 'Master01', 'OPEN', now())");
   await pool.query("INSERT INTO transport_bots(id) VALUES ('Bot21'), ('Bot22')");

@@ -1,5 +1,5 @@
 'use strict';
-// T02 — Ciclo real de DB efímera. Solo corre bajo `node scripts/catalog-check.cjs integration`
+// Ciclo real de DB efímera. Solo corre bajo `node scripts/catalog-check.cjs integration`
 // con el descriptor aprobado (service container del trabajo «Catálogo» de ci.yml). Sin descriptor: el runner sale con 3.
 // No tiene skip: si falta el destino, falla.
 const test = require('node:test');

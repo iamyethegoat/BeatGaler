@@ -79,6 +79,6 @@ test('checkout rejects a caller-selected plan before starting a checkout session
   assert.equal(accepted.statusCode, 200);
   assert.deepEqual(accepted.body, { ok: true, checkout });
   assert.equal(createSession.mock.callCount(), 1);
-  // E5 §8: el servicio recibe el actor (no el email del objeto usuario): lo admite y toma el email de PostgreSQL.
+  // El servicio recibe el actor (no el email del objeto usuario): lo admite y toma el email de PostgreSQL.
   assert.deepEqual(createSession.mock.calls[0].arguments, [{ actor, request: offerRequest }]);
 });

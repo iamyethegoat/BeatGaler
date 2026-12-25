@@ -8,7 +8,7 @@ const { SORTS } = require('./list-request');
 const { TUPLES } = require('./list-sql');
 const { requireIdempotencyKey } = require('./requests');
 
-// ---------- selección (C12-r4 §4): SQL compartido ----------
+// ---------- selección: SQL compartido ----------
 const SELECTION_SQL = `SELECT s.selection_id, s.set_id, s.generation_id, s.sort, s.default_selected,
   s.selection_version::text AS selection_version, s.status, s.owner_consumer_id,
   s.selected_count::text AS selected_count, s.base_revision::text AS base_revision
@@ -49,7 +49,7 @@ const MEMBERS_FROM = `FROM catalog_query_members m
     AND b.beat_id = m.beat_id
   JOIN catalog_selections s ON s.user_id = m.user_id AND s.selection_id = $2
   WHERE m.user_id = $1 AND m.set_id = s.set_id`;
-// Ola 3 · S2: los beats seleccionados AHORA (solo ACTIVE), en el orden del conjunto (slot), dentro de la transacción del llamador (que ya
+// Los beats seleccionados AHORA (solo ACTIVE), en el orden del conjunto (slot), dentro de la transacción del llamador (que ya
 // tiene la biblioteca bloqueada). No congela ni cambia la selección. Selección ajena, inexistente, fuera de ACTIVE, en otra versión o de
 // otra revisión de la biblioteca → 409 SELECTION_CONFLICT (o 404), como al congelarla para una operación. Devuelve como mucho max + 1 ids,
 // así el llamador sabe que la selección pasa de `max` sin leerla entera.
@@ -77,7 +77,7 @@ async function selectedBeatIdsInTx(client, uid, { selectionId, selectionVersion,
   ).rows.map((r) => r.beat_id);
 }
 
-// ---------- selección (C12-r4 §4) ----------
+// ---------- selección ----------
 async function countSelected(client, uid, selectionId, sort) {
   const params = [uid, selectionId];
   return (await client.query(`SELECT count(*)::text AS n ${MEMBERS_FROM} AND ${selectedPredicateSql(sort, params, '$2')}`, params)).rows[0]

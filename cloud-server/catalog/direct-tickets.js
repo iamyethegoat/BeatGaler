@@ -12,7 +12,7 @@ const INFLIGHT = Object.freeze(['PREPARED', 'TRANSFERRING', 'VERIFYING']);
 const NO_EFFECT = Object.freeze({ REJECTED: 'REJECTED', UPLOAD_FAILED: 'UPLOAD_FAILED', PERMANENT: 'PERMANENT', REVOKED: 'REVOKED' });
 const TICKET_TTL_MS = 30 * 60_000;
 
-// `delegation` (Ola 6, solo con Cowork encendido): si la operación de la parte es de un colaborador.
+// `delegation` (solo con Cowork encendido): si la operación de la parte es de un colaborador.
 const DELEGATED_SQL = `EXISTS (SELECT FROM catalog_cowork_operations c
     WHERE c.user_id = p.user_id AND c.operation_id = p.operation_id) AS delegated, `;
 const partSql = (delegation) => `SELECT p.part_key, p.role, p.filename, p.mime,
@@ -55,7 +55,7 @@ function createDirectTickets({
     }
   }
 
-  // E77: PROJECT viaja por Direct B con el bot (sin MASTER). El plan —permiso y tope de bytes— se comprueba ANTES de emitir el ticket contra el
+  // PROJECT viaja por Direct B con el bot (sin MASTER). El plan —permiso y tope de bytes— se comprueba ANTES de emitir el ticket contra el
   // tamaño declarado; el tamaño REAL lo comprueba el worker contra el proveedor (el documento debe medir exactamente lo declarado).
   async function assertProjectAllowed(uid, operationId, partKey) {
     const part = (await journal(PART_SQL, [uid, operationId, partKey])).rows[0];
@@ -105,7 +105,7 @@ function createDirectTickets({
         throw new CatalogQueryError('PART_STATE_CONFLICT', 409, 'part already has a receipt or verification', {
           dispatch_state: part.dispatch_state,
         });
-      // Un ticket anterior sin informe (cliente caído tras enviar) o con envío incierto no admite otro ticket: C7.8 (BLOQUEADO → RECONCILE).
+      // Un ticket anterior sin informe (cliente caído tras enviar) o con envío incierto no admite otro ticket: nunca se reenvía a ciegas (BLOQUEADO → RECONCILE).
       const open = await client.query(
         `SELECT attempt, status, outcome FROM catalog_transfer_capabilities
           WHERE user_id = $1 AND operation_id = $2 AND part_key = $3
@@ -129,7 +129,7 @@ function createDirectTickets({
           { commit: true },
         );
       }
-      // C7.8: el bot del arriendo de ESTA sesión envía la parte. Se ata antes de crear la capacidad, que ya contaría como posible envío.
+      // El bot del arriendo de ESTA sesión envía la parte. Se ata antes de crear la capacidad, que ya contaría como posible envío.
       const lease = await leaseForTicket(client, { userId: actorId ?? uid, webSessionHash, sessionId });
       await operations.bindSenderInTx(client, { uid, operationId, partKey, senderId: lease.botId });
       await client.query(
@@ -252,7 +252,7 @@ function createDirectTickets({
   }
 
   // ---------- PUT /operations/:id/parts/:partKey/direct-receipt ----------
-  // Recibo candidato del navegador + cierre del ticket. El worker T10 verifica con el proveedor (PROVIDER); este recibo no prueba nada.
+  // Recibo candidato del navegador + cierre del ticket. El worker verifica con el proveedor (PROVIDER); este recibo no prueba nada.
   const TICKET_SENT_SQL = `UPDATE catalog_transfer_capabilities
     SET status = 'CONSUMED', outcome = 'SENT', resolved_at = now()
     WHERE user_id = $1 AND operation_id = $2 AND part_key = $3 AND attempt = $4 AND status = 'REDEEMED'`;

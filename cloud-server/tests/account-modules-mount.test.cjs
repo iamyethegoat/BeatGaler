@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P10 unión 2: punto de montaje de los módulos A/B. Montado en una app Express real; la petición prueba que la
+// Punto de montaje de los módulos de cuentas. Montado en una app Express real; la petición prueba que la
 // ruta existe y recibe la autoridad compuesta; las negativas prueban idempotencia, conflictos y autoridad cerrada.
 const test = require('node:test');
 const assert = require('node:assert/strict');

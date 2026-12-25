@@ -5,6 +5,8 @@ const { recordError } = require('./error-log');
 const { failure } = require('./identity-command');
 const { formatManualCode } = require('./pending-signup-runtime');
 
+const CLEANUP_EVERY_MS = 60_000;
+
 function retryDelay(attempt) {
   const power = Math.max(0, Math.min(6, Number(attempt || 1) - 1));
   return Math.min(60 * 60 * 1000, 60_000 * (2 ** power));
@@ -38,7 +40,8 @@ function startAccountMailWorker({ accounts, send, clearExpiredSetups, alert = ()
   let stopped = false;
   let timer;
   let active;
-  let cleanupAt = -Infinity;
+  // Not at boot: nothing waits for the cleanup, and there it competed with the start (a slow machine missed its 5 s deadline).
+  let cleanupAt = now() + CLEANUP_EVERY_MS;
 
   function report(code, error) {
     recordError('account-mail', error, { event: code });
@@ -75,7 +78,7 @@ function startAccountMailWorker({ accounts, send, clearExpiredSetups, alert = ()
 
   async function tick() {
     if (now() >= cleanupAt) {
-      cleanupAt = now() + 60_000;
+      cleanupAt = now() + CLEANUP_EVERY_MS;
       try { clearExpiredSetups(); } catch (error) { report('ACCOUNT_MFA_CLEANUP_FAILED', error); }
       try { await accounts.cleanup(); } catch (error) { report('ACCOUNT_TOKEN_CLEANUP_FAILED', error); }
     }

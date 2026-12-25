@@ -1,6 +1,6 @@
 'use strict';
 
-// X80-C §3 (X123/B8) · instrumentación de STATE_DIR sobre el server.js REAL (puerto P8-A inyectado). Se recorren todas
+// Instrumentación de STATE_DIR sobre el server.js REAL (puerto en memoria inyectado). Se recorren todas
 // las rutas de cuenta montadas (A, B y ciclo de vida, leídas del inventario de la app) con y sin sesión, más las rutas
 // del núcleo que leen la cuenta. Garantías:
 //  · ninguna petición escribe, renombra, crea ni borra nada en STATE_DIR (ni temporales ni archivos de cuentas);

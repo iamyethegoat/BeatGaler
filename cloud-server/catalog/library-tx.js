@@ -1,11 +1,11 @@
 'use strict';
 // Transacción de biblioteca: el único sitio que decide cómo se abre, se protege y se cierra una transacción del catálogo.
 //  read          instantánea de solo lectura + cuarentena + contexto de la biblioteca.
-//  status        instantánea sin cuarentena ni contexto: estado de operaciones, purgas y rondas (D13.4).
+//  status        instantánea sin cuarentena ni contexto: estado de operaciones, purgas y rondas.
 //  deriveWrite   como read, pero READ COMMITTED y con escritura (proyecciones derivadas; sin lock de la biblioteca).
 //  mutate        lock de la biblioteca con era/época + cuarentena + rechazo de una biblioteca congelada.
 //  continuePurge mutate que admite una biblioteca congelada (la purga en curso termina).
-//  round         igual que continuePurge, para las rondas de Shuffle (D13.3).
+//  round         igual que continuePurge, para las rondas de Shuffle.
 //  sharedTx      fuera de una biblioteca: tablas compartidas (cajones y arriendos de sesión, drawers.js).
 // Sin biblioteca POSTGRES, read/deriveWrite cierran y liberan la conexión y responden con resolveContext (404/409).
 // Cada llamador elige solo plazos: statement_timeout y, en las lecturas, un tope total.
@@ -30,12 +30,12 @@ const WRITE_TX = 'BEGIN';
 const LOCKED_ALLOW_FROZEN = Object.freeze({ begin: WRITE_TX, guarded: true, lock: true, writes: true, rejectFrozen: false });
 const INTENTS = Object.freeze({
   read: { begin: SNAPSHOT, guarded: true },
-  // D13.4 (propietario): con la cuenta en cuarentena se sigue viendo cómo terminan las operaciones en curso.
+  // Decisión del propietario: con la cuenta en cuarentena se sigue viendo cómo terminan las operaciones en curso.
   status: { begin: SNAPSHOT, guarded: false },
   deriveWrite: { begin: WRITE_TX, guarded: true, writes: true },
   mutate: { begin: WRITE_TX, guarded: true, lock: true, writes: true, rejectFrozen: true },
   continuePurge: LOCKED_ALLOW_FROZEN,
-  // D13.3 (propietario): Shuffle opera sobre la ronda, no sobre el catálogo; no se bloquea por biblioteca congelada.
+  // Decisión del propietario: Shuffle opera sobre la ronda, no sobre el catálogo; no se bloquea por biblioteca congelada.
   round: LOCKED_ALLOW_FROZEN,
 });
 

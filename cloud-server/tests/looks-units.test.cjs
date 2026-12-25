@@ -1,5 +1,5 @@
 'use strict';
-// Ola 8 · fase 1 sin base de datos: el catálogo de piezas (looks/catalog.json) cumple sus reglas, el contraste del sorteo, los códigos,
+// Fase 1 sin base de datos: el catálogo de piezas (looks/catalog.json) cumple sus reglas, el contraste del sorteo, los códigos,
 // la bandera y el manifiesto de /looks/v1 igual a las rutas. El flujo en PostgreSQL: looks.integration.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');

@@ -1,7 +1,7 @@
 'use strict';
 
-// E5 · P8-A. Memory adapter of the `sessions` + `sessions.accounts` port, for tests only. It follows the rules of
-// P2-A/P2-B as observable results: one command = one atomic change of the store (a failed command leaves nothing).
+// Memory adapter of the `sessions` + `sessions.accounts` port, for tests only. It follows the rules of
+// the PostgreSQL port as observable results: one command = one atomic change of the store (a failed command leaves nothing).
 // It has NO locks and NO concurrency: it does not prove lock order, waits, timeouts or races (only PostgreSQL does).
 // Methods it leaves PENDING (MEMORY_PENDING of identity-account-contract.cjs) fail closed. Errors leave through the same
 // contract translation as the PostgreSQL adapter (identity-contract-error).
@@ -113,7 +113,7 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
         expires_at: new Date(session.expiresAt), installation_id: session.installationId,
         client_name: session.clientName ?? null,
         last_seen_at: new Date(session.lastSeenAt) }))),
-    // The login links a free installation or keeps its own link; another owner keeps it (§2.1/§2.5).
+    // The login links a free installation or keeps its own link; another owner keeps it.
     issue: ({ userId, proof, installationId = null }) => command(s => {
       if (proof?.userId !== userId || proof.kind !== 'password') throw failure('IDENTITY_PROOF_INVALID');
       requireProof(s, proof);
@@ -241,11 +241,16 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
         purge_at: new Date(deletedAt + days * 86_400_000).toISOString(), retention_days: days,
         provider_cleanup: 'local_credentials_removed' } };
     }),
+    cleanup: () => command(s => {
+      const expired = [...s.tokens].filter(([, token]) => token.expiresAt <= now());
+      for (const [hash] of expired) s.tokens.delete(hash);
+      return expired.length;
+    }),
   };
   for (const name of pending) {
     accounts[name] = async () => { throw failure('SESSION_AUTHORITY_UNAVAILABLE'); };
   }
-  // A REAUTH_REQUIRED whose permit belongs to another live session of the same user is REAUTH_SCOPE_DENIED (§10).
+  // A REAUTH_REQUIRED whose permit belongs to another live session of the same user is REAUTH_SCOPE_DENIED.
   const elsewhere = actor => async () => {
     const permit = store.data.tokens.get(actor?.permitHash);
     return permit?.kind === 'reauth' && permit.userId === actor.userId && permit.sessionHash !== actor.sessionHash &&
@@ -258,7 +263,7 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
 }
 
 // Fixture for identity-account-contract.cjs. `reopen` gives a new port over the same stored data (restart, or a second
-// writer when both are kept). `seed` writes what the port has no command for yet (P4 creates users).
+// writer when both are kept). `seed` writes what the port has no command for (it does not register users).
 function createMemoryFixture({ pending = [] } = {}) {
   let clock = Date.UTC(2026, 11, 2);
   const now = () => clock;
@@ -282,6 +287,11 @@ function createMemoryFixture({ pending = [] } = {}) {
     dropVault(userId) {
       store.data.vaults.delete(userId);
     },
+    token(userId, { expired }) {
+      const hash = sha256String(`mem-token-${++ids}`);
+      store.data.tokens.set(hash, { userId, kind: 'password_reset', expiresAt: clock + (expired ? -1 : 1) * 3_600_000 });
+      return hash;
+    },
     capability(userId, sessionHash) {
       const id = `mem-cap-${++ids}`;
       store.data.capabilities.set(id, { userId, sessionHash, status: 'ACTIVE', reason: null });
@@ -295,6 +305,7 @@ function createMemoryFixture({ pending = [] } = {}) {
     seed,
     notices: async userId => store.data.notices.filter(notice => notice.userId === userId)
       .map(({ type, details }) => ({ type, details: structuredClone(details) })),
+    tokenExists: async hash => store.data.tokens.has(hash),
     capabilityStatus: id => store.data.capabilities.get(id)?.status ?? null,
     ageSession: async (sessionHash, { startedMsAgo, expiresInMs }) => {
       const session = store.data.sessions.get(sessionHash);

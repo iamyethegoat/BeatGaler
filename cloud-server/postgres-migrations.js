@@ -120,7 +120,7 @@ async function applyMigrations(pool, migrations = listMigrations()) {
   }
 }
 
-// T16 (NATIVO r2.1 §11): un binario más viejo que la DB no arranca. Si schema_migrations contiene versiones que este código no conoce,
+// Un binario más viejo que la DB no arranca. Si schema_migrations contiene versiones que este código no conoce,
 // se lanza CATALOG_SCHEMA_AHEAD y el arranque se niega (fail-closed). No modifica la DB.
 async function assertKnownMigrations(pool, migrations = listMigrations()) {
   if (!pool || typeof pool.query !== 'function') throw new Error('PostgreSQL pool with query() is required.');
