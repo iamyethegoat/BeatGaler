@@ -129,6 +129,8 @@ async function signUp(at, email) {
 }
 
 async function upload(at, file) {
+  // Sin ventana, Chrome cancela solo el diálogo del sistema: aquí no se abre y el archivo se entrega como lo haría él.
+  await at.ex(() => { const { click } = HTMLInputElement.prototype; HTMLInputElement.prototype.click = function clickExceptFiles() { if (this.type !== 'file') click.call(this); }; });
   await at.press('Add beat');
   await at.press('Choose MP3 or WAV');
   await at.waitFor(() => at.exists('input[type="file"]'), 'el selector de archivo');
