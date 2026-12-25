@@ -178,7 +178,8 @@ async function beatSounds(at) {
     const player = [...window.__players].find((item) => !item.paused && item.currentTime > 0.5);
     if (!player) return null;
     const context = new AudioContext();
-    const analyser = Object.assign(context.createAnalyser(), { fftSize: 8192 });
+    // Sin suavizado: con él, una sola lectura sale 14 dB por debajo de lo que suena.
+    const analyser = Object.assign(context.createAnalyser(), { fftSize: 8192, smoothingTimeConstant: 0 });
     context.createMediaStreamSource(player.captureStream()).connect(analyser);
     const from = player.currentTime;
     await new Promise((resolve) => setTimeout(resolve, 1200));
