@@ -119,7 +119,7 @@ test('catalog/ no importa transporte ni red', () => {
   // Dentro de catalog/ un módulo puede usar cualquier otro: todos pasan por esta misma regla. Hacia fuera, solo lo que dice la tabla
   // (express es servidor HTTP, no cliente de red; lo demás es SQL, crypto o el registro de errores). El transporte siempre se inyecta.
   const outside = {
-    'routes.js': ['express', '../error-log'], 'share-routes.js': ['express', '../error-log'], 'public-routes.js': ['../error-log'],
+    'routes.js': ['express'], 'http.js': ['../error-log'], 'share-routes.js': ['express', '../error-log'],
     'library-tx.js': ['../error-log'],
     'config.js': ['../runtime-env'], 'file-keys.js': ['../secret-envelope'], 'profiles.js': ['../identity-keys'], 'moderation.js': ['../email-verification-authority'],
   };

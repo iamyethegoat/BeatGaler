@@ -14,7 +14,7 @@ const { createCatalogOperations } = require('../catalog/operations');
 const { createCatalogCommands } = require('../catalog/commands');
 const { createPrefixPacks } = require('../catalog/prefix-packs');
 const { createCatalogQueries } = require('../catalog/queries');
-const { respondError } = require('../catalog/routes');
+const { respondError } = require('../catalog/http');
 const { recordError } = require('../error-log');
 const { plainSql } = require('./helpers/plain-sql.cjs');
 
