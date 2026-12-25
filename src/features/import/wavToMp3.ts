@@ -88,7 +88,7 @@ export async function wavToMp3(wav: Blob): Promise<ArrayBuffer> {
   }
   if (resampler) await pieces.push(resampler.flush());
   await pieces.flush();
+  if (!sent) throw new UnconvertibleWavError("The WAV has no audio.");
   await output.finalize();
-  if (!target.buffer?.byteLength) throw new UnconvertibleWavError("The MP3 encoder returned no audio.");
-  return target.buffer;
+  return target.buffer!;
 }

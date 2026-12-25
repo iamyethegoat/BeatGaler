@@ -66,7 +66,7 @@ describe("WAV to MP3", () => {
     ["not audio", new Blob(["This is not a WAV file, whatever its name says."]), "Unable to decode audio data"],
     ["empty", new Blob([]), "Unable to decode audio data"],
     ["six channels", new Blob([wavBytes({ frames: 100, channels: 6 })]), "The WAV must contain mono or stereo audio."],
-    ["no samples", new Blob([wavBytes({ frames: 0 })]), "The MP3 encoder returned no audio."],
+    ["no samples", new Blob([wavBytes({ frames: 0 })]), "The WAV has no audio."],
   ])("%s: it is unconvertible for good", async (_, file, message) => {
     const error = await wavToMp3(file).then(() => null, (cause: Error) => cause);
     expect(error).toBeInstanceOf(UnconvertibleWavError);
