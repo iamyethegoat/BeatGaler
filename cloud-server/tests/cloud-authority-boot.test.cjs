@@ -1,17 +1,16 @@
 'use strict';
 
-// E5 · P10 (corte, unión 1). Order of the boot contract with injected steps: exclusion → lock + epoch → schema and P7
-// preflight → migrate → exact schema and tombstones → compose. Each refusal stops before the next step can write.
+// Order of the boot contract with injected steps: exclusion → lock + epoch → schema
+// → migrate → exact schema and tombstones → compose. Each refusal stops before the next step can write.
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { assertAccountAuthorityConfig, assertPreflight, assertTombstones, bootAccountAuthority } = require('../cloud-authority-boot');
+const { assertAccountAuthorityConfig, assertTombstones, bootAccountAuthority } = require('../cloud-authority-boot');
 
 const ENV = { DATABASE_URL: 'postgres://example.invalid/test' };
 const EPOCH = 'c'.repeat(32);
 const MIGRATIONS = ['0001', '0046', '0047'].map(version => ({ version }));
-const READY = { status: 'READY', counts: { users: 0 }, blockers: [] };
 
-function harness({ applied = ['0001', '0046'], preflight = READY, guard = {}, failAt = null } = {}) {
+function harness({ applied = ['0001', '0046'], guard = {}, failAt = null } = {}) {
   const calls = [];
   let lostHandler = null;
   let held = true;
@@ -30,8 +29,6 @@ function harness({ applied = ['0001', '0046'], preflight = READY, guard = {}, fa
       return { epoch: EPOCH, assertHeld: () => { if (!held) throw new Error('STOP-ENV CLOUD_AUTHORITY_LOCK_LOST'); }, ...guard };
     }),
     readApplied: step('schema', () => applied.map(version => ({ version }))),
-    readPreflight: step('read-preflight', { snapshot: true }),
-    analyzePreflight: snapshot => { calls.push('analyze'); assert.deepEqual(snapshot, { snapshot: true }); return preflight; },
     migrate: step('migrate', { applied: ['0047'] }),
     exactSchema: step('exact-schema'),
     tombstones: step('tombstones'),
@@ -41,21 +38,14 @@ function harness({ applied = ['0001', '0046'], preflight = READY, guard = {}, fa
   return { calls, options, authority, lose: () => { held = false; lostHandler(); } };
 }
 
-test('orden completo con 0047 pendiente sobre una base con cuentas: cerrojo antes de leer, preflight antes de migrar', async () => {
-  const { calls, options, authority } = harness();
-  const booted = await bootAccountAuthority(options);
-  assert.deepEqual(calls, ['pools', 'lock', 'schema', 'read-preflight', 'analyze', 'migrate', 'exact-schema', 'tombstones',
-    'compose']);
-  assert.deepEqual(booted.steps, ['lock', 'schema', 'preflight', 'migrate', 'tombstones', 'compose']);
-  assert.equal(booted.authority, authority);
-  assert.equal(booted.guard.epoch, EPOCH);
-});
-
-test('base vacía o con 0047 ya aplicada: no hay preflight, el resto del orden se mantiene', async () => {
-  for (const applied of [[], ['0001', '0046', '0047']]) {
-    const { calls, options } = harness({ applied });
-    await bootAccountAuthority(options);
+test('orden completo sobre una base vacía, con migraciones pendientes o al día', async () => {
+  for (const applied of [[], ['0001', '0046'], ['0001', '0046', '0047']]) {
+    const { calls, options, authority } = harness({ applied });
+    const booted = await bootAccountAuthority(options);
     assert.deepEqual(calls, ['pools', 'lock', 'schema', 'migrate', 'exact-schema', 'tombstones', 'compose'], applied.join());
+    assert.deepEqual(booted.steps, ['lock', 'schema', 'migrate', 'tombstones', 'compose']);
+    assert.equal(booted.authority, authority);
+    assert.equal(booted.guard.epoch, EPOCH);
   }
 });
 
@@ -83,22 +73,10 @@ test('un cerrojo sin época válida no sirve: STOP antes de leer el esquema', as
   assert.deepEqual(calls, ['pools', 'lock']);
 });
 
-test('una base por delante del binario se detiene antes del preflight y de migrar', async () => {
+test('una base por delante del binario se detiene antes de migrar', async () => {
   const { calls, options } = harness({ applied: ['0001', '0046', '0099'] });
   await assert.rejects(bootAccountAuthority(options), { code: 'CATALOG_SCHEMA_AHEAD' });
   assert.deepEqual(calls, ['pools', 'lock', 'schema']);
-});
-
-test('preflight con STOP_DATA o APPROVAL_REQUIRED: 0 migraciones y solo códigos con conteos', async () => {
-  for (const [status, kind] of [['STOP_DATA', /^STOP-DATA /], ['APPROVAL_REQUIRED', /^STOP-APPROVAL /]]) {
-    const { calls, options } = harness({ preflight: { status, counts: {}, blockers: [{ code: 'EMAIL_COLLISION', count: 2 }] } });
-    const error = await bootAccountAuthority(options).catch(caught => caught);
-    assert.match(error.message, kind);
-    assert.match(error.message, /EMAIL_COLLISION=2/);
-    assert.equal(error.code, 'ACCOUNT_PREFLIGHT_BLOCKED');
-    assert.ok(!calls.includes('migrate'), status);
-  }
-  assert.throws(() => assertPreflight(undefined), /ACCOUNT_PREFLIGHT_INVALID/);
 });
 
 test('esquema incompleto o lápidas con sesión viva tras migrar: no se compone', async () => {

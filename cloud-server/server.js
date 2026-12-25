@@ -57,7 +57,7 @@ async function start(boot) {
   let singleCloudGuard = null;
   let stopping = false;
 
-  // cloud-authority-boot.js: exclusion → lock + epoch → schema and P7 preflight → migrate (0047) → exact schema and
+  // cloud-authority-boot.js: exclusion → lock + epoch → schema → migrate → exact schema and
   // tombstones → compose the PostgreSQL account authority. Only a test may inject the P8-A memory authority, explicitly
   // (takeAccountAuthorityBoot refuses it in production).
   const runtime = guardContext.entries.runtime;
@@ -97,7 +97,6 @@ async function start(boot) {
       }
       void closePostgres?.();
     },
-    log: message => console.log(message),
   });
   const identity = booted.authority;
   pool = booted.pool ?? null;
