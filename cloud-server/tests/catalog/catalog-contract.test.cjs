@@ -30,10 +30,12 @@ test('0026 (T03), 0027 (T05-N) y 0028 (T06) son las migraciones del catálogo y 
   // Beta testers (0114): personal beta links and one beta grant per account for life. Crecimiento (0115): meses gratis por invitar. Ola 7 (0120): la tienda de beats.
   // Borrar cuenta (0117): lo que termina con la cuenta y la cancelación de su suscripción.
   // Tienda (0123): los samples sin limpiar que declara el productor. (0124): PayPal como segundo proveedor de pago. (0125): el impuesto del comprador y sus dos cobros.
-  assert.equal(all.length, 82);
-  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083', '0084', '0090', '0091', '0092', '0093', '0094', '0110', '0111', '0112', '0113', '0114', '0115', '0117', '0120', '0123', '0124', '0125']);
+  // Vigilancia de lo atascado (0126): el latido del worker, los problemas abiertos y su correo.
+  assert.equal(all.length, 83);
+  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083', '0084', '0090', '0091', '0092', '0093', '0094', '0110', '0111', '0112', '0113', '0114', '0115', '0117', '0120', '0123', '0124', '0125', '0126']);
   const named = new Set(all.map((m) => m.name));
   const expected = [
+    '0126_operations_watch.sql',
     '0117_account_close.sql',
     '0115_referral_months.sql',
     '0120_store.sql',
@@ -112,6 +114,7 @@ test('catalog/ no importa transporte ni red', () => {
   const runtimeEnv = path.join(dir, '..', 'runtime-env.js');
   const requires = (file) => [...fs.readFileSync(file, 'utf8').matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]);
   assert.deepEqual(requires(runtimeEnv), [], 'runtime-env.js debe ser un módulo sin dependencias');
+  assert.deepEqual(requires(path.join(dir, '..', 'error-log.js')), ['node:async_hooks'], 'error-log.js solo escribe en stderr');
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
     const reqs = requires(path.join(dir, f));
     // T05-N: ./authority es módulo interno del catálogo (solo SQL + crypto); sigue prohibido importar transporte o red.
@@ -150,6 +153,7 @@ test('catalog/ no importa transporte ni red', () => {
     // Ola 3 S5: buildDoors arma con el anillo los tokens, los packs y enlaces del dueño y la API pública (los arriendos se inyectan)
     if (f === 'shared-media.js') allowed.push('./door-tokens', './share-store', './share-public');
     if (f === 'share-store.js') allowed.push('./door-store', './door-tokens'); // Ola 3 S2: piezas de órdenes de puertas y ruta del enlace; sin transporte ni red
+    if (f === 'operations.js') allowed.push('./queue'); // despertar un trabajo que espera (wake)
     if (f === 'operations.js') allowed.push('./cowork-access', './cowork'); // Ola 6 S8: permiso del colaborador (SQL y decisión pura) y su deduplicación por actor; puertas y bloqueos sociales inyectados
     if (f === 'saved-copies.js') allowed.push('./doors', './door-store', './media', './operations'); // Ola 5 S6b: regla pura y hechos de puertas, fila de acceso, rango/ruta del IMPORT; Inbox inyectado; sin transporte ni red
     if (f === 'native-cli.js') allowed.push('fs', '../legacy-import-executor'); // T17: manifiestos en disco y el id determinista de vault del importador (R12)
@@ -160,6 +164,8 @@ test('catalog/ no importa transporte ni red', () => {
     if (f === 'share-routes.js') allowed.push('express', './share-limits'); // Ola 3 S3: el HTTP público /share/v1, sin sesión
     if (f === 'public-routes.js') allowed.push('./share-limits'); // Ola 4 S8: los mismos límites en memoria para la galería pública; servicios inyectados, sin red
     if (f === 'profiles.js') allowed.push('../identity-keys'); // S2: el cerrojo de nombres de la identidad (advisory lock en la misma transacción)
+    // El registro de errores (sin red, comprobado arriba) lo usa quien ve un error inesperado.
+    if (['library-tx.js', 'routes.js', 'public-routes.js', 'share-routes.js', 'worker.js'].includes(f)) allowed.push('../error-log');
     for (const r of reqs) assert.ok(allowed.includes(r), `${f} requiere ${r}`);
   }
 });

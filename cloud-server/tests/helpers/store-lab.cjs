@@ -63,13 +63,13 @@ async function seedBeat(m, lib, name, { stems = false } = {}) {
 }
 
 // La tienda sobre el laboratorio. stripe: el doble, o un cliente real en modo de prueba (scripts/prueba-manual/pago-iva-real.mjs). → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
-function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '', taxes = '', publishableKey = 'pk_test_lab0123456789', stripe = stripeDouble() } = {}) {
+function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '', taxes = '', publishableKey = 'pk_test_lab0123456789', stripe = stripeDouble(), sendMail = null } = {}) {
   const m = modules(pool);
   const pp = createPaypalFake();
   const mails = []; const logs = [];
   const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles, BEATGALER_STORE_PAYPAL_COUNTRIES: paypal, BEATGALER_STORE_TAX_COUNTRIES: taxes, STRIPE_PUBLISHABLE_KEY: publishableKey }, webOrigin: WEB, stripe,
     paypal: createPaypalClient({ clientId: 'paypal-test-client-id', clientSecret: 'paypal-test-client-secret', webhookId: 'WH0TEST1234567890', fetchImpl: pp.fetch }), log: (line) => logs.push(line),
-    inbox: createInbox({ pool }), sendMail: async (msg) => { mails.push(msg); } });
+    inbox: createInbox({ pool }), sendMail: async (msg) => { await sendMail?.(msg); mails.push(msg); } });
   stops.push(svc.stop);
   let evt = 0;
   // Un evento firmado como lo firma Stripe; se recibe y se vacía la bandeja. → { received, results }

@@ -1,6 +1,7 @@
 "use strict";
 
 require('dotenv').config({ quiet: true });
+const { setTimeout: delay } = require('node:timers/promises');
 const { getRuntimeEnv, serverEnv } = require('./runtime-env');
 const express = require("express");
 const { prepareCloudBoot, prepareCloudCatalog } = require("./cloud-boot");
@@ -10,6 +11,7 @@ const { installHttpContainment } = require("./http-containment");
 const { resolveSecretEnvelopeKeyring } = require("./secret-envelope-provider");
 const { createAccountEmailNotifier } = require("./account-email-provider");
 const { createModerationMail } = require("./moderation-mail");
+const { createStuckWatch } = require("./stuck-watch");
 const { installProductiveTempAuthBoundary } = require("./productive-temp-auth-boundary");
 const { installSecurityHeaders } = require("./security-headers");
 const { postgresConfig } = require("./postgres-runtime-config");
@@ -31,6 +33,8 @@ const { createPurchaseReporter } = require("./billing-purchase-analytics");
 const reconciliationRuntime = require("./billing-reconciliation-runtime");
 const { installRuntimeOperability, configureRuntimeDependencies } = require("./runtime-operability");
 const { operationsRuntime } = require('./operations-runtime');
+const { recordError } = require('./error-log');
+const { installProcessGuards } = require('./process-guards');
 
 const { assembleServerCatalog } = require("./catalog-assembly");
 const { readCatalogConfig } = require("./catalog/config");
@@ -51,6 +55,8 @@ async function start(boot) {
   let catalogGatewayRuntime = null;
   let stopCatalogTimers = null;
   let moderationMail = null;
+  let stopStuckWatch = null;
+  let billingOff = false;
   // The server keyring, resolved once: the account authority and the catalog file keys share it.
   let keyring = null;
   let account = null;
@@ -62,6 +68,14 @@ async function start(boot) {
   // tombstones → compose the PostgreSQL account authority. Only a test may inject the P8-A memory authority, explicitly
   // (takeAccountAuthorityBoot refuses it in production).
   const runtime = guardContext.entries.runtime;
+  // Any stop that is not a signal: drain HTTP, close PostgreSQL and exit with code 1.
+  boot.stop = reason => {
+    process.exitCode = 1;
+    if (runtime.shutdown) runtime.shutdown(reason);
+    // Durante el arranque todavía no existe un servidor HTTP que pueda drenar.
+    else setTimeout(() => process.exit(1), runtime.config.shutdownGraceMs + 5000).unref();
+    return closePostgres?.();
+  };
   const portAlerts = createPortAlerts({ sink: event => console.error(`[identity] ${JSON.stringify(event)}`) });
   const bootAuthority = authorityBoot.takeAccountAuthorityBoot(env);
   const booted = await bootAuthority({
@@ -89,14 +103,7 @@ async function start(boot) {
     // The authority is already closed (P5 empty, no new transaction) when this runs: drain HTTP and exit.
     onLost: () => {
       console.error('[control-plane] STOP-ENV CLOUD_AUTHORITY_LOCK_LOST');
-      process.exitCode = 1;
-      if (runtime.shutdown) {
-        runtime.shutdown('CLOUD_AUTHORITY_LOCK_LOST');
-      } else {
-        // Durante el arranque todavía no existe un servidor HTTP que pueda drenar.
-        setTimeout(() => process.exit(1), runtime.config.shutdownGraceMs + 5000).unref();
-      }
-      void closePostgres?.();
+      void boot.stop('CLOUD_AUTHORITY_LOCK_LOST');
     },
     log: message => console.log(message),
   });
@@ -108,8 +115,10 @@ async function start(boot) {
     if (!externalWaitPool || externalWaitPool === pool) throw new Error("Distinct PostgreSQL external wait pool is required.");
     closePostgres = installPostgresShutdown(pool, process, { externalWaitPool, beforeClose: async () => {
       stopping = true;
+      // The mail in flight reports to the authority: it ends first (5 s at most), or a sent mail would go out again.
+      await Promise.race([account?.stopWorker(), delay(5000, null, { ref: false })]);
       identity?.close('SHUTDOWN');
-      await account?.stopWorker();
+      await stopStuckWatch?.();
       await moderationMail?.stop();
       await stopCatalogTimers?.();
       await catalogGatewayRuntime?.close?.();
@@ -180,6 +189,7 @@ async function start(boot) {
     console.log(`[billing] reconciliation=${reconciliation.ready ? 'ready' : 'unavailable'} code=${reconciliation.failureCode || 'OK'}`);
     if (!billing.ready || !checkout.ready || !portal.ready || !webhook.ready || !lifecycle.ready || !reconciliation.ready) {
       operationsRuntime.recordCondition('provider_failure');
+      billingOff = serverEnv.isProduction();
     }
   }
   console.log(`[control-plane] authority=postgres accounts=${pool ? 'postgres' : 'injected-test'} email-delivery=${account.deliveryConfigured ? 'ses' : 'disabled'} direct-capabilities=${pool ? 'postgres' : 'injected-test'}`);
@@ -195,16 +205,20 @@ async function start(boot) {
   reconciliationRuntime.start();
   // B: the mail worker starts once writes are admitted, and stops before PostgreSQL closes (beforeClose).
   account.startWorker();
-  // Ola 4: moderation notices (reports, decisions, appeals) leave through the same mail notifier; only with the doors on.
-  if (pool && catalogServices.publicSide && typeof mailNotifier === 'function') {
+  // Moderation notices (reports, decisions, appeals) and the alerts of the stuck watch leave through the same mail notifier.
+  if (pool && typeof mailNotifier === 'function') {
     moderationMail = createModerationMail({ pool, send: mailNotifier, alertTo: catalogContext.config.moderationAlertTo }).start();
   }
+  if (pool) stopStuckWatch = createStuckWatch({ pool, billingOff: () => billingOff }).start();
 }
 
-const boot = { serving: false, closePools: null };
+const boot = { serving: false, closePools: null, stop: () => process.exit(1) };
+if (require.main === module) installProcessGuards({ stop: reason => boot.stop(reason) });
 start(boot).catch(async (error) => {
+  recordError('startup', error);
   console.error("[control-plane] startup failed; cloud-server will not start:", error?.message || String(error));
   process.exitCode = 1;
-  // As in `main`: until the core may answer requests, a failed start closes its pools; afterwards the usual shutdown does.
-  if (!boot.serving) await boot.closePools?.().catch(() => {});
+  // Until the core may answer requests, a failed start closes its pools; afterwards it stops like any running Cloud.
+  if (boot.serving) await boot.stop('STARTUP_FAILED');
+  else await boot.closePools?.().catch(() => {});
 });

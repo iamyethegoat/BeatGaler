@@ -584,14 +584,8 @@ function createDurableWebhookInbox({
   }
 
   async function requeueFailed(eventId) {
-    const id = requiredText(eventId, 'eventId');
-    const result = await pool.query(`
-      UPDATE billing_webhook_events
-      SET next_attempt_at=now(), last_error_code=NULL, last_error_redacted=NULL, updated_at=now()
-      WHERE provider=$1 AND provider_environment=$2 AND event_id=$3 AND state='FAILED'
-      RETURNING *
-    `, [provider, environment, id]);
-    return result.rows[0] ? publicInboxRow(result.rows[0]) : null;
+    const row = await requeueFailedEvent(pool, { provider, environment, eventId: requiredText(eventId, 'eventId') });
+    return row ? publicInboxRow(row) : null;
   }
 
   async function getEvent(eventId) {
@@ -615,7 +609,19 @@ function createDurableWebhookInbox({
   });
 }
 
+// One more attempt for an event that used them all. The operator's `retry billing-event` (stuck-work.js) uses it too.
+async function requeueFailedEvent(queryable, { provider, environment, eventId }) {
+  const result = await queryable.query(`
+    UPDATE billing_webhook_events
+    SET next_attempt_at=now(), last_error_code=NULL, last_error_redacted=NULL, updated_at=now()
+    WHERE provider=$1 AND provider_environment=$2 AND event_id=$3 AND state='FAILED'
+    RETURNING *
+  `, [provider, environment, eventId]);
+  return result.rows[0] || null;
+}
+
 module.exports = {
+  requeueFailedEvent,
   DEFAULT_MAX_RAW_BODY_BYTES,
   DurableWebhookError,
   DurableWebhookSignatureError,

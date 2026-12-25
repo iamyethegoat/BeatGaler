@@ -7,6 +7,7 @@ const { addRoute, actorWithPermit, authorityUnavailable, failure, permitBody, pe
 } = require('./account-sensitive-http');
 const { decodeProviderIdentity, pgText } = require('./identity-input');
 const { sameHash, secretHash } = require('./oauth-flow-primitives');
+const { recordError } = require('./error-log');
 
 const COOKIE_PREFIX = '__Host-beatgaler_oauth_';
 const FLOW_ID = /^[A-Za-z0-9_-]{43}$/;
@@ -293,6 +294,7 @@ function createAccountOAuthRoutes(deps) {
       }
       if (changedUser && error?.code === 'IDENTITY_COMMIT_INDETERMINATE') notifyRevoked(changedUser);
       const status = unavailableCodes.has(error?.code) ? 503 : error?.code === 'IDENTITY_CONFLICT' ? 409 : 400;
+      if (status !== 409) recordError('oauth-callback', error, { provider: name });
       return sendResult(res, status, 'BeatGaler sign-in failed', 'Please try again from BeatGaler.', loginLink(claim.flowId));
     }
     if (changedUser) notifyRevoked(changedUser);

@@ -117,12 +117,12 @@ export BEATGALER_CONTROL_PLANE_AUTHORITY="postgres"
 export BEATGALER_POSTGRES_SSL_MODE="require"
 export NODE_EXTRA_CA_CERTS="/home/ec2-user/rds-global-bundle.pem"
 
-# El cierre de sesiones y las CLI de cajones no necesitan la credencial del catálogo. native, looks y trash leen las tablas que el Cloud crea con
+# El cierre de sesiones y las CLI de cajones no necesitan la credencial del catálogo. native, looks, trash y moderation leen las tablas que el Cloud crea con
 # su rol (beatgaler_catalog_rt): usan esa credencial cuando llega (scripts/aws/server.sh start las lanza con el mismo LoadCredential que
 # el servicio); sin ella siguen con la URL de Secrets Manager, como antes.
 case "$ROLE" in
   close-sessions|drawers|move) ;;
-  native|looks|trash)
+  native|looks|trash|moderation)
     if [ -f "${CREDENTIALS_DIRECTORY:-}/catalog-runtime-db.env" ]; then set -a; source "$CREDENTIALS_DIRECTORY/catalog-runtime-db.env"; set +a; fi ;;
   *)
     [ -f "${CREDENTIALS_DIRECTORY:-}/catalog-runtime-db.env" ] || { echo "STOP: catalog runtime credential absent" >&2; exit 2; }
@@ -155,6 +155,8 @@ case "$ROLE" in
   looks) OPERATOR=cloud-server/operator/looks-cli.js ;;
   # Vaciar la papelera de una biblioteca con la purga de la app (p. ej. antes de repetir move); ver cloud-server/operator/trash-cli.js.
   trash) OPERATOR=cloud-server/operator/trash-cli.js ;;
-  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]|drawers <comando>|native <comando>|move [opciones]|looks <comando>|trash list|purge <userId>" >&2; exit 64 ;;
+  # Denuncias, tienda y lo atascado (stuck, retry); ver cloud-server/operator/moderation-cli.js.
+  moderation) OPERATOR=cloud-server/operator/moderation-cli.js ;;
+  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]|drawers <comando>|native <comando>|move [opciones]|looks <comando>|trash list|purge <userId>|moderation <comando>" >&2; exit 64 ;;
 esac
 exec node "$OPERATOR" --database-url-env DATABASE_URL "${@:2}"

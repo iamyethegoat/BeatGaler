@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const { test } = require('node:test');
-const { createLibraryTx, PurgeStepError } = require('../catalog/library-tx');
+const { createLibraryTx, retryDeadlock, PurgeStepError } = require('../catalog/library-tx');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createCatalogMedia } = require('../catalog/media');
@@ -15,6 +15,7 @@ const { createCatalogCommands } = require('../catalog/commands');
 const { createPrefixPacks } = require('../catalog/prefix-packs');
 const { createCatalogQueries } = require('../catalog/queries');
 const { respondError } = require('../catalog/routes');
+const { recordError } = require('../error-log');
 
 const H = { era: '1', epoch: '2' };
 const LIB = { authority: 'POSTGRES', active_generation_id: 'gen', revision: '7' };
@@ -126,13 +127,37 @@ test('errores SQL: timeout 503, reglas nativas 409, resto 503 con SQLSTATE; el J
     const body = respondError({ status(s) { sent = s; return this; }, json: (v) => v }, error);
     assert.deepEqual([sent, body.code, body.detail.sqlstate], [status, expected, code]);
     assert.doesNotMatch(JSON.stringify(body), /internal constraint name|row detail/);
-    assert.deepEqual(log.mock.calls.at(-1).arguments[1], { variant: 'test', sqlstate: code, message: pg.message, detail: pg.detail });
+    const line = JSON.parse(log.mock.calls.at(-1).arguments[0].slice('[error] '.length));
+    assert.deepEqual([line.area, line.variant, line.code, line.message], ['catalog/library-tx', 'test', code, pg.message]);
+    assert.doesNotMatch(JSON.stringify(line), /row detail/);
   }
+  // Sin SQLSTATE (conexión caída, fallo de programación) también queda registrado, y una sola vez.
+  const before = log.mock.callCount();
+  const bug = await tx(fake()).mutate('u', H, () => undefined.boom).catch((e) => e);
+  assert.deepEqual([bug.code, bug.detail.reason], ['CATALOG_UNAVAILABLE', 'SQL_ERROR']);
+  const lost = await createLibraryTx({ pool: { connect: async () => { throw new Error('connection refused'); } }, variant: 'test',
+    authority: { availability: async () => {} } }).read('u', assert.fail).catch((e) => e);
+  assert.deepEqual([lost.status, lost.code], [503, 'CATALOG_UNAVAILABLE']);
+  recordError('catalog', bug);
+  assert.deepEqual(log.mock.calls.slice(before).map((c) => JSON.parse(c.arguments[0].slice(8))).map((l) => [l.name, l.message]),
+    [['TypeError', "Cannot read properties of undefined (reading 'boom')"], ['Error', 'connection refused']]);
   const purgeError = new PurgeStepError('PURGE_PROVIDER_BUSY', 'busy');
   assert.equal(tx(fake()).translateError(purgeError), purgeError);
   const begin = fake({ fail: (sql) => { if (sql.startsWith('BEGIN')) throw Object.assign(new Error('x'), { code: '57014' }); } });
   await assert.rejects(tx(begin).mutate('u', H, assert.fail), { code: 'CATALOG_QUERY_TIMEOUT' });
   assert.deepEqual(begin.events, ['availability', 'connect', 'BEGIN', 'release']);
+});
+
+test('retryDeadlock: repite entera la transacción que PostgreSQL deshizo por un bloqueo mutuo, tres veces como mucho, y nada más', async () => {
+  const run = async (codes, wrap = (code) => ({ code })) => {
+    let calls = 0;
+    const result = await retryDeadlock(async () => { const code = codes[calls]; calls += 1; if (code) throw Object.assign(new Error(code), wrap(code)); return 'ok'; }).catch((e) => e.message);
+    return [result, calls];
+  };
+  assert.deepEqual(await run(['40P01', '40001']), ['ok', 3]);
+  assert.deepEqual(await run(['40P01'], (sqlstate) => ({ code: 'CATALOG_UNAVAILABLE', detail: { sqlstate } })), ['ok', 2]);
+  assert.deepEqual(await run(['40P01', '40P01', '40P01']), ['40P01', 3]);
+  for (const code of ['23505', '57014', '08006', 'LEASE_FENCED']) assert.deepEqual(await run([code]), [code, 1], code);
 });
 
 test('publish: contadores en lista blanca y secuencias en orden con la revisión vigente', async () => {

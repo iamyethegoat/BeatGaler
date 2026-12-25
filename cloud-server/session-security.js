@@ -168,8 +168,8 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
     let credential;
     try {
       credential = await resolvePresentedCredential(req, { publicRoute });
-    } catch {
-      return sendSessionUnavailable(res);
+    } catch (error) {
+      return sendSessionUnavailable(res, error);
     }
     if (!credential.ok) {
       if (web && !publicRoute) clearBrowserCookies(req, res);
@@ -206,7 +206,7 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
     const actor = actorFromRequest(req);
     let rows;
     try { rows = await sessions.list(actor.userId); }
-    catch { return sendSessionUnavailable(res); }
+    catch (error) { return sendSessionUnavailable(res, error); }
     return res.json({ ok: true, sessions: rows.map(row => ({
       id: publicSessionId(row.session_key_hash),
       current: row.session_key_hash === actor.sessionHash,
@@ -246,7 +246,7 @@ function createSessionSecurityRuntime({ sessions, randomBytes = crypto.randomByt
 
   function respondAuthorityError(req, res, error) {
     if (error?.code === 'SESSION_INVALID' && isWebClient(req)) clearBrowserCookies(req, res);
-    if (!sendAuthorityFailure(res, error)) return sendSessionUnavailable(res);
+    if (!sendAuthorityFailure(res, error)) return sendSessionUnavailable(res, error);
   }
 
   function requireSession(req, res, next) {

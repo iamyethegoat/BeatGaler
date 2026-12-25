@@ -10,8 +10,8 @@
 //  - commit: idempotente; 202 si falta verificación; 200 COMMITTED (instala archivos/objetos, beat nuevo o versión nueva, contadores,
 //    claves de archivo, contadores del cajón, reserva CONSUMED, eventos y resultado en la misma transacción, sin red); 409 ante conflicto
 //    (objetos nuevos conservados sin vincular).
-//  - cancel: no revierte COMMITTED; con posible envío (PART_MAY_HAVE_SENT_SQL) → RECONCILE con objetos retenidos; si no → CANCELED y la
-//    reserva se libera. Una reserva HELD vencida no bloquea el commit: la cuota se vuelve a comprobar al confirmar (esa es la readmisión);
+//  - cancel: no revierte COMMITTED; con un envío incierto (PART_MAY_HAVE_SENT_SQL y sin verificar) → RECONCILE con objetos retenidos hasta
+//    que el worker lo resuelva (finishCancelled si el proveedor no permite buscar); si no → CANCELED y la reserva se libera. Una reserva HELD vencida no bloquea el commit: la cuota se vuelve a comprobar al confirmar (esa es la readmisión);
 //    el worker termina CANCELED las importaciones abandonadas (reserva vencida y nada enviado) con expireAbandonedImports.
 //  - Jobs C8: claim FOR UPDATE SKIP LOCKED (lote ≤10, lease 60 s, lease_generation creciente), renew en transacción propia,
 //    checkpoint con fencing; backoff exponencial con jitter ≤15 min; 8 fallos transitorios → BLOCKED. El bucle del worker es T10.
@@ -21,7 +21,8 @@ const crypto = require('crypto');
 const { requireUserId, partJobId } = require('./contract');
 const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
-const { createLibraryTx, STATEMENT_TIMEOUT_MS } = require('./library-tx');
+const { createLibraryTx, retryDeadlock, STATEMENT_TIMEOUT_MS } = require('./library-tx');
+const queue = require('./queue');
 const { applyPatchToDoc, nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, replaceBeatMetadata, refreshBeatTagFacets } = require('./beat-projection');
 const { COWORK, expectedVersion: requireVersion } = require('./history-contract');
 const { enabled: coworkEnabled, ownerOf, requirePlan, requireCoworkEditInTx } = require('./cowork-access');
@@ -49,6 +50,8 @@ const SENDER_RE = /^[A-Za-z0-9_:-]{1,128}$/;
 const DOCUMENT_ID_RE = /^-?[0-9]{1,20}$/; // id de documento de Telegram (int64), como en provider_document_id
 // D6: remitente de una operación y de sus partes antes del ticket. Una parte sin atar no se despacha.
 const UNBOUND = 'UNBOUND';
+// `last_error` de una operación cancelada cuando algo pudo haberse enviado ya.
+const CANCEL_AFTER_DISPATCH = 'CANCEL_AFTER_DISPATCH';
 
 // Únicos estados en los que ninguna parte puede haber llegado al proveedor (VERIFYING/READY/CONFLICT ya tienen recibo o verificación).
 const DISCARDABLE_STATUSES = Object.freeze(['PREPARED', 'TRANSFERRING', 'RECONCILE']);
@@ -497,7 +500,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
   // Verificación del proveedor (gateway T11 / worker T10), independiente del recibo del cliente, con fencing de lease (C7.5, C8). La
   // evidencia trae el id del documento que vio el proveedor: queda fijado en la parte (después en el objeto) y las lecturas lo comprueban.
   // Un recibo con otro documento no se acepta (VERIFICATION_MISMATCH).
-  async function recordVerification({ userId, operationId, partKey, evidence, lease } = {}) {
+  const recordVerification = (h) => retryDeadlock(() => verifyPart(h));
+  async function verifyPart({ userId, operationId, partKey, evidence, lease } = {}) {
     if (typeof operationId !== 'string' || !ID_RE.test(operationId) || typeof partKey !== 'string') throw inputInvalid('OPERATION_OR_PART');
     if (!evidence || !Number.isSafeInteger(evidence.size) || evidence.size <= 0 || (evidence.sha256 != null && !SHA_RE.test(String(evidence.sha256)))) throw inputInvalid('EVIDENCE');
     const documentId = evidence.documentId == null ? '' : String(evidence.documentId);
@@ -529,8 +533,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
         const pending = (await client.query("SELECT count(*)::int AS n FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2 AND dispatch_state <> 'VERIFIED'", [uid, operationId])).rows[0].n;
         if (pending === 0 && ['VERIFYING', 'TRANSFERRING', 'PREPARED', 'RECONCILE'].includes(o.status)) await client.query("UPDATE catalog_transfer_operations SET status = 'READY' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
         await client.query('COMMIT');
-        // Una operación delegada cerrada conserva lo verificado sin instalarlo: nadie programa su commit.
-        return { operationId, partKey, verified: true, replay: false, ready: pending === 0 && !(o.delegated && o.status === 'FAILED') };
+        // Una operación ya cerrada conserva lo verificado sin instalarlo: nadie programa su commit.
+        return { operationId, partKey, verified: true, replay: false, ready: pending === 0 && !['CANCELED', 'FAILED'].includes(o.status) };
       } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
     } catch (error) { throw sqlError(error); } finally { client.release(); }
   }
@@ -683,8 +687,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
 
   // Partes que pudieron llegar al proveedor (C7.8); vacío = ninguna.
   const sentParts = async (client, uid, operationId) => (await client.query(SENT_PARTS_SQL, [uid, operationId])).rows;
-  // Fin sin efecto en el proveedor (ninguna parte pudo enviarse): CANCELED, la plaza vuelve a la cuota y las versiones STAGED se retiran.
-  async function endUnsent(client, uid, o, { lastError = null, reservationState = 'RELEASED' } = {}) {
+  // Fin sin instalar nada: CANCELED, la plaza vuelve a la cuota y las versiones STAGED se retiran.
+  async function endCanceled(client, uid, o, { lastError = null, reservationState = 'RELEASED' } = {}) {
     await client.query("UPDATE catalog_transfer_operations SET status = 'CANCELED', last_error = coalesce($3, last_error), completed_at = now() WHERE user_id = $1 AND operation_id = $2", [uid, o.operation_id, lastError]);
     const r = await client.query("UPDATE catalog_reservations SET state = $3, resolved_at = now() WHERE user_id = $1 AND operation_id = $2 AND state = 'HELD' RETURNING reservation_id", [uid, o.operation_id, reservationState]);
     if (r.rows.length) await client.query('UPDATE catalog_libraries SET pending_count = pending_count - 1, updated_at = now() WHERE user_id = $1', [uid]);
@@ -706,19 +710,41 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       }
       if (o.status === 'COMMITTED') throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, 'a committed operation cannot be cancelled', { status: o.status });
       if (['CANCELED', 'FAILED'].includes(o.status)) return opDto(client, uid, operationId, { changed: false });
-      const sent = await sentParts(client, uid, operationId);
-      if (sent.length && o.status !== 'RECONCILE') {
+      // Lo verificado ya no es dudoso: cancelar solo deja de instalarlo (la parte conserva su evidencia).
+      const uncertain = (await sentParts(client, uid, operationId)).filter((p) => p.dispatch_state !== 'VERIFIED');
+      if (uncertain.length && !(o.status === 'RECONCILE' && o.last_error === CANCEL_AFTER_DISPATCH)) {
         // Pudo haber envío: RECONCILE con objetos retenidos; la reserva sigue HELD hasta resolver (nada se borra, C7).
-        await client.query("UPDATE catalog_transfer_operations SET status = 'RECONCILE', last_error = 'CANCEL_AFTER_DISPATCH' WHERE user_id = $1 AND operation_id = $2", [uid, operationId]);
-        // T10: reconciliación de cada parte que pudo enviarse y aún no está verificada (nunca reenvío automático).
-        for (const p of sent) {
-          if (['DISPATCHED', 'RECEIPT'].includes(p.dispatch_state)) await enqueue({ jobId: partJobId('reconcile', operationId, p.part_key), kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey: p.part_key } });
+        await client.query("UPDATE catalog_transfer_operations SET status = 'RECONCILE', last_error = $3 WHERE user_id = $1 AND operation_id = $2",
+          [uid, operationId, CANCEL_AFTER_DISPATCH]);
+        // Reconciliación de cada parte que pudo enviarse y aún no está verificada (nunca reenvío automático). Si su trabajo ya existía y
+        // se había parado, vuelve a la cola.
+        for (const { part_key: partKey } of uncertain) {
+          const jobId = partJobId('reconcile', operationId, partKey);
+          await enqueue({ jobId, kind: 'TRANSFER_RECONCILE', operationId, payload: { partKey } });
+          await queue.wake(client, jobId);
         }
         return opDto(client, uid, operationId, { changed: true });
       }
-      if (sent.length) return opDto(client, uid, operationId, { changed: false });
-      await endUnsent(client, uid, o);
+      if (uncertain.length) return opDto(client, uid, operationId, { changed: false });
+      await endCanceled(client, uid, o);
       return opDto(client, uid, operationId, { changed: true });
+  }
+  // El proveedor no permite buscar si un envío incierto llegó, así que esperar más no lo aclara: lo que el usuario canceló termina CANCELED y
+  // devuelve su plaza. Las partes conservan la identidad y el recibo del envío; no se reenvía ni se borra nada. → ¿la operación ya terminó?
+  async function finishCancelled({ userId, era, epoch, operationId, lease } = {}) {
+    return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
+      const job = (await client.query('SELECT state, lease_owner, lease_generation::text AS g FROM catalog_jobs WHERE job_id = $1 FOR UPDATE', [lease.jobId])).rows[0];
+      if (!job || job.state !== 'LEASED' || job.lease_owner !== lease.owner || job.g !== String(lease.generation)) {
+        throw new CatalogQueryError('LEASE_FENCED', 409, 'stale worker lease: cancellation not finished', { job_id: lease.jobId });
+      }
+      const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
+      if (!o) throw notFound('operation');
+      if (['CANCELED', 'FAILED'].includes(o.status)) return true;
+      if (o.status !== 'RECONCILE' || o.last_error !== CANCEL_AFTER_DISPATCH) return false;
+      await allowWorker(client, o, lease);
+      await endCanceled(client, uid, o);
+      return true;
+    });
   }
 
   // ---------- barrido del worker: importaciones abandonadas ----------
@@ -748,7 +774,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
           if (!o || !['PREPARED', 'TRANSFERRING'].includes(o.status)) return false;
           const held = (await client.query("SELECT 1 FROM catalog_reservations WHERE user_id = $1 AND operation_id = $2 AND state = 'HELD' AND expires_at <= now() FOR UPDATE", [uid, row.operation_id])).rows.length > 0;
           if (!held || (await sentParts(client, uid, row.operation_id)).length) return false; // renovada o con un envío nuevo entre medias
-          await endUnsent(client, uid, o, { lastError: 'RESERVATION_EXPIRED', reservationState: 'EXPIRED' });
+          await endCanceled(client, uid, o, { lastError: 'RESERVATION_EXPIRED', reservationState: 'EXPIRED' });
           return true;
         });
         out[done ? 'expired' : 'skipped']++;
@@ -789,7 +815,12 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       return { jobId };
     } catch (error) { throw sqlError(error); }
   }
-  async function claimJobs({ owner, limit = JOB_CLAIM_MAX, leaseMs = JOB_LEASE_MS, kinds = null } = {}) {
+  // El trabajo que espera (o quedó parado) se intenta ya: lo que esperaba acaba de llegar.
+  async function wakeJob({ jobId } = {}) {
+    try { return await queue.wake(pool, jobId); } catch (error) { throw sqlError(error); }
+  }
+  const claimJobs = (h) => retryDeadlock(() => claimOnce(h));
+  async function claimOnce({ owner, limit = JOB_CLAIM_MAX, leaseMs = JOB_LEASE_MS, kinds = null } = {}) {
     if (typeof owner !== 'string' || !owner) throw inputInvalid('OWNER');
     const n = Math.min(JOB_CLAIM_MAX, Math.max(1, limit));
     const client = await pool.connect();
@@ -825,20 +856,24 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
     } catch (error) { throw sqlError(error); } finally { client.release(); }
   }
-  // Renovación en transacción independiente; fencing por owner + generación.
-  async function renewJobLease({ jobId, lease, leaseMs = JOB_LEASE_MS } = {}) {
+  // Un cambio en un trabajo que solo vale mientras el arriendo siga siendo de este worker (fencing por owner + generación).
+  async function whileLeased({ jobId, lease }, set, fenced, extra = []) {
     try {
-      const r = await pool.query(`UPDATE catalog_jobs SET lease_until = now() + make_interval(secs => $4) WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $2 AND lease_generation = $3::bigint RETURNING lease_until`, [jobId, lease.owner, lease.generation, leaseMs / 1000]);
-      if (!r.rows.length) throw new CatalogQueryError('LEASE_FENCED', 409, 'lease is no longer owned', { job_id: jobId });
-      return { jobId, until: r.rows[0].lease_until };
+      const { rows } = await pool.query(`UPDATE catalog_jobs SET ${set}
+        WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $2 AND lease_generation = $3::bigint RETURNING lease_until`,
+      [jobId, lease.owner, lease.generation, ...extra]);
+      if (!rows.length) throw new CatalogQueryError('LEASE_FENCED', 409, fenced, { job_id: jobId });
+      return rows[0];
     } catch (error) { throw sqlError(error); }
   }
+  // Renovación en transacción independiente.
+  async function renewJobLease({ jobId, lease, leaseMs = JOB_LEASE_MS } = {}) {
+    const row = await whileLeased({ jobId, lease }, 'lease_until = now() + make_interval(secs => $4)', 'lease is no longer owned', [leaseMs / 1000]);
+    return { jobId, until: row.lease_until };
+  }
   async function completeJob({ jobId, lease } = {}) {
-    try {
-      const r = await pool.query(`UPDATE catalog_jobs SET state = 'DONE', completed_at = now(), lease_owner = NULL, lease_until = NULL WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $2 AND lease_generation = $3::bigint RETURNING job_id`, [jobId, lease.owner, lease.generation]);
-      if (!r.rows.length) throw new CatalogQueryError('LEASE_FENCED', 409, 'stale worker: completion ignored', { job_id: jobId });
-      return { jobId, state: 'DONE' };
-    } catch (error) { throw sqlError(error); }
+    await whileLeased({ jobId, lease }, "state = 'DONE', completed_at = now(), lease_owner = NULL, lease_until = NULL", 'stale worker: completion ignored');
+    return { jobId, state: 'DONE' };
   }
   // Fallo: transitorio → backoff exponencial con jitter (≤15 min; FLOOD_WAIT/Retry-After manda si es mayor); 8 transitorios → BLOCKED; permanente → BLOCKED inmediato.
   function backoffMs(attempts, retryAfterMs = 0, jitter = Math.random) {
@@ -847,7 +882,8 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
     return Math.max(withJitter, retryAfterMs);
   }
   // `waited`: su biblioteca estaba ocupada; no es un fallo: vuelve a su sitio en la cola sin gastar intento.
-  async function failJob({ jobId, lease, error, transient = true, retryAfterMs = 0, waited = false } = {}) {
+  const failJob = (h) => retryDeadlock(() => failOnce(h));
+  async function failOnce({ jobId, lease, error, transient = true, retryAfterMs = 0, waited = false, maxAttempts = JOB_TRANSIENT_FAILURES_TO_BLOCK } = {}) {
     // Fencing atómico: lectura y actualización en una transacción con el job bloqueado (FOR UPDATE) y el lease repetido en el WHERE del UPDATE.
     let client = null;
     try {
@@ -855,7 +891,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       await client.query('BEGIN');
       const j = (await client.query('SELECT attempts, user_id, kind, operation_id FROM catalog_jobs WHERE job_id = $1 AND state = \'LEASED\' AND lease_owner = $2 AND lease_generation = $3::bigint FOR UPDATE', [jobId, lease.owner, lease.generation])).rows[0];
       if (!j) throw new CatalogQueryError('LEASE_FENCED', 409, 'stale worker: failure ignored', { job_id: jobId });
-      const blocked = !waited && (!transient || j.attempts >= JOB_TRANSIENT_FAILURES_TO_BLOCK);
+      const blocked = !waited && (!transient || j.attempts >= maxAttempts);
       const delay = waited ? 0 : backoffMs(j.attempts, retryAfterMs);
       const r = await client.query(`UPDATE catalog_jobs SET state = $2, lease_owner = NULL, lease_until = NULL, last_error = $3, next_attempt_at = CASE WHEN $7::int = 1 THEN next_attempt_at ELSE now() + make_interval(secs => $4) END, attempts = attempts - $7::int WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $5 AND lease_generation = $6::bigint RETURNING state, next_attempt_at`,
         [jobId, blocked ? 'BLOCKED' : 'QUEUED', String(error ?? '').slice(0, 1000), delay / 1000, lease.owner, lease.generation, waited ? 1 : 0]);
@@ -870,7 +906,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
   }
 
   return Object.freeze({
-    createOperation, markDispatched, bindSender, bindSenderInTx, putReceipt: (h) => putReceipt(h), recordVerification, commitOperation, cancelOperation, renewReservation, expireAbandonedImports, getOperation,
+    createOperation, markDispatched, bindSender, bindSenderInTx, putReceipt: (h) => putReceipt(h), recordVerification, commitOperation, cancelOperation, finishCancelled, renewReservation, expireAbandonedImports, getOperation,
     // Ola 6 · S8: las mismas operaciones para un colaborador (h lleva además grantId); null con Cowork apagado. asCollaborator, dispatchInTx y
     // putReceiptInTx son para direct.js (ticket y recibo dentro de la misma transacción autorizada).
     cowork: coworkOn ? Object.freeze({
@@ -880,7 +916,7 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       cancelOperation: (h) => asCollaborator(h, (tx) => cancel(tx, h.operationId)),
       asCollaborator, dispatchInTx, putReceiptInTx: (tx, h) => putReceipt(h, tx),
     }) : null,
-    enqueueJob, claimJobs, renewJobLease, completeJob, failJob, backoffMs,
+    enqueueJob, wakeJob, claimJobs, renewJobLease, completeJob, failJob, backoffMs,
     limits: Object.freeze({ RESERVATION_TTL_MS, RESERVATION_MAX_MS, JOB_LEASE_MS, JOB_CLAIM_MAX, JOB_BACKOFF_MAX_MS, JOB_TRANSIENT_FAILURES_TO_BLOCK, PARTS_MAX }),
   });
 }

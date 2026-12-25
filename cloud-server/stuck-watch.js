@@ -1,0 +1,62 @@
+'use strict';
+// La vigilancia de lo atascado (stuck-work.js), cada 5 minutos en el Cloud. Un problema que empieza o termina se anota en
+// operations_problems y sale en un correo a la moderación (moderation-mail.js); mientras dura no se repite. También queda en el registro:
+// si lo que falla es el correo, es el único sitio donde se ve.
+const { startPeriodicPass } = require('./periodic-pass');
+const { sharedTx } = require('./catalog/library-tx');
+const { recordError } = require('./error-log');
+const { stuckWork } = require('./stuck-work');
+
+const INTERVAL_MS = 5 * 60_000;
+
+const PROBLEMS = Object.freeze({
+  WORKER_DOWN: 'the catalog worker is not running, so uploads do not finish',
+  JOBS_BLOCKED: 'catalog jobs are blocked',
+  BILLING_FAILED: 'plan payments from Polar could not be applied',
+  STORE_EVENTS_FAILED: 'store payment notices could not be applied',
+  REFUNDS_PENDING: 'store refunds are not finished',
+  CAPTURES_OPEN: 'PayPal charges are not settled',
+  MAIL_STUCK: 'emails are not going out',
+  BILLING_OFF: 'plan payments are switched off',
+});
+
+function problemsOf(work, { billingOff = false } = {}) {
+  const { worker, jobs, billing, store, mail } = work;
+  const found = {
+    WORKER_DOWN: worker.down,
+    JOBS_BLOCKED: jobs.length,
+    BILLING_FAILED: billing.failedEvents.length + billing.failedActions.length,
+    STORE_EVENTS_FAILED: store.failedEvents.length,
+    REFUNDS_PENDING: store.pendingRefunds.length,
+    CAPTURES_OPEN: store.openCaptures.length,
+    MAIL_STUCK: mail.accounts.waiting + mail.accounts.failing + mail.failedNotices.length + mail.purchases.length,
+    BILLING_OFF: billingOff,
+  };
+  return Object.keys(PROBLEMS).filter((problem) => found[problem]);
+}
+
+function createStuckWatch({ pool, billingOff = () => false, log = console.error }) {
+  // → { opened, closed }: lo que cambió desde la pasada anterior.
+  async function check() {
+    const now = problemsOf(await stuckWork(pool), { billingOff: billingOff() });
+    const change = await sharedTx(pool, 'stuck-watch', async (client) => {
+      const before = (await client.query('SELECT problem FROM operations_problems ORDER BY problem FOR UPDATE')).rows.map((row) => row.problem);
+      const opened = now.filter((problem) => !before.includes(problem));
+      const closed = before.filter((problem) => !now.includes(problem));
+      if (!opened.length && !closed.length) return { opened, closed };
+      await client.query('INSERT INTO operations_problems(problem) SELECT unnest($1::text[])', [opened]);
+      await client.query('DELETE FROM operations_problems WHERE problem = ANY($1::text[])', [closed]);
+      const lines = [...opened.map((problem) => `Needs attention: ${PROBLEMS[problem]}.`),
+        ...closed.map((problem) => `Solved: ${PROBLEMS[problem] ?? problem}.`)];
+      await client.query("INSERT INTO moderation_mail_outbox(kind, to_moderators, detail) VALUES ('OPERATIONS_ALERT', true, $1)", [lines.join('\n')]);
+      return { opened, closed };
+    });
+    if (change.opened.length || change.closed.length) log(`[stuck] ${JSON.stringify(change)}`);
+    return change;
+  }
+  const start = ({ intervalMs = INTERVAL_MS } = {}) => startPeriodicPass({ intervalMs,
+    run: () => check().catch((error) => recordError('stuck-watch', error)) });
+  return Object.freeze({ check, start });
+}
+
+module.exports = { PROBLEMS, problemsOf, createStuckWatch };

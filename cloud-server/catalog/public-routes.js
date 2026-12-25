@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const { CatalogAuthorityError } = require('./authority');
 const { CatalogQueryError, notFound } = require('./cursor');
 const { createShareLimits } = require('./share-limits');
+const { recordError } = require('../error-log');
 
 const MINUTE = 60_000;
 const perMinute = (max) => Object.freeze({ max, windowMs: MINUTE });
@@ -47,7 +48,7 @@ function folderVersion(req, fallback) {
 
 // publicSide: { profiles, folders, gallery, moderation, limits? } (catalog-assembly.assemblePublicSide) o null.
 // handle, writeHeaders, body y respondError son los del router del catálogo; getActor(req) → la sesión resuelta o null.
-function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, writeHeaders, eraHeaders, body, respondError, log = () => {} }) {
+function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, writeHeaders, eraHeaders, body, respondError }) {
   const pub = publicSide;
   const limits = pub ? pub.limits || createPublicLimits() : null;
   // Los orígenes sin sesión se cuentan por un HMAC de su IP con una clave de este proceso: la IP no se guarda.
@@ -128,7 +129,7 @@ function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, 
     } catch (error) {
       if (res.headersSent) return;
       if (isCatalogError(error) && error.status === 404) { res.status(404).json(NOT_FOUND_BODY); return; }
-      if (!isCatalogError(error)) log('[catalog] unexpected error', error?.message || error);
+      if (!isCatalogError(error) || error.status >= 500) recordError('catalog-public', error);
       respondError(res, error);
     }
   };

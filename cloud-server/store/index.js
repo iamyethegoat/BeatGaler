@@ -12,6 +12,7 @@
 // de ella, siempre al sandbox: unas claves del otro lado no valen.
 const { startPeriodicPass } = require('../periodic-pass');
 const { isProduction } = require('../state-dir');
+const { recordError } = require('../error-log');
 const { createStripeClient } = require('./stripe');
 const { createPaypalClient } = require('./paypal');
 const { createPaypalOrders } = require('./paypal-orders');
@@ -63,13 +64,15 @@ function buildStoreServices({ pool, authority, keyring, fileKeys, env = {}, webO
   const webhooks = createStoreWebhooks({ store, delivery, secret: webhookSecret, paypal: paypalOrders,
     livemode: stripe === undefined && client ? secretKey.includes('_live_') : null });
   const sessions = sharePublic ? sharePublic.sessionsFor(({ token }) => delivery.visitorDoor({ token })) : null;
-  // Cada minuto: eventos pendientes de reintento, compras con impuesto a medias, pedidos de PayPal por mirar y pedidos sin pagar que caducaron.
-  const tried = (what, run) => run().catch((error) => log(`[store] ${what} failed code=${String((error && error.code) || 'UNEXPECTED').slice(0, 40)}`));
+  // Cada minuto: eventos pendientes de reintento, compras con impuesto a medias, pedidos de PayPal por mirar, pedidos sin pagar que
+  // caducaron y correos de compra que fallaron.
+  const tried = (what, run) => run().catch((error) => recordError('store', error, { event: what }));
   const stop = startPeriodicPass({ intervalMs: PASS_MS, run: async () => {
     await tried('drain', webhooks.drain);
     if (taxes) await tried('tax pass', taxes.pass);
     if (paypalOrders) await tried('paypal pass', paypalOrders.pass);
     await tried('sweep', store.sweep);
+    await tried('purchase mails', delivery.retryMails);
   } });
   return Object.freeze({ store, delivery, webhooks, paypal: paypalOrders, taxes, sessions, stop, paymentsConfigured: Boolean(client || paypalClient) });
 }

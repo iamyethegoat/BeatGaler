@@ -18,4 +18,4 @@ Managed tokens are fetched just in time and cached in process memory per bot and
 
 ## Diagnostics
 
-Control diagnostics go to `telegram-direct-control.txt` under `DIRECT_DIAGNOSTICS_DIR` (default `cloud-server/diagnostics/`, ignored by git; production uses the state directory). They never record tokens, API hashes, passwords or authorization secrets.
+Control diagnostics (managed-token retries and failures) go to the service log as `[direct] …`. They never record tokens, API hashes, passwords or authorization secrets.

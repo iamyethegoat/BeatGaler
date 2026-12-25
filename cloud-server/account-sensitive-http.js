@@ -3,6 +3,7 @@
 const { asyncRoute, createAccountRequestAdapter } = require('./account-request-adapter');
 const { pgText } = require('./identity-input');
 const { sha256String } = require('./auth-helpers');
+const { recordError } = require('./error-log');
 
 const unavailableCodes = new Set([
   'SESSION_AUTHORITY_UNAVAILABLE', 'INSTALLATION_AUTHORITY_UNAVAILABLE',
@@ -82,7 +83,9 @@ function addRoute(router, deps, spec, handler) {
       if (response?.[0] === 429 && Number.isFinite(error.retryAfterMs) && error.retryAfterMs > 0) {
         res.set('Retry-After', String(Math.ceil(error.retryAfterMs / 1000)));
       }
-      return sendError(res, response ?? authorityUnavailable);
+      response ??= authorityUnavailable;
+      if (response[0] >= 500) recordError('account', error);
+      return sendError(res, response);
     }
   });
   router[method](path, ...middleware.map(asyncRoute));

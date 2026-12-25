@@ -5,14 +5,18 @@
 //  - ningún cliente SQL retenido mientras se espera al transporte: la verificación/búsqueda remota corre fuera de toda transacción y
 //    su resultado se guarda con fencing (owner + generation + época) → un worker viejo no confirma nada;
 //  - dispatch incierto → RECONCILE: cero resultados no demuestra que no se envió; múltiples → BLOCKED; nunca reenvío automático;
-//  - backoff exponencial con jitter (≤15 min, FLOOD_WAIT/Retry-After manda), 8 transitorios → BLOCKED, permanentes → BLOCKED inmediato;
+//  - backoff exponencial con jitter (≤15 min, FLOOD_WAIT/Retry-After manda), 8 transitorios → BLOCKED (OUTAGE_ATTEMPTS si es una caída
+//    durante la verificación), permanentes → BLOCKED inmediato;
+//  - cada heartbeatEveryMs deja su latido en worker_heartbeat;
 //  - shutdown deja checkpoint y lease (expiran solos); health: backlog, oldest_age, blocked, leased, running;
 //  - cada sweepEveryMs barre importaciones abandonadas (reserva vencida, ninguna parte pudo enviarse) → CANCELED; lo que pudo enviarse no se toca.
 // El transporte es una interfaz inyectada (gateway T11); aquí nunca se envía nada: solo verify/search sobre identidades ya persistidas.
 
 const crypto = require('crypto');
+const { recordError, withErrorContext } = require('../error-log');
 
-const DEFAULTS = Object.freeze({ claimMax: 10, leaseMs: 60_000, renewEveryMs: 20_000, globalConcurrency: 2, perLibraryConcurrency: 1, pollMs: 1000, stepsPerClaim: 4, sweepEveryMs: 60_000, sweepLimit: 20 });
+const DEFAULTS = Object.freeze({ claimMax: 10, leaseMs: 60_000, renewEveryMs: 20_000, globalConcurrency: 2, perLibraryConcurrency: 1, pollMs: 1000,
+  stepsPerClaim: 4, sweepEveryMs: 60_000, sweepLimit: 20, heartbeatEveryMs: 30_000 });
 const KINDS = Object.freeze(['TRANSFER_VERIFY', 'TRANSFER_COMMIT', 'TRANSFER_RECONCILE', 'QUERY_SET_BUILD', 'OPERATION_STEP', 'PURGE']);
 
 class WorkerJobError extends Error {
@@ -22,11 +26,17 @@ const isTransient = (error) => {
   if (error instanceof WorkerJobError) return error.transient;
   if (error && typeof error.transient === 'boolean') return error.transient; // GatewayError (T11): clasificación explícita del proveedor
   const code = error && error.code;
+  // library-tx envuelve el error de PostgreSQL: el SQLSTATE viaja en `detail`. Datos, integridad, esquema y reglas propias no se arreglan solos.
+  if (/^(22|23|42|BG)/.test(String(error?.detail?.sqlstate ?? ''))) return false;
   if (['CATALOG_QUERY_TIMEOUT', 'CATALOG_UNAVAILABLE', 'LEASE_FENCED', 'FAKE_RESPONSE_LOST', 'FAKE_WORKER_KILLED', 'ECONNRESET', 'ETIMEDOUT'].includes(code)) return true;
   if (error && (error.status === 403 || error.status === 404 || error.code === 'FAKE_PERMISSION_DENIED' || error.code === 'FAKE_NOT_FOUND')) return false; // permisos/esquema/integridad → BLOCKED inmediato
   if (error && typeof error.code === 'string' && /^(42|23|BG)/.test(error.code)) return false;
   return true;
 };
+// Una caída del proveedor o de la base durante la verificación, o un commit que espera esa verificación, pasa sola: se insiste cerca de un
+// día (esperas de hasta 15 min) en vez de los 8 intentos de los demás fallos.
+const OUTAGE_ATTEMPTS = 100;
+const outlastsOutage = (job, error) => error?.code === 'NOT_READY' || (job.kind === 'TRANSFER_VERIFY' && !(error instanceof WorkerJobError));
 const retryAfterOf = (error) => Number(error?.retryAfterMs || error?.retry_after_ms || (error?.seconds ? error.seconds * 1000 : 0)) || 0;
 
 function createCatalogWorker({ pool, operations, queries = null, commands = null, transport = null, purge = null, owner = `worker-${crypto.randomBytes(4).toString('hex')}`, options = {}, log = () => {}, now = () => Date.now(), setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout } = {}) {
@@ -37,7 +47,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   const running = new Map(); // jobId → { userId, kind, startedAt }
   const perLibrary = new Map(); // userId → count de efectos externos en curso
   const metrics = { claimed: 0, done: 0, failed: 0, waited: 0, blocked: 0, fenced: 0, renewals: 0, reconcileUncertain: 0, remoteCalls: 0, maxConcurrent: 0, abandonedExpired: 0 };
-  let lastSweepAt = -Infinity;
+  let lastSweepAt = -Infinity; let lastBeatAt = -Infinity;
 
   // Contexto de biblioteca (era/época) para las llamadas de módulo: se lee en una consulta corta; nunca se retiene conexión.
   async function libraryHeaders(userId) {
@@ -60,6 +70,12 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   }
   // Jobs encolados por el worker (C7): un job_id ya en cola (23505) es el mismo job, así que se encola una sola vez.
   const enqueueOnce = (job) => operations.enqueueJob(job).catch((error) => { if (error?.detail?.sqlstate !== '23505') throw error; });
+  // El commit pudo pedirlo antes el cliente y estar esperando su próximo intento: ya está todo, así que va ahora.
+  async function commitNow(job, reason) {
+    const jobId = `job-commit-${job.operationId}`;
+    await enqueueOnce({ userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason }, jobId });
+    await operations.wakeJob({ jobId });
+  }
   // Un paso largo sigue en un job nuevo `${root}-cN` (acotado a 64); QUERY_SET_BUILD no lleva operación.
   function continueLater(kind, job, payload = job.payload) {
     const continuation = (job.payload.continuation || 0) + 1;
@@ -80,7 +96,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       const evidence = await remote(job.userId, () => transport.verifyMessage({ chatId: part.chat_id, messageId: Number(receipt.messageId), documentId: receipt.documentId ?? null, randomId: part.random_id, senderId: part.sender_id, declaredSize: Number(part.declared_size), declaredSha256: part.declared_sha256, operationId: job.operationId, partKey }));
       if (!evidence || !Number.isSafeInteger(evidence.size) || evidence.documentId == null) throw new WorkerJobError('VERIFY_INCONCLUSIVE', 'provider returned no usable evidence', { transient: true });
       const r = await operations.recordVerification({ userId: job.userId, operationId: job.operationId, partKey, evidence: { size: evidence.size, sha256: evidence.sha256 ?? null, documentId: evidence.documentId, provider: evidence.provider ?? 'telegram', messageId: Number(receipt.messageId) }, lease: { jobId: job.jobId, owner, generation: job.lease.generation } });
-      if (r.ready) await enqueueOnce({ userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason: 'READY' }, jobId: `job-commit-${job.operationId}` });
+      if (r.ready) await commitNow(job, 'READY');
       return { verified: true, ready: r.ready };
     },
     // Commit idempotente (C7.6): 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible. Una reserva vencida no lo
@@ -109,7 +125,16 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       const partKey = job.payload.partKey;
       const part = await partIdentity(job.userId, job.operationId, partKey);
       if (part.dispatch_state === 'VERIFIED') return { skipped: 'ALREADY_VERIFIED' };
-      const found = await remote(job.userId, () => transport.searchByRandomId({ chatId: part.chat_id, senderId: part.sender_id, randomId: part.random_id, declaredSize: Number(part.declared_size), declaredSha256: part.declared_sha256, operationId: job.operationId, partKey }));
+      let found;
+      try {
+        found = await remote(job.userId, () => transport.searchByRandomId({ chatId: part.chat_id, senderId: part.sender_id, randomId: part.random_id,
+          declaredSize: Number(part.declared_size), declaredSha256: part.declared_sha256, operationId: job.operationId, partKey }));
+      } catch (error) {
+        const lease = { jobId: job.jobId, owner, generation: job.lease.generation };
+        if (error?.code !== 'SEARCH_UNSUPPORTED'
+          || !(await operations.finishCancelled({ ...(await libraryHeaders(job.userId)), operationId: job.operationId, lease }))) throw error;
+        return { cancelled: true };
+      }
       const matches = Array.isArray(found) ? found : [];
       if (matches.length > 1) throw new WorkerJobError('RECONCILE_AMBIGUOUS', 'multiple provider matches for the same random_id', { transient: false });
       if (matches.length === 0) { metrics.reconcileUncertain++; throw new WorkerJobError('RECONCILE_UNCERTAIN', 'no provider evidence yet; dispatch stays uncertain (no resend)', { transient: true, retryAfterMs: 60_000 }); }
@@ -123,7 +148,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       const h = await libraryHeaders(job.userId);
       if (part.dispatch_state !== 'RECEIPT') await operations.putReceipt({ ...h, operationId: job.operationId, partKey, receipt: { messageId: m.messageId, documentId: m.documentId ?? null, size: m.size, chatId: part.chat_id }, lease: { jobId: job.jobId, owner, generation: job.lease.generation } });
       const r = await operations.recordVerification({ userId: job.userId, operationId: job.operationId, partKey, evidence: { size: m.size, sha256: m.sha256 ?? null, documentId: m.documentId, provider: 'telegram', messageId: m.messageId, reconciled: true }, lease: { jobId: job.jobId, owner, generation: job.lease.generation } });
-      if (r.ready) await enqueueOnce({ userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason: 'RECONCILED' }, jobId: `job-commit-${job.operationId}` });
+      if (r.ready) await commitNow(job, 'RECONCILED');
       return { reconciled: true, ready: r.ready };
     },
     // Construcción de conjuntos (T06): hasta stepsPerClaim lotes por claim; BUILDING restante → re-encolar; READY/STALE → DONE.
@@ -171,7 +196,8 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     t = setTimeoutImpl(tick, o.renewEveryMs);
     return () => { active = false; if (t) clearTimeoutImpl(t); };
   }
-  async function execute(job) {
+  const execute = (job) => withErrorContext({ jobId: job.jobId, kind: job.kind }, () => executeJob(job));
+  async function executeJob(job) {
     running.set(job.jobId, { userId: job.userId, kind: job.kind, startedAt: now() });
     metrics.maxConcurrent = Math.max(metrics.maxConcurrent, running.size);
     const stop = keepAlive(job);
@@ -186,8 +212,10 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     } catch (error) {
       if (error && error.code === 'LEASE_FENCED') { metrics.fenced++; return { jobId: job.jobId, outcome: 'fenced' }; }
       const transient = isTransient(error);
+      if (!(error instanceof WorkerJobError)) recordError('catalog-worker', error);
       try {
-        const f = await operations.failJob({ jobId: job.jobId, lease: job.lease, error: `${error?.code || 'ERROR'}: ${error?.message || error}`, transient, retryAfterMs: retryAfterOf(error), waited: error?.code === 'LIBRARY_BUSY' });
+        const f = await operations.failJob({ jobId: job.jobId, lease: job.lease, error: `${error?.code || 'ERROR'}: ${error?.message || error}`, transient, retryAfterMs: retryAfterOf(error), waited: error?.code === 'LIBRARY_BUSY',
+          ...(outlastsOutage(job, error) && { maxAttempts: OUTAGE_ATTEMPTS }) });
         if (error?.code === 'LIBRARY_BUSY') { metrics.waited++; return { jobId: job.jobId, outcome: 'wait' }; }
         if (f.state === 'BLOCKED') metrics.blocked++; else metrics.failed++;
         log('[catalog-worker] job failed', { jobId: job.jobId, kind: job.kind, code: error?.code, transient, state: f.state });
@@ -214,10 +242,18 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     if (r.expired || r.failed) log('[catalog-worker] abandoned imports', r);
     return r;
   }
+  // Latido: lo escribe el propio bucle, así que un bucle atascado también deja de latir (lo mira stuck-watch.js).
+  async function beat() {
+    lastBeatAt = now();
+    await pool.query(`INSERT INTO worker_heartbeat(owner) VALUES ($1)
+      ON CONFLICT (singleton) DO UPDATE SET owner = EXCLUDED.owner, seen_at = now()`, [owner]);
+  }
   async function loop() {
+    const guarded = (event, run) => run().catch((error) => recordError('catalog-worker', error, { event }));
     while (!stopped) {
-      try { await runOnce(); } catch (error) { log('[catalog-worker] loop error', error?.message || error); }
-      if (!stopped && now() - lastSweepAt >= o.sweepEveryMs) { try { await sweep(); } catch (error) { log('[catalog-worker] sweep error', error?.code || error?.message || error); } }
+      if (now() - lastBeatAt >= o.heartbeatEveryMs) await guarded('heartbeat', beat);
+      await guarded('loop', runOnce);
+      if (!stopped && now() - lastSweepAt >= o.sweepEveryMs) await guarded('sweep', sweep);
       if (stopped) break;
       await new Promise((r) => { wake = r; timer = setTimeoutImpl(() => { timer = null; wake = null; r(); }, o.pollMs); });
     }
@@ -235,4 +271,4 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   return Object.freeze({ owner, options: o, runOnce, sweep, start, stop, health, execute, handlers, metrics, WorkerJobError });
 }
 
-module.exports = { DEFAULTS, KINDS, WorkerJobError, isTransient, createCatalogWorker };
+module.exports = { DEFAULTS, KINDS, OUTAGE_ATTEMPTS, WorkerJobError, isTransient, createCatalogWorker };

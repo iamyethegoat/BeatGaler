@@ -14,6 +14,7 @@ const { requireUserId } = require('./contract');
 const { canonicalJson, CatalogAuthorityError, assertNotQuarantined } = require('./authority');
 const { CatalogQueryError } = require('./cursor');
 const queue = require('./queue');
+const { recordError } = require('../error-log');
 
 const STATEMENT_TIMEOUT_MS = 1000;
 const API_TIMEOUT_MS = 2000;
@@ -45,12 +46,14 @@ class PurgeStepError extends Error {
 const unavailable = (reason, extra = {}) => new CatalogQueryError('CATALOG_UNAVAILABLE', 503, `catalog is unavailable (${reason})`, { reason, ...extra });
 
 // Una sola traducción de errores SQL: el JSON HTTP lleva el SQLSTATE, nunca el texto de PostgreSQL (que solo va al log).
+// La causa acompaña al error traducido solo para que el registro no lo repita en la ruta.
 function translateSqlError(error, variant) {
   if (error instanceof CatalogAuthorityError || error instanceof PurgeStepError) return error;
-  const sqlstate = error?.code || null;
-  if (typeof sqlstate === 'string' && /^[0-9A-Z]{5}$/.test(sqlstate)) {
-    console.error('[catalog/library-tx] PostgreSQL', { variant, sqlstate, message: error.message, detail: error.detail });
-  }
+  recordError('catalog/library-tx', error, { variant });
+  return Object.defineProperty(publicError(error?.code || null), 'cause', { value: error });
+}
+
+function publicError(sqlstate) {
   if (sqlstate === '57014') return new CatalogQueryError('CATALOG_QUERY_TIMEOUT', 503, 'catalog statement timed out', { sqlstate });
   if (NATIVE_RULES.has(sqlstate)) return new CatalogQueryError('CATALOG_NATIVE_RULE', 409, 'database native rule rejected the mutation', { sqlstate });
   return unavailable('SQL_ERROR', { sqlstate });
@@ -111,6 +114,17 @@ async function transact(client, begin, timeoutMs, fn) {
   }
 }
 
+// Bloqueo mutuo (40P01) o conflicto de serie (40001): PostgreSQL ya deshizo la transacción entera. Solo para las que no hacen nada más
+// que SQL: `run` se repite completo. Cada intento queda en el registro.
+async function retryDeadlock(run, attempts = 3) {
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await run(); } catch (error) {
+      if (attempt >= attempts || !['40P01', '40001'].includes(error?.detail?.sqlstate ?? error?.code)) throw error;
+      await new Promise((resolve) => { setTimeout(resolve, Math.random() * 50 * attempt); });
+    }
+  }
+}
+
 // Transacción corta sobre tablas compartidas entre bibliotecas (cajones y arriendos de sesión): sin biblioteca, cuarentena ni contexto.
 async function sharedTx(pool, variant, fn, { timeoutMs = STATEMENT_TIMEOUT_MS } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw unavailable('POSTGRES_UNAVAILABLE');
@@ -130,7 +144,7 @@ function createLibraryTx({ pool, authority, variant, timeoutMs = STATEMENT_TIMEO
     const p = INTENTS[intent];
     await authority.availability();
     if (!pool || typeof pool.connect !== 'function') throw unavailable('POSTGRES_UNAVAILABLE');
-    const client = await pool.connect();
+    const client = await pool.connect().catch((error) => { throw translateSqlError(error, variant); });
     const deadlineMs = p.writes ? null : readDeadlineMs;
     let deadlineError;
 
@@ -180,4 +194,4 @@ function createLibraryTx({ pool, authority, variant, timeoutMs = STATEMENT_TIMEO
   });
 }
 
-module.exports = { createLibraryTx, sharedTx, PurgeStepError, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS };
+module.exports = { createLibraryTx, sharedTx, retryDeadlock, PurgeStepError, STATEMENT_TIMEOUT_MS, API_TIMEOUT_MS };

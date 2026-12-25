@@ -298,11 +298,11 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
     },
     './identity-port-alerts': { createPortAlerts: () => ({ alert() {} }) },
     './identity-authority': {
-      createIdentityAuthority: ({ epoch }) => ({ epoch, port: { vaults: {} }, isOpen: () => true, close() {} }),
+      createIdentityAuthority: ({ epoch }) => ({ epoch, port: { vaults: {} }, isOpen: () => true, close: record('authority closed') }),
       signupPepperFrom: () => 'pepper',
     },
     './cloud-account-composition': {
-      createAccountComposition: () => ({ startWorker() {}, async stopWorker() {} }),
+      createAccountComposition: () => ({ startWorker() {}, async stopWorker() { await delay(0); events.push('mail worker stopped'); } }),
       publicRegistrationOpen: () => false,
     },
     './cloud-boot': { prepareCloudBoot() {}, prepareCloudCatalog() {} },
@@ -320,6 +320,7 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
     './billing-reconciliation-runtime': {
       configure: configure('reconciliation'), start: () => outcome.resolve('started'), async stop() {},
     },
+    './stuck-watch': { createStuckWatch: () => ({ start: () => async () => {} }) },
     './account-email-ses': { createSesEmailNotifier: record('email notifier') },
     get './server-core'() {
       events.push('core loaded');
@@ -329,7 +330,7 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
   // Las funciones de los demás módulos no hacen nada.
   const inert = new Proxy({}, { get: () => () => {} });
   const original = Module._load;
-  const passthrough = new Set(['./postgres-bootstrap', './postgres-runtime-config']);
+  const passthrough = new Set(['./postgres-bootstrap', './postgres-runtime-config', 'node:timers/promises']);
   t.mock.method(Module, '_load', (id, parent, isMain) => {
     if (parent?.filename === bootstrapPath && id === 'pg') return { Pool: FakePool };
     if (parent?.filename === bootstrapPath && id === './postgres-migrations') {
@@ -373,7 +374,7 @@ for (const [authority, postgres, code] of [
 }
 
 test('server.js entrega los dos pools distintos a sus consumidores y los cierra', async t => {
-  const { result, constructed, configured, shutdown } = await startServer(t, {
+  const { result, constructed, configured, events, shutdown } = await startServer(t, {
     nodeEnv: 'production', authority: 'postgres', postgres: true,
   });
   assert.equal(result, 'started');
@@ -390,8 +391,10 @@ test('server.js entrega los dos pools distintos a sus consumidores y los cierra'
   // Ola 2: el catálogo no espera a Telegram dentro de una petición (sin pertenencia por chat), así que no recibe el pool de espera.
   assert.equal(configured.get('catalog').pool, principal);
   assert.equal(configured.get('catalog').externalWaitPool, undefined);
+  events.length = 0;
   shutdown();
-  await delay(0);
+  await delay(20);
+  assert.deepEqual(events, ['mail worker stopped', 'authority closed'], 'el correo en curso termina antes de cerrar la autoridad');
   assert.deepEqual(constructed.map(pool => pool.closed), [true, true]);
 });
 

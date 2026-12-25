@@ -39,11 +39,13 @@ const { sessions, security } = account;
 // Before any CORS header is written: it adds the session/CSRF headers and credentials to the CORS answer.
 app.use(security.cors);
 const { operationsRuntime } = require('./operations-runtime');
+const { recordError, withErrorContext } = require('./error-log');
 
 // Diagnostic request IDs. Never logs bot tokens or file contents.
 app.use((req, res, next) => {
   const requestId = crypto.randomBytes(4).toString("hex");
   req.beatgalerRequestId = requestId;
+  res.setHeader("X-Request-Id", requestId);
   const started = Date.now();
   res.on("finish", () => {
     operationsRuntime.recordHttp({ statusCode: res.statusCode, durationMs: Date.now() - started,
@@ -55,7 +57,7 @@ app.use((req, res, next) => {
       );
     }
   });
-  next();
+  withErrorContext({ requestId, req }, next);
 });
 
 const ALLOWED_ORIGINS = new Set(String(process.env.BEATGALER_ALLOWED_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean));
@@ -393,8 +395,7 @@ app.get("/telegram/connect/status", async (req, res) => {
   const { linkedAt } = auth;
   let user;
   // The account's name comes from the authority (P9-B profile of the request's own session), never from a local copy.
-  try { ({ user } = await sessions.accounts.profile(actorOf(req))); }
-  catch { return sendSessionUnavailable(res); }
+  try { ({ user } = await sessions.accounts.profile(actorOf(req))); } catch (error) { return sendSessionUnavailable(res, error); }
   const vault = requestVault(req);
   const reachable = await telegramTransportReachable();
   return res.json({
@@ -442,16 +443,15 @@ app.use((err, req, res, next) => {
   const requestId = req.beatgalerRequestId || "unknown";
   if (res.destroyed || res.writableEnded) return;
   if (res.headersSent) return next(err);
-  const message = err?.message || String(err || "Unknown server error");
-  console.error(`[http ${requestId}] unhandled middleware/server error:`, err?.code || err?.type || err?.name || "ERROR");
-
   const status =
     err?.code === "LIMIT_FILE_SIZE" ? 413 :
     Number.isInteger(Number(err?.status || err?.statusCode)) && Number(err.status || err.statusCode) >= 400 && Number(err.status || err.statusCode) < 500 ? Number(err.status || err.statusCode) :
     500;
+  if (status >= 500) recordError("http", err);
+  else console.error(`[http ${requestId}] rejected:`, err?.code || err?.type || err?.name || "ERROR");
 
   res.status(status).json({
-    error: status >= 500 ? `BeatGaler Cloud request failed [${requestId}].` : message,
+    error: status >= 500 ? `BeatGaler Cloud request failed [${requestId}].` : err?.message || String(err || "Unknown server error"),
     request_id: requestId,
   });
 });

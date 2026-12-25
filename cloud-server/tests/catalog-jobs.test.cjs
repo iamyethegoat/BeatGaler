@@ -147,7 +147,7 @@ const baseline = {
       ['client', deduplicatedSql,
         [ "job-reconcile-top-00000000-0000-4000-8000-00000-69754a4732b8489e", "u", "TRANSFER_RECONCILE", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:segment.segment.segment.segment.segment.segment.0\"}" ]],
     ],
-    '1088314d73282b1165672a60359994936f9d04d20eed90a1da204198e8f748a5',
+    '05b2760e1d2be2cf8296d6fe9ddcd7bf3dfa0cbe68d4a1af8b447df3a7b91121',
   ],
   'direct reconcile': [
     [

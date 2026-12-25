@@ -9,6 +9,7 @@
 // Un solo proceso Cloud (ADR-0004): la pasada periódica y el empujón tras recibir nunca corren dos a la vez (cola en memoria).
 
 const { sharedTx } = require('../catalog/library-tx');
+const { recordError } = require('../error-log');
 const { PaymentError } = require('./payment-error');
 const { DELIVERY_ATTEMPTS, NotReady, iso2, createPayments } = require('./payments');
 const { StripeError, verifyWebhook, ACCOUNT_RE } = require('./stripe');
@@ -184,7 +185,7 @@ function createStoreWebhooks({ store, delivery, secret = null, livemode = null, 
       return { eventId: ev.event_id, type: ev.event_type, outcome };
     } catch (error) {
       const code = codeOf(error);
-      if (!(error instanceof NotReady) && !(error instanceof DeliveryError)) log(`[store] webhook ${ev.event_type} failed code=${code}`);
+      if (!(error instanceof NotReady) && !(error instanceof DeliveryError)) recordError('store', error, { event: ev.event_type });
       if (error instanceof DeliveryError && error.orderId && ev.attempts >= DELIVERY_ATTEMPTS) {
         try {
           await pay.undeliverable(error.orderId, code);

@@ -1,5 +1,7 @@
 'use strict';
 
+const { recordError } = require('./error-log');
+
 // A session lasts SESSION_TTL_MS from its last restore (/auth/session), and never past SESSION_MAX_AGE_MS from its sign-in.
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
@@ -17,8 +19,8 @@ const INSTALLATION_REFUSALS = new Map([
   ['INSTALLATION_ID_INVALID', { status: 400, message: 'installationId is invalid.' }],
 ]);
 
-function failure(code) {
-  return Object.assign(new Error(code), { code });
+function failure(code, cause) {
+  return Object.assign(new Error(code, { cause }), { code });
 }
 
 // The session that the single request resolver (session-security) accepted.
@@ -37,7 +39,9 @@ function sendSessionInvalid(res) {
   return res.status(401).json({ error: 'Session invalid. Sign in again.', code: INVALID });
 }
 
-function sendSessionUnavailable(res) {
+// The answer hides the reason; `error` goes to the log.
+function sendSessionUnavailable(res, error) {
+  if (error) recordError('session', error);
   return res.status(503).json({ error: 'Session validation is temporarily unavailable.', code: UNAVAILABLE });
 }
 
@@ -45,7 +49,7 @@ function sendSessionUnavailable(res) {
 // Any other failure, including an indeterminate COMMIT, is not "no session", "no owner" or an authorization.
 function authorityFailure(error) {
   const code = error?.code === 'INSTALLATION_RESERVATION_LOST' ? 'INSTALLATION_CLAIM_BUSY' : error?.code;
-  return failure(code === INVALID || INSTALLATION_REFUSALS.has(code) ? code : UNAVAILABLE);
+  return failure(code === INVALID || INSTALLATION_REFUSALS.has(code) ? code : UNAVAILABLE, error);
 }
 
 // { status, message } if the authority refused the installation, or null for any other error.
@@ -58,7 +62,7 @@ function sendAuthorityFailure(res, error) {
   const refusal = installationRefusal(error);
   if (refusal) res.status(refusal.status).json({ error: refusal.message });
   else if (error?.code === INVALID) sendSessionInvalid(res);
-  else if (error?.code === UNAVAILABLE) sendSessionUnavailable(res);
+  else if (error?.code === UNAVAILABLE) sendSessionUnavailable(res, error);
   else return false;
   return true;
 }

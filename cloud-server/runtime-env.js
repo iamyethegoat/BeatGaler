@@ -21,7 +21,6 @@ const directEnv = {
   managedTokenFetchRetryBaseMs: () => process.env.DIRECT_MANAGED_TOKEN_FETCH_RETRY_BASE_MS,
   managedTokenFetchRetryMaxMs: () => process.env.DIRECT_MANAGED_TOKEN_FETCH_RETRY_MAX_MS,
   managedTokenFetchTimeoutMs: () => process.env.DIRECT_MANAGED_TOKEN_FETCH_TIMEOUT_MS,
-  diagnosticsDir: () => process.env.DIRECT_DIAGNOSTICS_DIR,
   transportEnabled: () => process.env.BEATGALER_DIRECT_TRANSPORT,
   credentialByName: (name) => process.env[name],
 };

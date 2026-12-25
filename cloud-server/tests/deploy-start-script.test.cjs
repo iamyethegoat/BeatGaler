@@ -117,7 +117,7 @@ test('move exige los dos servicios parados y comparte el entorno de drawers', t 
   assert.deepEqual(drawersLines, lines);
 });
 
-test('native, looks y trash usan la credencial del catálogo cuando llega (server.sh start) y, sin ella, la URL de Secrets Manager', t => {
+test('native, looks, trash y moderation usan la credencial del catálogo cuando llega (server.sh start) y, sin ella, la URL de Secrets Manager', t => {
   const bashPath = findBash();
   if (!bashPath) return t.skip('bash (no WSL) no está disponible');
   const script = path.join(__dirname, '..', '..', 'deploy', 'aws', 'beatgaler-start.sh');
@@ -144,7 +144,7 @@ test('native, looks y trash usan la credencial del catálogo cuando llega (serve
     encoding: 'utf8',
     env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, ...(creds ? { CREDENTIALS_DIRECTORY: path.join(dir, 'creds') } : {}) },
   });
-  for (const role of ['looks', 'native', 'trash']) {
+  for (const role of ['looks', 'native', 'trash', 'moderation']) {
     const plain = run(role, false);
     assert.equal(plain.status, 0, plain.stderr);
     assert.doesNotMatch(plain.stderr, /credential absent/);

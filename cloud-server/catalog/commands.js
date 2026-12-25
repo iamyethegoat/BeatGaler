@@ -24,7 +24,7 @@ const history = require('./history');
 const rules = require('./metadata-rules');
 const { TUPLES, SORTS } = require('./queries');
 const facets = require('./facets');
-const { nameKey, assertNameFree } = require('./name-uniqueness');
+const { nameKey, assertNameFree, findNameOwner } = require('./name-uniqueness');
 const { insertDoorInTx } = require('./door-store');
 const { ensureProfileInTx } = require('./profiles');
 const { requireIdempotencyKey } = require('./requests');
@@ -621,6 +621,10 @@ function createCatalogCommands({ pool = null, authority = null, catalogConfig = 
           const want = o.kind === 'BULK_TRASH' ? 'ACTIVE' : 'TRASH';
           if (row.state !== want) { it.result = 'NOT_EXECUTED'; it.detail = `STATE_${row.state}`; notExecuted++; continue; }
           if (o.kind === 'BULK_RESTORE') { const tomb = await client.query('SELECT 1 FROM catalog_tombstones WHERE user_id = $1 AND generation_id = $2 AND beat_id = $3', [uid, gen, row.beat_id]); if (tomb.rows.length) { it.result = 'NOT_EXECUTED'; it.detail = 'PURGE_PENDING'; notExecuted++; continue; } }
+          // Un nombre ocupado deja fuera ese beat, no el lote entero.
+          if (o.kind === 'BULK_RESTORE' && await findNameOwner(client, uid, gen, doc.name, row.beat_id)) {
+            it.result = 'NOT_EXECUTED'; it.detail = 'NAME_TAKEN'; notExecuted++; continue;
+          }
           const version = o.kind === 'BULK_TRASH' ? await trashOne(client, uid, gen, row) : await restoreOne(client, uid, gen, row);
           delta = o.kind === 'BULK_TRASH' ? { active: delta.active - 1, trash: delta.trash + 1 } : { active: delta.active + 1, trash: delta.trash - 1 };
           stateOnly.add(row.beat_id);
