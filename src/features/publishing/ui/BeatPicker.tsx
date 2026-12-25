@@ -1,7 +1,7 @@
 // «Edit selection»: which of the beats brought from the Gallery are published.
 import { useState } from "react";
 import { tempo, type PublisherViewBeat } from "./publisherParts";
-import { Icon } from "./PublisherV3Controls";
+import { Icon } from "./publisherControls";
 import type { PublishPlan } from "./usePublishPlan";
 
 export function BeatPicker({ beats, plan, choose }: {

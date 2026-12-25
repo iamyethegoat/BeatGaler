@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// F1: the one reader of a finger — tap or drag, the speed of a fling, the long press, the screen's edges and the scroll lock.
+// The one reader of a finger — tap or drag, the speed of a fling, the long press, the screen's edges and the scroll lock.
 import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { usePointerGesture, type GestureHandlers } from "../../src/design-system/usePointerGesture";

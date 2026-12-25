@@ -1,4 +1,4 @@
-// Ola 3 (W2) — Transporte del visitante de un enlace: la misma sesión Direct B que el dueño (controlador, Worker de datos, clave temporal propia),
+// Transporte del visitante de un enlace: la misma sesión Direct B que el dueño (controlador, Worker de datos, clave temporal propia),
 // pero con un arriendo VISITOR pedido por `/share/v1` (sin cuenta, cookie ni CSRF) y de solo lectura.
 //  - El arriendo llega ya reservado con `open`: se vincula enseguida, antes del toque. Sin él (servidor ocupado), se pide al pasar la espera.
 //  - Renovación: solo con la pestaña visible o sonando (`active`). Si no, la clave caduca y al volver (o en la siguiente lectura) se abre una

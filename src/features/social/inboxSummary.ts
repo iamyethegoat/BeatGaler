@@ -1,4 +1,4 @@
-// Ola 5 · W1 — the Inbox summary, by conditional polling (§2.8): every 60 s while the tab is visible, every 20 s with the Inbox
+// The Inbox summary, by conditional polling: every 60 s while the tab is visible, every 20 s with the Inbox
 // open, at once when the tab comes back (visible, focus, network), never while it is hidden. ±10 % jitter. A 304 repaints nothing.
 // After an error it waits ×2 each time (up to 5 min) and never less than the Retry-After Galer Cloud asked for.
 // 404 NOT_FOUND means friends are off in this Galer Cloud: polling stops and the features stay "Coming soon".

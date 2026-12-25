@@ -52,7 +52,7 @@ test('read: instantánea de solo lectura, cuarentena antes del contexto y sin es
   assert.deepEqual(db.events.slice(-2), ['COMMIT', 'release']);
 });
 
-test('mutate: lock con era/época, publish/enqueue, biblioteca congelada rechazada salvo continuePurge y round (D13.3)', async () => {
+test('mutate: lock con era/época, publish/enqueue, biblioteca congelada rechazada salvo continuePurge y round', async () => {
   const db = fake();
   assert.deepEqual(await tx(db).mutate('u', H, (t) => [typeof t.publish, typeof t.enqueue]), ['function', 'function']);
   assert.deepEqual(db.events.slice(2, 6), ['BEGIN', 'SET LOCAL statement_timeout = 1000', QUARANTINE, ['lock', { userId: 'u', ...H }]]);
@@ -66,7 +66,7 @@ test('mutate: lock con era/época, publish/enqueue, biblioteca congelada rechaza
   }
 });
 
-test('cuarentena: toda intención falla cerrada antes del lock o del contexto, salvo status (D13.4)', async () => {
+test('cuarentena: toda intención falla cerrada antes del lock o del contexto, salvo status', async () => {
   for (const run of [(t) => t.read('u', assert.fail), (t) => t.deriveWrite('u', assert.fail), (t) => t.mutate('u', H, assert.fail),
     (t) => t.continuePurge('u', H, assert.fail), (t) => t.round('u', H, assert.fail)]) {
     const db = fake({ quarantined: true });
@@ -78,7 +78,7 @@ test('cuarentena: toda intención falla cerrada antes del lock o del contexto, s
   assert.deepEqual(db.events, ['availability', 'connect', SNAPSHOT, 'SET LOCAL statement_timeout = 1000', 'COMMIT', 'release']);
 });
 
-test('servicios: los estados siguen legibles en cuarentena (D13.4) y Shuffle admite una biblioteca congelada (D13.3)', async () => {
+test('servicios: los estados siguen legibles en cuarentena y Shuffle admite una biblioteca congelada', async () => {
   const statusReads = [
     (db) => createCatalogPurge(db).getPurge({ userId: 'u', purgeId: 'p' }),
     (db) => createCatalogOperations({ ...db, resolveAccess: () => ({}) }).getOperation({ userId: 'u', operationId: 'o' }),
@@ -178,7 +178,7 @@ test('publish: contadores en lista blanca y secuencias en orden con la revisión
   assert.ok(db.events.includes('UPDATE catalog_libraries SET revision = revision + 1, active_count = active_count + $2, pending_count = pending_count - $3, updated_at = now() WHERE user_id = $1 RETURNING revision::text AS revision'));
 });
 
-test('D13.5 y D13.8: MAIN usa 5 s en lectura y mutación y bloquea ambas en cuarentena', async () => {
+test('MAIN usa 5 s en lectura y mutación y bloquea ambas en cuarentena', async () => {
   for (const [call, begin] of [
     [(prefix) => prefix.manifest({ userId: 'u' }), SNAPSHOT],
     [(prefix) => prefix.cancelMain({ userId: 'u', ...H, packId: 'pk-12345678' }), 'BEGIN'],
@@ -189,7 +189,7 @@ test('D13.5 y D13.8: MAIN usa 5 s en lectura y mutación y bloquea ambas en cuar
   }
 });
 
-test('D13.8: la Gallery tiene 1 s por sentencia y 2 s en total; al vencer destruye la conexión sin rechazos sin gestionar', async (t) => {
+test('la Gallery tiene 1 s por sentencia y 2 s en total; al vencer destruye la conexión sin rechazos sin gestionar', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const lateFailure of [false, true]) {
     const { promise: started, resolve: start } = Promise.withResolvers();

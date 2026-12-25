@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Ola 2 (BGE1) — doble del puerto Direct B del LAB de navegador: el «Telegram» en memoria (lab-preload.cjs) guarda bytes CIFRADOS; el doble
+// Doble del puerto Direct B del LAB de navegador: el «Telegram» en memoria (scripts/prueba-manual/cloud.cjs) guarda bytes CIFRADOS; el doble
 // cifra al enviar y descifra al leer en la página, con el mismo contrato que el puerto real. Aquí el «Telegram» es un fetch simulado.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLabDirectPort } from "../../src/features/library/catalog/catalogLabDirectPort";

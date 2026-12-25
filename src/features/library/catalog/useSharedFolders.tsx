@@ -1,4 +1,4 @@
-// Ola 6 · folders friends share with me (owner's decisions, 19-dic-2026: only folders are shared; a shared folder sits next to mine,
+// Folders friends share with me (owner's decisions, 19-dic-2026: only folders are shared; a shared folder sits next to mine,
 // marked with its owner's face, and opens to its beats). Same pile card and head as my folders (useGalleryFolders), without anything
 // that is the owner's: no rename, visibility, invite or delete; its menu is Open and Leave.
 //  - The piles come after mine, only in the plain Gallery (no search, tag, «Shared» tag or open folder): there the shared beats never

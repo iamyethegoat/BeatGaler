@@ -7,7 +7,7 @@ import {
   internetImageUrlFromRawEntries,
   isDirectInternetArtworkUrl,
   PINTEREST_CLOSEUP_IMAGE_TYPE,
-} from "../../src/features/dragdrop/browserArtwork";
+} from "../../src/features/artwork/droppedArtwork";
 
 it("Pinterest and Chromium drops keep every usable source of the cover, the file first", async () => {
   const virtualPinterestFile = { name: "pinterest-virtual.jpg", type: "image/jpeg", size: 1234 } as File;

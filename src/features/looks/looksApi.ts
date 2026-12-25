@@ -1,4 +1,4 @@
-// Ola 8: client of /looks/v1, the layered BeatGaler profile picture (cloud-server/looks/api-manifest.json). Nobody uploads a photo: every
+// Client of /looks/v1, the layered BeatGaler profile picture (cloud-server/looks/api-manifest.json). Nobody uploads a photo: every
 // account's picture is a silhouette over a background, with pieces it was given. Writes carry the session's CSRF, like /catalog/v1.
 import { CatalogApiError, createCatalogHttp, type CatalogHttpOptions } from "../library/catalog/catalogHttp";
 

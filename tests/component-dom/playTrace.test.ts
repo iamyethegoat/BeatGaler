@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { observePlayStep, playTrace } from "../../src/features/playback/playTrace";
-globalThis.__BG_DIAG__ = true; // D11: estas pruebas leen las trazas, apagadas por defecto
+globalThis.__BG_DIAG__ = true; // Estas pruebas leen las trazas, apagadas por defecto
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 

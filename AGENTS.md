@@ -22,7 +22,7 @@ Vive en `src/features/publishing/`. Existe solo en las compilaciones que llevan 
 - **Nada sale del navegador hasta que el usuario pulsa publicar.** El único punto de salida es `publishQueue.publish()`.
 - **El permiso de Google no llega nunca a los servidores de BeatGaler** ni se guarda: vive en la memoria de la pestaña (`youtubeAccess.ts`). Del canal solo se recuerda, en el navegador, id, nombre y avatar (`rememberedChannel.ts`).
 - El servidor solo decide **cuántos** vídeos permite el plan (`publishPermits.ts` ↔ `/catalog/v1/publisher/permits`) y guarda los presets de texto. No recibe vídeo, audio ni datos de Google.
-- Capas separadas: plan de publicación (`publishPlan.ts`, sin interfaz), cola (`publishQueue.ts`), motor de vídeo en un Worker (`stillVideoEngine.ts`), subida reanudable (`youtubeUpload.ts`) y presentación (`ui/PublisherV3.tsx`, sin lógica). La lógica nueva va en su capa, no en la presentación.
+- Capas separadas: plan de publicación (`publishPlan.ts`, sin interfaz), cola (`publishQueue.ts`), motor de vídeo en un Worker (`stillVideoEngine.ts`), subida reanudable (`youtubeUpload.ts`) y presentación (`ui/Publisher.tsx`, sin lógica). La lógica nueva va en su capa, no en la presentación.
 - Reintentar no repite trabajo: un vídeo ya generado no se regenera, una subida empezada continúa y un beat publicado no se envía dos veces.
 - En pantallas de teléfono no se abre: avisa de que está disponible en un ordenador.
 - El diseño se aprueba en BeatGaler Studio, que importa estas piezas en vez de copiarlas.

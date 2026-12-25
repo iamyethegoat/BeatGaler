@@ -44,7 +44,7 @@ async function befriend(a, b) {
 test.before(async () => { await applyMigrations(pool); });
 test.after(async () => { await pool.end(); });
 
-test('S1: an ordered pair, one PENDING request per pair, the block trigger and requires_friend on INBOX and COWORK only', async () => {
+test('an ordered pair, one PENDING request per pair, the block trigger and requires_friend on INBOX and COWORK only', async () => {
   const [a, b] = [await user(), await user()].sort();
   await sqlRejects(pool.query('INSERT INTO social_friendships(user_a, user_b) VALUES ($1, $2)', [b, a]), '23514');
   await pool.query(`INSERT INTO social_friend_requests(request_id, from_user_id, to_user_id) VALUES ($1, $2, $3)`, [`fr-${crypto.randomUUID()}`, a, b]);
@@ -59,7 +59,7 @@ test('S1: an ordered pair, one PENDING request per pair, the block trigger and r
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_name = 'social_follows'`)).rows[0].n, 0, 'no followers');
 });
 
-test('S1: a grouped kind needs a group key, a single one has none, and an unknown kind is refused by the foreign key', async () => {
+test('a grouped kind needs a group key, a single one has none, and an unknown kind is refused by the foreign key', async () => {
   const u = await user();
   await pool.query('INSERT INTO social_inbox_state(user_id) VALUES ($1)', [u]);
   const insert = (seq, kind, groupKey) => pool.query(`INSERT INTO social_notifications(user_id, seq, kind, group_key, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 day')`, [u, seq, kind, groupKey]);

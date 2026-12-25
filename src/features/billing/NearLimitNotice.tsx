@@ -1,4 +1,4 @@
-// Ola 8 (owner, 19-dic): a quiet notice when the library is close to its plan's limit of beats, with «Upgrade». It uses the
+// A quiet notice (owner, 19-dic) when the library is close to its plan's limit of beats, with «Upgrade». It uses the
 // Gallery's notice pill (floatingNotice.css, which FloatingNotice brings) and shows once per session; closing it keeps it closed until the next session.
 // The same pill tells a beta tester that the beta is ending, and then that the beta discount is running (owner, 23-dic).
 import { useState } from "react";

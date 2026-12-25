@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 6 · the stars of my own cards (owner's decision, 2026-12-19): clicking a star rates the beat right on its card, through the same
+// The stars of my own cards (owner's decision, 2026-12-19): clicking a star rates the beat right on its card, through the same
 // PATCH /catalog/v1/beats/:id as Edit (expectedVersion of the version shown, an Idempotency-Key per click); clicking the current star
 // clears it. The stars show at once and go back if saving fails; a 409 is never written over (the Gallery reloads and shows what is saved).
 // A click never opens the card or plays it; while selecting, the stars only show and the click selects. The Gallery runs on the doubles.

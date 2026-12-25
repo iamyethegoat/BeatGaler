@@ -147,7 +147,7 @@ test('without a pool with query() everybody is on Free', async () => {
   }
 });
 
-test('D11: catalog quotas follow the plan; an unlimited (or missing) quota is capped at fair use', async () => {
+test('catalog quotas follow the plan; an unlimited (or missing) quota is capped at fair use', async () => {
   const { catalogLimits } = require('../access-runtime');
   const capped = { maxBeats: 5000, youtubePerDay: 30, youtubePerMonth: 300, maxPacks: 50, maxPackBeats: 500 };
   for (const access of [{ quotas: { max_beats: null } }, {}, null]) {

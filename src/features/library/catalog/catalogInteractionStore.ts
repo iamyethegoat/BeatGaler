@@ -1,5 +1,5 @@
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
-// T13 / V07-A — InteractionStore por cuenta (plan B §3; r4 §4 y §6; MATRIZ-V V07 §11–§12; RV4).
+// Selección, órdenes por lotes, facetas y cambio de nombre de tags, por cuenta.
 // Selección GLOBAL server-side: el navegador guarda solo token (selectionId), selectionVersion (CAS), count y flags de los DTO residentes;
 // nunca un Set creciente de IDs. Select All = conjunto READY del query/revisión + defaultSelected=true; individual = default=false +
 // INCLUDE/EXCLUDE_IDS; Shift = INCLUDE_RANGE por extremos beatId (jamás índices de ventana). Cambiar filtros borra la selección con aviso
@@ -123,7 +123,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
 
   // ---- conjuntos READY (preparación visible; una por cuenta) ----
   async function ensureReadySet(query: InteractionQuery, gen: number): Promise<{ setId: string; memberCount: number }> {
-    // Ola 6: the sets are only mine; the «Shared» view selects nothing (it would select my beats with the same search and tags).
+    // The sets are only mine; the «Shared» view selects nothing (it would select my beats with the same search and tags).
     if (query.filters.shared) throw new CatalogApiError(409, "SHARED_NOT_SELECTABLE", "Shared beats can't be selected.", {});
     const created = await commands.createQuerySet(querySetQueryOf(query.filters, query.sort), { id: consumerId, kind: "SELECTION" });
     assertSelection(gen);
@@ -201,7 +201,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
   function toggle(beatId: string, { shiftKey = false, ordinal = null, query, residentIds }: {
     shiftKey?: boolean; ordinal?: number | null; query: InteractionQuery; residentIds?: () => string[]
   }): Promise<void> {
-    if (isSharedKey(beatId)) return Promise.resolve(); // Ola 6: a friend's beat is not in my selection
+    if (isSharedKey(beatId)) return Promise.resolve(); // a friend's beat is not in my selection
     const gen = selectionGeneration; currentQuery = query;
     const before = snapshot.selection;
     const range = shiftKey && before.anchor && before.anchor.beatId !== beatId
@@ -328,7 +328,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     return final;
   }
 
-  // ---- facetas globales (T06) con cache acotado por scope/q/revisión ----
+  // ---- facetas globales con cache acotado por scope/q/revisión ----
   async function loadFacets({ scope = "ACTIVE", q = "", revision, limit }: {
     scope?: CatalogState; q?: string; revision: string; limit?: number;
   }): Promise<CatalogFacetsPage> {

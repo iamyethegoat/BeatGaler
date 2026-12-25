@@ -1,4 +1,4 @@
-// T13 / V07-A — InteractionStore: Select All server-side con count exacto; individual/Shift por extremos (nunca índices de ventana);
+// InteractionStore: Select All server-side con count exacto; individual/Shift por extremos (nunca índices de ventana);
 // seleccionado evictado sigue seleccionado; cambiar filtros borra con aviso solo si había count; sort conserva y reinicia ancla;
 // revisión externa → conflicto y comandos deshabilitados (stale bloquea);
 // bulk desde Drawer con reporte por lote y conflicto tras el lote 2;
@@ -18,7 +18,7 @@ function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}) {
   return { server, store, query, setAccount: (a: string) => { account = a; } };
 }
 
-describe("catalogInteractionStore (V07-A)", () => {
+describe("catalogInteractionStore", () => {
   it("Select All = count exacto del servidor (no windowItems); un seleccionado evictado sigue seleccionado; deseleccionar todo → count 0 sin enumerar IDs", async () => {
     const h = harness({ beats: fakeBeats(600), setReadyAfterPolls: 2 });
     const p = h.store.selectAll(h.query({ includeTags: ["even"] }));

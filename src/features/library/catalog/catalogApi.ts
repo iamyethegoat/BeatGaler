@@ -1,5 +1,5 @@
-// T08 — Cliente tipado de /catalog/v1 (CONTRATO C5, NATIVO r2.1 §3.3, api-manifest.json v2 `delivered`).
-// Solo metadata por HTTP: nunca construye WebGalerCloudTransport ni toca Telegram/INDEX. Las credenciales son la sesión
+// Cliente tipado de /catalog/v1 (las rutas, en cloud-server/catalog/api-manifest.json).
+// Solo metadata por HTTP: nunca toca Telegram. Las credenciales son la sesión
 // Cloud existente (bearer + cookie). Errores estables como CatalogApiError{status, code, detail}; nunca "lista vacía" ante error.
 import { CatalogApiError, createCatalogHttp } from "./catalogHttp";
 
@@ -47,9 +47,9 @@ export interface CatalogBeatDto {
   fileCount: number;
   visibility?: "PUBLIC" | "PRIVATE";
   shared?: boolean;
-  /** Ola 5: a saved copy of someone else's beat. Only the detail says where it came from (`source: null`: the author's account is gone). */
+  /** A saved copy of someone else's beat. Only the detail says where it came from (`source: null`: the author's account is gone). */
   copy?: { savedAt: string; sourceBeatId?: string; source?: { userId: string; handle: string } | null } | null;
-  /** Ola 6 · mixed Gallery (only with Cowork): whose beat it is (null: mine) and the grant an edit of it goes through. A shared item comes
+  /** Mixed Gallery (only with Cowork): whose beat it is (null: mine) and the grant an edit of it goes through. A shared item comes
    *  with `id` = its key in this Gallery (catalogSharedItems) and `ownerBeatId` = the owner's beatId. */
   owner?: CatalogOwnerCard | null;
   grant?: CatalogItemGrant | null;
@@ -74,7 +74,7 @@ export interface CatalogPage {
   nextCursor: string | null;
   previousCursor: string | null;
   resumeCursor: string;
-  /** Ola 6: shared beats I can see (only with Cowork). */
+  /** Shared beats I can see (only with Cowork). */
   totalShared?: number;
 }
 export interface CatalogLegacyPage extends CatalogPage {
@@ -84,8 +84,8 @@ export interface CatalogLegacyPage extends CatalogPage {
   anchorOrdinal: number;
 }
 export interface CatalogFacet { key: string; label: string; count: number; representativeBeatId: string }
-export interface CatalogFacetsPage { items: CatalogFacet[]; startOrdinal: number; totalFacets: number; nextCursor: string | null; revision: string; /** Ola 6 (only with Cowork, scope ACTIVE). */ sharedFacet?: CatalogSharedFacet | null }
-/** Ola 6: the fixed «Shared» tag of the tag bar: how many shared beats I see; its filter is `shared: "only"`. */
+export interface CatalogFacetsPage { items: CatalogFacet[]; startOrdinal: number; totalFacets: number; nextCursor: string | null; revision: string; /** Only with Cowork, scope ACTIVE. */ sharedFacet?: CatalogSharedFacet | null }
+/** The fixed «Shared» tag of the tag bar: how many shared beats I see; its filter is `shared: "only"`. */
 interface CatalogSharedFacet { key: "SHARED"; label: string; count: number; fixed: true }
 
 export interface CatalogQueryFilters {
@@ -94,17 +94,17 @@ export interface CatalogQueryFilters {
   includeTags: readonly string[];
   excludeTags: readonly string[];
   includeMode: CatalogIncludeMode;
-  /** Ola 4: only the beats of this folder (`fo-…`). Absent unless the server has folders. */
+  /** Only the beats of this folder (`fo-…`). Absent unless the server has folders. */
   folder?: string;
-  /** Ola 4: only the beats outside every folder (the Gallery without a search or a tag). Never with `folder`. */
+  /** Only the beats outside every folder (the Gallery without a search or a tag). Never with `folder`. */
   loose?: boolean;
-  /** Ola 6: only the beats friends share with me (the fixed «Shared» tag). Never with `folder` or `loose` (withFolderScope). */
+  /** Only the beats friends share with me (the fixed «Shared» tag). Never with `folder` or `loose` (withFolderScope). */
   shared?: "only";
-  /** Ola 6: with `shared`, only the beats of this grant: the shared folder that is open. */
+  /** With `shared`, only the beats of this grant: the shared folder that is open. */
   grant?: string;
 }
 export interface CatalogListRequest extends Partial<CatalogQueryFilters> {
-  /** Ola 4: only the public (or only the private) beats. */
+  /** Only the public (or only the private) beats. */
   visibility?: "PUBLIC" | "PRIVATE";
   sort?: CatalogSort;
   order?: CatalogOrder;
@@ -182,7 +182,7 @@ export function createCatalogApi(options: CatalogApiOptions = {}) {
       const s = p.toString();
       return request<CatalogFacetsPage>("GET", `/catalog/v1/facets${s ? `?${s}` : ""}`, undefined, signal);
     },
-    // NATIVO r2.1 §3.3: el cliente aprovisiona solo tras un 404, una vez. Ningún otro estado se aprovisiona ni cae a LEGACY.
+    // El cliente aprovisiona solo tras un 404, una vez. Ningún otro estado se aprovisiona.
     async resolveContext(signal?: AbortSignal): Promise<CatalogContextResolution> {
       const classify = (error: unknown): CatalogContextResolution => {
         if (isCatalogApiError(error)) {

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// M3.1b — Caracterización (R3) de la Sesión de importación del catálogo Web («Add beat» → revisión → «Save and finish»). Fija el comportamiento
+// Caracterización de la Sesión de importación del catálogo Web («Add beat» → revisión → «Save and finish»). Fija el comportamiento
 // ACTUAL observado desde fuera: peticiones al Cloud falso (intents/reservas/recibos/commit, cuerpos, claves de idempotencia), envíos y orden
 // frente al Puerto Direct falso, avisos, tarjeta de subida (`pendingCards`/`uploads`), evento de tarjeta ocupada y refrescos (listBeats).
 // No nombra funciones privadas. Etiqueta: FAKES (ni Telegram, ni Cloud, ni PostgreSQL reales). Los fallos conocidos y las diferencias se fijan
-// TAL CUAL (`// COMPORTAMIENTO ACTUAL` / `// FALLO CONOCIDO (Xnn)`).
+// TAL CUAL (`// COMPORTAMIENTO ACTUAL` / `// FALLO CONOCIDO`).
 //  I1 audio con éxito        I2 portada + PROJECT (y WAV)     I3 incierto/bloqueado/agotado: NO se reenvía (C7.8)
 //  I4 rechazo del Cloud      I5 cancelar revisión / sin archivo   I6 dos importaciones seguidas   I7 secuencia visible de la tarjeta
 import { act } from "react";
@@ -71,7 +71,7 @@ describe("I1 · añadir un beat (solo audio) con éxito", () => {
     expect(await save({ ...b, bpm: "140", key: "cm", tags: ["trap"], rating: 4 })).toBeNull(); await settle();
     const creates = opCreates(m); expect(creates).toHaveLength(1);
     expect(creates[0].body).toMatchObject({ kind: "IMPORT", metadata: { name: "Mi beat", bpm: "140", key: "cm", tags: ["trap"], rating: 4 } });
-    expect(creates[0].body.parts).toMatchObject([{ partKey: "MASTER:0", role: "MASTER", filename: "Mi beat.mp3", mime: "audio/mpeg", plainSize: 2048, size: cipherSizeOf(2048) }]); // Ola 2: `size` es el tamaño cifrado (BGE1)
+    expect(creates[0].body.parts).toMatchObject([{ partKey: "MASTER:0", role: "MASTER", filename: "Mi beat.mp3", mime: "audio/mpeg", plainSize: 2048, size: cipherSizeOf(2048) }]); // `size` es el tamaño cifrado (BGE1)
     expect(creates[0].body.parts[0].sha256).toMatch(/^[0-9a-f]{64}$/); expect(creates[0].headers["Idempotency-Key"]).toMatch(/\S{8,}/);
     expect(creates[0].headers["X-Catalog-Era"]).toBe("era-fake"); expect(creates[0].headers["X-Catalog-Epoch"]).toBe("1");
     expect(sig(h.writes(m))).toEqual(["POST /catalog/v1/operations", "POST /catalog/v1/operations/top-N/parts/MASTER:0/send-ticket", "PUT /catalog/v1/operations/top-N/parts/MASTER:0/direct-receipt", "POST /catalog/v1/operations/top-N/commit", "POST /catalog/v1/operations/top-N/commit"]);
@@ -153,7 +153,7 @@ describe("I3 · resultado incierto / bloqueado / agotado: NUNCA se reenvía a ci
     expect(err?.message).toBe(DUP_PENDING); expect(opCreates(m)).toEqual([]); expect(h.server.directSent).toHaveLength(sent); expect(tickets(m)).toEqual([]);
     expect(h.writes(m)).toEqual([]); expect(sc().imports.review?.beat.id).toBe("local_file_otro"); expect(fakeImporter.released).toEqual([b.id]); // el segundo archivo sigue retenido
   });
-  it("C7.8: la identidad de la operación está persistida ANTES de entregar el primer byte al Puerto Direct", async () => {
+  it("la identidad de la operación está persistida ANTES de entregar el primer byte al Puerto Direct", async () => {
     h = await mountEditHarness(); const b = await addForReview("Orden"); const seen: Array<{ pendingAtSend: string[] }> = [];
     const port = h.server.directPort; const orig = port.send.bind(port);
     port.send = (async (...a: Parameters<typeof orig>) => { seen.push({ pendingAtSend: h.services.mutations.pendingOperations().map((r) => `${r.kind}:${r.nameKey}`) }); return orig(...a); }) as typeof port.send;
@@ -232,7 +232,7 @@ describe("I5 · cancelación por el usuario", () => {
   });
 });
 
-describe("X118 · acciones de revisión en la Gallery Web", () => {
+describe("acciones de revisión en la Gallery Web", () => {
   async function clickButton(label: string) {
     const button = Array.from(h.host.querySelectorAll("button")).find((item) => item.textContent?.trim().startsWith(label));
     expect(button, label).toBeDefined();

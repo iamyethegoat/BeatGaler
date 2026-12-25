@@ -1,6 +1,4 @@
-// Único reemplazo de `globalThis.fetch` del cliente (M7.7b). Sustituye los dos parches anteriores
-// (webSession: frontera con credenciales; webCsrfFetchCoordinator: coordinador CSRF) por uno, con una sola bandera.
-// Cadena interna, idéntica a la anterior pero SIN capas de window.fetch apiladas:
+// Único reemplazo de `globalThis.fetch` del cliente, con una sola bandera. Cadena interna:
 //   coordinador CSRF (reintento CSRF_REQUIRED) -> frontera de producción (Web) -> fetch nativo.
 import { createWebCsrfCoordinatedFetch } from "./webCsrfFetchCoordinator";
 import { WEB_CSRF_SESSION_KEY } from "../../lib/webCsrfToken";
@@ -9,7 +7,7 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 type BoundaryWindow = Window & { __beatgalerWebFetchBoundaryInstalled?: boolean };
 
-// X86 (contrato fijado, no corregido): hay DOS clasificadores a propósito.
+// Hay DOS clasificadores a propósito.
 //  - isCsrfCoordinatedRequest (webCsrfFetchCoordinator.isBeatGalerWebApiRequest) resuelve URL relativas y también
 //    cubre http://127.0.0.1: esas peticiones reciben CSRF.
 //  - isProductionApiBoundaryRequest solo acepta URL absolutas `<origin>/beatgaler-api[/...]`: solo ellas reciben

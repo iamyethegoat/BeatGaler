@@ -1,4 +1,4 @@
-// Ola 3 (W2) — Archivos del visitante de un enlace: concesiones de `/share/v1/access` (la precarga de `open` incluida) y bytes en claro leídos
+// Archivos del visitante de un enlace: concesiones de `/share/v1/access` (la precarga de `open` incluida) y bytes en claro leídos
 // por su sesión (shareTransport). En memoria: aquí no se guarda nada en disco; la clave se importa como CryptoKey no exportable y la
 // cadena base64url se descarta con la respuesta.
 //  - Concesiones: una por (beat, ranura), vigentes hasta poco antes de su TTL; las pedidas en el mismo turno van juntas (≤ 24 por petición).

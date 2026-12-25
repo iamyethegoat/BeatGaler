@@ -1,4 +1,4 @@
-// Ola 6 · W1 — client of a beat's version history (/catalog/v1/beats/:id/history; ADR-0009, api-manifest v21). Only the owner, on
+// Client of a beat's version history (/catalog/v1/beats/:id/history; ADR-0009, api-manifest v21). Only the owner, on
 // their own library: the session picks it. Surface for the UI slices:
 //  - list(beatId, {cursor, limit})            → {currentVersion, currentActor, items, next}: newest first; versions may skip numbers.
 //  - get(beatId, historyId)                   → one earlier state: its metadata and the files it had.

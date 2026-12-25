@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// «Choose MP3 or WAV» (carrera focus/change) y arrastrar y soltar MP3/WAV en la Gallery POSTGRES.
+// «Choose MP3 or WAV» (carrera focus/change) y arrastrar y soltar MP3/WAV en la Gallery.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

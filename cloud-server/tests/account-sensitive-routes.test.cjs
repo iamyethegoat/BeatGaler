@@ -143,7 +143,7 @@ async function oauthApp(t) {
     delayAck: () => { lostAck = true; }, pauseDelivery: wait => { gate = wait; } };
 }
 
-test('H3: disconnect without recent reauth has no command or revocation effect', async t => {
+test('disconnect without recent reauth has no command or revocation effect', async t => {
   const effects = [];
   const server = await listen(createAccountOAuthRoutes({
     ...testGuards({ resolveActor: async () => ({ userId: 'owner', sessionHash: 'live-session' }) }),
@@ -189,7 +189,7 @@ test('same host and per-flow cookie are required for callback and poll', async t
   assert.deepEqual(app.effects, ['exchange', 'candidate', 'reserve', 'vault', 'complete', 'commit', 'confirm']);
 });
 
-test('H3: a callback refusal becomes final without completing an account', async t => {
+test('a callback refusal becomes final without completing an account', async t => {
   const app = await oauthApp(t);
   for (const [phase, status] of [['exchange', 400], ['identity', 400], ['candidate', 503], ['reserve', 400], ['prepare', 503], ['vault', 503]]) {
     app.failAt(phase);
@@ -233,7 +233,7 @@ test('a temporary poll failure releases the ticket for the original browser', as
   assert.equal((await app.poll(flow)).body.linked, false);
 });
 
-test('D8 Web can start and poll without supplying an installation and only its session receives the permit', async t => {
+test('Web can start and poll without supplying an installation and only its session receives the permit', async t => {
   const app = await oauthApp(t);
   const owner = { ...browser, authorization: 'owner' };
   const started = await app.request('/auth/oauth/start', { headers: owner, body: { purpose: 'reauth', provider: 'google' } });
@@ -311,7 +311,7 @@ test('expiration after admission and during COMMIT ACK preserves the final resul
   assert.equal(app.effects.includes('commit'), true);
 });
 
-test('H5: an active factor returns 409 and malformed credentials precede objective quota', async t => {
+test('an active factor returns 409 and malformed credentials precede objective quota', async t => {
   const steps = [];
   let denied;
   let signedIn = true;
@@ -345,7 +345,7 @@ test('H5: an active factor returns 409 and malformed credentials precede objecti
   assert.deepEqual(steps, ['ip']);
 });
 
-test('H5: a setup from another session cannot replace the TOTP factor or its recovery codes', async t => {
+test('a setup from another session cannot replace the TOTP factor or its recovery codes', async t => {
   const f = mfaFixture();
   const server = await listen(createAccountMfaRoutes({
     ...testGuards({ resolveActor: async req => req.get('authorization') === 'other' ? otherMfaActor : mfaActor }),

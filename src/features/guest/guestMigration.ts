@@ -1,7 +1,7 @@
 // Brings the guest's beats into the account they just entered, through the normal import. Each beat is independent
 // and is forgotten from the guest box only once its import is confirmed; anything else leaves it there for a later
 // try with the same key, so a beat is never imported twice (see importBeat's `resume`). Every try of one import
-// encrypts its files with the same keys, kept with the beat before the import starts (D11).
+// encrypts its files with the same keys, kept with the beat before the import starts.
 import { codeOf } from "../../lib/errorCode";
 import type { ImportResume, TransferFiles, TransferOutcome } from "../library/catalog/catalogMutations";
 import type { SlotKey } from "../library/catalog/catalogTransfer";

@@ -63,7 +63,7 @@ function cookiesOf(response) {
   return jar;
 }
 
-test('golden §2.5 on the real server.js with the injected memory port', { timeout: 180_000 }, async () => {
+test('golden on the real server.js with the injected memory port', { timeout: 180_000 }, async () => {
   await withCloud(async (app, request, memory) => {
     const { quotas } = memory;
     const call = (url, { body, headers = {} } = {}) => request('POST', url, { rawWeb: true, body, headers: { ...web, ...headers } });

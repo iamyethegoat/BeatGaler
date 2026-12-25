@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Ola 3 · W5: el ZIP sin compresión de «Download all» — CRC-32 estándar, entradas en orden con sus nombres UTF-8, y un archivo que un
+// El ZIP sin compresión de «Download all» — CRC-32 estándar, entradas en orden con sus nombres UTF-8, y un archivo que un
 // descompresor reconoce (directorio central y fin de directorio coherentes).
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";

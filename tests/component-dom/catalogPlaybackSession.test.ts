@@ -1,5 +1,5 @@
 // @vitest-environment node
-// T14 / V06 — Sesión musical: I2 (cola prioritaria en Next/ended; Previous con la canción pasada del 5 % hace seek(0) sin consumir; filtros/sort no
+// Sesión musical: orden de lo que suena (cola prioritaria en Next/ended; Previous con la canción pasada del 5 % hace seek(0) sin consumir; filtros/sort no
 // tocan el audio actual; currentBeat fuera del query → primero/último; query vacío no interrumpe), Shuffle sin RNG en cliente con ronda del
 // servidor (sin repetición, retry del mismo comando tras fallo de transporte, play directo consume, ronda completa/repeat, filtros → ronda
 // nueva, revisión → reconstrucción preservando consumidos), fuente arrendada con refcount `player` (la evicción del grid no la libera),
@@ -33,8 +33,8 @@ function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}) {
   return { server, session, media, query, released, seeks, setFetchFail: (v: boolean) => { fetchFail = v; }, fetchCalls: () => fetchCalls, setAccount: (a: string) => { account = a; } };
 }
 
-describe("catalogPlaybackSession (V06)", () => {
-  it("I2 secuencial: Next/Previous por el orden del conjunto; fuera del query → primero/último; bordes; cola prioritaria; Previous pasado el 5 % hace seek(0) sin consumir cola", async () => {
+describe("catalogPlaybackSession", () => {
+  it("secuencial: Next/Previous por el orden del conjunto; fuera del query → primero/último; bordes; cola prioritaria; Previous pasado el 5 % hace seek(0) sin consumir cola", async () => {
     const h = harness();
     await h.session.setQuery(h.query());
     await h.session.play({ beatId: "g3", version: "1", fileId: null });

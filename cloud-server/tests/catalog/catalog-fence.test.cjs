@@ -23,7 +23,7 @@ function listen(router) { const app = express(); app.use(express.json()); app.us
 function raw(port, method, p, { headers = {}, body = null } = {}) { return new Promise((resolve, reject) => { const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => resolve({ status: res.statusCode, body: d ? JSON.parse(d) : null })); }); req.on('error', reject); if (body) req.write(JSON.stringify(body)); req.end(); }); }
 const anyAsync = () => new Proxy({}, { get: () => async () => ({}) });
 
-test('montaje completo: con operations+direct+playback+media+purge inyectados, las rutas T09/Direct B/T14/T15 responden (no 501); sin autoridad → 503 NOT_MOUNTED en todo /catalog/v1', async () => {
+test('montaje completo: con operations+direct+playback+media+purge inyectados, las rutas de operaciones, Direct B, reproducción, medios y purga responden (no 501); sin autoridad → 503 NOT_MOUNTED en todo /catalog/v1', async () => {
   const calls = [];
   const router = createCatalogRouter({
     getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }),

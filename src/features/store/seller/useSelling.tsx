@@ -1,4 +1,4 @@
-// Ola 7: everything the producer's side of the store adds to the Gallery — Settings → Selling, «For sale» in Edit and «Sell» on a
+// Everything the producer's side of the store adds to the Gallery — Settings → Selling, «For sale» in Edit and «Sell» on a
 // selection — in one hook for the shell. With the store off (no `/store/v1` on the server) it gives nothing and nothing is drawn.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Beat } from "../../../types";

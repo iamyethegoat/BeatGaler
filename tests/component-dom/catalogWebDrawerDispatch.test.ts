@@ -8,7 +8,7 @@ function handlers() {
   return { review: vi.fn(async () => {}), edit: vi.fn(async () => {}), bulk: vi.fn() };
 }
 
-describe("dispatchWebDrawerSave (M3.2b)", () => {
+describe("dispatchWebDrawerSave", () => {
   it("envía la revisión de importación solo al guardado de revisión, con su progreso", async () => {
     const h = handlers();
     const onProgress = vi.fn();

@@ -29,28 +29,28 @@ test('todo apagado: arranca y la línea de estado refleja native=not-mounted gat
   assert.equal(r.catalogLine, OFF_LINE);
 });
 
-test('G-b: Direct en producción sin G2 ni riesgo aceptado -> STOP-GATE y no arranca', async () => {
+test('Direct en producción sin G2 ni riesgo aceptado -> STOP-GATE y no arranca', async () => {
   assertRefused(await bootCloud({ ...PROD, ...DIRECT }), GATE_B);
 });
 
-test('G-b: BEATGALER_CATALOG_G2_APPROVED=true en producción deja pasar la compuerta', async () => {
+test('BEATGALER_CATALOG_G2_APPROVED=true en producción deja pasar la compuerta', async () => {
   const r = await bootCloud({ ...PROD, ...DIRECT, BEATGALER_CATALOG_G2_APPROVED: 'true' });
   assert.equal(r.failureMessage, null, r.output.slice(-1500));
   assert.equal(r.listening, true);
   assert.equal(r.catalogLine, OFF_LINE);
 });
 
-test('G-b: Direct sin producción no exige G2', async () => {
+test('Direct sin producción no exige G2', async () => {
   const r = await bootCloud({ ...DIRECT });
   assert.equal(r.failureMessage, null, r.output.slice(-1500));
   assert.equal(r.listening, true);
 });
 
-test('G-b: producción con la marca G2 distinta de "true" sigue cerrada', async () => {
+test('producción con la marca G2 distinta de "true" sigue cerrada', async () => {
   assertRefused(await bootCloud({ ...PROD, ...DIRECT, BEATGALER_CATALOG_G2_APPROVED: 'yes' }), GATE_B);
 });
 
-test('G-b: producción sin el flag Direct arranca sin G2', async () => {
+test('producción sin el flag Direct arranca sin G2', async () => {
   const r = await bootCloud({ ...PROD });
   assert.equal(r.failureMessage, null, r.output.slice(-1500));
   assert.equal(r.listening, true);
@@ -64,12 +64,12 @@ test('G-a sin PostgreSQL: se evalúa antes que G-b (el riesgo aceptado no abre l
   assertRefused(await bootCloud({ ...PROD, ...DIRECT, BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED: 'true' }), GATE_A_NO_PG);
 });
 
-test('G-c: gateway real en producción sin G2 ni riesgo aceptado -> STOP-GATE (guarda propia del gateway)', async () => {
+test('gateway real en producción sin G2 ni riesgo aceptado -> STOP-GATE (guarda propia del gateway)', async () => {
   // Sin PG la guarda del gateway ocurre antes de exigir PostgreSQL; el mensaje fija cuál responde hoy.
   assertRefused(await bootCloud({ ...PROD, BEATGALER_CATALOG_GATEWAY_ENABLED: 'true' }), GATE_GW_PROD);
 });
 
-test('G-c: gateway encendido fuera de producción sin PG -> STOP-ENV (nunca se monta sin plano PostgreSQL)', async () => {
+test('gateway encendido fuera de producción sin PG -> STOP-ENV (nunca se monta sin plano PostgreSQL)', async () => {
   assertRefused(await bootCloud({ BEATGALER_CATALOG_GATEWAY_ENABLED: 'true' }),
     'STOP-ENV: the catalog gateway requires the PostgreSQL control plane');
 });

@@ -1,4 +1,4 @@
-// E75 — MAIN de prefijos de audio (Documento Maestro §7.3; decisiones del propietario 2026-11-18).
+// MAIN de prefijos de audio (decisiones del propietario 2026-11-18).
 //  - Un único MAIN vigente por biblioteca. Lo CONSTRUYE Y SUBE EL NAVEGADOR por Direct B; el Cloud solo coordina metadatos en PostgreSQL
 //    (manifiesto, ticket con la identidad del envío, publicación con compare-and-swap) y jamás ve bytes de audio ni del documento.
 //  - Subidas normales: el prefijo se guarda en IndexedDB al preparar el archivo; no se publica nada por beat.
@@ -7,7 +7,7 @@
 //  - Dispositivo con la caché vacía: una lectura del MAIN restaura los prefijos; lo que el MAIN no cubre se reproduce por streaming normal.
 //    MAIN es una optimización: sin él, desactualizado o ilegible, la reproducción no cambia.
 //  - Prioridad baja: lecturas secuenciales, cesión al bucle de eventos, cancelable; nunca bloquea Gallery, Playbar ni las subidas.
-//  - Ola 2 (D9): el MAIN es un objeto BGE1 más, con su propia clave nueva en cada construcción; su caché y sus entradas son datos en claro
+//  - El MAIN es un objeto BGE1 más, con su propia clave nueva en cada construcción; su caché y sus entradas son datos en claro
 //    (desplazamientos y tamaños del documento en claro). Leerlo descifra en el Worker; un MAIN que no es el del catálogo o no pasa BGE1 no se
 //    vuelve a leer en esa pasada.
 import { CatalogApiError } from "./catalogApi";
@@ -155,7 +155,7 @@ export async function rebuildMain({ account, api, cache, direct, signal, manifes
     const doc = encodeMainPack({ packId: id, generationId: m.generationId, prefixBytes: m.prefixBytes, items });
     const plain = new Blob(doc.parts as BlobPart[], { type: "application/octet-stream" });
     out.entries = doc.entries.length; out.sizeBytes = doc.size;
-    // 4) cifrado (D9): clave nueva para este MAIN. Se cifra una vez en su propio Worker solo para conocer el tamaño y el SHA-256 de lo cifrado,
+    // 4) cifrado: clave nueva para este MAIN. Se cifra una vez en su propio Worker solo para conocer el tamaño y el SHA-256 de lo cifrado,
     //    que el ticket fija con la clave; al enviar, el Worker de transporte compara cada parte en claro con esta pasada antes de cifrarla y el
     //    SHA de lo cifrado antes de publicar el mensaje.
     const fresh = generateFileKey();

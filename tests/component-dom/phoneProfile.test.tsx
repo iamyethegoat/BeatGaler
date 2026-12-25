@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// F5: on a phone Settings is the profile page (index → pushed pages); Escape closes only the top page; the audio picker takes several files.
+// On a phone Settings is the profile page (index → pushed pages); Escape closes only the top page; the audio picker takes several files.
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 

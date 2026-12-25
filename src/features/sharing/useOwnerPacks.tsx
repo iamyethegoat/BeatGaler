@@ -1,4 +1,4 @@
-// The owner's Quick Packs in the Gallery (contract §4.3): the row above the grid (also while searching; not in a folder), the
+// The owner's Quick Packs in the Gallery: the row above the grid (also while searching; not in a folder), the
 // pack's page at /gallery?pack=<packId> (it survives a reload; Back returns to the Gallery) and «Add beats», the Gallery
 // in Select with a single action in the dock. Without the server's sharing capability (`api` null) there is none of it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -62,7 +62,7 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
 
   const now = Date.now();
   const rowPacks = api && shares && !hidden && !adding && !onPage
-    // D5: an expired pack is gone, also between two reads of the shares.
+    // An expired pack is gone, also between two reads of the shares.
     ? shares.packs.filter((pack) => !pack.expiresAt || Date.parse(pack.expiresAt) > now).slice(0, ROW_MAX) : [];
   const ids = [...rowPacks.flatMap(packCoverIds), ...(onPage && view.pack ? view.pack.beats.map((beat) => beat.beatId) : [])];
   const key = ids.join("\n");

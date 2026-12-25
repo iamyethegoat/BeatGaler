@@ -1,5 +1,5 @@
 // Joins the gallery with the Publisher: the beats chosen there, the library's presets and the queue that generates
-// and uploads. Loaded only in a development build (publisherSwitch) until the Publisher is released.
+// and uploads. In production too: it is downloaded when it is opened, in any build that names its Google client (publisherSwitch).
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { Beat } from "../../types";
@@ -14,7 +14,7 @@ import { rememberedChannel } from "./rememberedChannel";
 import { loadPublisherSources, type PublisherCatalogPorts } from "./publisherSources";
 import { renderStillBeatVideo } from "./stillVideoEngine";
 import type { PublisherViewBeat } from "./ui/publisherParts";
-import PublisherV3, { type PublisherV3Props } from "./ui/PublisherV3";
+import Publisher, { type PublisherProps } from "./ui/Publisher";
 import { connectYouTube, prepareYouTubeAccess, revokeYouTube } from "./youtubeAccess";
 import { createYouTubeUpload } from "./youtubeUpload";
 
@@ -90,7 +90,7 @@ export default function PublisherPanel({ beats, accountId, catalog, onSeePlans, 
   return queue && createPortal(<Connected queue={queue} permits={permits} beats={shown} username={username} presets={presets} presetError={presetError} onPresets={keepPresets} publishedBefore={publishedBefore} onSeePlans={onSeePlans} hidden={hidden} onClose={onClose} />, document.body);
 }
 
-type ViewProps = Pick<PublisherV3Props, "beats" | "username" | "presets" | "presetError" | "onPresets" | "publishedBefore" | "onSeePlans" | "hidden" | "onClose">;
+type ViewProps = Pick<PublisherProps, "beats" | "username" | "presets" | "presetError" | "onPresets" | "publishedBefore" | "onSeePlans" | "hidden" | "onClose">;
 function Connected({ queue, permits, ...view }: ViewProps & { queue: PublishQueue; permits: ReturnType<typeof createPublishPermits> }) {
   const state = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -104,7 +104,7 @@ function Connected({ queue, permits, ...view }: ViewProps & { queue: PublishQueu
     await queue.publish(items);
   };
   return (
-    <PublisherV3 {...view} queue={state} planRefusal={refusal}
+    <Publisher {...view} queue={state} planRefusal={refusal}
       onConnect={() => void queue.connect()} onDisconnect={() => void queue.disconnect()}
       onPublish={(items) => void publish(items)} onCancel={queue.cancel} />
   );

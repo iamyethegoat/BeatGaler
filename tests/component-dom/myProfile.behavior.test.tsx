@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// «My profile» (owner, 23-dic; DISENO-OLA4 §2.2/§2.8, D8): one window for the picture and its pieces, the name as Discord shows
+// «My profile» (owner, 23-dic): one window for the picture and its pieces, the name as Discord shows
 // it (the 4 numbers are the account's and are never written), the line, inviting and the way to the public gallery, with one
 // Save that shows only once something changed; the row in Settings → Account opens it. The @ is checked while it is written,
 // is written with its precondition (If-None-Match: * the first time, If-Match W/"p-<v>" afterwards) and every refusal of the
@@ -18,7 +18,7 @@ import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp"
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
-import { json, ola4Server, profileOf } from "../helpers/ola4FakeServer";
+import { json, foldersProfileServer, profileOf } from "../helpers/foldersProfileFakeServer";
 import { bringGalleryPieces } from "../helpers/galleryPieces";
 
 beforeAll(bringGalleryPieces, 30_000);
@@ -74,9 +74,9 @@ function fakeLook(over: Partial<LooksMe> = {}) {
 }
 
 /** The window alone, over the double of the server. */
-function mountWindow({ profile = profileOf() as Profile | null, suggestion = "purp4821", xConnected = false, look = null as MyProfileLook | null, server = {} as Parameters<typeof ola4Server>[1] } = {}) {
-  const ola4 = ola4Server(undefined, { profile, suggestion, ...server });
-  const api = createMyProfileApi({ fetchImpl: ola4.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
+function mountWindow({ profile = profileOf() as Profile | null, suggestion = "purp4821", xConnected = false, look = null as MyProfileLook | null, server = {} as Parameters<typeof foldersProfileServer>[1] } = {}) {
+  const fakeServer = foldersProfileServer(undefined, { profile, suggestion, ...server });
+  const api = createMyProfileApi({ fetchImpl: fakeServer.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
   const ports = { onProfileSaved: vi.fn(), onSaved: vi.fn(), onStale: vi.fn(), onConnectX: vi.fn(), onOpenGallery: vi.fn(), onClose: vi.fn() };
   const el = mount(<div className="bg-root"><MyProfile api={api} read={{ profile, suggestion }} look={look} xConnected={xConnected} {...ports} /></div>);
   // The name and the line are written where they show.
@@ -85,9 +85,9 @@ function mountWindow({ profile = profileOf() as Profile | null, suggestion = "pu
   const unsaved = () => [...el.querySelectorAll('[aria-label="Not saved"]')].map((mark) => mark.parentElement!.className);
   const hint = () => el.querySelector<HTMLElement>("p.bgmp-hint")!;
   const save = () => byText("Save", el);
-  const checks = () => ola4.of("GET", "/me/profile/handle-check");
-  const puts = () => ola4.of("PUT", "/me/profile");
-  return { el, ola4, ports, name, line, unsaved, hint, save, checks, puts, said: () => el.querySelector('.bgmp-foot > .bgo-error')?.textContent };
+  const checks = () => fakeServer.of("GET", "/me/profile/handle-check");
+  const puts = () => fakeServer.of("PUT", "/me/profile");
+  return { el, fakeServer, ports, name, line, unsaved, hint, save, checks, puts, said: () => el.querySelector('.bgmp-foot > .bgo-error')?.textContent };
 }
 
 describe("My profile", () => {
@@ -103,7 +103,7 @@ describe("My profile", () => {
     expect(o.line().value).toBe("Producer · Mexico City");
     // «Save» has its place from the start, off until something changes.
     expect(o.save()!.disabled).toBe(true);
-    expect(o.ola4.calls).toEqual([]);
+    expect(o.fakeServer.calls).toEqual([]);
     expect(handleParts("purp4821")).toEqual({ name: "purp", digits: "4821" });
     expect(handleParts("purp")).toEqual({ name: "purp", digits: "" });
   });
@@ -288,8 +288,8 @@ describe("My profile", () => {
 
   it("the account's plan is a small tag by the name, with «Beta tester» for one; without a known plan there is none", () => {
     const tags = (plan?: { label: string | null; betaTester?: boolean }) => {
-      const ola4 = ola4Server(undefined, { profile: profileOf(), suggestion: "purp4821" });
-      const api = createMyProfileApi({ fetchImpl: ola4.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
+      const fakeServer = foldersProfileServer(undefined, { profile: profileOf(), suggestion: "purp4821" });
+      const api = createMyProfileApi({ fetchImpl: fakeServer.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
       const el = mount(<MyProfile api={api} read={{ profile: profileOf(), suggestion: "purp4821" }} plan={plan} xConnected={false} onProfileSaved={vi.fn()} onSaved={vi.fn()} onStale={vi.fn()} onOpenGallery={vi.fn()} onClose={vi.fn()} />);
       return [...el.querySelectorAll(".bgmp-id .bg-chip")].map((chip) => chip.textContent);
     };
@@ -395,14 +395,14 @@ describe("the owner's public page", () => {
 async function mountGallery({ profile, looks = false }: { profile: boolean; /** The server has pictures too: the account has one, with invites. */ looks?: boolean }) {
   installDomPolyfills();
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(4) });
-  const ola4 = ola4Server(catalog.fetchImpl, { profile: profileOf() });
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => new URL(String(input)).pathname.includes("/looks/v1/") ? json(200, looksMe()) : ola4.fetchImpl(input, init)) as typeof fetch;
+  const fakeServer = foldersProfileServer(catalog.fetchImpl, { profile: profileOf() });
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => new URL(String(input)).pathname.includes("/looks/v1/") ? json(200, looksMe()) : fakeServer.fetchImpl(input, init)) as typeof fetch;
   const services = createCatalogServices({ api: createCatalogFakeApi({ n: 4 }) as never, accountId: "u1", fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
     context: { authority_era: "e1", authority_epoch: "1", capabilities: profile ? { profile: true, ...(looks ? { looks: true } : {}) } : {} } });
   const el = mount(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ authority_era: "e1", authority_epoch: "1", revision: "1" }} viewportHeightFallback={800} /></div>);
   await flush(10);
   const openSettings = async () => { press(el.querySelector('button[aria-label="Account"]')); press(menuItem("Settings")); await flush(6); };
-  return { el, ola4, openSettings, teardown: () => act(async () => { await services.teardown(); }) };
+  return { el, fakeServer, openSettings, teardown: () => act(async () => { await services.teardown(); }) };
 }
 
 describe("Settings → Account follows the server's profile capability", () => {
@@ -413,13 +413,13 @@ describe("Settings → Account follows the server's profile capability", () => {
     press(menuItem("Settings")); await flush(6);
     expect(document.querySelector(".bgst")).not.toBeNull();
     expect(byText("My profile")).toBeUndefined();
-    expect(g.ola4.calls).toEqual([]);
+    expect(g.fakeServer.calls).toEqual([]);
     await g.teardown();
   });
 
   it("on: the row shows the link; «My profile» opens the window in place of Settings and a save comes back to the row", async () => {
     const g = await mountGallery({ profile: true });
-    expect(g.ola4.of("GET", "/me/profile").length).toBe(1);
+    expect(g.fakeServer.of("GET", "/me/profile").length).toBe(1);
     await g.openSettings();
     const row = [...document.querySelectorAll<HTMLElement>(".bgst .bg-row")].find((item) => item.textContent?.includes("beatgaler.com/purp4821"))!;
     expect(row.querySelector("b")!.textContent).toBe("Profile");
@@ -436,7 +436,7 @@ describe("Settings → Account follows the server's profile capability", () => {
     expect(shownAt(dialog("My profile")!)).toBe("@mika4821");
     expect(byText("Save", dialog("My profile")!)!.disabled).toBe(true);
     expect(dialog("My profile")!.querySelector('[aria-label="Not saved"]')).toBeNull();
-    expect(g.ola4.of("PUT", "/me/profile")[0].headers["If-Match"]).toBe('W/"p-3"');
+    expect(g.fakeServer.of("PUT", "/me/profile")[0].headers["If-Match"]).toBe('W/"p-3"');
     press(dialog("My profile")!.querySelector(".bg-object-close"));
     await g.openSettings();
     expect(document.querySelector(".bgst")!.textContent).toContain("beatgaler.com/mika4821");

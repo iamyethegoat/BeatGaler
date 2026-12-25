@@ -124,7 +124,7 @@ function spyConsole() {
   return { lines, restore: () => Object.assign(console, saved) };
 }
 
-test('S7: PATCH del invitado comparte CAS, protege la portada anterior y deduplica después de autorizar', () => withDb(async (pool) => {
+test('PATCH del invitado comparte CAS, protege la portada anterior y deduplica después de autorizar', () => withDb(async (pool) => {
   const owner = await nativeLibrary(pool);
   const guest = await nativeLibrary(pool);
   const otherGuest = await nativeLibrary(pool);
@@ -584,7 +584,7 @@ test('INBOX: atomic notice and door, replay, lost friendship and renewed friends
 }));
 
 // ---------- transferencias de un colaborador (Cowork) ----------
-test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del dueño, C7.8, portada retirada con el reemplazo, caída tras el envío, conflicto de versión, plan del dueño y permiso retirado', () => withDb(async (pool) => {
+test('Cowork REPLACE: sesión y bot del colaborador sobre la operación del dueño, C7.8, portada retirada con el reemplazo, caída tras el envío, conflicto de versión, plan del dueño y permiso retirado', () => withDb(async (pool) => {
   const { keyedIntent, TEST_SESSION, DRAWER_CHAT } = require('../helpers/catalog-file-keys.cjs');
   const { createCatalogDirect } = require('../../catalog/direct.js');
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool); const B = await nativeLibrary(pool);

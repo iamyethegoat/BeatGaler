@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// F1: on a phone everything Overlay opens is a sheet pulled down from its top edge, and PushPage is a page with a way back.
+// On a phone everything Overlay opens is a sheet pulled down from its top edge, and PushPage is a page with a way back.
 // Both tell the root they are open (the Gallery steps back) and leave with their own movement. On a computer none of it exists.
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";

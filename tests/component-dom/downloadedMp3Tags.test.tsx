@@ -1,4 +1,4 @@
-// E82: regresiones de la prueba del propietario — logo giratorio en avisos de progreso, estrellas distinguibles por forma y ID3 en MP3 descargados.
+// Regresiones de la prueba del propietario — logo giratorio en avisos de progreso, estrellas distinguibles por forma y ID3 en MP3 descargados.
 import { describe, expect, it } from "vitest";
 import { readBlobAsArrayBuffer, withBeatGalerId3 } from "../../src/features/audio/mp3Metadata";
 import { downloadBeatFiles } from "../../src/features/library/catalog/catalogDownloads";
@@ -9,7 +9,7 @@ const file = (role: string, over: Partial<CatalogBeatFile> = {}): CatalogBeatFil
 const bytes = async (b: Blob) => new Uint8Array(await readBlobAsArrayBuffer(b));
 const text = (u: Uint8Array) => Array.from(u).filter((c) => c > 0 && c < 0xfe).map((c) => String.fromCharCode(c)).join("");
 
-describe("E82 descarga de MP3 con metadatos", () => {
+describe("descarga de MP3 con metadatos", () => {
   const audio = new Blob([new Uint8Array([0xff, 0xfb, 0x90, 0x00, 1, 2, 3])], { type: "audio/mpeg" });
   it("antepone un ID3v2.3 con título, BPM, tonalidad, tags, rating y portada; el audio queda intacto", async () => {
     const out = await withBeatGalerId3(audio, { metadata: { name: "Mi Beat", bpm: "140", key: "A minor", tags: ["trap", "dark"], rating: 4 }, artwork: async () => ({ mimeType: "image/png", bytes: new Uint8Array([1, 2, 3, 4]) }) });

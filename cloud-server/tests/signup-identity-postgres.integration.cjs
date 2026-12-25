@@ -95,7 +95,7 @@ async function fixture(t, { derive = derivePassword, signupDerive = derivePasswo
   return { pool, rows, signup, outbox, openMail, post, accounts: port.accounts, sessions, admissions, seedUser };
 }
 
-test('corte N5: misma clave recupera, otra clave preserva filas con y sin cuota, y el límite de códigos sobrevive a cada reto', async t => {
+test('misma clave recupera, otra clave preserva filas con y sin cuota, y el límite de códigos sobrevive a cada reto', async t => {
   const f = await fixture(t);
   const email = 'cut-' + randomUUID() + '@example.test';
   const body = { email, username_base: 'cut_member', password: original };
@@ -241,7 +241,7 @@ test('claim y finish exigen prueba de buzón además del ID, la continuación y 
     sessionHash: '2'.repeat(64), sessionExpiresAt: Date.now() + 60000 }), code('SIGNUP_CONCESSION_LOST'));
 });
 
-test('X137: el registro espera la clave natural de email que está usando otro escritor', async t => {
+test('el registro espera la clave natural de email que está usando otro escritor', async t => {
   const f = await fixture(t);
   const account = await f.seedUser('winner', original);
   const email = 'contended-' + randomUUID() + '@example.test';
@@ -270,7 +270,7 @@ test('X137: el registro espera la clave natural de email que está usando otro e
   }
 });
 
-test('H9: la reapertura conserva el ID y bloquea el trabajo y la continuación de la concesión anterior', async t => {
+test('la reapertura conserva el ID y bloquea el trabajo y la continuación de la concesión anterior', async t => {
   const f = await fixture(t);
   const body = { email: 'reopen-' + randomUUID() + '@example.test', username_base: 'reopen_member', password: original };
   const first = await f.post('/auth/register', body);
@@ -296,7 +296,7 @@ test('H9: la reapertura conserva el ID y bloquea el trabajo y la continuación d
   assert.deepEqual(await f.signup(id), fresh);
 });
 
-test('H8: terminar el alta y confirmar el cambio de email disputan la misma dirección', async t => {
+test('terminar el alta y confirmar el cambio de email disputan la misma dirección', async t => {
   const f = await fixture(t);
   const holder = await f.seedUser('holder', original);
   const candidate = await f.accounts.loginCandidate(holder.email);
@@ -337,7 +337,7 @@ test('H8: terminar el alta y confirmar el cambio de email disputan la misma dire
   }
 });
 
-test('H1/H2/H6/H7: el reset fija la primera clave y reemplaza las anteriores sin aceptar un cambio detenido', async t => {
+test('el reset fija la primera clave y reemplaza las anteriores sin aceptar un cambio detenido', async t => {
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   const resetEntered = Promise.withResolvers();
@@ -388,7 +388,7 @@ test('H1/H2/H6/H7: el reset fija la primera clave y reemplaza las anteriores sin
   assert.equal((await login(member, 'second-reset')).status, 200);
 });
 
-test('§15: cada interrupción del ledger se reabre solo con evidencia concordante', async t => {
+test('cada interrupción del ledger se reabre solo con evidencia concordante', async t => {
   const f = await fixture(t);
   let task = 0;
   for (const step of ['user', 'vault', 'installation']) {

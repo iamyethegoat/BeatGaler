@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Ola 2 (W1) — BGE1, cifrado por archivo (catalogFileCipher). El formato se contrasta con una implementación independiente sobre node:crypto
+// BGE1, cifrado por archivo (catalogFileCipher). El formato se contrasta con una implementación independiente sobre node:crypto
 // (AES-256-GCM, nonce y AAD montados aquí a mano), más un vector fijo que congela el formato: un cambio de BGE1 dejaría ilegibles los archivos ya
 // subidos. Cubre tamaños en los bordes, el mapeo de rangos (propiedad con semilla fija), el descifrado en flujo y los rechazos.
 import { createCipheriv, createHash } from "node:crypto";

@@ -251,7 +251,7 @@ test('applyPatchToDoc conserva claves no editadas y su orden; docChanged detecta
   assert.notEqual(after.tags, doc.tags, 'copia, no alias');
 });
 
-test('addTagsToDoc/removeTagsFromDoc (T16/V09 bulk tagsOp): añade preservando orden y dedupe por norm_key, quita por norm_key, no-op si no cambia nada', () => {
+test('addTagsToDoc/removeTagsFromDoc (tagsOp por lotes): añade preservando orden y dedupe por norm_key, quita por norm_key, no-op si no cambia nada', () => {
   const doc = { id: 'b1', tags: ['Even', 't0'] };
   const added = beatEdit.addTagsToDoc(doc, ['NEW', 'even']); // "even" ya existe (case-insensitive) → no duplica
   assert.deepEqual(added.tags, ['Even', 't0', 'NEW']);

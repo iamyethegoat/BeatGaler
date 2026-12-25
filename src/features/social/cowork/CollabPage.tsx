@@ -1,4 +1,4 @@
-// Ola 6 · Cowork — the page of an invite link (/collab#<token>; GLOSSARY «Enlace para colaborar»). Signing in comes first: the link
+// The page of an invite link (/collab#<token>; GLOSSARY «Enlace para colaborar»). Signing in comes first: the link
 // serves the first account that accepts it. Then what it opens: whose, which beat or folder and what you can do there; «Accept» makes the
 // two of you friends, starts the collaboration and lands in the Gallery, where the item now is. A link that is unknown, used, expired,
 // cancelled, your own or blocked is one neutral state. The token stays in the fragment and travels only in request bodies.

@@ -1,8 +1,7 @@
 // @vitest-environment node
-// M3.6 — Caracterización de los adaptadores IndexedDB de las tres cachés locales del catálogo Web (arranque rápido E66, prefijos E71,
-// portadas E79) sobre un doble mínimo de IndexedDB (tests/helpers/fakeIndexedDb.ts). Fijan lo OBSERVABLE: nombre de base de datos, stores, versión,
-// claves, formato de los registros, orden de expulsión y qué hace cada caché ante un fallo de IndexedDB. Escritas contra el código previo a la
-// refactorización y deben seguir en verde después, con las correcciones de confirmación y plazo de X34.
+// Caracterización de los adaptadores IndexedDB de las tres cachés locales del catálogo Web (primer bloque para arrancar rápido, prefijos de audio,
+// portadas) sobre un doble mínimo de IndexedDB (tests/helpers/fakeIndexedDb.ts). Fijan lo OBSERVABLE: nombre de base de datos, stores, versión,
+// claves, formato de los registros, orden de expulsión y qué hace cada caché ante un fallo de IndexedDB.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeIndexedDb, quotaError } from "../helpers/fakeIndexedDb";
 import { bytesOf, settle } from "../helpers/testUtils";
@@ -38,7 +37,7 @@ const blob = (n: number, fill = 7) => new Blob([new Uint8Array(n).fill(fill)]);
 const disk = async (idb: ReturnType<typeof createFakeIndexedDb>, db: string, store: string) => { await settle(); return idb.dump(db, store); };
 const sortedKeys = (m: Map<string, unknown> | undefined) => [...(m?.keys() ?? [])].sort();
 
-// ---------------------------------------------------------------- arranque rápido (E66)
+// ---------------------------------------------------------------- arranque rápido
 const ID: FirstBlockIdentity = { accountId: "u1", vaultId: "v", era: "era-1", epoch: "1", generationId: "gen-1" };
 const page = (n = 3): CatalogPage => ({
   items: Array.from({ length: n }, (_, i) => ({ id: `b${i}`, version: "1", name: `beat ${i}`, tags: [], rating: 3 })),
@@ -168,7 +167,7 @@ describe("IndexedDB · arranque rápido (primer bloque)", () => {
   });
 });
 
-// ---------------------------------------------------------------- prefijos (E71)
+// ---------------------------------------------------------------- prefijos
 const PDB = "beatgaler-catalog-prefix";
 function prefix(opts: { maxBytes?: number; now?: () => number } = {}, idb = createFakeIndexedDb()) {
   vi.stubGlobal("indexedDB", idb);
@@ -191,7 +190,7 @@ describe("IndexedDB · prefijos de audio", () => {
     expect(await again.usage("a")).toEqual({ entries: 1, bytes: PREFIX_BYTES });
     stored.bytes[0] ^= 0xff; // bytes dañados en disco → se descarta
     expect(await again.get("a", sha(f))).toBeNull(); expect(sortedKeys(await disk(idb, PDB, "prefixes"))).toEqual([]);
-    // Ola 2: entrada de antes (128 KiB exactos, hash propio correcto) ≠ 2 trozos BGE1 en claro → se descarta y su sitio queda libre
+    // Entrada de antes (128 KiB exactos, hash propio correcto) ≠ 2 trozos BGE1 en claro → se descarta y su sitio queda libre
     const old = f.subarray(0, 131_072);
     idb.dump(PDB, "prefixes")!.set(`a|${sha(f)}`, { ...stored, bytes: old.slice(), prefixSha256: sha(old) });
     const after = prefix({}, idb).cache;
@@ -325,7 +324,7 @@ describe("IndexedDB · prefijos de audio", () => {
   });
 });
 
-// ---------------------------------------------------------------- portadas (E79)
+// ---------------------------------------------------------------- portadas
 const ADB = "beatgaler-catalog-artwork";
 function artwork(opts: { maxBytes?: number; maxEntryBytes?: number; touchEveryMs?: number; now?: () => number } = {}, idb = createFakeIndexedDb()) {
   vi.stubGlobal("indexedDB", idb);

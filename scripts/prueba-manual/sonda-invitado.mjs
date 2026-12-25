@@ -1,8 +1,8 @@
 // Recorre la galería de invitado (/create) en un Chrome de verdad: añade un beat sin cuenta, lo reproduce y recarga;
-// al soltar un segundo archivo se pide la cuenta sin leerlo ni guardarlo. Comprueba que el beat sigue ahí y que el navegador no pidió nada fuera de la propia página (O2-1).
+// al soltar un segundo archivo se pide la cuenta sin leerlo ni guardarlo. Comprueba que el beat sigue ahí y que el navegador no pidió nada fuera de la propia página.
 //
 // Con --clave (la prueba manual completa arrancada) sigue: inicia sesión en la cuenta de ejemplo y comprueba que los dos
-// beats entran en su galería y la caja local queda vacía (O2-3).
+// beats entran en su galería y la caja local queda vacía.
 //
 // Con --registro crea una cuenta nueva desde la petición de cuenta (el código llega a la bandeja de correo falsa) y
 // comprueba lo mismo. Con la puerta del teléfono (--telefono): --app https://127.0.0.1:5174.

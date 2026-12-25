@@ -23,7 +23,7 @@ const deliveryKinds = [
 ];
 
 for (const [kind, owner, subjectRef, secretPayload] of deliveryKinds) {
-  test(`prepareDelivery projects the §7 delivery for ${kind}`, () => {
+  test(`prepareDelivery projects the delivery for ${kind}`, () => {
     const id = `out_${kind}`;
     const expiry = new Date('2026-12-09T10:00:00.000Z');
     const publicPayload = Object.freeze({ template: Object.freeze({ locale: 'es' }) });

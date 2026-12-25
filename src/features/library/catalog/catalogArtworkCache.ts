@@ -1,4 +1,4 @@
-// E79 — Caché persistente de portadas ORIGINALES (IndexedDB). Los bytes que el navegador leyó de Telegram (ya verificados por tamaño y hash) se
+// Caché persistente de portadas ORIGINALES (IndexedDB). Los bytes que el navegador leyó de Telegram (ya verificados por tamaño y hash) se
 // guardan en este dispositivo y se reutilizan tras recargar la Gallery o reiniciar el navegador: una portada vigente no vuelve a pedirse.
 // La clave la decide el cliente de medios (cuenta + época + archivo + revisión): una portada reemplazada tiene otro archivo y por tanto otra
 // entrada; es imposible mezclar cuentas, archivos o versiones. Cada beat conserva una sola portada: guardar la nueva borra la anterior.
@@ -27,7 +27,7 @@ export interface ArtworkCache {
   findFile(input: { account: string; beatId: string; fileId: string; revision: string; size: number }): Promise<Blob | null>;
   /** Portada reemplazada o desvinculada: nada de ese beat sobrevive en disco. */
   dropBeat(account: string, beatId: string): Promise<void>;
-  /** Settings (E80): uso de la cuenta en este dispositivo y borrado de todas sus portadas locales (nunca toca Telegram). */
+  /** Settings: uso de la cuenta en este dispositivo y borrado de todas sus portadas locales (nunca toca Telegram). */
   usage(account: string): Promise<{ entries: number; bytes: number }>;
   dropAccount(account: string): Promise<void>;
   metrics: ArtworkCacheMetrics;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 8: the BeatGaler picture (layers drawn back to front), its editor (tabs only for what the account has, pieces change the picture at
+// The BeatGaler picture (layers drawn back to front), its editor (tabs only for what the account has, pieces change the picture at
 // once, at most 2 accessories, only the changes are sent; «My profile» has the same pieces: myProfile.behavior.test.tsx), invite links (kept from /i/<@>, claimed once) and «Create profile»'s wheel.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

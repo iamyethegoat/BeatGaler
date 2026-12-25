@@ -8,7 +8,7 @@ const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createCursorSigner } = require('../../catalog/cursor.js');
 const { createProfiles, resolveHandle } = require('../../catalog/profiles.js');
 const { createPublicGallery } = require('../../catalog/public-gallery.js');
-const { KEYS, uuid, withDb, auth, nativeLibrary, seedBeats, hdr, rejects, rawSharing } = require('../helpers/catalog-ola4-lab.cjs');
+const { KEYS, uuid, withDb, auth, nativeLibrary, seedBeats, hdr, rejects, rawSharing } = require('../helpers/catalog-library-lab.cjs');
 
 const insertDoorInTx = async (client, uid, { kind, mode }) => {
   const doorId = `door-${uuid()}`;
@@ -16,7 +16,7 @@ const insertDoorInTx = async (client, uid, { kind, mode }) => {
   return { doorId, kind, mode };
 };
 function lab(pool) {
-  const libraryTx = createLibraryTx({ pool, authority: auth(pool), variant: 'ola4-public' });
+  const libraryTx = createLibraryTx({ pool, authority: auth(pool), variant: 'public-profile' });
   const calls = [];
   const sharedMedia = { issueSharedAccessMany: async (args) => { calls.push(args); return args.items.map((it) => ({ ...it, access: { granted: `${it.beatId}:${it.slotKey}` } })); } };
   return {
@@ -43,7 +43,7 @@ async function allPages(fn, args) {
 
 // ---------- perfiles y @ ----------
 
-test('S2: el perfil nace con una puerta PROFILE (OPEN); @ de X tal cual, el resto nombre + 4 cifras; idempotencia y If-Match', () => withDb(async (pool) => {
+test('el perfil nace con una puerta PROFILE (OPEN); @ de X tal cual, el resto nombre + 4 cifras; idempotencia y If-Match', () => withDb(async (pool) => {
   const m = lab(pool);
   const X = await nativeLibrary(pool); await setUsername(pool, X, 'PurpX', 'x');
   const G = await nativeLibrary(pool); await setUsername(pool, G, 'purp#4821', 'beatgaler');
@@ -83,7 +83,7 @@ test('S2: el perfil nace con una puerta PROFILE (OPEN); @ de X tal cual, el rest
   assert.equal((await m.profiles.getMine({ userId: G.userId })).profile.handle, g.profile.handle);
 }));
 
-test('S2: @ tomado (otro perfil o el username de otra cuenta), reservado o sin las 4 cifras de la cuenta; checkHandle; cambio cada 30 días sin reserva del viejo; retirada', () => withDb(async (pool) => {
+test('@ tomado (otro perfil o el username de otra cuenta), reservado o sin las 4 cifras de la cuenta; checkHandle; cambio cada 30 días sin reserva del viejo; retirada', () => withDb(async (pool) => {
   const m = lab(pool);
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool); const R = await nativeLibrary(pool);
   // A y B tienen las mismas 4 cifras (las de su nombre de usuario), así uno puede pedir el @ que deja el otro; C tiene otras.
@@ -136,7 +136,7 @@ test('S2: @ tomado (otro perfil o el username de otra cuenta), reservado o sin l
   await rejects(m.profiles.putMine({ ...hdr(B), ifMatch: `W/"p-${bp.version}"`, handle: 'fourth1234' }), 'PROFILE_HELD', 409);
 }));
 
-test('S2: dos altas simultáneas del mismo @ en PostgreSQL → gana una', () => withDb(async (pool) => {
+test('dos altas simultáneas del mismo @ en PostgreSQL → gana una', () => withDb(async (pool) => {
   const m = lab(pool);
   const libs = [];
   // Las tres cuentas tienen las mismas 4 cifras: las tres pueden pedir «same1234».
@@ -150,7 +150,7 @@ test('S2: dos altas simultáneas del mismo @ en PostgreSQL → gana una', () => 
 
 // ---------- galería pública ----------
 
-test('S5: orden estable con una publicación nueva entre páginas; carpetas y sus beats; cursor de otro perfil; acceso solo a lo público; 404 idéntico', () => withDb(async (pool) => {
+test('orden estable con una publicación nueva entre páginas; carpetas y sus beats; cursor de otro perfil; acceso solo a lo público; 404 idéntico', () => withDb(async (pool) => {
   const m = lab(pool);
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
   const ids = await seedBeats(pool, A, 8, { prefix: 'a' });
@@ -239,7 +239,7 @@ test('S5: orden estable con una publicación nueva entre páginas; carpetas y su
 // Prueba de propiedades. Estados al azar (privado, público, papelera, purgado, retirada de beat, de carpeta o de perfil, carpeta pública o
 // privada, @ cambiado) y, en CADA lectura pública, nada de un beat que no sale: ni id, ni nombre, ni tag, ni recuento, ni portada, ni acceso.
 // El modelo esperado se calcula aquí, sin el predicado: quitar cualquier parte del predicado hace fallar la prueba.
-test('S5: propiedades — ninguna lectura pública deja ver un beat que no sale', () => withDb(async (pool) => {
+test('propiedades — ninguna lectura pública deja ver un beat que no sale', () => withDb(async (pool) => {
   const m = lab(pool);
   let seed = 0x5eed;
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };

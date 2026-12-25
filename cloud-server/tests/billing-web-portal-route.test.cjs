@@ -121,7 +121,7 @@ test('runtime configuration fails closed on invalid origin or missing provider',
   assert.equal(runtime.configure({ pool, adapter, env: { NODE_ENV: 'production' } }).ready, true);
 });
 
-test('E5 §8: sin admisión antes de Polar no se pide nada; sin la segunda, la URL no sale', async () => {
+test('sin admisión antes de Polar no se pide nada; sin la segunda, la URL no sale', async () => {
   {
     const { service, calls } = fixture({ admissions: [false] });
     const handlers = createPortalHandlers({ getUser: () => ({ id: 'user_owned' }), getActor: actorOf, currentPortal: () => service });

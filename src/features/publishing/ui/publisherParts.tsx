@@ -1,7 +1,7 @@
 // What every piece of the Publisher uses: a beat as it is shown, its labels, the round button, the menu and the layer over the panel.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PublisherBeat } from "../publishPlan";
-import { FloatingMenu, Icon, type IconName } from "./PublisherV3Controls";
+import { FloatingMenu, Icon, type IconName } from "./publisherControls";
 
 /** A beat as the Publisher shows it. */
 export interface PublisherViewBeat extends PublisherBeat {

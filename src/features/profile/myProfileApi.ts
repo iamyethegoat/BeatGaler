@@ -1,5 +1,5 @@
-// Ola 4 · W5: client of the owner's profile (/catalog/v1/me/profile, DISENO-OLA4 §2.2 and §2.8, with the owner's decisions
-// of §8). The @ is the account's X username when X is connected, and then it does not change; any other ends in the 4 numbers
+// Client of the owner's profile (/catalog/v1/me/profile).
+// The @ is the account's X username when X is connected, and then it does not change; any other ends in the 4 numbers
 // BeatGaler gave the account, which never change: only the name before them does, once every 30 days, and the old one is free at once. The profile is written with a precondition: `If-None-Match: *` the first time
 // (it does not exist yet) and `If-Match: W/"p-<version>"` afterwards.
 import { CatalogApiError, createCatalogHttp, type CatalogHttpOptions, type LibraryEra, type SignedRequest } from "../library/catalog/catalogHttp";

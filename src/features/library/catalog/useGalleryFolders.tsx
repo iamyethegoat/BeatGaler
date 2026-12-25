@@ -1,4 +1,4 @@
-// Ola 4 · W2: the owner's folders in the Gallery (DISENO-OLA4 §3 «Carpetas en la galería», with the owner's decisions of §8).
+// The owner's folders in the Gallery.
 //  - The piles come first in the grid, only without a search or a tag; the grid after them shows the beats outside every
 //    folder (the query's `loose`, catalogQueryIdentity.withFolderScope).
 //  - An open folder is the same Gallery with its beats (`folder=`), under its head.
@@ -34,13 +34,13 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
   selection: { count: number; beats: readonly Beat[]; finish: () => void };
   /** The owner's @, where the server has profiles: without it a folder cannot be made public from here. */
   profile: { handle: string | null; refresh: () => Promise<unknown> };
-  /** Ola 8: nothing is public without a profile; true when it opened «Create profile» instead. */
+  /** Nothing is public without a profile; true when it opened «Create profile» instead. */
   requireProfile?: () => boolean;
   visibility?: boolean;
   /** The library's revision: a change in the library may be a change in a folder. */ revision: string | null;
   notify: (notice: Notice) => void; /** The beats in the grid changed (a beat entered or left a folder, or changed visibility). */ refreshLibrary: () => void;
   loadArtwork: (ref: CatalogFileRef, beatId: string) => Promise<string>; folderOfBeat: (beatId: string) => Promise<string | null>;
-  /** Ola 6, where the server has Cowork: «Invite to collaborate» in the folder's menu (with its first cover). */
+  /** Where the server has Cowork: «Invite to collaborate» in the folder's menu (with its first cover). */
   onInvite?: (folder: CatalogFolder, cover: string | null) => void;
 }) {
   const read = useMemo(() => (api ? async () => (await api.list()).items : null), [api]);

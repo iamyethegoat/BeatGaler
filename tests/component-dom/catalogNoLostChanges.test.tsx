@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Documento maestro 2026-11-17 §6.1 — defectos con riesgo de pérdida de trabajo, éxito falso u operaciones duplicadas (Gallery POSTGRES).
-// Cada caso describe el comportamiento CORRECTO; sobre el código anterior fallaban (reproducción, ver EVIDENCIA E67).
+// Nada de trabajo perdido, éxito falso ni operaciones duplicadas en la galería: guardar y reemplazar archivos, quitar la portada,
+// vaciar la papelera, repetir una subida, subidas interrumpidas y cola de revisiones. Cada caso fue un fallo real.
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,7 @@ import Drawer from "../../src/components/Drawer";
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => { await cleanup?.(); cleanup = null; pickFile.mockReset(); document.body.innerHTML = ""; });
 
-// Beat tal como lo produce beatFromCatalogDetail (Gallery POSTGRES).
+// Beat tal como lo produce beatFromCatalogDetail.
 function catalogBeat(over: Partial<Beat> = {}): Beat {
   return {
     id: "b1", name: "Before", bpm: "120", key: "Cm", tags: [], rating: 1,
@@ -46,7 +46,7 @@ async function mountDrawer(beat: Beat, { catalogSave }: { catalogSave: CatalogSa
   return { host, onClose, button, save };
 }
 
-describe("§6.1-1 Drawer: reemplazo de MASTER / WAV / PROJECT", () => {
+describe("Drawer: reemplazo de MASTER / WAV / PROJECT", () => {
   for (const [slot, title, label, file] of [["MASTER", "MP3", "Replace", new File([new Uint8Array(8)], "new.mp3", { type: "audio/mpeg" })], ["WAV", "WAV", "Add", new File([new Uint8Array(8)], "hq.wav", { type: "audio/wav" })], ["PROJECT", "Project", "Add", new File([new Uint8Array(8)], "p.zip", { type: "application/zip" })]] as const) {
     it(`${slot}: el archivo elegido llega al guardado del catálogo; nunca se cierra con éxito sin subirlo`, async () => {
       const catalogSave = vi.fn<CatalogSave>(async () => {});
@@ -73,7 +73,7 @@ describe("§6.1-1 Drawer: reemplazo de MASTER / WAV / PROJECT", () => {
   });
 });
 
-describe("§6.1-2 Edición de un beat sin MASTER", () => {
+describe("Edición de un beat sin MASTER", () => {
   it("cambiar metadatos de un beat sin MASTER llega al guardado del catálogo (antes: cierre con éxito sin persistir)", async () => {
     const catalogSave = vi.fn<CatalogSave>(async () => {});
     const d = await mountDrawer(catalogBeat({ assets: { master: null, wav: { object_id: "catalog:b1:WAV", revision: "1" }, artwork: null, project: null, stems: null } as Beat["assets"] }), { catalogSave });
@@ -84,7 +84,7 @@ describe("§6.1-2 Edición de un beat sin MASTER", () => {
   });
 });
 
-describe("§6.1-3 Quitar portada", () => {
+describe("Quitar portada", () => {
   it("«Remove» se comunica explícitamente (artworkRemoved) en lugar de perderse en un PATCH sin portada", async () => {
     const catalogSave = vi.fn<CatalogSave>(async () => {});
     const d = await mountDrawer(catalogBeat({ image_base64: "blob:fake/cover", image_preview_base64: "blob:fake/cover", has_artwork: true } as Partial<Beat>), { catalogSave });
@@ -101,12 +101,12 @@ describe("§6.1-3 Quitar portada", () => {
   });
 });
 
-describe("§6.1-4 Vaciar papelera", () => {
+describe("Vaciar papelera", () => {
   const fakeMutations = (final: "pending" | "blocked" | "partial" | "purged") => ({
     restoreBeats: vi.fn(), purgeTrash: vi.fn(async () => ({ status: "pending" as const, operationId: "p1", durable: true as const, operation: {} as never })),
     purgeState: vi.fn(async () => ({ status: final, operation: { status: final.toUpperCase(), progress: { total: 2, purged: final === "purged" ? 2 : final === "partial" ? 1 : 0, blocked: final === "purged" ? 0 : 1, pending: 0, objects: {} } } as never })),
   });
-  it("E81: restore_hold / cleanup deshabilitado ya no impiden eliminar definitivamente (solo difieren la limpieza en Telegram, en el servidor)", async () => {
+  it("restore_hold / cleanup deshabilitado ya no impiden eliminar definitivamente (solo difieren la limpieza en Telegram, en el servidor)", async () => {
     const m = fakeMutations("purged");
     const src = createCatalogTrashSource({ api: { ...api, context: vi.fn(async () => ({ restore_hold: true, cleanup_enabled: false })) } as never, mutations: m as never, sleep: async () => {}, pollMax: 3 });
     await expect(src.purgeBeats()).resolves.toBeTypeOf("number"); expect(m.purgeTrash).toHaveBeenCalledOnce();
@@ -145,7 +145,7 @@ function memoryStorage() { const m = new Map<string, string>(); return { getItem
 const mp3 = () => new File([new Uint8Array(16)], "a.mp3", { type: "audio/mpeg" });
 const meta = { name: "Dup test", bpm: "", key: "", tags: [], rating: 0, color: "#777777", color2: "#999999", image_base64: null };
 
-describe("§6.1-7 Subidas duplicadas tras timeout/bloqueo", () => {
+describe("Subidas duplicadas tras timeout/bloqueo", () => {
   it("IMPORT en RECONCILE/timeout: un segundo intento del mismo beat se rechaza sin crear otra operación mientras la primera no se resuelva", async () => {
     const transfer = reconcileTransfer();
     const m = createCatalogMutations({ commands: {} as never, transfer: transfer as never, accountId: () => "acc", refStore: createLocalOperationRefStore(memoryStorage()) });
@@ -251,7 +251,7 @@ describe("saveDrawerChanges (Drawer → catálogo)", () => {
   });
 });
 
-describe("§6.1-5 summarizePendingTransfers (subidas interrumpidas al arrancar)", () => {
+describe("summarizePendingTransfers (subidas interrumpidas al arrancar)", () => {
   const ref = (id: string, label: string) => ({ operationId: id, kind: "IMPORT" as const, beatId: null, createdAt: 0, label });
   it("confirmada → aviso y recarga; terminada sin efecto → aviso y se olvida; abierta → aviso sin reenvío; sin respuesta → nada", () => {
     const r = summarizePendingTransfers([
@@ -275,7 +275,7 @@ describe("§6.1-5 summarizePendingTransfers (subidas interrumpidas al arrancar)"
   });
 });
 
-describe("§6.1-6 cola de revisiones", () => {
+describe("cola de revisiones", () => {
   const e = (id: string) => ({ beat: catalogBeat({ id, name: id }), hydrated: null });
   it("un fallo en segundo plano NO sustituye la revisión abierta: queda en cola y se abre al cerrarla", () => {
     let st = enqueueReview(null, [], e("A"));

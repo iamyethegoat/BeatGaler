@@ -39,7 +39,7 @@ function compose(overrides = {}) {
   return { authority, pool, alerts };
 }
 
-test('compone el puerto completo de §10 sobre PostgreSQL, sin adaptador JSON', () => {
+test('compone el puerto completo sobre PostgreSQL, sin adaptador JSON', () => {
   const { authority } = compose();
   assert.equal(authority.port.json, undefined);
   for (const name of PORT_METHODS.sessions) assert.equal(typeof authority.port[name], 'function', name);
@@ -65,7 +65,7 @@ test('assertCompletePort rechaza el adaptador JSON y cualquier método ausente, 
   assert.throws(() => assertCompletePort({ ...authority.port, json: true }), /JSON account authority is retired/);
   const { vaults: { create: _create, ...vaults } } = authority.port;
   assert.throws(() => assertCompletePort({ ...authority.port, vaults }), /vaults\.create/);
-  assert.deepEqual(Object.keys(authority.port.vaults).sort(), ['create', 'read'], 'Ola 2: the vaults port only reads and creates');
+  assert.deepEqual(Object.keys(authority.port.vaults).sort(), ['create', 'read'], 'the vaults port only reads and creates');
   const { issue: _issue, ...sessions } = authority.port;
   assert.throws(() => assertCompletePort(sessions), /sessions\.issue/);
   const { accounts: { completeDelivery: _done, ...accounts } } = authority.port;

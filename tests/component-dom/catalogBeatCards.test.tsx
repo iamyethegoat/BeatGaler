@@ -1,4 +1,4 @@
-// C11: las BeatCards del catálogo. La viva es la BeatCard misma; la de una subida en curso (E83) produce el MISMO DOM que BeatCard
+// Las BeatCards del catálogo. La viva es la BeatCard misma; la de una subida en curso produce el MISMO DOM que BeatCard
 // con sus props inertes explícitas y no reacciona: sin reproducción, sin menú y sin selección.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -25,7 +25,7 @@ describe("CatalogBeatCard / ProvisionalBeatCard", () => {
     expect(CatalogBeatCard).toBe(BeatCard);
   });
 
-  it("provisional (E83): el mismo DOM que BeatCard con sus props inertes explícitas", async () => {
+  it("provisional: el mismo DOM que BeatCard con sus props inertes explícitas", async () => {
     const a = (await mount(<BeatCard beat={beat} interactive={false} playbackInteractive={false} playing={false} selected={false} selectedCount={0} selectMode={false}
       onBulkEdit={fn} onBulkDelete={fn} onPlay={fn} onEdit={fn} onDelete={fn} onAddToQueue={fn} onCloudFiles={fn} onToggleSelect={fn} />)).innerHTML;
     await act(async () => { root!.unmount(); }); host!.remove(); root = null;

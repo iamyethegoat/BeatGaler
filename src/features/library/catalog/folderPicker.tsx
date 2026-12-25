@@ -1,4 +1,4 @@
-// Ola 4 · W2: the objects of folders, ported as they are from Studio (Ola45.tsx `AddToFolder` and `Confirm`, approved).
+// The objects of folders, ported as they are from Studio (`AddToFolder` and `Confirm`, approved).
 //  - «Add to folder»: the beat (or how many), «New folder» and the owner's folders. One tap on a folder puts the beats
 //    there: a beat lives in one folder, so it leaves the one it was in.
 //  - «Make <folder> public?»: the one confirmation before all the beats of a folder become public.

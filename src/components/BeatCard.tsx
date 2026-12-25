@@ -5,7 +5,7 @@ import { isBeatCloudUpdateBusy } from "../features/cloud/beatCloudUpdateBusy";
 import { BeatTagRow } from "../features/design/shared/BeatTagRow";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Beat } from "../types";
-import { Artwork } from "./ui";
+import { Artwork } from "./Artwork";
 import { CardMenu, closeCardMenus } from "./CardMenu";
 import { useTagColors } from "../lib/tagColors";
 import { playTrace } from "../features/playback/playTrace";
@@ -28,7 +28,7 @@ interface Props {
   /** Edit: the menu's first entry and the click on the name (the owner's decision, 2026-12-19: there is no separate detail view here). */
   onEdit: (beat: Beat) => void;
   onDelete: (beat: Beat) => void;
-  /** Phone: «Select» in the card's menu (F4). */
+  /** Phone: «Select» in the card's menu. */
   onSelect?: (beat: Beat) => void;
   /** Absent where there is no queue (the visitor's one beat). */ onAddToQueue?: (beat: Beat) => void;
   /** Present only where publishing to YouTube is available: it adds the card menu entry. */
@@ -54,10 +54,10 @@ interface Props {
   onBulkAddToFolder?: () => void;
   /** Present inside an open folder: the menu can take the beat out of it. */
   onRemoveFromFolder?: (beat: Beat) => void;
-  /** Ola 6: a friend's beat shared with me (`beat.sharedBy`): its menu is Play, Download, Save a copy, Edit and Leave. */
+  /** A friend's beat shared with me (`beat.sharedBy`): its menu is Play, Download, Save a copy, Edit and Leave. */
   onKeepCopy?: (beat: Beat) => void;
   onLeave?: (beat: Beat) => void;
-  /** Ola 6 · the card's stars (owner's decisions, 2026-12-19): on my beat, its rating (the same write as Edit); on a friend's beat, MY own
+  /** The card's stars (owner's decisions, 2026-12-19): on my beat, its rating (the same write as Edit); on a friend's beat, MY own
    *  stars on it (everyone rates for themselves). A click gives that many stars, a click on the current one clears them. Without it, they
    *  only show. */
   onRate?: (beat: Beat, stars: number) => Promise<void> | void;
@@ -200,7 +200,7 @@ function BeatCard({
   /** Phone: the way into selecting, from the menu. */
   const select: MenuEntry[] = onSelect ? [{ id: "select", label: "Select", icon: "select", run: () => onSelect(beat) }] : [];
   const menuEntries: MenuEntry[] = !menu ? [] : owner ? [
-    // Ola 6: only the owner shares, moves or removes it; a collaborator edits it, plays it, downloads every file, keeps a copy or leaves (and
+    // Only the owner shares, moves or removes it; a collaborator edits it, plays it, downloads every file, keeps a copy or leaves (and
     // rates it for themselves, on the card's stars).
     { id: "edit", label: "Edit", icon: "edit", run: () => onEdit(beat) },
     { id: "play", label: "Play", icon: "play", run: () => onPlay(beat) },

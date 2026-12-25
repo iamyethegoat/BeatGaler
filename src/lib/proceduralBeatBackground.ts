@@ -198,7 +198,7 @@ function makeSpec(seedText: string) {
 }
 
 type DrawTarget = HTMLCanvasElement | OffscreenCanvas;
-// Lienzo fuente de 16×16 reutilizado: crear un contexto 2D por tarjeta costaba ~2 ms cada uno (E80). drawImage toma la instantánea al llamarse.
+// Lienzo fuente de 16×16 reutilizado: crear un contexto 2D por tarjeta costaba ~2 ms cada uno. drawImage toma la instantánea al llamarse.
 let sharedSource: HTMLCanvasElement | null = null;
 
 function renderProceduralCanvas<T extends DrawTarget = HTMLCanvasElement>(seedText: string, outputSize = OUTPUT_SIZE, backgroundHex = BACKGROUND_HEX, target?: T): T | null {
@@ -280,7 +280,7 @@ function renderProceduralCanvas<T extends DrawTarget = HTMLCanvasElement>(seedTe
 }
 
 /** Dibuja el fondo procedural del beat DIRECTAMENTE en `canvas` (mismas operaciones y píxeles que la imagen de
- * `getProceduralBeatBackgroundDataUrl`) sin codificar un PNG: en la Gallery la codificación síncrona costaba ~5 ms por tarjeta (E80). */
+ * `getProceduralBeatBackgroundDataUrl`) sin codificar un PNG: en la Gallery la codificación síncrona costaba ~5 ms por tarjeta. */
 // Con OffscreenCanvas se dibuja en UN lienzo compartido y el bitmap se transfiere al <canvas> visible (contexto `bitmaprenderer`, sin
 // contexto 2D ni copia por tarjeta); sin esa API se dibuja con 2D en el propio lienzo. Mismas operaciones de dibujo en ambos casos.
 let sharedOutput: OffscreenCanvas | null = null;

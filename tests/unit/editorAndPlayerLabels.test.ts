@@ -1,10 +1,6 @@
 import { equal, runSuite } from "../helpers/testHarness.js";
-import {
-  getReviewFooterState,
-  playerMetaLabel,
-  playerToggleTitle,
-  reviewHeaderLabel,
-} from "../../src/features/components/componentLogic.js";
+import { getReviewFooterState, reviewHeaderLabel } from "../../src/components/drawer/editorLabels.js";
+import { playerMetaLabel, playerToggleTitle } from "../../src/components/playerLabels.js";
 
 runSuite("Review Beat / Drawer component contract", [
   ["review header handles known and streaming totals", () => {

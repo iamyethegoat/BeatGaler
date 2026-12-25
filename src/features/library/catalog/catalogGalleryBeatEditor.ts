@@ -3,7 +3,7 @@
 import type { WebDrawerSave } from "../../../components/drawer/drawerSave";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../../lib/notice";
 import type { Beat } from "../../../types";
-import type { ArtworkDropSource } from "../../dragdrop/browserArtwork";
+import type { ArtworkDropSource } from "../../artwork/droppedArtwork";
 import {
   createBeatEditor, drawerEditError, errorText, type AudioEditOptions, type DrawerPort, type DrawerSaveDeps, type DrawerSaveInput, type EditResult,
 } from "./catalogBeatEditor";
@@ -95,7 +95,7 @@ export function createGalleryBeatEditor({
     if (effects.throw && result.reading !== "success") throw drawerEditError(result);
   }
 
-  // Ola 6 · the stars of my own card (owner's decision, 2026-12-19): the same PATCH as Edit, on the version the Gallery shows (one
+  // The stars of my own card (owner's decision, 2026-12-19): the same PATCH as Edit, on the version the Gallery shows (one
   // Idempotency-Key per click). A 409 is never written over: the Gallery reloads and the card goes back to what is saved. A second click
   // before the reload waits for the first and goes on the version that click saved (my own write is no conflict).
   const starWrites = new Map<string, { tail: Promise<void>; read: string; saved: string | null }>();
@@ -167,7 +167,7 @@ export function createGalleryBeatEditor({
 
 type WebDrawerRequest = Parameters<WebDrawerSave>[0];
 
-/** Una sola capacidad de guardado Web del Drawer: despacha cada modo a su intención (M3.2b). */
+/** Una sola capacidad de guardado Web del Drawer: despacha cada modo a su intención. */
 export function dispatchWebDrawerSave(
   request: WebDrawerRequest,
   handlers: {

@@ -1,9 +1,9 @@
-// T08 / V05 + C12-B02 — Navegación URL: parser bgPage conservado, parámetros nuevos, historial acotado con debounce.
+// Navegación URL: parser bgPage conservado, parámetros nuevos, historial acotado con debounce.
 import { describe, expect, it, vi } from "vitest";
 import { anchorOfHistoryState, buildGalleryUrl, createHistoryWriter, parseLegacyBgPage, readNavigationState, HISTORY_LIMIT } from "../../src/features/library/catalog/catalogNavigation";
 
 describe("catalogNavigation", () => {
-  it("B02: parser legacy bgPage = Number del primer parámetro; inválido/negativo/fracción → 0; no seguro → LEGACY_OFFSET_INVALID; cursor/filtros + bgPage → INPUT_INVALID", () => {
+  it("parser legacy bgPage = Number del primer parámetro; inválido/negativo/fracción → 0; no seguro → LEGACY_OFFSET_INVALID; cursor/filtros + bgPage → INPUT_INVALID", () => {
     expect(parseLegacyBgPage("")).toEqual({ kind: "none" });
     expect(parseLegacyBgPage("?bgPage=240")).toEqual({ kind: "offset", offset: 240, canonical: "240" });
     expect(parseLegacyBgPage("?bgPage=0xF0")).toEqual({ kind: "offset", offset: 240, canonical: "240" });

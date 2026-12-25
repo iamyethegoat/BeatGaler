@@ -1,4 +1,4 @@
-// Interruptor unico de diagnostico (D11): trazas apagadas por defecto.
+// Interruptor unico de diagnostico: trazas apagadas por defecto.
 // Se enciende con localStorage["bg:diag"]="1", con ?bgdiag=1 en la URL o con
 // globalThis.__BG_DIAG__ = true (sondas y harness de Node). Un Worker del navegador no tiene
 // localStorage y su URL no lleva el parametro: ahi queda apagado salvo que se fije __BG_DIAG__.

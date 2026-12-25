@@ -6,7 +6,7 @@ import type { CatalogMediaClient } from "./catalogMediaClient";
 import { playbackSetKey, resolveReadyQuerySet, type PlaybackSetQuery } from "./catalogPlaybackSets";
 import type { PrefixCache } from "./catalogPrefixCache";
 
-// E73: difiere la apertura compartida de Direct B hasta el primer pintado y espera si la pestaña está oculta.
+// Difiere la apertura compartida de Direct B hasta el primer pintado y espera si la pestaña está oculta.
 export function startDirectPreconnect(directPort: DirectPort | null, delay: number | null) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let onVisibility: (() => void) | null = null;

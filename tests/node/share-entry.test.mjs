@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 
-// Ola 3 · W1: the light entry of a shared link, as the real Vite dev server sees it (same config as the build).
+// The light entry of a shared link, as the real Vite dev server sees it (same config as the build).
 async function withDevServer(run) {
   const server = await createServer({
     mode: 'web',
@@ -30,7 +30,7 @@ test('the dev server opens /p/*, /l/* and /o/* with share.html, painted skeleton
     assert.match(html, /<meta name="robots" content="noindex, nofollow"/);
     assert.match(html, /<meta name="referrer" content="no-referrer"/);
   }
-  // Ola 8: an invite link (/i/<@>) opens the app, also with a dot in the @.
+  // An invite link (/i/<@>) opens the app, also with a dot in the @.
   for (const path of ['/', '/gallery', '/pricing', '/i/goat_host', '/i/goat.beats']) {
     const html = await (await fetch(origin + path)).text();
     assert.match(html, /src="\/src\/main\.tsx"/, path);

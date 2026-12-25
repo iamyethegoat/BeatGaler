@@ -217,7 +217,7 @@ test('direct.js prewarm: los candidatos de drawers (límite), sin vinculación, 
 });
 
 // ---------- el colaborador usa su sesión Direct sobre la parte del dueño ----------
-test('S8 colaborador: ticket, informe y recibo con su arriendo y su bot sobre la parte del dueño, con el tope de PROJECT del dueño; el dueño no avanza esa parte', async () => {
+test('colaborador: ticket, informe y recibo con su arriendo y su bot sobre la parte del dueño, con el tope de PROJECT del dueño; el dueño no avanza esa parte', async () => {
   const h = { userId: 'guest', grantId: 'g', webSessionHash: HASH, sessionId: SID, era: 'e', epoch: '1', operationId: 'top-1', partKey: 'm' };
   const part = { delegated: true, role: 'PROJECT', op_status: 'PREPARED', dispatch_state: 'PENDING', sender_id: 'UNBOUND', chat_id: '-1001', declared_size: '100', plain_size: '84' };
   const seen = { leases: [], project: [], jobs: [], receipts: [], sql: [] }; let cap = null;

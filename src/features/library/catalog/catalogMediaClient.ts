@@ -1,4 +1,4 @@
-// T14/Ola 2 — Cliente de medios por referencia SQL (NATIVO r2.1 §8.6; TAREAS §T14.1–3; MATRIZ-V V06-B/D).
+// Cliente de medios por referencia SQL.
 //  - `access(fileId)`: POST /files/:id/access → la clave BGE1 del archivo y, por parte, tamaños en claro y cifrado, hash de lo cifrado y la
 //    referencia del objeto (cajón, mensaje y documento que fija PostgreSQL; nunca token de bot). La clave se importa UNA vez como CryptoKey no
 //    exportable y la cadena se descarta; sin clave no hay acceso (nunca una lectura en claro). Caché de accesos por
@@ -10,7 +10,7 @@
 //    evicción de una tarjeta o de un DTO NUNCA revoca (el dueño del recurso es el consumidor, no la ventana).
 //  - Descargas: todas las partes en orden; tamaño en claro verificado y, con la parte leída entera, hash de lo cifrado comparado con el de
 //    PostgreSQL y atestiguado (BYTES). Rangos (streaming): el desplazamiento global se reparte por la suma de los tamaños en claro de las partes.
-//  - Artwork perezoso: ≤4 descargas concurrentes, LRU por bytes (objetivo 32 MiB), nunca bloquea la Gallery. E79: la portada vigente se busca
+//  - Artwork perezoso: ≤4 descargas concurrentes, LRU por bytes (objetivo 32 MiB), nunca bloquea la Gallery. La portada vigente se busca
 //    primero en memoria y en la caché persistente (IndexedDB) por (cuenta, época, archivo, revisión) — sin petición al Cloud ni a Telegram —.
 //    En la cola de descargas pasan antes las tarjetas montadas más recientemente (las que se ven tras un desplazamiento) y se descarta, con
 //    AbortError, la que ya no espera nadie (todas las señales de quienes la pidieron, abortadas: p. ej. sus tarjetas salieron de la pantalla).
@@ -18,7 +18,7 @@
 //  - Arranque rápido del audio: una sola petición de concesión por archivo aunque la pidan a la vez Play y la precarga; el prefijo local
 //    se lee en paralelo a la concesión cuando el manifiesto MAIN ya dio el hash del archivo, y solo se usa si la concesión confirma hash y
 //    tamaño; `prefetch(fileId)` adelanta concesión y prefijo de la siguiente canción (el prefijo que no está en este navegador se lee de Telegram una vez, de fondo, y se guarda).
-//  - Ola 6: `acquireGranted(grant)`/`grantedFile(grant)` leen con una concesión pedida en cada uso por quien llama (Inbox, una versión
+//  - `acquireGranted(grant)`/`grantedFile(grant)` leen con una concesión pedida en cada uso por quien llama (Inbox, una versión
 //    anterior del historial, un beat de Cowork con su grantId): nunca la caché de concesiones, portadas ni MAIN.
 import { CatalogApiError } from "./catalogApi";
 import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
@@ -32,15 +32,15 @@ import { PREFIX_BYTES, createMseSink, feedStream, mp3MediaSource, type FeedResul
 import { createMp3DurationProbe } from "../../audio/mp3PlayablePrefix";
 import { abortError, trimOldest } from "../../../lib/async";
 
-/** Parte de un archivo (§2.4): un mensaje de Telegram del slot. El navegador lee sus bytes de Telegram; el Cloud no los sirve. */
+/** Parte de un archivo: un mensaje de Telegram del slot. El navegador lee sus bytes de Telegram; el Cloud no los sirve. */
 export interface MediaPart {
   partIndex: number; plainSize: number; cipherSize: number; /** SHA-256 de los bytes CIFRADOS guardados. */ cipherSha256: string | null;
   /** Documento y tamaño cifrado que fija PostgreSQL: si el mensaje no coincide, MEDIA_MISMATCH. */ documentId: string | null; chatId: string; messageId: number;
   /** El hash de los bytes recibidos de Telegram ya fue atestiguado. */ bytesVerified: boolean;
 }
-/** Cifrado de un objeto (§2.4/§2.5). En el cable la clave es base64url; en memoria, la CryptoKey no exportable. */
+/** Cifrado de un objeto. En el cable la clave es base64url; en memoria, la CryptoKey no exportable. */
 export interface MediaEncryption<K = CryptoKey> { scheme: typeof BGE1_SCHEME; keyId: string; key: K; parts: MediaPart[] }
-/** Acceso del dueño a un archivo (§2.4), con la clave ya importada. Tamaños y hash del archivo, en claro. */
+/** Acceso del dueño a un archivo, con la clave ya importada. Tamaños y hash del archivo, en claro. */
 export interface MediaAccess {
   fileId: string; beatId: string; role: string; slotKey: string; revision: string; filename: string | null; mime: string | null;
   plainSize: number; plainSha256: string | null; cacheKey: string; epoch?: string; revisionLibrary?: string; ttlMs: number; encryption: MediaEncryption;
@@ -64,7 +64,7 @@ const readRefOf = (enc: MediaEncryption, part: MediaPart, documentId: string, mi
   chatId: part.chatId, messageId: part.messageId, documentId, size: part.cipherSize, mime,
   cipher: { key: enc.key, keyId: enc.keyId, partIndex: part.partIndex, partPlainSize: part.plainSize },
 });
-/** Manifiesto MAIN tal como llega del Cloud (§2.5): el documento MAIN es un objeto BGE1 con su propia clave. */
+/** Manifiesto MAIN tal como llega del Cloud: el documento MAIN es un objeto BGE1 con su propia clave. */
 type MainManifestWire = Omit<MainManifest, "main"> & { main: { packId: string; version: string; plainSize: number; encryption: MediaEncryption<string> } | null };
 export interface MediaLease { url: string; cacheKey: string; bytes: number; /** MIME del archivo, cuando se conoce (descarga del Inbox). */ mime?: string | null; release(): void }
 export interface MediaClientMetrics { accesses: number; leasesActive: number; urlsAlive: number; urlsRevoked: number; artworkBytes: number; artworkEntries: number; artworkEvictions: number; /** Portadas servidas desde la caché persistente (sin red). */ artworkStored: number; /** Portadas leídas de Telegram. */ artworkDownloads: number; /** Descargas de portada en curso / esperando turno / descartadas porque ya no las esperaba nadie. */ artworkRunning: number; artworkQueued: number; artworkDropped: number; denied: number; hashMismatches: number; /** Lecturas con un objeto que no es el del catálogo o que no pasa BGE1 (definitivas). */ integrityFailures: number; directReads: number; directBytes: number; directFailures: number; bytesConfirmed: number; streams: number; prefixHits: number; prefixMisses: number; recentHits: number }
@@ -83,11 +83,11 @@ export interface CatalogMediaClientOptions {
   now?: () => number;
   createObjectURL?: (blob: Blob) => string;
   revokeObjectURL?: (url: string) => void;
-  /** Direct B: lectura navegador ← Telegram. E77: única vía de lectura de bytes; sin él (o sin sesión) las lecturas fallan con DIRECT_UNAVAILABLE. */
+  /** Direct B: lectura navegador ← Telegram. Única vía de lectura de bytes; sin él (o sin sesión) las lecturas fallan con DIRECT_UNAVAILABLE. */
   direct?: DirectPort | null;
-  /** E71: caché local de prefijos en claro (clave = cuenta + SHA-256 del archivo completo en claro). */
+  /** Caché local de prefijos en claro (clave = cuenta + SHA-256 del archivo completo en claro). */
   prefixCache?: PrefixCache | null;
-  /** E79: caché persistente de portadas originales. */
+  /** Caché persistente de portadas originales. */
   artworkCache?: ArtworkCache | null;
   mseSupported?: () => boolean;
   createSink?: () => StreamSink & { url: string; close(): void };
@@ -182,7 +182,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     return new CatalogApiError(502, code, "This file in Galer Cloud failed its integrity check, so it wasn't used.", { partIndex: part.partIndex });
   }
   /**
-   * E77/Ola 2 — ÚNICA vía de lectura de bytes: navegador ← Telegram (Direct B). Rango EN CLARO de una parte; el Worker lee trozos BGE1 enteros,
+   * ÚNICA vía de lectura de bytes: navegador ← Telegram (Direct B). Rango EN CLARO de una parte; el Worker lee trozos BGE1 enteros,
    * comprueba que el mensaje es el documento y el tamaño cifrado que fija PostgreSQL, descifra y, con `wantHash` y la parte entera, da el SHA-256
    * de los bytes CIFRADOS recibidos. Sin sesión directa en el plazo, o si la lectura falla, se devuelve un error claro; el Cloud nunca sirve bytes.
    */
@@ -200,7 +200,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
       throw readFailure(error, part);
     }
   }
-  /** E70 (D4): atestigua en PostgreSQL que los bytes CIFRADOS recibidos de Telegram tienen el hash declarado (no bloquea la descarga). */
+  /** Atestigua en PostgreSQL que los bytes CIFRADOS recibidos de Telegram tienen el hash declarado (no bloquea la descarga). */
   function confirmBytes(fileId: string, part: MediaPart): void {
     if (part.bytesVerified || !part.cipherSha256) return;
     void request<unknown>("POST", `/catalog/v1/files/${encodeURIComponent(fileId)}/parts/${part.partIndex}/bytes`, { body: { sha256: part.cipherSha256, size: part.cipherSize } })
@@ -245,7 +245,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
     let released = false;
     return { url: e.url, cacheKey: e.cacheKey, bytes: e.bytes, release() { if (released) return; released = true; metrics.leasesActive--; const n = (e.refs.get(consumer) ?? 1) - 1; if (n <= 0) e.refs.delete(consumer); else e.refs.set(consumer, n); maybeRevoke(e.cacheKey); } };
   }
-  // ---- E71: streaming MSE + caché de prefijos ----
+  // ---- Streaming MSE + caché de prefijos ----
   // Rango [offset, offset+length) del archivo EN CLARO, leído de Telegram por Direct B. El desplazamiento global se reparte por la suma de los
   // tamaños en claro de las partes (lo habitual es una sola parte: sus bytes llegan sin copiar).
   async function readPlainRange(a: MediaAccess, offset: number, length: number, signal: AbortSignal | undefined, priority: DirectReadPriority): Promise<Uint8Array> {
@@ -377,7 +377,7 @@ export function createCatalogMediaClient(options: CatalogMediaClientOptions) {
       warm.delete(sha); warmPrefix(sha);
     })().catch(() => {}) })).promise;
   }
-  // E75/Ola 2 — MAIN de prefijos: llamadas de METADATOS (manifiesto, ticket, publicación, cancelación) y la lectura del prefijo de un pendiente.
+  // MAIN de prefijos: llamadas de METADATOS (manifiesto, ticket, publicación, cancelación) y la lectura del prefijo de un pendiente.
   // Los bytes van navegador ↔ Telegram. La clave del MAIN llega con el manifiesto y se importa aquí, como la de un archivo.
   const mainPack: MainPackApi = {
     manifest: async (signal) => {

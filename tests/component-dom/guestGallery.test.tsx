@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// O2-1/O2-2: la galería de invitado enseña el beat de la caja local y edita sobre él; al querer un segundo pide la
+// La galería de invitado enseña el beat de la caja local y edita sobre él; al querer un segundo pide la
 // cuenta sin leer ni guardar nada, y no hace ninguna petición de red.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

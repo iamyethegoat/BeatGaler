@@ -5,7 +5,7 @@ import {
   captureArtworkSourcesFromDataTransfer,
   internetImageUrlFromDataTransfer,
   isDirectInternetArtworkUrl,
-} from "../../src/features/dragdrop/browserArtwork";
+} from "../../src/features/artwork/droppedArtwork";
 
 function transfer(data: Record<string, string>, items: Array<{ type: string; value: string }> = []): DataTransfer {
   return {
@@ -20,7 +20,7 @@ function transfer(data: Record<string, string>, items: Array<{ type: string; val
   } as unknown as DataTransfer;
 }
 
-describe("browser artwork drops (Pinterest / external image isolation, Phase 9D V1)", () => {
+describe("browser artwork drops (Pinterest / external image isolation)", () => {
   it("recognises the Pinterest CDN host without an image extension, and rejects look-alike hosts", () => {
     expect(isDirectInternetArtworkUrl("https://i.pinimg.com/736x/ab/cd/ef")).toBe(true);
     expect(isDirectInternetArtworkUrl("https://img.pinimg.com/x")).toBe(true);

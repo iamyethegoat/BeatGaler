@@ -51,7 +51,7 @@ async function serveCloud(services) {
   return { call, close: () => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); } };
 }
 
-test('S8 por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inbox → dejan de ser amigos y la copia sigue sonando; bandera apagada → 404', async () => {
+test('por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inbox → dejan de ser amigos y la copia sigue sonando; bandera apagada → 404', async () => {
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool);
   await pool.query('UPDATE users SET email = NULL WHERE id = ANY($1::text[])', [[A.userId, V.userId]]); // cuentas sin correo: piden amistad sin verificarlo
   const m = modules(pool);

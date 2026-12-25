@@ -52,7 +52,7 @@ test('la AAD ata la clave a key_id y dueño: otro key_id, otro dueño o bytes al
   unavailable({ keyId: KEY_ID, ownerId: OWNER, wrappedKey: `${w.wrappedKey}.x`, kekVersion: 1 });
 });
 
-test('Ola 5 · retenciones: la clave del autor envuelta para el receptor solo se abre para él y por su motivo; la del dueño sigue siendo suya', () => {
+test('retenciones: la clave del autor envuelta para el receptor solo se abre para él y por su motivo; la del dueño sigue siendo suya', () => {
   const keys = testFileKeys();
   const own = { keyId: KEY_ID, holder: null, ...keys.wrapFileKey({ keyId: KEY_ID, ownerId: OWNER, raw: rawKey() }) };
   assert.deepEqual(keys.unwrapKeyRow(own, { userId: OWNER }), rawKey());

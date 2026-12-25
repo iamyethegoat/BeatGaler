@@ -1,4 +1,4 @@
-// API pública de los enlaces (`/share/v1`, contrato §3.3 de la Ola 3): sin sesión ni cookie. El visitante es un secreto por pestaña
+// API pública de los enlaces (`/share/v1`): sin sesión ni cookie. El visitante es un secreto por pestaña
 // que viaja en el cuerpo; el token, solo en el cuerpo de un POST (nunca en la URL de la petición). Solo tipos de otros módulos:
 // esta entrada no arrastra la galería, `webSession` ni `webFetchBoundary`.
 import type { MediaEncryption, MediaAccess } from "../features/library/catalog/catalogMediaClient";

@@ -1,6 +1,6 @@
 /** Visual QA only (excluded from the production build): the Gallery fixture with friends on, answered by an in-page double of
  * /social/v1 (shapes of cloud-server/social/api-manifest.json). `?open=inbox|people|person` opens that screen.
- * No accounts, Cloud calls or user data. Pictures are the first-letter circles until the Ola 4 brings profile pictures.
+ * No accounts, Cloud calls or user data. Pictures are the first-letter circles.
  */
 import { socialView } from "../../src/features/social/socialView";
 

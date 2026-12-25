@@ -1,6 +1,6 @@
 // The Publisher's video engine, running off the main thread: the beat's cover as a still 1080p picture plus its audio,
 // packed as MP4 (H.264 + AAC, the format YouTube recommends). It never waits for the audio to play: a 6-minute beat
-// takes a few seconds. The settings come from benchmark P-2 (docs/plans/lanzamiento-comercial/P-2-BENCHMARK.md).
+// takes a few seconds. The settings below were chosen by measuring.
 import { ALL_FORMATS, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSource, Input, Mp4OutputFormat, Output, Quality, canEncodeAudio, canEncodeVideo } from "mediabunny";
 
 export interface StillVideoRequest { readonly audio: Blob; readonly artwork: Blob }

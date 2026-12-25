@@ -1,4 +1,4 @@
-// Ola 8: one picture, wherever it shows (account button, «My profile», the profile page, the owner of a shared folder): the layers
+// One picture, wherever it shows (account button, «My profile», the profile page, the owner of a shared folder): the layers
 // the server sends, drawn back to front in the 1024 frame and cut to a circle. Silhouette = head circle (512,448 r180) + body circle
 // (512,1024 r360). Under 40 px only the background, the silhouette, the head piece and the hat are drawn, so it still reads.
 import { memo, useId } from "react";

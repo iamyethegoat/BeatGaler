@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ola 3 · O1: what nginx does with a shared link, measured on a real nginx running the Web configurations (deploy/web) on
+# What nginx does with a shared link, measured on a real nginx running the Web configurations (deploy/web) on
 # loopback ports. Only the machine-bound values change (ports, certificate, document root, log file, Cloud upstream).
 # CI requires nginx; on a machine without it the test says so and skips.
 set -euo pipefail
@@ -93,7 +93,7 @@ for path in /gallery /index.html /assets/app.js /share.html; do
   has "$response" 'referrer-policy: ' "$path"
 done
 grep -q 'app page' <<<"$(get "https://beatgaler.com:$https_port/gallery")" || fail '/gallery does not serve the app'
-# Ola 8: an invite link opens the app with the app page's headers, also for a @ with a dot.
+# An invite link opens the app with the app page's headers, also for a @ with a dot.
 for path in /i/goat_host /i/goat.beats; do
   response="$(get "https://beatgaler.com:$https_port$path")"
   has "$response" 'HTTP/[0-9.]* 200' "$path"

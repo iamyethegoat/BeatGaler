@@ -1,4 +1,4 @@
-// E71/Ola 2 — Streaming progresivo de MP3 para la Playbar del catálogo (Documento Maestro §7.3), sobre Direct B (navegador ← Telegram; el Cloud
+// Streaming progresivo de MP3 para la Playbar del catálogo, sobre Direct B (navegador ← Telegram; el Cloud
 // no sirve bytes). Todo en el espacio EN CLARO: `size` es el tamaño en claro y las lecturas devuelven datos ya descifrados (BGE1, en el Worker).
 //  - Empieza con el prefijo local (si existe y coincide con la versión exacta: clave = SHA-256 del archivo completo en claro) y pide SOLO el resto.
 //  - Sin prefijo, la primera lectura es el prefijo (2 trozos BGE1, 131.040 bytes: arranque rápido, 128 KiB en la red) y el resto llega en rangos
@@ -9,7 +9,7 @@
 //    tamaño del archivo y el hash se calcula con WebCrypto sobre él (nativo, sin bloquear la página) si cabe en NATIVE_DIGEST_MAX_BYTES; si no,
 //    SHA-256 en JavaScript trozo a trozo. Ese mismo búfer es el archivo completo que recibe `onFile` (memoria reciente del llamador).
 //  - MSE `audio/mpeg`: el analizador del navegador re-sincroniza frames, así que un corte en un byte arbitrario es válido SOLO si los trozos se
-//    añaden en orden y contiguos (comprobado en Chrome real: E71). Nunca se añaden trozos fuera de orden ni de otra versión.
+//    añaden en orden y contiguos (comprobado en Chrome real). Nunca se añaden trozos fuera de orden ni de otra versión.
 //  - Sin MSE para MP3 → el llamador usa la descarga completa (fallback funcional).
 //  - `mp3MediaSource` elige `MediaSource` o, en iPhone, `ManagedMediaSource`: lo usan la página del visitante y la galería del dueño.
 import { Sha256 } from "./catalogSha256";

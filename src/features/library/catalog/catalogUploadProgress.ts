@@ -1,4 +1,4 @@
-// E80 — Porcentaje del aviso flotante de subidas a partir de BYTES reales enviados por Direct B (nunca temporizadores ni archivos terminados).
+// Porcentaje del aviso flotante de subidas a partir de BYTES reales enviados por Direct B (nunca temporizadores ni archivos terminados).
 // Entero y truncado: 100 % solo cuando todos los bytes están enviados (la confirmación en PostgreSQL retira el aviso).
 export const uploadPercent = (uploadedBytes: number, totalBytes: number): number =>
   totalBytes > 0 ? Math.max(0, Math.min(100, Math.floor((Math.min(uploadedBytes, totalBytes) / totalBytes) * 100))) : 0;

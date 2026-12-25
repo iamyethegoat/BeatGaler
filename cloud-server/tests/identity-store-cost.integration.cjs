@@ -13,7 +13,7 @@ const sizes = String(process.env.BEATGALER_M74_MEASURE_N || '').split(',').filte
 const p95 = values => [...values].sort((a, b) => a - b)[Math.floor(values.length * 0.95)];
 const mean = values => values.reduce((a, b) => a + b, 0) / values.length;
 
-test('M7.4-char: coste por petición autenticada con N cuentas (medición)', { skip: !sizes.length }, async () => {
+test('coste por petición autenticada con N cuentas (medición)', { skip: !sizes.length }, async () => {
   const rows = [];
   for (const n of sizes) {
     await withAccountsPostgres(async ({ pool, start }) => {

@@ -1,4 +1,4 @@
-// T08 / V03 — Geometría pura de filas (plan B §4). O(1) para límites, O(filas montadas) para render; ningún array de N.
+// Geometría pura de filas. O(1) para límites, O(filas montadas) para render; ningún array de N.
 // C columnas (leídas del grid resuelto), H altura medida border-box, G rowGap, P = H + G, V alto útil del scroller.
 // Fila global floor(i/C), columna i % C; top de fila = (globalRow − originRow) × P + padTop; overscan O = min(8, max(2, ceil(ceil(V/P)/2))).
 
@@ -58,7 +58,7 @@ export function visibleRowRange(input: { scrollTop: number; viewportHeight: numb
 export interface RowAnchor { ordinal: number; beatId: string; intraRowPx: number; viewportOffsetPx: number; columns: number }
 export function captureAnchor(input: { scrollTop: number; originRow: number; geometry: RowGeometry; ordinalAt: (ordinal: number) => string | null; firstResidentOrdinal: number; lastResidentOrdinal: number; focusedOrdinal?: number | null; lead?: number }): RowAnchor | null {
   const { scrollTop, originRow, geometry, ordinalAt, firstResidentOrdinal, lastResidentOrdinal } = input;
-  const lead = input.lead ?? 0; // E83: huecos provisionales (subidas en curso) delante del primer ordinal: posición = ordinal + lead
+  const lead = input.lead ?? 0; // Huecos provisionales (subidas en curso) delante del primer ordinal: posición = ordinal + lead
   if (lastResidentOrdinal < firstResidentOrdinal) return null;
   const P = rowPitch(geometry);
   let ordinal: number;

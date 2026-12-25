@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// F2: the Gallery's header on a phone (☰ · search · account; «Done» while selecting; the field and Back while searching), the rows
+// The Gallery's header on a phone (☰ · search · account; «Done» while selecting; the field and Back while searching), the rows
 // above the grid, the account's picture that opens the profile, and the selection bar with three actions and «···».
 import { act, useState } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";

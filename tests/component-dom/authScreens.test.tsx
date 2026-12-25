@@ -46,7 +46,7 @@ async function continueWithEmail(host: HTMLElement, field: string, email: string
   await submit(host);
 }
 
-describe("F2 11.2 complete Auth UI", () => {
+describe("complete Auth UI", () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
@@ -222,7 +222,7 @@ describe("F2 11.2 complete Auth UI", () => {
     host.remove();
   });
 
-  // E5: a provider sign-in started right after "Sign out" waits for the sign-out to end, so it neither carries the old
+  // A provider sign-in started right after "Sign out" waits for the sign-out to end, so it neither carries the old
   // session cookie ("Session invalid") nor offers the old account's installation.
   it("starts provider sign-in after an in-flight sign-out ends, on a new installation", async () => {
     localStorage.setItem("beatgaler:web-session-present:v1", "1");
@@ -303,7 +303,7 @@ describe("F2 11.2 complete Auth UI", () => {
     host.remove();
   });
 
-  it("E3: explains an email-change sign-out and keeps the new address to sign in with", async () => {
+  it("explains an email-change sign-out and keeps the new address to sign in with", async () => {
     const { host, root } = await renderGate();
     await act(async () => {
       window.dispatchEvent(new CustomEvent("beatgaler:account-logged-out", { detail: {
@@ -318,7 +318,7 @@ describe("F2 11.2 complete Auth UI", () => {
     host.remove();
   });
 
-  it("E2: resets the password with the account email and the short code", async () => {
+  it("resets the password with the account email and the short code", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
       if (url === `${SAME_ORIGIN_API}/auth/password/reset/request`) return new Response(JSON.stringify({ ok: true }), { status: 202 });

@@ -1,5 +1,5 @@
 // @vitest-environment node
-// E79 — Caché persistente de portadas originales: persistencia entre cargas de la Gallery, separación por cuenta/archivo/revisión, una portada por
+// Caché persistente de portadas originales: persistencia entre cargas de la Gallery, separación por cuenta/archivo/revisión, una portada por
 // beat, invalidación al reemplazar o desvincular, LRU por bytes y tolerancia a fallos de almacenamiento; y su uso por el cliente de medios
 // (frío → caliente sin peticiones al Cloud ni a Telegram). Sin red: «Telegram» y Cloud simulados.
 import { describe, expect, it } from "vitest";

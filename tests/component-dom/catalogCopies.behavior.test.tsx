@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 5 · W5 — saved copies in the Web: the client of POST /catalog/v1/copies against the contract's double, and what a copy
+// Saved copies in the Web: the client of POST /catalog/v1/copies against the contract's double, and what a copy
 // shows and hides in the card menu, the beat object and the editor.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

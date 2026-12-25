@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Piloto F1 — contratos HTTP del catálogo Web, probados por comportamiento (peticiones emitidas, resultados y errores).
+// Contratos HTTP del catálogo Web, probados por comportamiento (peticiones emitidas, resultados y errores).
 //  1. Comandos de reproducción (rondas Shuffle y vecinos) a través de createCatalogServices → sesión de reproducción.
 //     Deben cumplir el mismo contrato de transporte que el resto de clientes del catálogo: timeout, error de red tipado
 //     (CatalogNetworkError) y 401 → UNAUTHENTICATED. Cabeceras, cuerpo e idempotencia en el cuerpo se conservan.

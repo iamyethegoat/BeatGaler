@@ -10,7 +10,7 @@ import { BeatPicker } from "./BeatPicker";
 import { CoverFlow } from "./CoverFlow";
 import { MetadataStep } from "./MetadataStep";
 import { facts, Layer, Round, SCHEDULE_STEP, type PublisherViewBeat } from "./publisherParts";
-import { Icon, TokenEditor } from "./PublisherV3Controls";
+import { Icon, TokenEditor } from "./publisherControls";
 import { PublishRun } from "./PublishRun";
 import { publishStatus } from "./publishStatus";
 import { ReleaseCalendar } from "./ReleaseCalendar";
@@ -22,7 +22,7 @@ import { VisualStep } from "./VisualStep";
 type Overlay = "selection" | "preview" | "description" | "calendar" | "save" | "rename" | "run";
 const STEPS = ["Beats", "Visual", "Metadata", "Publish"];
 
-export interface PublisherV3Props {
+export interface PublisherProps {
   /** The beats brought from the gallery, in the order they are published by default. */
   beats: readonly PublisherViewBeat[];
   username: string;
@@ -74,7 +74,7 @@ function PresetNameForm({ initial, submit, onSubmit }: { initial: string; submit
   </>;
 }
 
-export default function PublisherV3(props: PublisherV3Props) {
+export default function Publisher(props: PublisherProps) {
   const { beats, username, presets, presetError, onPresets, publishedBefore, hidden, queue, onClose } = props;
   useStillPage();
   const [now, setNow] = useClock();

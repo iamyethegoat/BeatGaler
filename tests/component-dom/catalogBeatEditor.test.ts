@@ -206,7 +206,7 @@ describe("BeatEditor con catálogo y puerto Direct falsos", () => {
     expect(h.server.directSent).toHaveLength(1);
   });
 
-  it("X56: si la relectura falla tras quitar la portada, informa guardado parcial y no un error general", async () => {
+  it("si la relectura falla tras quitar la portada, informa guardado parcial y no un error general", async () => {
     const h = setup({ readFailsAfterPatch: true });
     const shown = await h.show();
     const result = await h.editor.saveDrawer({

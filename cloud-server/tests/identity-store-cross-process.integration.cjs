@@ -13,7 +13,7 @@ const { seedAccount } = require('./helpers/identity-postgres.cjs');
 // Contrato público de main: /auth/login 401 = 'Invalid email or password.' (sanitizeAuthJson); U4a 7b973f0 lo restauró.
 const invalidCredentials = 'Invalid email or password.';
 
-test('X108: dos Cloud guardan instalaciones distintas de la misma cuenta sin perder cambios', async () => {
+test('dos Cloud guardan instalaciones distintas de la misma cuenta sin perder cambios', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'cross-installations', 9);
     const installationA = `${account.installation}_a`;
@@ -62,7 +62,7 @@ async function rejectsLogin(cloud, account, options = {}) {
   assert.equal(result.error, invalidCredentials);
 }
 
-test('E2: tras cambiar la contraseña en B, A deja de emitir con la antigua (la coteja con PostgreSQL)', async () => {
+test('tras cambiar la contraseña en B, A deja de emitir con la antigua (la coteja con PostgreSQL)', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'cross-password', 1);
     await pool.query('INSERT INTO user_email_verifications(user_id,email_hash,verified_at) VALUES($1,$2,now())',
@@ -87,7 +87,7 @@ test('E2: tras cambiar la contraseña en B, A deja de emitir con la antigua (la 
   }, { characterizeMultipleClouds: true });
 });
 
-test('X87: el cambio de correo en B revoca la sesión en A y A acepta el nuevo correo de inmediato', async () => {
+test('el cambio de correo en B revoca la sesión en A y A acepta el nuevo correo de inmediato', async () => {
   await withAccountsPostgres(async ({ pool, start, allMail }) => {
     const account = await seedAccount(pool, 'cross-email', 2);
     const email = 'cross-email-updated@example.test';
@@ -122,7 +122,7 @@ test('X87: el cambio de correo en B revoca la sesión en A y A acepta el nuevo c
   }, { characterizeMultipleClouds: true });
 });
 
-test('X87: el borrado de cuenta en B revoca la sesión que A ya conocía', async () => {
+test('el borrado de cuenta en B revoca la sesión que A ya conocía', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'cross-delete', 3);
     const a = await start('a');
@@ -139,7 +139,7 @@ test('X87: el borrado de cuenta en B revoca la sesión que A ya conocía', async
   }, { characterizeMultipleClouds: true });
 });
 
-test('X87: una identidad insertada en PG se puede usar desde A y B vivos', async () => {
+test('una identidad insertada en PG se puede usar desde A y B vivos', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const a = await start('a');
     const b = await start('b');
@@ -151,7 +151,7 @@ test('X87: una identidad insertada en PG se puede usar desde A y B vivos', async
   }, { characterizeMultipleClouds: true });
 });
 
-test('E2: tras actualizar la contraseña por SQL, A y B no emiten con la anterior y aceptan la nueva sin reiniciar', async () => {
+test('tras actualizar la contraseña por SQL, A y B no emiten con la anterior y aceptan la nueva sin reiniciar', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'cross-sql-update', 5);
     const a = await start('a');
@@ -175,7 +175,7 @@ test('E2: tras actualizar la contraseña por SQL, A y B no emiten con la anterio
   }, { characterizeMultipleClouds: true });
 });
 
-test('E2: A ve las sesiones de A y B al instante y tras reiniciar', async () => {
+test('A ve las sesiones de A y B al instante y tras reiniciar', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'cross-restart', 6);
     const a = await start('a');

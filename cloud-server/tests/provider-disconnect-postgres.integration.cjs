@@ -50,7 +50,7 @@ async function waitUntilBlocked(pool, blocked, blocker) {
   assert.fail('La operación no esperó el bloqueo de la sesión');
 }
 
-test('X132: HTTP disconnect and session revocation serialize in PostgreSQL', { timeout: 30_000 }, async t => {
+test('HTTP disconnect and session revocation serialize in PostgreSQL', { timeout: 30_000 }, async t => {
   const { url } = runnerDatabase();
   const pool = new Pool({ connectionString: url, ssl: false, max: 6 });
   t.after(() => pool.end());

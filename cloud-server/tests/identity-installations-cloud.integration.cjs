@@ -560,7 +560,7 @@ test('pool real con max=10: 10 y 12 esperas no retienen clientes y otra sesión 
   });
 });
 
-test('corte R1 H3: tras PROVIDER_REGISTRATION_CONFLICT la reserva del flujo se libera y el login con clave entra al momento', { timeout: 120_000 }, async () => {
+test('tras PROVIDER_REGISTRATION_CONFLICT la reserva del flujo se libera y el login con clave entra al momento', { timeout: 120_000 }, async () => {
   await withClouds(async ({ pool, cloud }) => {
     const account = await seedAccount(pool, 'r1-conflict-owner', 231);
     const flow = await startOAuth(await cloud('r1-conflict'), 'r1-conflict', 'r1-conflict-installation');

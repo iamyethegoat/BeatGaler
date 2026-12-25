@@ -235,7 +235,7 @@ const UNLIMITED = Object.fromEntries(['RATE_IP', 'RATE_ACCOUNT', 'RATE_TENANT', 
 const CLOUD_ENV = { BEATGALER_PUBLIC_REGISTRATION: '1', BEATGALER_PENDING_SIGNUP_ENABLED: '1', BEATGALER_TRUST_PROXY_HOPS: '1',
   GOOGLE_CLIENT_ID: 'fixture-google-client', GOOGLE_CLIENT_SECRET: 'fixture-google-secret' };
 
-test('R1 · carga de cuentas con el pool de producción: lo público y otras cuentas siguen respondiendo', { timeout: 540_000 }, async () => {
+test('carga de cuentas con el pool de producción: lo público y otras cuentas siguen respondiendo', { timeout: 540_000 }, async () => {
   const proxy = await startProxy(runnerDatabase().url);
   try {
     await withAccountsPostgres(async ({ pool, start }) => {

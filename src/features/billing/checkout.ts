@@ -1,4 +1,4 @@
-// Compra de un plan (plan de lanzamiento comercial, O1-6 y T8). Único camino de la Web hacia el pago de Polar: lo abre encima de la página y,
+// Compra de un plan. Único camino de la Web hacia el pago de Polar: lo abre encima de la página y,
 // si no puede, redirige. El pago nunca concede acceso por sí mismo: el plan cambia cuando el servidor lo confirma (webhook de Polar).
 import { startBeatGalerCheckout } from "../auth/accountApi";
 import { POLAR_HOSTS } from "./billingPortal";

@@ -10,7 +10,7 @@ export interface Beat {
   rating: number;
   image_base64: string | null;
   image_preview_base64?: string | null;
-  /** Catálogo (E80): el beat TIENE portada y aún se está cargando; la carátula no muestra el fondo procedural de «sin portada». */
+  /** Catálogo: el beat TIENE portada y aún se está cargando; la carátula no muestra el fondo procedural de «sin portada». */
   artwork_pending?: boolean;
   image_crop?: { x: number; y: number; w: number; h: number; unit: 'ratio' } | null;
   has_wav: boolean;
@@ -24,7 +24,7 @@ export interface Beat {
   visibility?: "PUBLIC" | "PRIVATE";
   /** A saved copy of someone else's beat: its files stay as the author made them and it cannot be shared. */
   copy?: BeatCopy | null;
-  /** Ola 6: a friend's beat shared with me to collaborate (mixed in my Gallery): whose it is. Only the owner rates, shares or removes it. */
+  /** A friend's beat shared with me to collaborate (mixed in my Gallery): whose it is. Only the owner rates, shares or removes it. */
   sharedBy?: { userId: string; handle: string; displayName: string };
 }
 

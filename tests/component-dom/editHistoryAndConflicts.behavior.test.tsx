@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// Ola 6 · «Edit» (owner's decisions of 2026-12-18/19): the entry and the window are called «Edit»; the version history lives inside Edit
+// «Edit» (owner's decisions of 2026-12-18/19): the entry and the window are called «Edit»; the version history lives inside Edit
 // as one row under the cover that opens its own window, where Galer Cloud announces it (the owner's; and, owner's decision of 2026-12-19, a
 // collaborator's through the grant, without «Restore this version»); the collaborator's Edit is the same window with MY stars (personal,
 // never the owner's) and no price; and conflict B: when someone else saved
 // first, a window of its own lists my unsaved changes with «See current version» and «Save mine», for the owner's own edit and for a
-// collaborator's edit through a grant. The Gallery runs on the catalog's doubles; history and Cowork routes on tests/helpers/ola6FakeServer.
+// collaborator's edit through a grant. The Gallery runs on the catalog's doubles; history and Cowork routes on tests/helpers/historyCoworkFakeServer.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +19,7 @@ import type { Beat } from "../../src/types";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
-import { grantId, historyId, ola6Server, type FakeOwnBeat } from "../helpers/ola6FakeServer";
+import { grantId, historyId, historyCoworkServer, type FakeOwnBeat } from "../helpers/historyCoworkFakeServer";
 import { userAvatar } from "../../src/features/social/userAvatar";
 import type { MyProfileApi } from "../../src/features/profile/myProfileApi";
 import { bringGalleryPieces } from "../helpers/galleryPieces";
@@ -98,9 +98,9 @@ async function mountGallery({ capability = true, states = true, currentActor = u
     }
     return catalog.fetchImpl(input, init);
   };
-  const ola6 = ola6Server(catalogFetch, { viewerId: "u1", libraries: { u1: LIB }, beats: [{ ...beatOneHistory(states), currentActor }] });
+  const server = historyCoworkServer(catalogFetch, { viewerId: "u1", libraries: { u1: LIB }, beats: [{ ...beatOneHistory(states), currentActor }] });
   const api = createCatalogFakeApi({ n: 4, generate: (i) => ({ ...beatsOf()[i], version: "1", manualRank: i * 1000 }) as never });
-  const real = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: ola6.fetchImpl, baseUrl: BASE, token: () => "tok", csrf: () => "c",
+  const real = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: server.fetchImpl, baseUrl: BASE, token: () => "tok", csrf: () => "c",
     context: { authority_era: LIB.era, authority_epoch: LIB.epoch, capabilities: capability ? { history: true } : {} } });
   // An earlier version's file is read with the grant Galer Cloud gives for it (the doubles' grant has no key, so the bytes are stood in).
   const acquireGranted = vi.fn(async (grant: MediaGrant, signal: AbortSignal) => { await grant(signal); return { url: "blob:earlier", cacheKey: "k", bytes: 3, release: vi.fn() }; });
@@ -115,7 +115,7 @@ async function mountGallery({ capability = true, states = true, currentActor = u
     return [...document.querySelectorAll<HTMLElement>('.bg-card-menu [role="menuitem"]')];
   };
   const openEdit = async (id: string) => { await press((await menu(id)).find((item) => item.textContent === "Edit")); await flush(); };
-  return { el, catalog, ola6, patches, acquireGranted, grantedFile, menu, openEdit, armConflict: () => { otherSavesFirst = true; } };
+  return { el, catalog, server, patches, acquireGranted, grantedFile, menu, openEdit, armConflict: () => { otherSavesFirst = true; } };
 }
 
 describe("«Edit»", () => {
@@ -145,7 +145,7 @@ describe("version history inside Edit", () => {
     // Edit holds no version row, however many there are: they're in the window.
     expect(rowOf("Yesterday, 9:40 PM")).toBeUndefined();
     expect(historyWindow()).toBeNull();
-    expect(g.ola6.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(g.server.calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
 
   it("opens its own window over Edit: the current version on top, then each earlier state with when, who and what changed", async () => {
@@ -165,7 +165,7 @@ describe("version history inside Edit", () => {
     await press(byLabel("Close", window));
     expect(historyWindow()).toBeNull();
     expect(document.querySelector('[data-beat-object="g1"][data-mode="edit"]')).not.toBeNull();
-    expect(g.ola6.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(g.server.calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
 
   it("Escape closes the window and leaves Edit open", async () => {
@@ -196,7 +196,7 @@ describe("version history inside Edit", () => {
     await openHistory();
     await press(byLabel("Listen to the Yesterday, 9:40 PM version"));
     expect(g.acquireGranted).toHaveBeenCalledOnce();
-    expect(g.ola6.calls.at(-1)).toMatchObject({ method: "POST", path: `/beats/g1/history/${historyId(2)}/files/MASTER/access` });
+    expect(g.server.calls.at(-1)).toMatchObject({ method: "POST", path: `/beats/g1/history/${historyId(2)}/files/MASTER/access` });
     expect(byLabel("Pause the Yesterday, 9:40 PM version")).not.toBeNull();
     expect(historyWindow()!.textContent).toContain("You're listening to an earlier version. Beat 1 itself hasn't changed.");
     expect(document.querySelector(".bg-playbar")).toBeNull();
@@ -230,7 +230,7 @@ describe("version history inside Edit", () => {
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
     await press(byLabel("Download this Project"));
     expect(g.grantedFile).toHaveBeenCalledOnce();
-    expect(g.ola6.calls.at(-1)).toMatchObject({ method: "POST", path: `/beats/g1/history/${historyId(2)}/files/PROJECT/access` });
+    expect(g.server.calls.at(-1)).toMatchObject({ method: "POST", path: `/beats/g1/history/${historyId(2)}/files/PROJECT/access` });
     expect(saved).toEqual(["beat1_v2.flp"]);
     expect(byText("Restore this version", window)).toBeTruthy();
   });
@@ -250,20 +250,20 @@ describe("version history inside Edit", () => {
     await flush();
     expect(dialog("Restore this version?")).toBeNull();
     expect(historyWindow()).not.toBeNull();
-    expect(g.ola6.calls.some((c) => c.path.endsWith("/restore"))).toBe(false);
+    expect(g.server.calls.some((c) => c.path.endsWith("/restore"))).toBe(false);
 
     await press(byText("Restore this version"));
     await press(byText("Cancel", dialog("Restore this version?")!));
     expect(dialog("Restore this version?")).toBeNull();
-    expect(g.ola6.calls.some((c) => c.path.endsWith("/restore"))).toBe(false);
+    expect(g.server.calls.some((c) => c.path.endsWith("/restore"))).toBe(false);
 
     await press(byText("Restore this version"));
     await press(byText("Restore", dialog("Restore this version?")!));
-    const restore = g.ola6.calls.filter((c) => c.path.endsWith("/restore"));
+    const restore = g.server.calls.filter((c) => c.path.endsWith("/restore"));
     expect(restore).toHaveLength(1);
     expect(restore[0]).toMatchObject({ method: "POST", path: `/beats/g1/history/${historyId(2)}/restore`, headers: { "if-match": '"3"', "x-catalog-era": LIB.era } });
     expect(restore[0].headers["idempotency-key"]).toBeTruthy();
-    expect(g.ola6.state.beats[0]).toMatchObject({ version: 4, metadata: { bpm: "80" } });
+    expect(g.server.state.beats[0]).toMatchObject({ version: 4, metadata: { bpm: "80" } });
     // Edit and the window close on the restored beat, and say where the replaced version went.
     expect(document.querySelector("[data-beat-object]")).toBeNull();
     expect(historyWindow()).toBeNull();
@@ -285,7 +285,7 @@ describe("version history inside Edit", () => {
     await press(byText("Restore this version"));
     await press(byText("Discard and continue", appDialog()!));
     expect(dialog("Restore this version?")).not.toBeNull();
-    expect(g.ola6.calls.some((c) => c.path.endsWith("/restore"))).toBe(false);
+    expect(g.server.calls.some((c) => c.path.endsWith("/restore"))).toBe(false);
   });
 
   it("says when earlier versions will appear while there are none, in the row and in the window", async () => {
@@ -304,7 +304,7 @@ describe("version history inside Edit", () => {
     expect(document.querySelector('[data-beat-object="g1"][data-mode="edit"]')).not.toBeNull();
     expect(history()).toBeNull();
     expect(document.body.textContent).not.toContain("Version history");
-    expect(g.ola6.calls).toEqual([]);
+    expect(g.server.calls).toEqual([]);
   });
 
   it("a collaborator sees it too (owner's decision, 19-dic), read through the grant; listening and downloading", async () => {
@@ -497,7 +497,7 @@ describe("conflict B on the owner's own beat", () => {
 async function mountCollaborator() {
   const G = grantId(1);
   const mp3 = (filename: string) => [{ slotKey: "MASTER", role: "MASTER", filename }];
-  const server = ola6Server(undefined, { viewerId: "u-me", libraries: { "u-owner": LIB },
+  const server = historyCoworkServer(undefined, { viewerId: "u-me", libraries: { "u-owner": LIB },
     grants: [{ grantId: G, ownerId: "u-owner", guestId: "u-me", state: "ACTIVE", version: 2, target: "BEAT", targetId: "b-haze", name: "Haze", beatIds: ["b-haze"] }],
     ownerBeats: [{ ownerId: "u-owner", beatId: "b-haze", version: 7, metadata: { name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 4 }, slots: mp3("haze.mp3"), myRating: 2, currentActor: "u-mika",
       history: [{ historyId: historyId(6), version: 6, actor: "u-owner", archivedAt: local(2026, 11, 18, 21, 40), changed: { fields: ["bpm"], slots: [] }, metadata: { name: "Haze", bpm: "80", key: "A", tags: [] }, files: mp3("haze_v6.mp3") }] }] });

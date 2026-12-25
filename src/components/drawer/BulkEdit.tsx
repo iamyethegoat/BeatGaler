@@ -1,7 +1,7 @@
 // «Edit N beats»: tags to add or remove, stars and visibility for the whole selection (no BPM or key in bulk — owner's decision).
 import { useCallback, useMemo, useState } from "react";
 import { Button, GlassObject, List, Row, Segmented } from "../../design-system/components";
-import { getReviewFooterState, reviewHeaderLabel } from "../../features/components/componentLogic";
+import { getReviewFooterState, reviewHeaderLabel } from "./editorLabels";
 import { normalizeTag, validateTag } from "../../lib/metadataValidation";
 import { sanitizeUserVisibleText } from "../../lib/userVisibleError";
 import type { Beat } from "../../types";

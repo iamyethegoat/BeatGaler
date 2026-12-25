@@ -1,4 +1,4 @@
-// Ola 4 · W5: the owner's profile where the Gallery needs it: the row in Settings → Account, the «My profile» window and
+// The owner's profile where the Gallery needs it: the row in Settings → Account, the «My profile» window and
 // the @ of what is about to be public (a folder). Without the server's profile capability (`api` null) there is none of
 // it and nothing is asked.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -16,7 +16,7 @@ export function useMyProfile({ api, notify, readXConnected, onConnectX, onOpenGa
   /** Whether the account signs in with X, asked when the window opens. */ readXConnected: () => Promise<boolean>;
   /** Where X is connected (Settings → Account). */ onConnectX: () => void;
   onOpenGallery: (handle: string) => void;
-  /** Ola 8: the account's BeatGaler picture, with the server's pictures; `refresh` reads its invites again as the window opens. */
+  /** The account's BeatGaler picture, with the server's pictures; `refresh` reads its invites again as the window opens. */
   look?: (MyProfileLook & { refresh: () => void }) | null;
   /** The account's plan, for its tag by the name. */ plan?: PlanTag | null;
 }) {

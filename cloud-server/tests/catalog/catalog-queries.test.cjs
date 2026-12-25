@@ -57,7 +57,7 @@ test('LIST conserva la forma y el orden del beat en la respuesta', async (t) => 
   }
 });
 
-test('parseListRequest: defaults C12 §4.1, enums/limit estrictos, escalares repetidos, cursor+edge, q canónico y conjuntos de tags por bytes', () => {
+test('parseListRequest: valores por defecto, enums/limit estrictos, escalares repetidos, cursor+edge, q canónico y conjuntos de tags por bytes', () => {
   const d = listRequest.parseListRequest({});
   assert.deepEqual([d.state, d.sort, d.order, d.includeMode, d.limit, d.includeTotal, d.q, d.includeTags, d.excludeTags, d.cursor, d.edge], ['ACTIVE', 'rating', 'asc', 'any', 100, false, '', [], [], null, null]);
   assert.equal(listRequest.parseListRequest({ order: 'desc' }).order, 'desc');
@@ -82,7 +82,7 @@ test('parseListRequest: defaults C12 §4.1, enums/limit estrictos, escalares rep
   assert.equal(listSql.likePattern('50%_\\x'), '%50\\%\\_\\\\x%');
 });
 
-test('parseListRequest Ola 4: folder, loose y visibility entran en el hash solo si se piden (los cursores de hoy siguen valiendo)', () => {
+test('parseListRequest con carpetas: folder, loose y visibility entran en el hash solo si se piden (los cursores de hoy siguen valiendo)', () => {
   const { canonicalJson, sha256Hex } = authority;
   const plain = listRequest.parseListRequest({ q: 'a' });
   assert.equal(plain.filterHash, sha256Hex(canonicalJson({ state: 'ACTIVE', q: 'a', includeMode: 'any', include: [], exclude: [] })), 'sin filtros nuevos: el mismo hash que antes');

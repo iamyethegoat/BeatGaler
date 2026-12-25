@@ -1,4 +1,4 @@
-// Ola 8: invite links (owner, 19-dic): beatgaler.com/i/<@>. Whoever opens one is remembered on this device; once that person has an
+// Invite links (owner, 19-dic): beatgaler.com/i/<@>. Whoever opens one is remembered on this device; once that person has an
 // account the invite is claimed (it counts as soon as the account exists). The server decides whether it counts (a new account,
 // one invite per account, never yourself); a claim that cannot count is forgotten.
 

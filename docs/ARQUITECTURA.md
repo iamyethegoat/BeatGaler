@@ -1,6 +1,6 @@
 # Arquitectura de BeatGaler
 
-Cómo está hecho hoy. [Glosario](GLOSSARY.md) · [decisiones](adr/) · [despliegue](operations/DEPLOY-AWS.md) · [restauración](operations/POSTGRES-RESTORE.md) · [tienda](plans/tienda/CONTRATO.md) · [diseño](DESIGN.md). Si este documento y el código no coinciden, manda el código.
+Cómo está hecho hoy. **Para cambiar o añadir algo: [COMO-AGREGAR.md](COMO-AGREGAR.md).** [Glosario](GLOSSARY.md) · [decisiones](adr/) · [despliegue](operations/DEPLOY-AWS.md) · [restauración](operations/POSTGRES-RESTORE.md) · [tienda](plans/tienda/CONTRATO.md) · [diseño](DESIGN.md). Si este documento y el código no coinciden, manda el código.
 
 ## Piezas
 
@@ -143,10 +143,3 @@ El pedido congela precio, archivos y contrato. El comprador sin cuenta usa el en
 **Subir:** `AddBeatModal` → `catalogImportSession` → `catalogTransfer`: `POST /operations` registra intención, cuota y partes; por parte, `send-ticket` guarda la identidad del envío antes de enviar; el navegador manda los bytes cifrados a Telegram y entrega el recibo; el worker verifica y `operations.commitOperation` confirma en PostgreSQL.
 
 **Comprar:** perfil público → `POST /store/v1/public/checkout` → pago en Stripe o PayPal → aviso o relectura → `payments` → `delivery` congela los archivos y manda el enlace.
-
-## Añadir una función
-
-1. Tabla o columna: migración nueva en `cloud-server/migrations/` (las aplicadas no se editan).
-2. Servidor: módulo en el área que toque, ruta en su `routes.js` y su entrada en el `api-manifest.json`; si es opcional, bandera en `catalog/config.js` y armado en `catalog-assembly.js`.
-3. Web: carpeta en `src/features/<función>/`.
-4. Pruebas: `cloud-server/tests/` y `tests/`.

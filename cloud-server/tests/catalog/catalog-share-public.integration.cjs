@@ -111,7 +111,7 @@ function spyConsole() {
 }
 const rejects404 = (p, label) => assert.rejects(p, (e) => { assert.deepEqual([e.code, e.status, e.detail], ['NOT_FOUND', 404, {}], label); return true; }, label);
 
-test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta apagada/caducada/borrada y cuarentena; el token fuera de los logs', () => withDb(async (pool) => {
+test('/share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta apagada/caducada/borrada y cuarentena; el token fuera de los logs', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
   const m = modules(pool);
   const b1 = await seedBeat(pool, m, A, 'Alpha');

@@ -1,12 +1,11 @@
 'use strict';
-// Arranca el Cloud por loopback, así que la ejecuta
-// run-cloud-tests y no la suite t03 de catalog-check (red denegada).
+// Arranca el Cloud en 127.0.0.1, así que la ejecuta run-cloud-tests y no catalog-check, que corre sin red.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-test('T25: INDEX retirado del runtime — el Cloud arrancado no atiende rutas legacy de INDEX/transporte/bytes ni carga módulos INDEX', async () => {
+test('el Cloud arrancado no atiende las rutas retiradas (biblioteca en Telegram, transporte y bytes) ni carga sus módulos', async () => {
   const { account, withCloud } = require('./helpers/composition-cloud.cjs');
   const root = path.join(__dirname, '..');
   const RETIRED = ['/transport/index/', '/transport/project/', '/transport/session/', '/transport/operation/', '/transport/quota/', '/transport/topic/',

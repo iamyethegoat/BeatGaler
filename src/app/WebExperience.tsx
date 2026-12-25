@@ -44,7 +44,7 @@ const TITLES: Record<string, string> = {
 // replaceState para que Atrás no vuelva a ella. Si la sesión ya caducó, el gate muestra el inicio de sesión y deja el marcador en «terminada»,
 // que vale más que la cookie, así que no hay bucle. Lo mismo vale para la galería de invitado (`/create`): quien ya tiene cuenta no es invitado.
 function entryPath() {
-  // Ola 8: an invite link (/i/<@>) is kept on this device and the visit goes on as beatgaler.com; the invite is claimed once there is an account.
+  // An invite link (/i/<@>) is kept on this device and the visit goes on as beatgaler.com; the invite is claimed once there is an account.
   captureInviteLink(window.location, window.history);
   // The beta link (/beta) likewise: the place is claimed once there is an account.
   captureBetaLink(window.location, window.history);

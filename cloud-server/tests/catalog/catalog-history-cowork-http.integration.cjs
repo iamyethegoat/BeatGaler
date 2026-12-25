@@ -84,7 +84,7 @@ function cloud(pool, m, { resolveAccess = async () => catalogLimits(null) } = {}
 }
 const ok = (r, status = 200) => { assert.equal(r.status, status, r.text); return r; };
 
-test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match → el dueño ve el historial y restaura', () => withDb(async (pool) => {
+test('por HTTP: invitar → aceptar → el colaborador edita con If-Match → el dueño ve el historial y restaura', () => withDb(async (pool) => {
   const owner = await lab.nativeLibrary(pool);
   const guest = await lab.nativeLibrary(pool);
   const stranger = await lab.nativeLibrary(pool);
@@ -224,7 +224,7 @@ test('Ola 6 por HTTP: invitar → aceptar → el colaborador edita con If-Match 
 
 // Decisión del propietario (2026-12-19): «si tiene permisos de editar, ¿por qué no tendría permisos de restaurar?». El colaborador restaura
 // por su permiso con el mismo camino delegado que su PATCH; el estado archivado vuelve entero salvo la puntuación del dueño.
-test('Ola 6 por HTTP: el colaborador restaura por su permiso (todo salvo la puntuación del dueño; mismas negativas que su PATCH)', () => withDb(async (pool) => {
+test('por HTTP: el colaborador restaura por su permiso (todo salvo la puntuación del dueño; mismas negativas que su PATCH)', () => withDb(async (pool) => {
   const owner = await lab.nativeLibrary(pool);
   const guest = await lab.nativeLibrary(pool);
   const guest2 = await lab.nativeLibrary(pool);

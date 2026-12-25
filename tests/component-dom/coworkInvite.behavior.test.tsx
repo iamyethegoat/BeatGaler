@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// Ola 6 · Cowork on the Web: «Invite to collaborate» (a folder: only folders are shared since 19-dic-2026; the invite link, who is in), the Inbox invitation (Accept / Decline on the
+// Cowork on the Web: «Invite to collaborate» (a folder: only folders are shared since 19-dic-2026; the invite link, who is in), the Inbox invitation (Accept / Decline on the
 // grant with its If-Match, a grant that changed meanwhile, one that is gone, Open), the /collab page and the capability switch. Against the
-// doubles of /catalog/v1/cowork (tests/helpers/ola6FakeServer.ts) and /social/v1 (tests/helpers/socialFakeApi.ts).
+// doubles of /catalog/v1/cowork (tests/helpers/historyCoworkFakeServer.ts) and /social/v1 (tests/helpers/socialFakeApi.ts).
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,7 @@ import { CollabPrompt } from "../../src/features/social/cowork/CollabPage";
 import { useCoworkOpen, type CoworkOpenRequest } from "../../src/features/social/cowork/coworkOpen";
 import { InboxObject } from "../../src/features/social/inbox/InboxObject";
 import { socialView } from "../../src/features/social/socialView";
-import { grantId, ola6Server, type FakeGrant } from "../helpers/ola6FakeServer";
+import { grantId, historyCoworkServer, type FakeGrant } from "../helpers/historyCoworkFakeServer";
 import { card, createSocialFake, notice, person } from "../helpers/socialFakeApi";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,7 +38,7 @@ const FOLDER: InviteSubject = { kind: "FOLDER", id: "fo-night", name: "Night shi
 const mine = (n: number, patch: Partial<FakeGrant>): FakeGrant => ({ grantId: grantId(n), ownerId: "u-me", guestId: null, state: "PENDING", version: 1, target: "FOLDER", targetId: "fo-night", name: "Night shift", beatIds: [], ...patch });
 
 function invite(subject: InviteSubject, grants: FakeGrant[] = [], friends = ["mika", "sol.wav", "nine", "okto"]) {
-  const server = ola6Server(undefined, { viewerId: "u-me", libraries, grants, friends: friends.map((f) => `u-${f}`) });
+  const server = historyCoworkServer(undefined, { viewerId: "u-me", libraries, grants, friends: friends.map((f) => `u-${f}`) });
   const social = createSocialFake();
   social.state.people = friends.map((f) => person(f, "FRIEND"));
   const notify = vi.fn(), onClose = vi.fn(), writeText = vi.fn(async () => {});
@@ -138,7 +138,7 @@ describe("the menus", () => {
   });
 
   it("the server refuses an invitation or a link on a single beat (400 SCOPE_FOLDER_ONLY)", async () => {
-    const server = ola6Server(undefined, { viewerId: "u-me", libraries, friends: ["u-mika"] });
+    const server = historyCoworkServer(undefined, { viewerId: "u-me", libraries, friends: ["u-mika"] });
     const api = coworkOf(server.fetchImpl);
     for (const sent of [api.invite("u-mika", { beatId: "b-haze" } as never, "k-1"), api.inviteLink({ beatId: "b-haze" } as never, "k-2")]) {
       await expect(sent).rejects.toMatchObject({ status: 400, code: "INPUT_INVALID", detail: { reason: "SCOPE_FOLDER_ONLY" } });
@@ -154,7 +154,7 @@ describe("Inbox invitations", () => {
   function inbox(grants: FakeGrant[], { cowork = true, wrap }: { cowork?: boolean; wrap?: (inner: typeof fetch) => typeof fetch } = {}) {
     const social = createSocialFake();
     social.state.inbox = [invitation()];
-    const server = ola6Server(undefined, { viewerId: "u-me", libraries, grants });
+    const server = historyCoworkServer(undefined, { viewerId: "u-me", libraries, grants });
     const onClose = vi.fn();
     const onCoworkAccepted = vi.fn();
     const node = <InboxObject api={social.api} cowork={cowork ? coworkOf(wrap ? wrap(server.fetchImpl) : server.fetchImpl) : null} onClose={onClose} onCoworkAccepted={onCoworkAccepted} />;
@@ -227,7 +227,7 @@ describe("Inbox invitations", () => {
 describe("the /collab page", () => {
   const link = (patch: Partial<FakeGrant> = {}): FakeGrant => ({ grantId: grantId(4), ownerId: "u-mika", guestId: null, state: "PENDING", version: 1, target: "FOLDER", targetId: "fo-tape", name: "Tape room", beatIds: [], token: "tok-good", ...patch });
   const page = async (grants: FakeGrant[], token: string, friends: string[] = []) => {
-    const server = ola6Server(undefined, { viewerId: "u-me", libraries, grants, friends });
+    const server = historyCoworkServer(undefined, { viewerId: "u-me", libraries, grants, friends });
     const go = vi.fn();
     await render(<CollabPrompt api={coworkOf(server.fetchImpl)} token={token} go={go} />);
     return { server, go };

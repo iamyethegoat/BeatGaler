@@ -59,14 +59,6 @@ Solo desde `main`, con el árbol limpio y ya subido: `bash scripts/aws/deploy.sh
 | `BLUEPRINT/` | Reglas de planes y cobro ([BILLING-V1-POLICY.md](BLUEPRINT/BILLING-V1-POLICY.md)) |
 | `.agents/skills/` | Guías de diseño para asistentes |
 
-## Quiero tocar…
+## Quiero cambiar o añadir algo
 
-| Qué | Web | Cloud |
-| --- | --- | --- |
-| Galería, edición, subida, reproducción | `features/library/catalog` | `catalog/` |
-| Cuentas y entrada | `features/auth` | `identity-*`, `account-*` |
-| Planes y cobro | `features/billing` | `billing-*`, `plan-definitions.js` |
-| Tienda | `features/store`, `src/share` | `store/` |
-| Compartir, perfiles, amigos | `features/{sharing,profile,social}` | `catalog/share-*`, `catalog/profiles.js`, `social/` |
-
-Los comentarios del código que citan documentos por fases (`CONTRATO C7.8`, `C12-r4`, `TAREAS §…`, `DISENO-…`) se refieren a documentos ya archivados; los que estaban en el repositorio siguen en el historial: `git show 4d329d6:docs/plans/catalogo-postgresql/CONTRATO.md`.
+[docs/COMO-AGREGAR.md](docs/COMO-AGREGAR.md): qué archivo abre cada cosa, recetas paso a paso (ventana, dato del beat, ruta, correo, texto), piezas que ya existen y qué comando prueba lo que tocaste.

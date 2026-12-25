@@ -22,7 +22,7 @@ function findBash() {
     .find(line => line && !/\\(System32|WindowsApps)\\/i.test(line)) || null;
 }
 
-test('R3: close-sessions se niega si el Cloud no está parado', t => {
+test('close-sessions se niega si el Cloud no está parado', t => {
   const bashPath = findBash();
   if (!bashPath) return t.skip('bash (no WSL) no está disponible');
   const script = path.join(__dirname, '..', '..', 'deploy', 'aws', 'beatgaler-start.sh');

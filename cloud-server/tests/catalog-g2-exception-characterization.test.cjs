@@ -15,7 +15,7 @@ const { testKeyring } = require('./helpers/catalog-file-keys.cjs');
 
 const ACTIVATION_SQL = /FROM catalog_native_activation/;
 const row = (exposure) => ({
-  environment_id: 'env-x120', run_id: 'run-x120', transport_bot_ids: '["bot-1"]',
+  environment_id: 'env-test', run_id: 'run-test', transport_bot_ids: '["bot-1"]',
   direct_token_exposure: exposure, activated_at: new Date(0),
 });
 
@@ -25,9 +25,9 @@ function harness(t, activationRows) {
     query: async (sql) => {
       queries.push(String(sql));
       if (ACTIVATION_SQL.test(sql)) return { rows: activationRows };
-      throw new Error(`unexpected SQL in X120 harness: ${sql}`);
+      throw new Error(`unexpected SQL in test harness: ${sql}`);
     },
-    connect: async () => { throw new Error('X120 harness: no client checkout expected'); },
+    connect: async () => { throw new Error('test harness: no client checkout expected'); },
     end: async () => {},
   };
   const opened = [];
@@ -101,7 +101,7 @@ const CASES = [
 ];
 
 for (const [name, env, rows, workerExpected, cloudExpected] of CASES) {
-  test(`X120 caracterización · ${name}`, async (t) => {
+  test(`caracterización · ${name}`, async (t) => {
     const h = harness(t, rows);
     assert.equal(await h.worker(env), workerExpected, 'worker');
     assert.equal(await h.cloud(env), cloudExpected, 'Cloud');
@@ -109,7 +109,7 @@ for (const [name, env, rows, workerExpected, cloudExpected] of CASES) {
   });
 }
 
-test('X120: el worker solo lee la fila mediante availability (mismo SELECT que la autoridad), nunca su exposición G2', async (t) => {
+test('el worker solo lee la fila mediante availability (mismo SELECT que la autoridad), nunca su exposición G2', async (t) => {
   const h = harness(t, [row('ROTATED')]);
   assert.equal(await h.worker({ ...PROD, ...OWNER }), 'GATEWAY');
   assert.deepEqual(h.queries, ['SELECT environment_id, run_id, transport_bot_ids, direct_token_exposure, activated_at FROM catalog_native_activation']);

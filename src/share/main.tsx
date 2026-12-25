@@ -1,4 +1,4 @@
-// Entrada de los enlaces `/p/<token>` y `/l/<token>` (§4.1) y de una compra `/o/<token>` (Ola 7): sin sesión, sin galería y sin `webFetchBoundary`.
+// Entrada de los enlaces `/p/<token>` y `/l/<token>` y de una compra `/o/<token>`: sin sesión, sin galería y sin `webFetchBoundary`.
 import "../design-system/tokens.css";
 import "../design-system/system.css";
 import { WebTransportWorkerClient } from "../features/cloud/webTransportWorkerClient";

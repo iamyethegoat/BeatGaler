@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// M3.1 — Caracterización (R3) de las secuencias de edición del catálogo Web. Fija el comportamiento ACTUAL observado desde fuera:
+// Caracterización de las secuencias de edición del catálogo Web. Fija el comportamiento ACTUAL observado desde fuera:
 // peticiones al Cloud falso (método, ruta, cuerpo, cabeceras de idempotencia/versión), envíos al Puerto Direct falso, avisos, evento de
 // tarjeta ocupada/completa, refrescos (listBeats) y DOM del Drawer. No nombra funciones privadas ni mira internos. Etiqueta: FAKES.
-// Los fallos conocidos se fijan TAL CUAL con `// FALLO CONOCIDO (Xnn): se conserva hasta M9`.
+// Los fallos conocidos se fijan TAL CUAL con `// FALLO CONOCIDO`: si se arregla, la prueba cambia con el arreglo.
 //  S1 guardar metadatos (PATCH)             S2 guardar el Drawer (individual y lote)        S3 soltar audio
 //  S4 soltar portada                        S5 papelera (tarjeta y lote; el Drawer no tiene acción de papelera)
 import React, { act } from "react";
@@ -76,7 +76,7 @@ async function openDrawer(ids: string[], props: Partial<React.ComponentProps<typ
   };
 }
 
-describe("M3.2b · guardar desde el Drawer Web", () => {
+describe("guardar desde el Drawer Web", () => {
   it.each(["add", "remove"] as const)("lote %s: aplica el modo elegido en una operación", async (mode) => {
     h = await mountFor("success");
     const d = await openDrawer(["g0", "g1"], {
@@ -194,7 +194,7 @@ describe("S2 · guardar el Drawer con archivos (REPLACE) — éxito / incierto /
     h = await mountFor(kind); arm(kind, "g0"); const d = await openDrawer(["g0"]); const r0 = h.refreshes();
     await d.pickRow("MASTER", mp3(), "Replace"); await d.save(kind === "timeout" ? 420 : 6);
     expect(d.text()).toContain(PENDING); expect(d.text()).toContain("Pending: new.mp3"); expect(d.onClose).not.toHaveBeenCalled();
-    expect(h.refreshes() - r0).toBe(1); // el pendiente del Drawer SÍ refresca (contraste con X04 en S3/S4)
+    expect(h.refreshes() - r0).toBe(1); // el pendiente del Drawer SÍ refresca (al soltar un archivo, S3 y S4, no)
     expect(h.server.directSent).toHaveLength(1);
   });
   it("conflicto de versión al confirmar: aviso de conflicto, el Drawer queda abierto, sin refresco", async () => {
@@ -244,16 +244,16 @@ describe("S2 · guardado en lote del Drawer (varios beats seleccionados)", () =>
     expect(h.scope().notice?.text ?? null).toBe("Bulk edit: 2/2 confirmed."); expect(h.refreshes() - r0).toBeGreaterThanOrEqual(1); expect(d.onClose).toHaveBeenCalledOnce();
     expect(h.server.beats.get("g0")!.tags).toContain("rock"); expect(h.server.beats.get("g1")!.tags).toContain("rock");
   });
-  it("X06 · desde la interfaz del Drawer el tag escrito con mayúsculas llega en minúsculas tanto en lote como individual", async () => {
+  it("desde la interfaz del Drawer el tag escrito con mayúsculas llega en minúsculas tanto en lote como individual", async () => {
     h = await mountFor("success");
     const bulk = await openDrawer(["g0", "g1"]); await bulk.addTag("Rock"); const m = h.mark(); await bulk.save();
     expect(h.writes(m).find((r) => r.path === "/catalog/v1/operations")!.body.tagsOp.tags).toEqual(["rock"]);
     const one = await openDrawer(["g2"]); await one.addTag("Rock"); const m2 = h.mark(); await one.save();
     expect(h.writes(m2)[0].body.patch.tags).toContain("rock"); expect(h.writes(m2)[0].body.patch.tags).not.toContain("Rock");
   });
-  // FALLO CONOCIDO (X06): se conserva hasta M9. Por debajo del Drawer las dos vías NO coinciden: el lote normaliza a minúsculas en el cliente
+  // FALLO CONOCIDO. Por debajo del Drawer las dos vías NO coinciden: el lote normaliza a minúsculas en el cliente
   // (Drawer.tsx, rama isBulk) pero el lote en sí envía lo que recibe, y el guardado individual tampoco normaliza.
-  it("X06 · por debajo del Drawer: el lote y el guardado individual envían los tags tal cual, sin pasar a minúsculas", async () => {
+  it("por debajo del Drawer: el lote y el guardado individual envían los tags tal cual, sin pasar a minúsculas", async () => {
     h = await mountFor("success"); const sc = h.scope(); const beat = sc.toBeat(h.dto("g0"));
     await h.drive(sc.editor.saveWebDrawer({ kind: "edit", original: beat, updated: { ...beat, tags: ["Rock"] }, files: {}, artworkRemoved: false, onProgress: () => {} })!);
     expect(h.writes()[h.writes().length - 1].body.patch.tags).toEqual(["Rock"]);
@@ -299,9 +299,9 @@ describe("S3 · reemplazar audio soltando un archivo sobre la tarjeta", () => {
     await h.drive(h.scope().editor.replaceAudioByDrop("g0", new File(["x"], "nota.txt", { type: "text/plain" })));
     expect(h.since(m)).toEqual([]); expect(confirmMock).not.toHaveBeenCalled(); expect(h.busy).toEqual([]); expect(h.scope().notice?.text ?? null).toBe("Only MP3 or WAV files can be dropped here.");
   });
-  // FALLO CONOCIDO (X04): se conserva hasta M9. «Pendiente» (incierto/bloqueado/agotado): el aviso dice que se actualizará si se recibió, pero la tarjeta
+  // FALLO CONOCIDO. «Pendiente» (incierto/bloqueado/agotado): el aviso dice que se actualizará si se recibió, pero la tarjeta
   // termina como NO completada y la biblioteca NO se refresca (el Drawer y la importación sí refrescan en pendiente).
-  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("X04 · %s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
+  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("%s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
     h = await mountFor(kind); arm(kind, "g0"); const r0 = h.refreshes();
     await h.drive(h.scope().editor.replaceAudioByDrop("g0", mp3()), 1500, 500);
     expect(h.scope().notice?.text ?? null).toBe(PEND); expect(h.busy).toEqual([{ beatId: "g0", active: true, success: false }, { beatId: "g0", active: false, success: false }]);
@@ -352,8 +352,8 @@ describe("S4 · reemplazar portada soltando una imagen sobre la tarjeta", () => 
     expect(h.since(m)).toEqual([]); expect(h.scope().notice?.text ?? null).toBe("Couldn't change the artwork: file: unsupported image format");
     expect(h.busy).toEqual([{ beatId: "g0", active: true, success: false }, { beatId: "g0", active: false, success: false }]);
   });
-  // FALLO CONOCIDO (X04): se conserva hasta M9 (misma regla que S3: pendiente ⇒ tarjeta no completada y sin refresco).
-  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("X04 · %s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
+  // FALLO CONOCIDO (misma regla que S3: pendiente ⇒ tarjeta no completada y sin refresco).
+  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("%s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
     h = await mountFor(kind); arm(kind, "g0"); const r0 = h.refreshes();
     await h.drive(h.scope().editor.replaceArtworkByDrop("g0", src(png())), 1500, 500);
     expect(h.scope().notice?.text ?? null).toBe(PEND); expect(h.busy.at(-1)).toEqual({ beatId: "g0", active: false, success: false }); expect(h.refreshes() - r0).toBe(0); expect(h.server.directSent).toHaveLength(1);

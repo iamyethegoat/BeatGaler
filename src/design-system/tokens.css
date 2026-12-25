@@ -1,7 +1,7 @@
 /* BeatGaler — bases of the unified design system.
    One scale for everything: radii 8/12/16/24/32/40/pill · heights 28/36/44/48/56 · type 11/12/13/14/20/26/34 · weights 500/600.
    Shape and scale come from the Publisher; the glass is the transparent one chosen by the owner on 2026-12-07.
-   Decisions: E:\777\app\estudio-diseno\DECISIONES.md → «Fase Design System». */
+   How to change them: docs/DESIGN.md. */
 :root, .bg-dark {
   /* Page: the same black everywhere, the header veil included. */
   --bg-page: #0b0b0c;

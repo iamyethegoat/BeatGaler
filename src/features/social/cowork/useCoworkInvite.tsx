@@ -1,4 +1,4 @@
-// Ola 6 · Cowork — the Gallery's side of «Invite to collaborate»: the menu of my own folder opens the invite window. Only folders are
+// The Gallery's side of «Invite to collaborate»: the menu of my own folder opens the invite window. Only folders are
 // shared (owner's decision, 19-dic-2026): a beat's menu has no invite. Without the server's cowork capability (`api` null) there is none
 // of it.
 import { useMemo, useState, type ReactNode } from "react";

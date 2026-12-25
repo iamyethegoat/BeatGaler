@@ -8,13 +8,13 @@ import pauseFillPng from "../assets/player-icons/pause.fill.png";
 import playFillPng from "../assets/player-icons/play.fill.png";
 import { Menu } from "../design-system/components";
 import { useDismiss, useOnlyMenu } from "../design-system/useDismiss";
-import { playerMetaLabel, playerToggleTitle } from "../features/components/componentLogic";
+import { playerMetaLabel, playerToggleTitle } from "./playerLabels";
 import PlaybarMaterial from "../features/playback/playbar/PlaybarMaterial";
 import {
   playbarActions, PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, type PlaybarAction, type PlayerProps,
 } from "./playbarParts";
 import { PlaybarVolume } from "./PlaybarVolume";
-import { Artwork } from "./ui";
+import { Artwork } from "./Artwork";
 import { usePlaybarLayout } from "./usePlaybarLayout";
 
 // The playbar: the approved capsule of Studio's Gallery 2 (glass that refracts the covers behind it) on the real

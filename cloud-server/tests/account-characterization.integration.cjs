@@ -111,7 +111,7 @@ const completeReset = (cloud, reset, newPassword) => cloud.request('password/res
 const otherSaves = (cloud, token) => cloud.post('mfa/setup', {}, token);
 
 // Las dos órdenes se cruzan a propósito: ninguna deshace lo que confirmó la otra.
-test('H1: un guardado de otra cuenta mientras el reset espera a PG no devuelve la clave antigua', { timeout: 150_000 }, async () => {
+test('un guardado de otra cuenta mientras el reset espera a PG no devuelve la clave antigua', { timeout: 150_000 }, async () => {
   await withCloud(async ({ barriers, cloud, seeded: { victim, otherToken } }) => {
     const token = await resetToken(cloud, victim.email);
     // El reset no lee las sesiones aparte (clave y revocación van en una transacción); se
@@ -158,7 +158,7 @@ test('un token de reset inexistente responde 400 sin llegar a derivar la clave',
   });
 });
 
-test('H2: dos resets con un guardado después de cada uno no reviven la clave anterior a ambos', { timeout: 150_000 }, async () => {
+test('dos resets con un guardado después de cada uno no reviven la clave anterior a ambos', { timeout: 150_000 }, async () => {
   await withCloud(async ({ cloud, seeded: [victim, other] }) => {
     const otherToken = await signIn(cloud, other);
     for (const next of ['e5-h2-reset-one', 'e5-h2-reset-two']) {
@@ -184,7 +184,7 @@ test('solo el navegador iniciador completa y recoge el OAuth', { timeout: 150_00
   });
 });
 
-test('H6: un cambio de clave detenido en su KDF no deshace un reset que terminó mientras tanto', { timeout: 150_000 }, async () => {
+test('un cambio de clave detenido en su KDF no deshace un reset que terminó mientras tanto', { timeout: 150_000 }, async () => {
   await withCloud(async ({ barriers, cloud, seeded: victim }) => {
     const session = await signIn(cloud, victim);
     const token = await resetToken(cloud, victim.email);
@@ -194,7 +194,7 @@ test('H6: un cambio de clave detenido en su KDF no deshace un reset que terminó
     await paused.reach(changing);
     assert.equal((await completeReset(cloud, token, 'e5-h6-reset-password')).status, 200);
     paused.release();
-    assert.equal((await changing).status, 401, 'X135 (§2.2 password/change, §1.2): `S`/`G` cambiaron; rechazo sin escribir');
+    assert.equal((await changing).status, 401, '`S`/`G` cambiaron; rechazo sin escribir');
     // Gana el reset; la clave del cambio no vale.
     await login(cloud, victim, { secret: 'e5-h6-change-password', status: 401 });
     await login(cloud, victim, { secret: 'e5-h6-reset-password', status: 200 });
@@ -208,7 +208,7 @@ test('H6: un cambio de clave detenido en su KDF no deshace un reset que terminó
   });
 });
 
-test('H7: una cuenta solo de Google fija clave por reset y el login la acepta', { timeout: 150_000 }, async () => {
+test('una cuenta solo de Google fija clave por reset y el login la acepta', { timeout: 150_000 }, async () => {
   await withCloud(async ({ cloud }) => {
     const flow = await startOAuth(cloud, 'e5-h7-google', 'e5-h7-installation');
     assert.equal((await flow.callback()).status, 200);
@@ -248,7 +248,7 @@ async function identityKeyLocks(pool, key) {
 
 // No hay cerrojo de sesión `pending-signup:<email>`; la KDF corre sin ningún cerrojo de PostgreSQL y
 // la clave `email` de identity-keys solo se toma dentro de la transacción corta que escribe el alta.
-test('§3.2 (P10): la KDF del registro no retiene cerrojos de PostgreSQL; otro registro del mismo email no espera en PG', { timeout: 150_000 }, async () => {
+test('la KDF del registro no retiene cerrojos de PostgreSQL; otro registro del mismo email no espera en PG', { timeout: 150_000 }, async () => {
   await withCloud(async ({ pool, barriers, cloud }) => {
     const name = 'e5-lock-register';
     const email = `${name}@signup.example.test`;
@@ -269,7 +269,7 @@ test('§3.2 (P10): la KDF del registro no retiene cerrojos de PostgreSQL; otro r
 
 // Sin cerrojo de alta: la activación se reserva con una concesión con plazo (activation_until).
 // Crear la bóveda ya no toma la capacidad `(2, 0)` (no hay grupos que contar).
-test('§3.2 (P10): la activación se sostiene con su concesión, sin cerrojo de sesión ni de capacidad, mientras crea su bóveda', { timeout: 150_000 }, async () => {
+test('la activación se sostiene con su concesión, sin cerrojo de sesión ni de capacidad, mientras crea su bóveda', { timeout: 150_000 }, async () => {
   await withCloud(async ({ pool, barriers, cloud }) => {
     const name = 'e5-lock-activate';
     const { email, response } = await register(cloud, name, 'e5-lock-install-3');

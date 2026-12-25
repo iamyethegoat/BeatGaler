@@ -2,7 +2,7 @@
 //   imagen            + tarjeta  → portada de ese beat   | sin tarjeta → aviso (no hay beat al que asignarla)
 //   MP3 / WAV         + tarjeta  → reemplazo de audio (con confirmación) | sin tarjeta → beat nuevo (Add beat)
 //   otro tipo / varios           → aviso (solo cuando realmente corresponde)
-import type { ArtworkDropSource } from "../../dragdrop/browserArtwork";
+import type { ArtworkDropSource } from "../../artwork/droppedArtwork";
 import type { FolderFile } from "../../import/bulk/folderFiles";
 import { classifyDroppedFile } from "./catalogDropKinds";
 import type { CatalogDropEvent } from "./useCatalogFileDrop";

@@ -1,4 +1,4 @@
-// Ola 6 · W1 — client of Cowork, collaborating directly on a friend's original (/catalog/v1/cowork; ADR-0009, api-manifest v24).
+// Client of Cowork, collaborating directly on a friend's original (/catalog/v1/cowork; ADR-0009, api-manifest v24).
 // Surface for the UI slices:
 //  - list(side, {cursor, limit, grantId})       → grants I gave ("mine") or got ("received"), pending ones included.
 //  - invite(friendId, scope) / inviteLink(scope) → the owner invites a friend, or gets the one open link ("/collab#<token>") of a folder

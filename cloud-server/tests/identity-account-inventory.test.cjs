@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { canReuseSignup, ownsUnusedVault } = require('../identity-account-inventory');
 const { stableUserId } = require('../signup-activation-coordinator');
 
-test('a provisional vault is reusable only while unused (Ola 2: no vault_creations to compare)', () => {
+test('a provisional vault is reusable only while unused (no vault_creations to compare)', () => {
   const userId = stableUserId('sample');
   assert.equal(ownsUnusedVault({ user_id: userId, used: false }, userId), true);
   assert.equal(ownsUnusedVault({ user_id: userId, used: true }, userId), false);

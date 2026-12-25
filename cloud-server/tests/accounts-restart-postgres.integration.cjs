@@ -7,7 +7,7 @@ const test = require('node:test');
 const { hashPassword } = require('../password-kdf');
 const { login, seedAccount, sessionHashes, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 
-test('M7.1f: dos procesos y un reinicio: sesiones y clave salen de PostgreSQL; el estado JSON heredado se ignora', async () => {
+test('dos procesos y un reinicio: sesiones y clave salen de PostgreSQL; el estado JSON heredado se ignora', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'pg-delta', 1);
     const resetAccount = await seedAccount(pool, 'pg-reset', 2);

@@ -21,7 +21,7 @@ const FIX = path.join(__dirname, '..', 'fixtures', 'catalog');
 const fixture = (id) => JSON.parse(fs.readFileSync(path.join(FIX, `${id}.json`), 'utf8'));
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const H = crypto.createHash('sha256').update('x').digest('hex');
-const EXPLAIN_DIR = path.join(process.cwd(), 'tmp', 'catalog-check', 'T06-explain');
+const EXPLAIN_DIR = path.join(process.cwd(), 'tmp', 'catalog-check', 'queries-explain');
 
 async function withDb(fn, { max = 6 } = {}) {
   const h = await db.createCatalogTestDb();
@@ -100,7 +100,7 @@ function oracle(beats, { q = '', include = [], exclude = [], mode = 'any', sort 
 }
 const gen = (n, f = (i) => ({})) => Array.from({ length: n }, (_, i) => ({ id: `w${String(i).padStart(6, '0')}`, name: `Beat ${i % 7}`, bpm: String(80 + (i % 5)), key: 'Cm', rating: i % 3, tags: [`t${i % 4}`], ...f(i) }));
 
-test('ICU A1 real: colación icu/und no determinista con collversion; U01 orden lingüístico; U02 NFC/NFD empatan y desempata manual_rank', () => withDb(async (pool) => {
+test('ICU real: colación icu/und no determinista con collversion; orden lingüístico; NFC/NFD empatan y desempata manual_rank', () => withDb(async (pool) => {
   const coll = (await pool.query("SELECT collprovider, collisdeterministic, collversion, pg_collation_actual_version(oid) AS actual FROM pg_collation WHERE collname = 'catalog_name_icu_und_v1'")).rows[0];
   assert.ok(coll, 'colación 0028 presente');
   assert.equal(coll.collprovider, 'i', 'proveedor ICU real, no libc');
@@ -267,7 +267,7 @@ test('Q02: tenant A/B, token manipulado, filtros/limit/sort distintos y revisió
   assert.equal(await digest(pool), before, 'las lecturas no escribieron nada (digest igual al inicial tras deshacer el bump)');
 }));
 
-test('F01/F02/N01: paridad SQL ↔ oráculo JS (search-js-v1) para búsqueda, tags exactos ANY/ALL/exclusión y orden BPM A2', () => withDb(async (pool) => {
+test('paridad SQL ↔ oráculo JS (search-js-v1) para búsqueda, tags exactos ANY/ALL/exclusión y orden por BPM', () => withDb(async (pool) => {
   const q = mk(pool);
   const f01 = fixture('c12-f01-tags'); const l1 = await nativeLibrary(pool); await seedBeats(pool, l1, f01.index.beats);
   const tagCases = [...f01.queries, { include: ['Dark'], mode: 'ANY' }, { include: ['trap'], mode: 'ANY' }, { include: [' Trap'], mode: 'ANY' }, { include: ['Trap', 'Dark'], mode: 'ANY', exclude: ['Trap'] }];
@@ -324,7 +324,7 @@ test('F01/F02/N01: paridad SQL ↔ oráculo JS (search-js-v1) para búsqueda, ta
   assert.deepEqual(dto.map((i) => i.bpm), n01.beats.map((b) => display(b).bpm), 'bpm numérico JSON se muestra vacío; texto se conserva');
 }));
 
-test('facetas r4 §6: frecuencia desc, representante por primer manual_rank, nombre A1 y clave binaria; activos por identidad; keyset', () => withDb(async (pool) => {
+test('facetas: frecuencia desc, representante por primer manual_rank, nombre ICU y clave binaria; activos por identidad; keyset', () => withDb(async (pool) => {
   const q = mk(pool);
   const f01 = fixture('c12-f01-tags'); const lib = await nativeLibrary(pool); await seedBeats(pool, lib, f01.index.beats);
   const f = await q.listFacets({ userId: lib.userId, query: {} });
@@ -348,7 +348,7 @@ test('facetas r4 §6: frecuencia desc, representante por primer manual_rank, nom
   await assert.rejects(q.listFacets({ userId: lib.userId, query: { cursor: (await q.listFacets({ userId: l2.userId, query: { limit: '7' } })).nextCursor, limit: '7' } }), (e) => e.code === 'CURSOR_INVALID' && e.detail.reason === 'TENANT');
 }));
 
-test('B01/B02 legacy: offsets 0/1/239/240/241 sobre N=241, fuera de rango → último bloque, N=0 y N=1, parámetros inválidos y bloque+resumeCursor', () => withDb(async (pool) => {
+test('legacy: offsets 0/1/239/240/241 sobre N=241, fuera de rango → último bloque, N=0 y N=1, parámetros inválidos y bloque+resumeCursor', () => withDb(async (pool) => {
   const q = mk(pool);
   const beats = gen(241, (i) => ({ rating: (i * 31) % 7 }));
   const lib = await nativeLibrary(pool); await seedBeats(pool, lib, beats);
@@ -389,7 +389,7 @@ test('L01: default 100, máximo 240, 241 → 400 sin clamp; nombres largos hered
   assert.deepEqual([ok.items, ok.totalMatched], [[], 0], 'q de exactamente 64 KiB UTF-8 es válido');
 }));
 
-test('conjuntos r4 §3: create BUILDING → pasos ≤240 en orden manual → READY con slots densos; STALE si cambia la revisión; reuso, BUSY, cancel y release', () => withDb(async (pool) => {
+test('conjuntos: create BUILDING → pasos ≤240 en orden manual → READY con slots densos; STALE si cambia la revisión; reuso, BUSY, cancel y release', () => withDb(async (pool) => {
   const q = mk(pool);
   const beats = gen(500, (i) => ({ tags: [i % 2 ? 'odd' : 'even'] }));
   const lib = await nativeLibrary(pool); await seedBeats(pool, lib, beats);
@@ -429,7 +429,7 @@ test('conjuntos r4 §3: create BUILDING → pasos ≤240 en orden manual → REA
   await assert.rejects(q.createQuerySet({ userId: lib.userId, query: {}, consumer: { id: 'c', kind: 'NOPE' } }), (e) => e.code === 'INPUT_INVALID');
 }));
 
-test('C9: conjunto, job y lease son atómicos; un job previo con el mismo ID conserva su payload', () => withDb(async (pool) => {
+test('conjunto, job y lease son atómicos; un job previo con el mismo ID conserva su payload', () => withDb(async (pool) => {
   const { userId } = await nativeLibrary(pool);
   const uuid = '00000000-0000-4000-8000-000000000001';
   const setId = `qs-${uuid}`;
@@ -529,7 +529,7 @@ test('100k sintéticos: EXPLAIN ANALYZE/BUFFERS de primera página, página prof
   const far = await q.resolveLegacyNavigation({ userId: lib.userId, query: { offset: String(N + 5), sort: 'rating' } });
   assert.deepEqual([far.resolution, far.startOrdinal, far.items.length], ['last', 99840, 160]);
   fs.writeFileSync(path.join(EXPLAIN_DIR, 'report.json'), JSON.stringify(report, null, 2));
-  console.log(`# T06 EXPLAIN 100k: ${JSON.stringify(report)}`);
+  console.log(`# EXPLAIN 100k: ${JSON.stringify(report)}`);
 }), { timeout: 600000 });
 
 test('0 transporte: ningún módulo de Telegram/Direct cargado por las consultas', () => {

@@ -1,4 +1,4 @@
-// Ola 8: «Create profile» (owner, 19-dic, DISENO-OLA8 §§16-22). A large solid window with no X: everything is kept as it happens, and
+// «Create profile» (owner, 19-dic). A large solid window with no X: everything is kept as it happens, and
 // closing the browser halfway brings you back to the same step with the same picture.
 //  1. A wall of BeatGaler pictures sliding slowly, and «Create profile».
 //  2. The wheel: backgrounds and silhouettes pass under the marker and slow down for a good while; at the very end it is not predictable

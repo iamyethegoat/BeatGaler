@@ -2,7 +2,7 @@
 // El lado público por HTTP contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): el router del catálogo sobre
 // los servicios que arma catalog-assembly.assemblePublicSide con las puertas reales (shared-media.buildDoors). Las peticiones entran a la
 // aplicación Express en el mismo proceso, sin socket: la política de red de esta suite solo deja salir hacia PostgreSQL (el HTTP por un
-// socket de verdad lo prueba catalog-ola4-routes.test.cjs).
+// socket de verdad lo prueba catalog-public-routes.test.cjs).
 // Un dueño publica por HTTP (perfil, beat suelto, carpeta) y un visitante sin sesión lo ve por el @; lo privado y lo retirado responden el
 // mismo 404; una cuenta con correo verificado denuncia y el dueño ve su retirada y apela. Sin Telegram ni correo.
 const test = require('node:test');
@@ -20,7 +20,7 @@ const { createModerationDesk } = require('../../catalog/moderation-desk.js');
 const { assemblePublicSide } = require('../../catalog-assembly.js');
 const { emailHash } = require('../../email-verification-authority.js');
 const { testKeyring, testFileKeys } = require('../helpers/catalog-file-keys.cjs');
-const { KEYS, withDb, auth, nativeLibrary, seedBeats } = require('../helpers/catalog-ola4-lab.cjs');
+const { KEYS, withDb, auth, nativeLibrary, seedBeats } = require('../helpers/catalog-library-lab.cjs');
 
 const SESSION = 'a'.repeat(64);
 const userOf = (req) => (/^Bearer (.+)$/.exec(req.headers.authorization || '') || [])[1] || null;
@@ -71,7 +71,7 @@ let orderSeq = 0; // una clave de orden nunca se repite entre las nubes de una m
 const verify = (pool, userId) => pool.query('INSERT INTO user_email_verifications(user_id, email_hash, verified_at) VALUES ($1, $2, now())', [userId, emailHash(`${userId}@fake.invalid`)]);
 const ok = (r, status = 200) => { assert.equal(r.status, status, r.text); return r; };
 
-test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; lo privado y lo retirado dan el mismo 404; denuncia y apelación', () => withDb(async (pool) => {
+test('por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; lo privado y lo retirado dan el mismo 404; denuncia y apelación', () => withDb(async (pool) => {
   const O = await nativeLibrary(pool);
   const V = await nativeLibrary(pool);
   // Las 4 cifras del @ son las de la cuenta (las de su nombre de usuario): «purp4821».
@@ -207,7 +207,7 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
   } finally { await c.close(); }
 }));
 
-test('S8 por HTTP: con las puertas apagadas el lado público no existe, aunque haya perfil y beats públicos en la base', () => withDb(async (pool) => {
+test('por HTTP: con las puertas apagadas el lado público no existe, aunque haya perfil y beats públicos en la base', () => withDb(async (pool) => {
   const O = await nativeLibrary(pool);
   await pool.query("UPDATE users SET username = 'purp#4821', username_source = 'beatgaler' WHERE id = $1", [O.userId]);
   const [b0] = await seedBeats(pool, O, 1);

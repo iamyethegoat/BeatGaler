@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDiagCache } from "../../src/features/perf/diagSwitch";
 import { playTrace } from "../../src/features/playback/playTrace";
 
-describe("D11: diagnostico apagado por defecto", () => {
+describe("diagnostico apagado por defecto", () => {
   let info: ReturnType<typeof vi.spyOn>;
   let observers: number;
   const RealObserver = globalThis.MutationObserver;

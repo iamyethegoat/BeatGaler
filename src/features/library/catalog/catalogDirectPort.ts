@@ -1,7 +1,7 @@
-// E70 — Direct B (Web): puerto del plano de datos navegador ↔ Telegram para el catálogo PostgreSQL.
+// Direct B (Web): puerto del plano de datos navegador ↔ Telegram para el catálogo PostgreSQL.
 // El puerto es la ÚNICA costura entre el catálogo y el transporte Direct (Worker mtcute + clave MTProto temporal): catalogTransfer
 // (envío) y catalogMediaClient (lectura) solo conocen esta interfaz; las sesiones, recuperación, versiones y confirmaciones siguen en PostgreSQL.
-// El navegador nunca recibe bot_token, api_hash ni la clave permanente: solo vincula una clave temporal propia (webTempAuth.ts, sin cambios;
+// El navegador nunca recibe bot_token, api_hash ni la clave permanente: solo vincula una clave temporal propia (webTempAuth.ts;
 // su handshake corre en el Worker de datos para no bloquear la página).
 import {
   DIRECT_OPEN_TIMEOUT_MS,
@@ -90,7 +90,7 @@ const PERMANENT_READ_CODES = new Set(["ROUTE_MISSING", "MEDIA_UNAVAILABLE", "TRA
 const READ_BLOCK_PLAIN_BYTES = (WEB_CATALOG_READ_MAX_BYTES / CIPHER_CHUNK_BYTES) * PLAIN_CHUNK_BYTES;
 const readErrorCode = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? "");
 
-/** API de control del catálogo: reserva y vínculo de la clave temporal por las rutas del catálogo (sin lease, INDEX ni activación). */
+/** API de control del catálogo: reserva y vínculo de la clave temporal por las rutas del catálogo. */
 export function createCatalogControlApi({ busy, renewMarginS = DIRECT_DEFAULTS.renewMarginS, prepareTempAuth }: {
   /** Hay un envío NO reanudable (archivo pequeño) en curso. */ busy?: () => boolean;
   /** Antelación de la renovación (el LAB la sube para forzar renovaciones durante una transferencia). */ renewMarginS?: number;
@@ -258,7 +258,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
     const hashSession = opts.hash === true && offset === 0 && length === plainSize ? crypto.randomUUID() : null;
     let sha256: string | null = null;
     const priority = opts.priority === "audio" ? "audio" as const : undefined;
-    // Un solo bloque (lo habitual: ≤ 256 trozos) se devuelve también como bytes, sin pasar por Blob. Con varios, E77: el resultado se acumula
+    // Un solo bloque (lo habitual: ≤ 256 trozos) se devuelve también como bytes, sin pasar por Blob. Con varios, el resultado se acumula
     // como Blob encadenado, no como una lista de búferes: un archivo grande (PROJECT) no queda entero en la memoria de JavaScript.
     let first: Uint8Array | null = null; let acc: Blob | null = null; let got = 0;
     let position = Math.floor(offset / PLAIN_CHUNK_BYTES) * PLAIN_CHUNK_BYTES; let skip = offset - position;
@@ -277,7 +277,7 @@ export function createCatalogDirectPort(options: CatalogDirectPortOptions): Dire
           ...(hashSession ? { hash: { session: hashSession, final: position + ask === end } } : {}),
         };
         let result: WebTransportCatalogReadResult | null = null;
-        // E78: un bloque que falla (corte de red o sustitución del cliente) se REPITE tras esperar (con plazo) a que la sesión vuelva a estar
+        // Un bloque que falla (corte de red o sustitución del cliente) se REPITE tras esperar (con plazo) a que la sesión vuelva a estar
         // lista; la lectura continúa donde iba (nunca se vuelve a pedir lo ya recibido). Lo que no cambia al repetir no se repite.
         for (let attempt = 1; result === null; attempt++) {
           // Cada intento es una petición nueva: una respuesta tardía del intento anterior nunca se confunde con esta.

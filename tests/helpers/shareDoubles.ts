@@ -1,4 +1,4 @@
-// Dobles de la página del visitante (Ola 3 · W5): el audio del navegador, los archivos de un enlace (`shareMedia`) y lo que se guarda.
+// Dobles de la página del visitante: el audio del navegador, los archivos de un enlace (`shareMedia`) y lo que se guarda.
 import { vi } from "vitest";
 import type { ShareBeat, SharePage } from "../../src/share/shareApi";
 import type { ShareFile, ShareMedia } from "../../src/share/shareMedia";

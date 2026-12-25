@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// T08 / V05 — Grid virtualizado en fixture: solo filas del rango montadas, desmontaje real contado, placeholders de frontera con
+// Grid virtualizado en fixture: solo filas del rango montadas, desmontaje real contado, placeholders de frontera con
 // reintento, sin pager ni re-sort local, estados de error/vacío, bgPage legacy → bloque + ancla, A→B.
 import React, { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -140,7 +140,7 @@ describe("CatalogVirtualGallery", () => {
     expect(f.host.querySelector('[data-catalog-stale-reset="true"]')).not.toBeNull();
   });
 
-  it("bgPage legacy: resolver → bloque + ancla sin pager; fuera de rango abre el último bloque con aviso; >10.000 muestra el copy r4 y la acción Ir al inicio", async () => {
+  it("bgPage legacy: resolver → bloque + ancla sin pager; fuera de rango abre el último bloque con aviso; >10.000 muestra su texto y la acción Ir al inicio", async () => {
     const api = createCatalogFakeApi({ n: 20_500 });
     const store = createCatalogQueryStore({ api, accountId: "A" });
     await store.resolve();
@@ -161,7 +161,7 @@ describe("CatalogVirtualGallery", () => {
     expect(api.fake.counters.listBeats ?? 0).toBe(0);
   });
 
-  it("A→B: teardown del store A deja el grid sin tarjetas y un store B empieza en su propia query; cero llamadas a INDEX/transporte", async () => {
+  it("A→B: teardown del store A deja el grid sin tarjetas y un store B empieza en su propia query; cero llamadas al transporte", async () => {
     const apiA = createCatalogFakeApi({ n: 300, tenant: "A" });
     const a = createCatalogQueryStore({ api: apiA, accountId: "A" });
     await a.resolve(); await a.loadFirst();

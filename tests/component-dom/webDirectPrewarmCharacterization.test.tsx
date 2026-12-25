@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 /**
- * M1.B2a - Caracterizacion (fakes) del precalentamiento Direct Web en login, sesion recordada y logout.
+ * Caracterizacion (fakes) del precalentamiento Direct Web en login, sesion recordada y logout.
  *
  * Usa la plataforma Web, AuthExperienceGate y el puerto Direct B reales, con un constructor
  * `Worker` falso, `fetch` falso del Cloud y orden logico de eventos
  * (no hay reloj de pared: "mismo instante" = misma posicion en el registro de eventos respecto a las peticiones del Cloud).
  *
- * Cada aserto marcado `COMPORTAMIENTO ACTUAL` fija un instante o recuento que M1.B2 debe conservar o justificar (D7:
- * el primer play tras entrar no empeora). No es evidencia de proveedor real: la latencia real queda para A3.
+ * Cada aserto marcado `COMPORTAMIENTO ACTUAL` fija un instante o recuento que un cambio debe conservar o justificar
+ * (el primer play tras entrar no empeora). No es evidencia de proveedor real ni de su latencia.
  */
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -187,22 +187,22 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () => {
-  it("E1 login desde la pantalla de acceso: un Worker nace ANTES de que /auth/login responda, sin mensajes ni otras peticiones", async () => {
+describe("precalentamiento Direct Web: caracterizacion con dobles", () => {
+  it("login desde la pantalla de acceso: un Worker nace ANTES de que /auth/login responda, sin mensajes ni otras peticiones", async () => {
     const loginReply = deferred<Response>();
     routes["/auth/login"] = () => loginReply.promise;
     await mountGate();
     expect(workers()).toHaveLength(0);
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): al montar la puerta sin sesion solo sale una consulta /auth/signup/status (sin Worker ni Direct).
+    // COMPORTAMIENTO ACTUAL: al montar la puerta sin sesion solo sale una consulta /auth/signup/status (sin Worker ni Direct).
     expect(paths()).toEqual(["/auth/signup/status"]);
 
     await submitLoginForm();
     await vi.waitFor(() => expect(paths()).toContain("/auth/login"));
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): con /auth/login aun sin responder ya existe exactamente 1 Worker.
+    // COMPORTAMIENTO ACTUAL: con /auth/login aun sin responder ya existe exactamente 1 Worker.
     await vi.waitFor(() => expect(workers()).toHaveLength(1));
     expect(events).not.toContain("fetch:/auth/login:response:200");
     const [worker] = workers();
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): URL del script, tipo y nombre del Worker.
+    // COMPORTAMIENTO ACTUAL: URL del script, tipo y nombre del Worker.
     expect(worker.url).toContain("webTransport.worker.ts");
     expect(worker.options).toEqual({ type: "module", name: "galer-cloud-data-plane" });
     // COMPORTAMIENTO ACTUAL: el precalentamiento solo construye el Worker: cero mensajes y cero peticiones antes de autenticar,
@@ -211,7 +211,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(paths()).toEqual(["/auth/signup/status", "/auth/login"]);
     expect(fetchLog[1].method).toBe("POST");
     expect(fetchLog[1].credentials).toBe("include");
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): orden observado: se emite /auth/login y a continuacion nace el Worker, ambos antes de la respuesta.
+    // COMPORTAMIENTO ACTUAL: orden observado: se emite /auth/login y a continuacion nace el Worker, ambos antes de la respuesta.
     expect(events.slice(-2)).toEqual(["fetch:/auth/login", "worker:1:create"]);
 
     loginReply.resolve(json({ user: user("usr_e1"), csrf_token: "csrf-from-login" }));
@@ -226,25 +226,25 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(localStorage.getItem(MARKER_KEY)).toBe("1");
   });
 
-  it("E1b el Worker del login y la peticion /auth/login quedan ordenados: el Worker no espera a la respuesta", async () => {
+  it("el Worker del login y la peticion /auth/login quedan ordenados: el Worker no espera a la respuesta", async () => {
     const loginReply = deferred<Response>();
     routes["/auth/login"] = () => loginReply.promise;
     const pending = loginBeatGalerAccount("owner@example.test", "pw");
     await vi.waitFor(() => expect(workers()).toHaveLength(1));
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): Worker presente mientras /auth/login esta pendiente.
+    // COMPORTAMIENTO ACTUAL: Worker presente mientras /auth/login esta pendiente.
     expect(events).not.toContain("fetch:/auth/login:response:200");
     loginReply.resolve(json({ user: user("usr_e1b"), csrf_token: "c" }));
     await act(async () => { await pending; });
     expect(workers()).toHaveLength(1);
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): /auth/login se emite, luego nace el Worker, luego llega la respuesta.
+    // COMPORTAMIENTO ACTUAL: /auth/login se emite, luego nace el Worker, luego llega la respuesta.
     expect(idx("fetch:/auth/login")).toBeLessThan(idx("worker:1:create"));
     expect(idx("worker:1:create")).toBeLessThan(idx("fetch:/auth/login:response:200"));
   });
 
-  it("E1c el precalentamiento de login es solo el Worker: no abre sesion Direct ni toca el Cloud", async () => {
+  it("el precalentamiento de login es solo el Worker: no abre sesion Direct ni toca el Cloud", async () => {
     prewarmDirectRuntime({ accountId: null });
     await flush();
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): 1 Worker, 0 mensajes, 0 peticiones.
+    // COMPORTAMIENTO ACTUAL: 1 Worker, 0 mensajes, 0 peticiones.
     expect(workers()).toHaveLength(1);
     expect(workers()[0].messages).toEqual([]);
     expect(fetchLog).toEqual([]);
@@ -253,13 +253,13 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
   it.each([
     ["con cookie CSRF visible", true],
     ["sin cookie CSRF", false],
-  ])("E2 arranque con sesion recordada %s por la puerta de acceso: no crea ningun Worker", async (_label, withCookie) => {
+  ])("arranque con sesion recordada %s por la puerta de acceso: no crea ningun Worker", async (_label, withCookie) => {
     rememberedSession(withCookie);
     const sessionReply = deferred<Response>();
     routes["/auth/session"] = () => sessionReply.promise;
     await mountGate();
     await vi.waitFor(() => expect(paths()).toEqual(["/auth/session"]));
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): con /auth/session pendiente, 0 Workers (preconnectRememberedWebDirect
+    // COMPORTAMIENTO ACTUAL: con /auth/session pendiente, 0 Workers (preconnectRememberedWebDirect
     // no tiene llamantes en src/; el arranque recordado no precalienta Direct en la puerta de acceso).
     expect(workers()).toHaveLength(0);
     sessionReply.resolve(json({ user: user("usr_e2") }));
@@ -339,7 +339,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(events.filter(event => event.endsWith(":terminate"))).toEqual(["worker:1:terminate"]);
   });
 
-  it("E4 logout con Worker vivo: shutdown + terminate sin esperar a /auth/logout; el siguiente login crea otro Worker", async () => {
+  it("logout con Worker vivo: shutdown + terminate sin esperar a /auth/logout; el siguiente login crea otro Worker", async () => {
     routes["/auth/login"] = () => json({ user: user("usr_e4"), csrf_token: "c" });
     await act(async () => { await loginBeatGalerAccount("owner@example.test", "pw"); });
     expect(workers()).toHaveLength(1);
@@ -350,7 +350,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     // Efecto sincrono: la cuenta se oculta y la marca recordada queda en «terminada» antes de cualquier peticion.
     expect(localStorage.getItem(MARKER_KEY)).toBe("0");
     await vi.waitFor(() => expect(workers()[0].terminated).toBe(true));
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): el Worker se cierra (mensaje "shutdown", luego terminate) mientras
+    // COMPORTAMIENTO ACTUAL: el Worker se cierra (mensaje "shutdown", luego terminate) mientras
     // /auth/logout sigue pendiente: ambos corren en paralelo.
     expect(workers()[0].ops).toEqual(["shutdown"]);
     expect(events).toContain("fetch:/auth/logout");
@@ -371,16 +371,16 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(workers()[1].messages).toEqual([]);
   });
 
-  it("E4b logout sin Worker previo: no crea ninguno ni envia shutdown", async () => {
+  it("logout sin Worker previo: no crea ninguno ni envia shutdown", async () => {
     localStorage.setItem(MARKER_KEY, "1");
     routes["/auth/logout"] = () => json({ ok: true });
     await act(async () => { await logoutBeatGalerAccount(); });
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): cerrar no construye un Worker.
+    // COMPORTAMIENTO ACTUAL: cerrar no construye un Worker.
     expect(workers()).toHaveLength(0);
     expect(paths()).toEqual(["/auth/logout"]);
   });
 
-  it("E5 expiracion de sesion (401): cierra el Worker existente, limpia la marca y no crea otro", async () => {
+  it("expiracion de sesion (401): cierra el Worker existente, limpia la marca y no crea otro", async () => {
     routes["/auth/login"] = () => json({ user: user("usr_e5"), csrf_token: "c" });
     await act(async () => { await loginBeatGalerAccount("owner@example.test", "pw"); });
     expect(workers()).toHaveLength(1);
@@ -389,7 +389,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     let restored: unknown = "pending";
     await act(async () => { restored = await restoreBeatGalerSession(); });
     await vi.waitFor(() => expect(workers()[0].terminated).toBe(true));
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): la expiracion dispara el mismo cierre que el logout (shutdown + terminate),
+    // COMPORTAMIENTO ACTUAL: la expiracion dispara el mismo cierre que el logout (shutdown + terminate),
     // sin llamar a /auth/logout, y no crea Workers nuevos.
     expect(restored).toBeNull();
     expect(workers()).toHaveLength(1);
@@ -398,7 +398,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(localStorage.getItem(MARKER_KEY)).toBe("0");
   });
 
-  it("E5b expiracion con sesion recordada y sin Worker: no construye ni cierra nada", async () => {
+  it("expiracion con sesion recordada y sin Worker: no construye ni cierra nada", async () => {
     rememberedSession(true);
     routes["/auth/session"] = () => json({ error: "no" }, 401);
     let restored: unknown = "pending";
@@ -410,25 +410,25 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(localStorage.getItem(MARKER_KEY)).toBe("0");
   });
 
-  it("E5c un fallo de red/servidor (no 401) NO cierra el Worker ni borra la marca", async () => {
+  it("un fallo de red/servidor (no 401) NO cierra el Worker ni borra la marca", async () => {
     routes["/auth/login"] = () => json({ user: user("usr_e5c"), csrf_token: "c" });
     await act(async () => { await loginBeatGalerAccount("owner@example.test", "pw"); });
     routes["/auth/session"] = () => json({ error: "boom" }, 500);
     await act(async () => { await expect(restoreBeatGalerSession()).rejects.toBeTruthy(); });
     await flush();
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): solo la expiracion confirmada desconecta.
+    // COMPORTAMIENTO ACTUAL: solo la expiracion confirmada desconecta.
     expect(workers()).toHaveLength(1);
     expect(workers()[0].terminated).toBe(false);
     expect(workers()[0].messages).toEqual([]);
     expect(localStorage.getItem(MARKER_KEY)).toBe("1");
   });
 
-  it("E6 navegador sin conexion: ni login ni sesion recordada crean Worker; el login igualmente intenta /auth/login", async () => {
+  it("navegador sin conexion: ni login ni sesion recordada crean Worker; el login igualmente intenta /auth/login", async () => {
     setOnline(false);
     routes["/auth/login"] = () => json({ user: user("usr_e6"), csrf_token: "c" });
     await act(async () => { await loginBeatGalerAccount("owner@example.test", "pw"); });
     await flush();
-    // COMPORTAMIENTO ACTUAL (M1.B2 debe conservar o justificar): offline solo se omite el precalentamiento; la peticion de login no se bloquea.
+    // COMPORTAMIENTO ACTUAL: offline solo se omite el precalentamiento; la peticion de login no se bloquea.
     expect(workers()).toHaveLength(0);
     expect(paths()).toEqual(["/auth/login"]);
 

@@ -1,5 +1,5 @@
 // @vitest-environment node
-// T14/Ola 2 — Cliente de medios: concesión por archivo (con la clave BGE1, importada una vez) y caché por época/revisión; descarga multipart
+// Cliente de medios: concesión por archivo (con la clave BGE1, importada una vez) y caché por época/revisión; descarga multipart
 // completa en orden, descifrada, con verificación de tamaño en claro; refcount por consumidor (la URL solo se revoca con refcount 0, nunca por evicción); artwork perezoso con concurrencia 4 y LRU por
 // bytes; denegado en TRASH; invalidación por evento autoritativo; teardown por cuenta libera todo. Sin red: fetch del fake.
 import { describe, expect, it } from "vitest";
@@ -22,7 +22,7 @@ describe("catalogMediaClient", () => {
     expect(a1.encryption.parts.map((p) => p.partIndex)).toEqual([0, 1]); expect(a1.cacheKey).toMatch(/^fake:1:g1:f-g1:1$/);
     expect(a1.plainSize).toBe(expected.length); expect(a1.encryption.parts.reduce((n, p) => n + p.plainSize, 0)).toBe(expected.length);
     expect(a1.encryption.key).toBeInstanceOf(CryptoKey); expect(a1.encryption.key.extractable).toBe(false); // la clave queda importada y no exportable
-    expect(a1.encryption.parts.every((p) => p.documentId && !("token" in p) && !("url" in p))).toBe(true); // E77: solo referencias directas, sin concesiones de bytes
+    expect(a1.encryption.parts.every((p) => p.documentId && !("token" in p) && !("url" in p))).toBe(true); // Solo referencias directas, sin concesiones de bytes
     const { blob, access } = await h.client.downloadFile("f-g1"); expect(access).toBe(a1);
     expect(blob.size).toBe(expected.length); expect(new Uint8Array(await blob.arrayBuffer())).toEqual(expected);
     expect(h.server.mediaStats.streams).toBe(2);

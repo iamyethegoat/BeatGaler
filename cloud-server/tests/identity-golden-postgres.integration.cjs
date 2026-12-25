@@ -150,7 +150,7 @@ async function reauth(cloud, headers, secret = password) {
   return result.reauth_token;
 }
 
-test('M7.5n-n0 · login, restauración, contraseña, MFA y logout', async () => {
+test('login, restauración, contraseña, MFA y logout', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'golden-credentials', 51);
     await markVerifiedEmail(pool, account.id, account.email);
@@ -232,7 +232,7 @@ test('M7.5n-n0 · login, restauración, contraseña, MFA y logout', async () => 
   });
 });
 
-test('M7.5n-n0 · alta pendiente con el puente, MASTER y correo dobles', async () => {
+test('alta pendiente con el puente, MASTER y correo dobles', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const cloud = await start('signup', { worker });
     const email = 'golden-signup@example.test';
@@ -289,7 +289,7 @@ test('M7.5n-n0 · alta pendiente con el puente, MASTER y correo dobles', async (
   });
 });
 
-test('E2/X125 · el alta Web entrega la sesión solo en la cookie, y esa sesión ya está en PostgreSQL', async () => {
+test('el alta Web entrega la sesión solo en la cookie, y esa sesión ya está en PostgreSQL', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const cloud = await start('signup-web', { worker });
     const email = 'golden-signup-web@example.test';
@@ -317,7 +317,7 @@ test('E2/X125 · el alta Web entrega la sesión solo en la cookie, y esa sesión
   });
 });
 
-test('E2/X126 · una sesión revocada no vincula Google ni X; solo la sesión iniciadora recibe el resultado del vínculo', async () => {
+test('una sesión revocada no vincula Google ni X; solo la sesión iniciadora recibe el resultado del vínculo', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'golden-link', 60);
     await markVerifiedEmail(pool, account.id, account.email);
@@ -378,7 +378,7 @@ test('E2/X126 · una sesión revocada no vincula Google ni X; solo la sesión in
   });
 });
 
-test('M7.5n-n0 · OAuth Google/X, adopción, reconciliación de handle y desconexión', async () => {
+test('OAuth Google/X, adopción, reconciliación de handle y desconexión', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const second = await seedAccount(pool, 'golden-x-existing', 52);
     await markVerifiedEmail(pool, second.id, second.email);
@@ -486,7 +486,7 @@ test('M7.5n-n0 · OAuth Google/X, adopción, reconciliación de handle y descone
   });
 });
 
-test('M7.5n-n0 · confirmación de correo adopta el usuario en el Cloud que responde', async () => {
+test('confirmación de correo adopta el usuario en el Cloud que responde', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'golden-email', 53);
     const cloud = await start('email', { worker });
@@ -518,7 +518,7 @@ test('M7.5n-n0 · confirmación de correo adopta el usuario en el Cloud que resp
   });
 });
 
-test('R2: the composed login rejects username credentials', async () => {
+test('the composed login rejects username credentials', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'golden-r2', 56);
     const cloud = await start('r2', { worker });
@@ -584,7 +584,7 @@ test('a rejected login or MFA commit stays isolated and a committed session surv
   });
 });
 
-test('M7.5n-n0 · syncXIdentity no llega a guardar en postgres; PG decide cuándo vence la sesión y conserva su fila', async () => {
+test('syncXIdentity no llega a guardar en postgres; PG decide cuándo vence la sesión y conserva su fila', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const cloud = await start('sync', { worker });
     await cloud.send({ xProfile: { code: 'sync', profile: { id: 'golden-x-sync', username: 'goldensync', name: 'X Sync' } } });
@@ -627,7 +627,7 @@ test('M7.5n-n0 · syncXIdentity no llega a guardar en postgres; PG decide cuánd
   });
 });
 
-test('M7.5n-n0 · borrado de cuenta: lápida durable en PostgreSQL; tras reiniciar la cuenta sigue borrada (X111)', async () => {
+test('borrado de cuenta: lápida durable en PostgreSQL; tras reiniciar la cuenta sigue borrada', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'golden-tomb', 58);
     const other = await seedAccount(pool, 'golden-tomb-other', 59);
@@ -670,7 +670,7 @@ test('M7.5n-n0 · borrado de cuenta: lápida durable en PostgreSQL; tras reinici
 });
 
 // No hay estado local de cuentas: una colisión que solo existía en el índice local ya no hace fallar nada.
-test('M7.5n-n0 · R1 tras E6: una colisión local de username (PG la admite) ya no afecta a ninguna escritura', async () => {
+test('una colisión local de username (PG la admite) ya no afecta a ninguna escritura', async () => {
   // Va el último: deja en PG dos filas que hacen fallar a cualquier Cloud que arranque después sobre esta base.
   await withAccountsPostgres(async ({ pool, start }) => {
     const first = await seedAccount(pool, 'golden-r1-a', 54);

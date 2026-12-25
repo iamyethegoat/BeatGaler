@@ -33,11 +33,11 @@ interface Props {
   plansEntry?: PlansEntry;
   /** La papelera se vació: puede caber el beat que el límite rechazó. */
   onTrashEmptied?: () => void;
-  /** Ola 4: el perfil del dueño (su @, su foto y «My profile»), solo donde el servidor tiene perfiles. */
+  /** El perfil del dueño (su @, su foto y «My profile»), solo donde el servidor tiene perfiles. */
   profile?: SettingsProfile;
-  /** Ola 7: selling beats, where the store is on; `first`: Settings opens there. */
+  /** Selling beats, where the store is on; `first`: Settings opens there. */
   selling?: { pane: ReactNode; first: boolean };
-  /** Phone: Settings is the profile page; its header shows the account's picture and «My profile» (F5). */
+  /** Phone: Settings is the profile page; its header shows the account's picture and «My profile». */
   me?: { look: AccountLook | null; /** Beats in the library, for «10 of 25 beats used». */ beats?: number | null };
 }
 

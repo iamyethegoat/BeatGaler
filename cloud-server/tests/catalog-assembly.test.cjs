@@ -122,7 +122,7 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
 });
 
-test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de membresía; puertas según su bandera', async (t) => {
+test('con Direct: cajones para la sesión, el ticket y el MAIN; monitor de membresía; puertas según su bandera', async (t) => {
   const f = fixture(t);
   const services = await f.runServer({ BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0', BEATGALER_DOORS_ENABLED: 'true' });
   assert.deepEqual(f.order(), [
@@ -150,7 +150,7 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off social=off history=off cowork=off looks=off');
 });
 
-test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISITOR; 0 apaga los dos y sin puertas no hay visitantes', async (t) => {
+test('al arrancar se precalientan los bots TRANSPORT y después los VISITOR; 0 apaga los dos y sin puertas no hay visitantes', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const f = fixture(t);
   const order = [];
@@ -178,7 +178,7 @@ test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISIT
   assert.deepEqual(order, ['TRANSPORT:2'], 'con 0 no hay precalentado; sin puertas solo los TRANSPORT');
 });
 
-test('Ola 5: amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL_ENABLED y las puertas, sobre el pool del Cloud', async (t) => {
+test('amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL_ENABLED y las puertas, sobre el pool del Cloud', async (t) => {
   for (const [env, on] of [[{ BEATGALER_SOCIAL_ENABLED: 'true' }, false], [{ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' }, true]]) {
     const f = fixture(t);
     const services = await f.runServer(env);
@@ -230,7 +230,7 @@ test('G-a: rechaza riesgo aceptado sin autoridad habilitada o sin activación SQ
   assert.equal(f.input('query'), 'SELECT transport_bot_ids, direct_token_exposure FROM catalog_native_activation');
 });
 
-test('G-b: Direct en producción sin G2 aborta después de purge', async (t) => {
+test('Direct en producción sin G2 aborta después de purge', async (t) => {
   const f = fixture(t);
   await assert.rejects(f.runServer({ NODE_ENV: 'prod', BEATGALER_CATALOG_DIRECT_ENABLED: 'true' }), {
     message: 'STOP-GATE: BEATGALER_CATALOG_DIRECT_ENABLED=true in production requires proven G2 or owner-accepted unrotated-bot risk; refusing to start.',
@@ -238,7 +238,7 @@ test('G-b: Direct en producción sin G2 aborta después de purge', async (t) => 
   assert.deepEqual(f.order().slice(-4), ['publishGateway', 'playback', 'media', 'purge']);
 });
 
-test('G-c: pasa el entorno al gateway y su rechazo precede a G-b', async (t) => {
+test('pasa el entorno al gateway y su rechazo precede a G-b', async (t) => {
   const f = fixture(t);
   await assert.rejects(f.runServer({
     BEATGALER_DEPLOYMENT_ENV: 'production',
@@ -271,7 +271,7 @@ test('Ensamblado del worker: sin lectura de cuentas; conserva disponibilidad, Ac
   assert.equal(f.input('catalogAccess'), 'user-1');
 });
 
-test('X120: el worker acepta las banderas G2 sin consultar la exposición de la fila SQL', async (t) => {
+test('el worker acepta las banderas G2 sin consultar la exposición de la fila SQL', async (t) => {
   const f = fixture(t, { activationRows: [{ direct_token_exposure: 'ROTATED' }] });
   const env = {
     BEATGALER_CATALOG_GATEWAY_ENABLED: 'true',
@@ -288,7 +288,7 @@ test('X120: el worker acepta las banderas G2 sin consultar la exposición de la 
   await assert.rejects(f.runServer(env), /requires REUSED_UNROTATED SQL activation/);
 });
 
-test('Ola 4: perfiles, carpetas, galería pública y denuncias solo existen con las puertas, sobre sus mismos servicios', async (t) => {
+test('perfiles, carpetas, galería pública y denuncias solo existen con las puertas, sobre sus mismos servicios', async (t) => {
   const f = fixture(t);
   assert.equal((await f.runServer({ BEATGALER_DOORS_ENABLED: 'true' })).publicSide, null, 'sin puertas construidas no hay lado público');
   const doors = { sharedMedia: { issueSharedAccessMany: async () => [] }, doorStore: { loadFacts: async () => ({}) } };
@@ -313,7 +313,7 @@ test('Ola 4: perfiles, carpetas, galería pública y denuncias solo existen con 
   for (const name of ['report', 'mine', 'appeal']) assert.equal(typeof publicSide.moderation[name], 'function', name);
 });
 
-test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puertas; operaciones delegadas en el Cloud y en el worker', async (t) => {
+test('historial con su bandera; Cowork solo con historial, amigos y puertas; operaciones delegadas en el Cloud y en el worker', async (t) => {
   const COWORK_ENV = { BEATGALER_HISTORY_ENABLED: 'true', BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true', BEATGALER_COWORK_ENABLED: 'true' };
   const f = fixture(t);
   Object.assign(f.keyring, { activeKeyVersion: 1, resolveKey: () => Buffer.alloc(32, 7) });

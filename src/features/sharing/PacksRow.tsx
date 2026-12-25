@@ -1,6 +1,6 @@
 import { useContextMenu } from "../../design-system/useContextMenu";
 // The Quick Packs row above the Gallery, ported from Studio (Visual.tsx `.vx-packs`, approved p22): the owner's live packs
-// (on and off; an expired one is gone, D5), each a pile of 64 with its title and the link's state beside the yellow link
+// (on and off; an expired one is gone), each a pile of 64 with its title and the link's state beside the yellow link
 // symbol. As in p25/p29 it sits above the header's veil, so the veil never darkens it, and it has its own barrier: with
 // the first pixels of scroll it fades out, before it reaches the header's buttons, and stops taking clicks.
 import { useEffect, useRef } from "react";

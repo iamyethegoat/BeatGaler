@@ -51,7 +51,7 @@ const codeOf = async (error, elsewhere = async () => false, alert = () => {}) =>
   assert.fail('contractError must throw');
 };
 
-test('module codes leave the port with the names of §10', async () => {
+test('module codes leave the port with their public names', async () => {
   const cases = [
     [{ code: 'IDENTITY_PROOF_INVALID' }, 'ACCOUNT_PROOF_STALE'],
     [{ code: 'EMAIL_VERIFICATION_REQUIRED' }, 'PASSWORD_VERIFIED_EMAIL_REQUIRED'],
@@ -114,7 +114,7 @@ test('reads leave through the same translation as commands', async () => {
   assert.equal(alerts.length, 5);
 });
 
-test('one port command has one budget: at most 3 transactions, each without retries of its own (§3.2)', async () => {
+test('one port command has one budget: at most 3 transactions, each without retries of its own', async () => {
   const db = scripted([]);
   const transactions = transactionsOn(db);
   const store = createAccountStore({ pool: {}, transactions, commandOptions: { timeoutMs: 4000 } });
@@ -250,7 +250,7 @@ test('flow evidence: two guard holders or a missing user give nothing; the provi
   assert.equal(read.values[4], 'sub');
 });
 
-test('linking witnesses with the seal only; a login also with its new session (§2.3)', async () => {
+test('linking witnesses with the seal only; a login also with its new session', async () => {
   const witnessed = async sessionEvidence => {
     const db = scripted([[/SET identity_command_id/, () => ({ rowCount: 1 })]]);
     const after = scripted([[/FROM auth_sessions s JOIN users u/, () => ({ rowCount: 1 })],
@@ -266,7 +266,7 @@ test('linking witnesses with the seal only; a login also with its new session (�
   assert.equal(await witnessed(true), 'cmd-2');
 });
 
-test('a reservation never overwrites a live reservation of another token (§4.2)', async () => {
+test('a reservation never overwrites a live reservation of another token', async () => {
   const db = scripted([[/INSERT INTO account_installations/, () => ({ rowCount: 0 })]]);
   const store = createAccountStore({ pool: {}, transactions: transactionsOn(db) });
   await assert.rejects(store.reserveInstallation(db.tx, { installationId: 'inst-1', token: 't', until: 1 }),
@@ -312,7 +312,7 @@ test('store shapes: both installation spellings, closed signup columns and milli
     { code: 'IDENTITY_INPUT_INVALID' });
 });
 
-test('S1: every new session first closes the expired ones and those past the newest 499, with their capabilities', async () => {
+test('every new session first closes the expired ones and those past the newest 499, with their capabilities', async () => {
   const db = scripted([[/INSERT INTO auth_sessions/, () => ({ rowCount: 1 })]]);
   const store = createAccountStore({ pool: {}, transactions: transactionsOn(db) });
   await store.insertSession(db.tx, { userId: 'u1', sessionHash: HASH, installationId: 'inst-1' });
@@ -324,7 +324,7 @@ test('S1: every new session first closes the expired ones and those past the new
   assert.match(insert.sql, /^INSERT INTO auth_sessions/);
 });
 
-test('a reset mail written by P2-A through the adapter carries what P2-C needs to claim it', async () => {
+test('a reset mail written through the adapter carries what the mail worker needs to claim it', async () => {
   const user = { userId: 'u1', email: 'reset@example.test' };
   const outbox = [];
   const db = scripted([
@@ -374,7 +374,7 @@ test('a reset mail written by P2-A through the adapter carries what P2-C needs t
   assert.equal(updates[0][1], 'SENDING', 'claimed, not CANCELLED');
 });
 
-test('cleanup deletes at most 100 expired tokens per call, skipping locked rows (§2.4)', async () => {
+test('cleanup deletes at most 100 expired tokens per call, skipping locked rows', async () => {
   const cleaned = scripted([[/DELETE FROM account_tokens/, () => ({ rowCount: 4 })]]);
   const port = createPostgresAccounts({ pool: cleaned, transactions: transactionsOn(cleaned), keyring: KEYRING,
     signupPepper: 'pepper' });
@@ -382,7 +382,7 @@ test('cleanup deletes at most 100 expired tokens per call, skipping locked rows 
   assert.match(cleaned.log[0].sql, /LIMIT 100 FOR UPDATE SKIP LOCKED/);
 });
 
-test('a saved email-change rejection is witnessed by ev and the seal together (§2 rule 2)', async () => {
+test('a saved email-change rejection is witnessed by ev and the seal together', async () => {
   const pending = { request_id: 'emc_1', old_email: 'old@example.test', new_email: 'new@example.test', token_hash: HASH,
     state: 'PENDING', session_key_hash: HASH, attempt_count: 0, expired: false };
   const witnessed = async sealHeld => {
@@ -410,7 +410,7 @@ test('a saved email-change rejection is witnessed by ev and the seal together (�
   assert.equal(await witnessed(false), 'other', 'a matching row without this seal is another command');
 });
 
-test('P5 readStart gives the epoch and the exact autocommit snapshot', async () => {
+test('readStart gives the epoch and the exact autocommit snapshot', async () => {
   const pool = scripted([[/pg_current_snapshot/, () => ({ rows: [{ snapshot: '10:20:' }] })]]);
   assert.deepEqual(await createOAuthStart(pool, EPOCH)({ purpose: 'login' }), { epoch: EPOCH, snapshot: '10:20:' });
 });
@@ -436,7 +436,7 @@ test('an installation failure keeps its SQLSTATE: 55P03 is a busy transaction, t
     alerts: [{ event: 'IDENTITY_PORT_UNEXPECTED', sqlState: '42P01', constraint: null }] });
 });
 
-test('§5.1: a failed flow reaches the poll as final; a delivery that fails gives its ticket back', async () => {
+test('a failed flow reaches the poll as final; a delivery that fails gives its ticket back', async () => {
   const failed = await realClaim();
   assert.equal(failed.flows.finish(failed.claim, { ok: false }), true);
   const untouched = { calls: [], async run() { throw new Error('no transaction for a failed flow'); } };

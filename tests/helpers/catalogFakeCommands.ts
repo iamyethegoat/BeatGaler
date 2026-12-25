@@ -1,7 +1,7 @@
-// T13 — Servidor fake de comandos /catalog/v1 a nivel fetch (C(T13), V07-A): PATCH con versiones e idempotencia, trash/restore por lote
+// Servidor fake de comandos /catalog/v1 a nivel fetch: PATCH con versiones e idempotencia, trash/restore por lote
 // (conflicto = nada aplicado), conjuntos (BUILDING → READY tras N consultas), selección server-side (flags, CAS, CONFLICT por revisión,
 // FROZEN por operación), operaciones bulk/rename con lotes ≤50 y conflicto programable, transferencias Direct B (ticket → envío del navegador
-// por `directPort` → recibo → commit 202/200; E77: el Cloud fake no recibe ni sirve bytes de archivos)
+// por `directPort` → recibo → commit 202/200; el Cloud fake no recibe ni sirve bytes de archivos)
 // y detalle SQL. Cuenta llamadas por ruta y expone espías legacy (get_index/replace_index) que deben quedar en 0.
 import { DirectSendError } from "../../src/features/library/catalog/catalogDirectCore";
 import { DirectUnavailableError, type DirectLease, type DirectPort } from "../../src/features/library/catalog/catalogDirectTypes";
@@ -10,7 +10,7 @@ import { readBlobAsArrayBuffer } from "../../src/lib/readBlob";
 import { sha256Hex } from "./bge1Fixture";
 import { createBge1Telegram, type WireEncryption } from "./bge1Telegram";
 export interface FakeBeat { id: string; version: number; name: string; bpm: string; key: string; tags: string[]; rating: number; color: string | null; color2: string | null; state: "ACTIVE" | "TRASH" | "PURGED"; rank: number }
-export interface FakeCommandsOptions { beats?: FakeBeat[]; /** E77: tope de bytes de PROJECT del plan (ticket → 413). */ projectMaxBytes?: number | null; setReadyAfterPolls?: number; bulkBatch?: number; conflictAtBatch?: number | null; quotaMax?: number | null; transferVerifyAfterPolls?: number; rng?: () => number; mediaBytes?: (beatId: string) => Uint8Array; grantTtlMs?: number }
+export interface FakeCommandsOptions { beats?: FakeBeat[]; /** Tope de bytes de PROJECT del plan (ticket → 413). */ projectMaxBytes?: number | null; setReadyAfterPolls?: number; bulkBatch?: number; conflictAtBatch?: number | null; quotaMax?: number | null; transferVerifyAfterPolls?: number; rng?: () => number; mediaBytes?: (beatId: string) => Uint8Array; grantTtlMs?: number }
 type Json = Record<string, unknown>;
 
 export function fakeBeats(n: number): FakeBeat[] {
@@ -29,17 +29,17 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
   const operations = new Map<string, Json & { kind: string; memberIds: string[]; cursor: number; patch?: Json; tagsOp?: { op: "add" | "remove"; tags: string[] }; rename?: { from: string; to: string }; selectionId?: string }>();
   const transfers = new Map<string, Json & { parts: Array<Json>; polls: number; kind: string; beatId: string }>();
   let nextId = 1; let fail: { code: string; status: number; route: RegExp } | null = null;
-  // ---- T14: rondas (Fisher–Yates perezoso en memoria, misma semántica que el servidor) y medios ----
+  // ---- Rondas (Fisher–Yates perezoso en memoria, misma semántica que el servidor) y medios ----
   const rng = options.rng ?? Math.random;
   const rounds = new Map<string, { roundId: string; setId: string; baseRevision: string; status: string; remaining: number; sequence: number; mapping: Map<number, number>; inverse: Map<number, number>; consumed: Set<string>; commands: Map<string, Json> }>();
   const mediaBytesOf = options.mediaBytes ?? ((beatId: string) => { const n = 1000 + (beatId.length * 37) % 500; const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + beatId.charCodeAt(beatId.length - 1)) & 0xff; return b; });
   // «Telegram» del fake: medios existentes guardados CIFRADOS (BGE1, una clave por beat; dos partes) y documentos enviados por el navegador.
-  // Ola 2: lo enviado son bytes cifrados (`sealed`); `size` es el tamaño en claro del archivo elegido.
+  // Lo enviado son bytes cifrados (`sealed`); `size` es el tamaño en claro del archivo elegido.
   const mediaTelegram = createBge1Telegram(); const mediaFiles = new Map<string, Promise<WireEncryption>>();
   const mediaOf = (beatId: string) => { let p = mediaFiles.get(beatId); if (!p) { const bytes = mediaBytesOf(beatId); const half = Math.ceil(bytes.length / 2); p = mediaTelegram.storeFile(bytes, { split: [half, bytes.length - half].filter((n) => n > 0) }); mediaFiles.set(beatId, p); } return p; };
   const directSent: Array<{ messageId: number; caption: string; size: number; filename: string; sealed: Uint8Array; keyId: string; transportId: string }> = [];
   const directState = { ready: true, faults: [] as Array<"rejected" | "uncertain" | "unavailable">, readFails: 0, lease: { sessionId: "ds-fake-1", transportId: "Bot20" } as DirectLease | null };
-  // Ola 2 (§2.3): claves en crudo recibidas por operación (el servidor real las envuelve) y keyIds ya usados; sesiones nombradas por cada ticket.
+  // Claves en crudo recibidas por operación (el servidor real las envuelve) y keyIds ya usados; sesiones nombradas por cada ticket.
   const transferKeys = new Map<string, Array<{ slotKey: string; keyId: string; key: string; plainSha256: string }>>(); const keyIdsTaken = new Set<string>(); const ticketSessions: unknown[] = [];
   const purges = new Map<string, { purgeId: string; ids: string[]; polls: number; scope: string }>();
   const mediaStats = { accesses: 0, streams: 0, bytes: 0 };
@@ -143,7 +143,7 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
     if (path === "/catalog/v1/operations" && method === "POST") {
       if (["IMPORT", "REPLACE"].includes(String(j.kind))) {
         // Como el servidor real: la misma clave devuelve la operación tal como está AHORA (para reanudar), y con otro contenido es un conflicto.
-        // Como el servidor real (§2.3): una clave por slot, tamaño cifrado = cipherSizeOf(plainSize), SHA cifrado obligatorio; la clave en crudo no
+        // Como el servidor real: una clave por slot, tamaño cifrado = cipherSizeOf(plainSize), SHA cifrado obligatorio; la clave en crudo no
         // entra en la comparación de idempotencia y un keyId no se repite entre operaciones.
         const parts = (j.parts as Json[]) ?? []; const keys = (j.keys as Array<{ slotKey: string; keyId: string; key: string; plainSha256: string }>) ?? [];
         if (keys.length !== new Set(parts.map((p) => p.slotKey)).size || parts.some((p) => !keys.some((k) => k.slotKey === p.slotKey))) return err(400, "INPUT_INVALID", "keys", { reason: "KEYS" });
@@ -293,11 +293,10 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
     operation: (id: string) => operations.get(id),
     transfer: (id: string) => transfers.get(id),
     transfers: () => [...transfers.values()],
-    /** Espía legacy: un runtime INDEX que jamás debe usarse en la rama POSTGRES. */
+    /** Espía: la biblioteca en un mensaje de Telegram, que ya no existe y nadie debe pedir. */
     legacyRuntime: { async getLibraryIndex() { legacy.getLibraryIndex++; return { manifest: {}, messageId: 1 }; }, async replaceLibraryIndex() { legacy.replaceLibraryIndex++; return { messageId: 2, previousMessageId: 1, beatCount: 0 }; } },
-    // T14
     round: (id: string) => rounds.get(id), mediaStats, mediaBytes: mediaBytesOf,
-    /** E77 — Doble del puerto Direct B: lee (y descifra) los medios del «Telegram» del fake y recibe los envíos del navegador. Fallos programables. */
+    /** Doble del puerto Direct B: lee (y descifra) los medios del «Telegram» del fake y recibe los envíos del navegador. Fallos programables. */
     directState, directSent, mediaTelegram, transferKeys, ticketSessions,
     /** Los bytes en claro de un envío, descifrados con la clave que recibió el «Cloud» para ese keyId (falla si no la tiene o no cuadra). */
     async openSent(message: { sealed: Uint8Array; keyId: string; size: number }): Promise<Uint8Array> {
@@ -325,7 +324,7 @@ export function createCatalogFakeCommands(options: FakeCommandsOptions = {}) {
         const plain = new Uint8Array(await readBlobAsArrayBuffer(input.blob));
         const sealed = await encryptPart(input.cipher.key, input.cipher.keyId, input.cipher.partIndex, plain, input.cipher.partPlainSize, 0);
         if (sealed.byteLength !== input.size || sha256Hex(sealed) !== input.cipher.declaredSha256) throw new DirectSendError({ kind: "UPLOAD_FAILED", code: "PART_BYTES_MISMATCH", retryAfterMs: 0 });
-        // E80: como el transporte real, informa los bytes (cifrados) enviados por tramos (cuartos del archivo) antes del recibo.
+        // Como el transporte real, informa los bytes (cifrados) enviados por tramos (cuartos del archivo) antes del recibo.
         for (let k = 1; k <= 4; k++) opts?.onProgress?.(Math.floor((input.size * k) / 4), input.size);
         const messageId = 9000 + directSent.length; directSent.push({ messageId, caption: input.caption, size: input.blob.size, filename: input.filename, sealed, keyId: input.cipher.keyId, transportId: input.transportId });
         if (fault === "uncertain") throw new DirectSendError({ kind: "UNCERTAIN", code: "TIMEOUT", retryAfterMs: 60_000 });

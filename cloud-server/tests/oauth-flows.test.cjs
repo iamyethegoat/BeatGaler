@@ -251,7 +251,7 @@ test('link requires the initiating session throughout and the final result carri
   assert.deepEqual(f.consume(ticket, delivery), { status: 'final', ok: true, installationId });
 });
 
-test('D8 completes inline through the initiating Web poll and requires its bound provider subject', async () => {
+test('completes inline through the initiating Web poll and requires its bound provider subject', async () => {
   const f = fixture();
   const start = await f.start({ ...boot, ...owner, purpose: 'reauth', sessionHash });
   const claim = callback(f, start);
@@ -272,7 +272,7 @@ test('D8 completes inline through the initiating Web poll and requires its bound
     permission: 'reauth-secret', expiresInMs: 300_000, provider: boot.provider });
 });
 
-test('the installation limit is shared, D8 limits each session and expiry releases capacity', async () => {
+test('the installation limit is shared, provider reauth limits each session and expiry releases capacity', async () => {
   const f = fixture();
   const input = { ...boot, ...owner, purpose: 'link', sessionHash };
   const first = await f.start(boot);

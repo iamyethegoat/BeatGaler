@@ -1,14 +1,14 @@
-// E70 — Direct B (Web): núcleo puro del envío directo navegador → Telegram y de la clasificación de fallos.
+// Direct B (Web): núcleo puro del envío directo navegador → Telegram y de la clasificación de fallos.
 // Se ejecuta DENTRO del Worker de datos existente (mtcute 0.31.0, identidad de bot con clave temporal) pero no importa mtcute: recibe el
 // cliente y los constructores, de modo que las reglas (identidad de envío, orden subida→envío, clasificación fail-closed) se prueban con dobles.
 //
-// Reglas (espejo de CONTRATO C7.3–C7.8 y del ERROR_TABLE de cloud-server/catalog/transport-gateway.js):
+// Reglas de envío (C7.8 en docs/GLOSSARY.md; los mismos casos que ERROR_TABLE de cloud-server/catalog/transport-gateway.js):
 //  - la subida del archivo (`uploadFile`) NO crea mensajes: cualquier fallo allí es «sin efecto» (UPLOAD_FAILED, reintentable);
 //  - el envío (`sendMedia`) lleva el `randomId` y el caption que fijó el servidor en el ticket (persistidos ANTES del efecto);
 //  - un error RPC explícito en el envío es la respuesta a esa petición (sin efecto): FLOOD/SLOWMODE/…→ REJECTED; permisos → PERMANENT;
 //    clave/sesión revocada → REVOKED; TODO lo demás (red, timeout, respuesta sin id, error desconocido) → UNCERTAIN: el efecto pudo ocurrir y
 //    NUNCA se reenvía por iniciativa del cliente (RESEND_POLICY.uncertain = BLOCKED; reconcilia el servidor).
-// Ola 2 (BGE1): lo que llega a Telegram son los bytes CIFRADOS. Una clave cifra un solo contenido: antes de cifrar cada parte de subida, el
+// Lo que llega a Telegram son los bytes CIFRADOS. Una clave cifra un solo contenido: antes de cifrar cada parte de subida, el
 // núcleo compara el SHA-256 de su texto en claro con el de la pasada que fijó lo declarado y, si no coincide (el archivo cambió), ni la cifra ni
 // la sube (PART_BYTES_MISMATCH, sin efecto); así nunca salen dos contenidos con los mismos nonces. Además lleva el SHA-256 ordenado de lo
 // cifrado y no envía el mensaje si no es el declarado en el ticket.
@@ -84,7 +84,7 @@ export interface DirectSendDeps {
   toLong(decimal: string): unknown;
   chatId: number;
   onProgress?(uploadedBytes: number, totalBytes: number): void;
-  /** E78: subida por partes reanudable para archivos grandes (≥ RESUMABLE_MIN_BYTES). Sin ella, todo va por `uploadFile`. */
+  /** Subida por partes reanudable para archivos grandes (≥ RESUMABLE_MIN_BYTES). Sin ella, todo va por `uploadFile`. */
   resumable?: ResumableUploadDeps & {
     /** Progreso conservado entre intentos del MISMO envío (misma identidad random_id): un reintento continúa, no empieza de cero. */
     load(randomId: string): ResumableUploadState | null;
@@ -94,8 +94,8 @@ export interface DirectSendDeps {
   };
 }
 
-// ---------- E78: subida por partes reanudable ----------
-// Evidencia de proveedor (E77, sandbox real): Telegram acepta partes de un mismo archivo subidas con claves de autorización distintas del mismo
+// ---------- Subida por partes reanudable ----------
+// Comprobado con Telegram real: Telegram acepta partes de un mismo archivo subidas con claves de autorización distintas del mismo
 // bot y permite publicarlo con otra clave. Por eso una renovación de la clave temporal (que sustituye el cliente MTProto del Worker) no obliga a
 // empezar de cero: se conserva la identidad del archivo (file_id) y las partes confirmadas, se repite solo la parte en curso y se continúa.
 // Subir partes nunca crea mensajes: cualquier fallo aquí es SIN efecto. El archivo se lee por trozos (jamás entero en memoria).
@@ -208,7 +208,7 @@ export async function runDirectSend(deps: DirectSendDeps, input: DirectSendInput
   if (!input.file || input.file.size <= 0 || input.file.size !== cipher.partPlainSize || cipherSizeOf(input.file.size) !== input.size) {
     throw new DirectSendError({ kind: "PERMANENT", code: "FILE_SIZE_MISMATCH", retryAfterMs: 0 });
   }
-  // Marcador de una parte de operación o del MAIN de prefijos (E75); ambos los fija el servidor en su ticket.
+  // Marcador de una parte de operación o del MAIN de prefijos; ambos los fija el servidor en su ticket.
   if (!/^catalog:v1 (op=[A-Za-z0-9_-]{1,80} part=[A-Za-z0-9._:-]{1,64}|pack=pk-[A-Za-z0-9_-]{8,60})$/.test(input.caption)) throw new DirectSendError({ kind: "PERMANENT", code: "CAPTION_INVALID", retryAfterMs: 0 });
   const progress = (uploaded: number, total: number) => deps.onProgress?.(Math.min(input.size, Math.round(uploaded)), total || input.size);
   let uploaded: unknown;

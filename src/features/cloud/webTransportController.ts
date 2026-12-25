@@ -207,7 +207,7 @@ export class WebTransportController {
   }
 
   /**
-   * Comprueba la renovación ahora, sin esperar al temporizador (Ola 3: el bot del visitante está en FLOOD y el servidor puede darle relevo).
+   * Comprueba la renovación ahora, sin esperar al temporizador (el bot del visitante está en FLOOD y el servidor puede darle relevo).
    * Solo con la sesión abierta; durante una apertura o una renovación no hace nada.
    */
   renewNow(): Promise<void> {

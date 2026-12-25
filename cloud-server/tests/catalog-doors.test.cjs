@@ -117,7 +117,7 @@ test('no doors: only the owner gets in', () => {
   }
 });
 
-test('door life: paused (Ola 3), revoked, time window [startsAt, expiresAt), not covering, no token, anonymous never a member', () => {
+test('door life: paused, revoked, time window [startsAt, expiresAt), not covering, no token, anonymous never a member', () => {
   const ROWS = [
     [{}, null, true], [{ state: 'REVOKED' }, null, false], [{ state: 'PAUSED' }, null, false], [{ coversBeat: false }, null, false], [{ tokenMatch: false }, null, false],
     [{ startsAt: NOW + 1 }, null, false], [{ startsAt: NOW }, null, true], [{ startsAt: new Date(NOW - 1) }, null, true],

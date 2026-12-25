@@ -49,7 +49,7 @@ test('enable stores the factor and 8 codes with one bump; setup with MFA active 
   await assert.rejects(f.setup(actor), code('MFA_ALREADY_ENABLED'));
 });
 
-test('X134: with MFA active no other setup can replace the factor or its codes', async () => {
+test('with MFA active no other setup can replace the factor or its codes', async () => {
   const f = fixture();
   const first = await f.setup(actor);
   const { codes } = await enableWithSecret(f, other);

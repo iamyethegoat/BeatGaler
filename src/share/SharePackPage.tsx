@@ -1,4 +1,4 @@
-// Ola 3 (W5) — La página del visitante sin cuenta: un Quick Pack (`/p/<token>`) o el enlace de un beat (`/l/<token>`). Es el prototipo móvil
+// La página del visitante sin cuenta: un Quick Pack (`/p/<token>`) o el enlace de un beat (`/l/<token>`). Es el prototipo móvil
 // aprobado en Studio (W5a, marca arriba); el pack, desde el 24-dic-2026, más sobrio: la portada grande con aire, debajo el título, quién lo
 // comparte y Play a la derecha, y la lista limpia (al lado en un ordenador). Piezas del sistema (Row, List, Button, la pila) y la playbar de la
 // app (Gallery2) con la cola y las acciones del pack.

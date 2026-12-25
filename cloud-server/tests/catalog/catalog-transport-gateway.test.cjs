@@ -104,7 +104,7 @@ test('reconciliación: candidatos por marcador + remitente + tamaño; 0 → UNCE
   assert.equal(g.receiptFromUpdates({ className: 'Updates', updates: [{ className: 'UpdateMessageID', id: 9, randomId: bigInt('1') }] }, { randomId: '-77' }), null, 'random_id ajeno no se adopta');
 });
 
-test('D12 canal: publicación sin from_id (o con el propio canal) y out=false → sin remitente; la reconciliación la acepta; otro remitente o un mensaje ajeno sin remitente, no', () => {
+test('canal: publicación sin from_id (o con el propio canal) y out=false → sin remitente; la reconciliación la acepta; otro remitente o un mensaje ajeno sin remitente, no', () => {
   const doc = { className: 'MessageMediaDocument', document: { className: 'Document', id: bigInt('77'), size: bigInt('1000'), attributes: [] } };
   const cap = g.captionFor({ operationId: 'top-1', partKey: 'm0' });
   const inChannel = (over = {}) => ({ className: 'Message', id: 7, out: false, peerId: new Api.PeerChannel({ channelId: bigInt('1001') }), message: cap, date: 1, media: doc, ...over });

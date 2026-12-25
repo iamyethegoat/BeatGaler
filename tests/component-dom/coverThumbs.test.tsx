@@ -160,7 +160,7 @@ describe("makeThumb with the browser's decoder and encoder", () => {
     vi.stubGlobal("OffscreenCanvas", class { getContext() { return { drawImage() {} }; } async convertToBlob() { return new Blob(["t"], { type: "image/webp" }); } });
     const created: Blob[] = [];
     vi.stubGlobal("URL", Object.assign(Object.create(URL), { createObjectURL: (blob: Blob) => { created.push(blob); return `blob:copy-${created.length}`; }, revokeObjectURL() {} }));
-    const { Artwork } = await import("../../src/components/ui");
+    const { Artwork } = await import("../../src/components/Artwork");
     const beat = { id: "b1", name: "One", image_base64: "blob:original", image_preview_base64: "blob:original", color: "#000", color2: "#111" };
     const card = render(<Artwork beat={beat} size={150} gallery />);
     expect(card.host.querySelector("img")!.getAttribute("src")).toBe("blob:original"); // at once, while its copy is made

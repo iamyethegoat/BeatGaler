@@ -75,7 +75,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Web transport bound temporary session (M10: comportamiento)", () => {
+describe("Web transport bound temporary session", () => {
   it("keeps the exact temp session id that was bound and the protocol state returned by the bind", async () => {
     const temp = prepared();
     const options = handshake(temp);

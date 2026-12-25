@@ -7,7 +7,7 @@ const { test } = require('node:test');
 const { account, withCloud } = require('./helpers/composition-cloud.cjs');
 const { sha256String } = require('../auth-helpers');
 
-test('X123: deletion through the composed router persists only in the authority and survives reopening it', async () => {
+test('deletion through the composed router persists only in the authority and survives reopening it', async () => {
   await withCloud(async (_app, send, memory) => {
     const { port } = memory.authority;
     const userId = account.id;

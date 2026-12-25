@@ -1,4 +1,4 @@
-// Ola 5 · W3 — a person's card (Studio, Gallery2 Visual: the People card; «Requested», variant A). Friends only, no followers:
+// A person's card (Studio, Gallery2 Visual: the People card; «Requested», variant A). Friends only, no followers:
 // Add friend → Requested (pressing it again cancels) → Friends; a request from them is accepted here or in the Inbox.
 import { useEffect, useId, useState } from "react";
 import { GlassObject } from "../../../design-system/components";

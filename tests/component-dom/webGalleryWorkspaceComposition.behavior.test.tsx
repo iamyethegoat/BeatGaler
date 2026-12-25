@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// T25 — Comportamiento de la Gallery Web tras retirar INDEX: la composición decide qué se monta y la Web nunca vuelve al árbol LEGACY
-// (App + pipeline INDEX) ni dispara el precalentamiento reservado al login. Sustituye a aserciones de texto fuente
-// obsoletas de tests/integration (appStartupBootstrapExtraction, issue97PlaybackOptimization, issue97RuntimeWebFollowup).
+// La composición decide qué monta la Gallery Web, con el catálogo como única fuente, y abrirla no dispara el precalentamiento
+// reservado al login.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,7 +62,7 @@ afterEach(async () => {
   root = null; host = null;
 });
 
-describe("WebGalleryWorkspace tras T25 (catálogo PostgreSQL como única autoridad)", () => {
+describe("WebGalleryWorkspace: el catálogo PostgreSQL es la única autoridad", () => {
   it("resuelve la composición para la cuenta activa y muestra un estado de verificación mientras tanto", async () => {
     await render();
     expect(mocks.useLibraryComposition).toHaveBeenCalledWith({ accountId: "acc-1" });

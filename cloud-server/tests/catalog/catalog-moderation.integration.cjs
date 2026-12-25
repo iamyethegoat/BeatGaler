@@ -110,7 +110,7 @@ async function audible(m, o, beatId, viewerId) {
   });
 }
 
-test('S6 report: sesión con correo verificado, objetivo visible, instantánea, auditoría y avisos; idempotente y sin duplicar la OPEN', () => withDb(async (pool) => {
+test('report: sesión con correo verificado, objetivo visible, instantánea, auditoría y avisos; idempotente y sin duplicar la OPEN', () => withDb(async (pool) => {
   const m = modules(pool);
   const o = await owner(pool);
   const unverified = await account(pool, { verified: false });
@@ -146,7 +146,7 @@ test('S6 report: sesión con correo verificado, objetivo visible, instantánea, 
   assert.equal(await audible(m, o, 'b000', null), true);
 }));
 
-test('S6 report: solo lo que quien denuncia puede ver; cualquier otra cosa es el mismo 404', () => withDb(async (pool) => {
+test('report: solo lo que quien denuncia puede ver; cualquier otra cosa es el mismo 404', () => withDb(async (pool) => {
   const m = modules(pool);
   const o = await owner(pool, { beats: 2, privateBeats: ['b001'] });
   const empty = await owner(pool, { beats: 1, privateBeats: ['b000'] }); // perfil sin nada público
@@ -178,7 +178,7 @@ test('S6 report: solo lo que quien denuncia puede ver; cualquier otra cosa es el
   assert.deepEqual(JSON.parse((await reportOf(pool, p.reportId)).snapshot_json), { handle: o.handle, profileId: o.profileId, line: 'Producer · Somewhere' });
 }));
 
-test('S6 report: 10 al día por cuenta; la 11.ª es 429 con retryAfterMs y no escribe', () => withDb(async (pool) => {
+test('report: 10 al día por cuenta; la 11.ª es 429 con retryAfterMs y no escribe', () => withDb(async (pool) => {
   const m = modules(pool);
   const o = await owner(pool, { beats: 11, privateBeats: [] });
   const reporter = await account(pool);
@@ -196,7 +196,7 @@ test('S6 report: 10 al día por cuenta; la 11.ª es 429 con retryAfterMs y no es
   await m.mod.report({ reporterId: reporter, idempotencyKey: key(), target: beatTarget(o, o.beats[10]), reason: 'SPAM' });
 }));
 
-test('S6 mesa: simulación sin cambios; actuar oculta; mis retiradas sin denunciante; una apelación en 30 días; upheld levanta y RESTORED', () => withDb(async (pool) => {
+test('mesa: simulación sin cambios; actuar oculta; mis retiradas sin denunciante; una apelación en 30 días; upheld levanta y RESTORED', () => withDb(async (pool) => {
   const m = modules(pool);
   const o = await owner(pool);
   const reporter = await account(pool);
@@ -251,7 +251,7 @@ test('S6 mesa: simulación sin cambios; actuar oculta; mis retiradas sin denunci
   assert.equal((await outbox(pool, reportId)).at(-1), `APPEAL_DECIDED:${o.userId}`);
 }));
 
-test('S6 mesa: desestimar, apelación rechazada y fuera de plazo, levantar a mano', () => withDb(async (pool) => {
+test('mesa: desestimar, apelación rechazada y fuera de plazo, levantar a mano', () => withDb(async (pool) => {
   const m = modules(pool);
   const o = await owner(pool, { beats: 4, privateBeats: [] });
   const reporter = await account(pool);
@@ -289,7 +289,7 @@ test('S6 mesa: desestimar, apelación rechazada y fuera de plazo, levantar a man
   await rejects(m.mod.appeal({ userId: o.userId, idempotencyKey: key(), reportId: r4, statement: 'x' }), 'NOT_FOUND', 404);
 }));
 
-test('S6 CLI: sin --apply no cambia nada; --apply sin confirmar tampoco; con el id escrito aplica', () => withDb(async (pool) => {
+test('CLI: sin --apply no cambia nada; --apply sin confirmar tampoco; con el id escrito aplica', () => withDb(async (pool) => {
   const m = modules(pool);
   const o = await owner(pool);
   const { reportId } = await m.mod.report({ reporterId: await account(pool), idempotencyKey: key(), target: beatTarget(o), reason: 'SPAM' });
@@ -309,7 +309,7 @@ test('S6 CLI: sin --apply no cambia nada; --apply sin confirmar tampoco; con el 
   assert.equal((await cli.run(['show', reportId])).result.report.state, 'ACTIONED');
 }));
 
-test('S6 correo: dirección verificada al enviar, moderación por config, SKIPPED sin destino, reintento y FAILED tras el máximo', () => withDb(async (pool) => {
+test('correo: dirección verificada al enviar, moderación por config, SKIPPED sin destino, reintento y FAILED tras el máximo', () => withDb(async (pool) => {
   const m = modules(pool);
   const o = await owner(pool);
   const reporter = await account(pool);
