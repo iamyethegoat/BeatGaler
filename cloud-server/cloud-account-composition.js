@@ -15,74 +15,25 @@
 const { performance } = require('node:perf_hooks');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createAccountEntryRoutes } = require('./account-entry-routes');
+const { createAccountHttpStages } = require('./account-http-stages');
 const { createAccountMfaRoutes } = require('./account-mfa-routes');
 const { createOAuthProviders } = require('./account-oauth-provider');
 const { createAccountOAuthRoutes } = require('./account-oauth-routes');
 const { createAccountEmailRoutes } = require('./account-email-routes');
 const { createAccountLifecycleRoutes } = require('./account-lifecycle');
-const { startAccountMailWorker } = require('./account-mail-worker');
+const { createMailSender, startAccountMailWorker } = require('./account-mail-worker');
 const { routerModule } = require('./account-modules-mount');
-const { createSessionAuthority, requestSession } = require('./session-authority');
+const { EMAIL_GUARDS, ENTRY_GUARDS, LIFECYCLE_GUARDS, MFA_GUARDS, OAUTH_GUARDS } = require('./account-route-inventory');
+const { createSessionAuthority } = require('./session-authority');
 const { createSessionSecurityRuntime } = require('./session-security');
-const { clearBrowserCookies, credentialFields, isWebClient, requestHost: credentialHost } = require('./account-request-credentials');
+const { requestHost: credentialHost } = require('./account-request-credentials');
 const { createDurableAuthAbuseControls, withTargetConcurrency } = require('./auth-durable-abuse-controls');
 const { deadlineQuery } = require('./identity-transaction');
 const { createAuthAbuseControls } = require('./auth-abuse-controls');
 const { createPublicDeliveryWindow } = require('./identity-account-delivery');
+const { failure } = require('./identity-command');
 const { entryAccountPayload } = require('./access-consumer-handlers');
-const { formatManualCode } = require('./pending-signup-runtime');
 
-const PUBLIC = 'IPd > IPm > A > S? > CSRF n/a';
-const ENTRY = 'IPd > IPm > A > S! > CSRF';
-const PARSED = 'JSON256 > B > Od > Om';
-
-// Inventory of A (inventario-C.md de A, «Orden de cada fila»). Literal order per route.
-const ENTRY_GUARDS = Object.freeze({
-  'POST /auth/register': [PUBLIC, 'Web > Abierta', PARSED],
-  'POST /auth/signup/verify': [`${PUBLIC} (continuation)`, 'Web', PARSED],
-  'POST /auth/signup/resend': [`${PUBLIC} (continuation)`, 'Web', PARSED],
-  'POST /auth/signup/status': [`${PUBLIC} (continuation)`, 'Web', PARSED],
-  'POST /auth/login': [PUBLIC, 'Web', PARSED],
-  'POST /auth/session': ['IPd > IPm > A > S! > CSRF exempt', 'Web', PARSED],
-  'POST /auth/account': [ENTRY, PARSED],
-  'POST /auth/sessions': [ENTRY, PARSED],
-  'POST /auth/sessions/revoke': [ENTRY, 'JSON16 > B > Od > Om'],
-  'POST /auth/sessions/revoke-all': [ENTRY, PARSED],
-  'POST /auth/logout': [ENTRY, PARSED],
-  'POST /auth/password/change': [`${ENTRY} (reauth header)`, 'Web', PARSED],
-  'POST /auth/password/reset/request': [PUBLIC, PARSED],
-  'POST /auth/password/reset/complete': [PUBLIC, PARSED],
-});
-
-const B_SESSION = 'I > A > S! > CSRF > P256 > B > Q';
-// Inventory of B (inventario-C.md de B, «Montaje y guardas»).
-const MFA_GUARDS = Object.freeze({
-  'POST /auth/mfa/setup': [B_SESSION],
-  'POST /auth/mfa/enable': [B_SESSION],
-  'POST /auth/mfa/disable': [B_SESSION],
-  'POST /auth/mfa/recovery/regenerate': ['I > A+R > S! > CSRF > P256 > B+R > Q'],
-  'POST /auth/reauth': [B_SESSION],
-});
-const OAUTH_GUARDS = Object.freeze({
-  'POST /auth/oauth/start': ['I > A+R+host+client > H > S? > CSRF > P256 > B > Q'],
-  'GET /auth/oauth/:provider/callback': ['I > A host/provider/state/code/F (no session, CSRF, parser or body quota)'],
-  'POST /auth/oauth/poll': ['I > A+host+client+F > H > S? > CSRF > P256 > B > Q'],
-  'POST /auth/oauth/disconnect': ['I > A+R > S! > CSRF > P256 > B+R > Q'],
-});
-const EMAIL_GUARDS = Object.freeze({
-  'POST /auth/email/verification/request': ['I > A > S? > CSRF > P256 > B > Q'],
-  'POST /auth/email/verification/confirm': ['I > A > P256 > B > Q (anonymous)'],
-  'POST /auth/email/change/start': ['I > A+R > S! > CSRF > P16 > B > Q'],
-  'POST /auth/email/change/resend': ['I > A > S! > CSRF > P16 > B > Q'],
-  'POST /auth/email/change/confirm': ['I > A > S! > CSRF > P16 > B > Q'],
-  'POST /auth/email/app-link': ['I > A > S! > CSRF > P256 > B > Q'],
-});
-
-// Inventory of U2 (inventario-U1.md §1): export and deletion with a recent permit, over P2-A/P9-B.
-const LIFECYCLE_GUARDS = Object.freeze({
-  'POST /auth/account/export': ['I > A+R > S! > CSRF > P256 > B+R > Q'],
-  'POST /auth/account/delete': ['I > A+R > S! > CSRF > P256 > B+R > Q'],
-});
 // D8: an account deletion is immediate (retention 0, no recoverable tombstone); the TX of P2-A spends the permit, writes
 // the notice and the tombstone, and revokes sessions and capabilities.
 const ACCOUNT_RETENTION_DAYS = 0;
@@ -92,29 +43,8 @@ function publicRegistrationOpen(env) {
   return String(env?.BEATGALER_PUBLIC_REGISTRATION || '') === '1';
 }
 
-function failure(code) {
-  return Object.assign(new Error(code), { code });
-}
-
 function stop(message) {
   return Object.assign(new Error(`STOP: ${message}; refusing to start.`), { code: 'ACCOUNT_COMPOSITION_INVALID' });
-}
-
-// Mail of the worker (B) through SES. `null` keeps the worker to its cleanup only. The signup code travels in the outbox
-// as its six digits and reaches the mail as in main, `NNN-NNN` (verify accepts both).
-function sesSender(notifier) {
-  if (typeof notifier !== 'function') return null;
-  return async ({ id, kind, secret }, { signal }) => {
-    const signup = kind === 'signup_verification';
-    // `id` (fila de la bandeja) es estable entre reintentos: el proveedor lo usa como clave de idempotencia.
-    const sending = notifier({ kind: signup ? 'email_verification' : kind, to: secret?.email,
-      token: signup ? formatManualCode(secret?.manual_code) : secret?.token, idempotency_key: id }, { signal });
-    await new Promise((resolve, reject) => {
-      if (signal?.aborted) return reject(failure('SES_TIMEOUT'));
-      signal?.addEventListener('abort', () => reject(failure('SES_TIMEOUT')), { once: true });
-      sending.then(resolve, reject);
-    });
-  };
 }
 
 // A read that started inside a public delivery window resolves undefined once the window ends, so a slow read
@@ -161,44 +91,7 @@ function createAccountComposition({
   // adopts the vault it may have created.
   const ensureVault = ({ userId, admission }) => storage.ensureAssigned({ id: userId }, { admission });
 
-  // B: the common stages, composed from the same quota, session and security instances as A.
-  const ipQuota = path => (req, res, next) => durable.ip(path, req, res, error => {
-    if (error) return next(error);
-    return memory.ip(path, req, res, next);
-  });
-  const bodyGuards = path => (req, res, next) => durable.target(path, req, res, error => {
-    if (error) return next(error);
-    return memory.target(path, req, res, next);
-  });
-  const clearSession = (req, res) => { if (isWebClient(req)) clearBrowserCookies(req, res); };
-  const sessionGuard = mode => (req, res, next) => security.requestMiddleware(req, res, error => {
-    if (error) return next(error);
-    const session = requestSession(req);
-    if (!session) {
-      if (mode !== 'required') {
-        req.accountActor = null;
-        return next();
-      }
-      clearSession(req, res);
-      return res.status(401).json({ error: 'Session expired. Sign in again.', code: 'SESSION_INVALID' });
-    }
-    req.accountActor = Object.freeze({ userId: session.userId, sessionHash: session.innerHash,
-      ...(session.record?.installation_id ? { installationId: String(session.record.installation_id) } : {}) });
-    return next();
-  });
-  // The session resolver already checks CSRF after the session and before anything reads the body (§2.5).
-  const csrfGuard = () => (_req, _res, next) => next();
-  const parseJson = path => {
-    const parse = express.json({ limit: path.startsWith('/auth/email/change/') ? '16kb' : '256kb' });
-    return (req, res, next) => parse(req, res, error => {
-      if (!error) return next();
-      if (!(error.status >= 400 && error.status < 500)) return next(error);
-      return error.status === 413 ? res.status(413).json({ error: 'Request body is too large.' })
-        : res.status(400).json({ error: 'Malformed JSON body.' });
-    });
-  };
-  const common = { express, ipQuota, sessionGuard, csrfGuard, parseJson, bodyGuards, clearSession,
-    credentialFields: () => credentialFields, accounts };
+  const common = { ...createAccountHttpStages({ express, durable, memory, security }), accounts };
 
   const oauth = {
     oauthFlows, requestHost, epoch, ...createOAuthProviders({ env, production, fetchImpl }),
@@ -273,7 +166,7 @@ function createAccountComposition({
     sessions, security, modules, ensureVault, deliveryConfigured,
     // After listen (writes admitted); idempotent.
     startWorker() {
-      worker ??= startAccountMailWorker({ accounts, send: sesSender(sesNotifier), clearExpiredSetups, alert });
+      worker ??= startAccountMailWorker({ accounts, send: createMailSender(sesNotifier), clearExpiredSetups, alert });
       return worker;
     },
     // Before PostgreSQL closes.
@@ -285,5 +178,4 @@ function createAccountComposition({
   });
 }
 
-module.exports = { ENTRY_GUARDS, MFA_GUARDS, OAUTH_GUARDS, EMAIL_GUARDS, LIFECYCLE_GUARDS, ACCOUNT_RETENTION_DAYS, createAccountComposition, withinBudget,
-  publicRegistrationOpen, sesSender };
+module.exports = { createAccountComposition, publicRegistrationOpen, withinBudget };

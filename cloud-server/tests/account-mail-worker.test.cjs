@@ -161,9 +161,9 @@ test('worker sweeps its setup cache and token port every 60000 ms even without S
 });
 
 test('the SES sender mails the signup code as main did (NNN-NNN) and never sends one that is not six digits', async () => {
-  const { sesSender } = require('../cloud-account-composition');
+  const { createMailSender } = require('../account-mail-worker');
   const sent = [];
-  const send = sesSender(async message => { sent.push(message); });
+  const send = createMailSender(async message => { sent.push(message); });
   const signal = new AbortController().signal;
   await send({ id: 'o1', kind: 'signup_verification', secret: { email: 'new@example.test', manual_code: '244478', link_token: 'l' } }, { signal });
   await send({ id: 'o2', kind: 'password_reset', secret: { email: 'old@example.test', token: 'prt_x' } }, { signal });

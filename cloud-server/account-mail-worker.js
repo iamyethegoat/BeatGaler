@@ -2,10 +2,29 @@
 
 const { performance } = require('node:perf_hooks');
 const { recordError } = require('./error-log');
+const { failure } = require('./identity-command');
+const { formatManualCode } = require('./pending-signup-runtime');
 
 function retryDelay(attempt) {
   const power = Math.max(0, Math.min(6, Number(attempt || 1) - 1));
   return Math.min(60 * 60 * 1000, 60_000 * (2 ** power));
+}
+
+// The worker's `send` over the mail provider. `null` keeps the worker to its cleanup only. The signup code travels in the outbox
+// as its six digits and reaches the mail as in main, `NNN-NNN` (verify accepts both).
+function createMailSender(notifier) {
+  if (typeof notifier !== 'function') return null;
+  return async ({ id, kind, secret }, { signal }) => {
+    const signup = kind === 'signup_verification';
+    // `id` (the outbox row) is the same in every retry: the provider uses it as its idempotency key.
+    const sending = notifier({ kind: signup ? 'email_verification' : kind, to: secret?.email,
+      token: signup ? formatManualCode(secret?.manual_code) : secret?.token, idempotency_key: id }, { signal });
+    await new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(failure('SES_TIMEOUT'));
+      signal?.addEventListener('abort', () => reject(failure('SES_TIMEOUT')), { once: true });
+      sending.then(resolve, reject);
+    });
+  };
 }
 
 function startAccountMailWorker({ accounts, send, clearExpiredSetups, alert = () => {},
@@ -85,4 +104,4 @@ function startAccountMailWorker({ accounts, send, clearExpiredSetups, alert = ()
   };
 }
 
-module.exports = { retryDelay, startAccountMailWorker };
+module.exports = { createMailSender, retryDelay, startAccountMailWorker };
