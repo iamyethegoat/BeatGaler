@@ -33,11 +33,37 @@ describe("Web WAV MASTER encoder", () => {
     expect(master).toMatchObject({ name: "Beat.mp3", type: "audio/mpeg", lastModified: 77, size: 9 });
   });
 
+  it("what the Worker does not understand is decoded by the browser, and the Worker makes the MP3 of it", async () => {
+    const left = new Float32Array([0.1, 0.2]), right = new Float32Array([0.3, 0.4]);
+    vi.stubGlobal("OfflineAudioContext", class {
+      constructor(_channels: number, _length: number, readonly rate: number) { expect(rate).toBe(44_100); }
+      async decodeAudioData() { return { numberOfChannels: 2, getChannelData: (channel: number) => [left, right][channel] }; }
+    });
+    const done = createWebWavMaster(wav);
+    await vi.waitFor(() => expect(FakeWorker.made).toHaveLength(1));
+    FakeWorker.made[0].onmessage?.({ data: { type: "error", message: "Unable to decode audio data", final: true } });
+    await vi.waitFor(() => expect(FakeWorker.made).toHaveLength(2));
+    expect(FakeWorker.made[0].terminate).toHaveBeenCalledTimes(1);
+    expect(FakeWorker.made[1].postMessage).toHaveBeenCalledWith([left, right]);
+    FakeWorker.made[1].onmessage?.({ data: { type: "done", mp3: new ArrayBuffer(9) } });
+    expect(await done).toMatchObject({ name: "Beat.mp3", size: 9 });
+    expect(FakeWorker.made[1].terminate).toHaveBeenCalledTimes(1);
+  });
+
   // Lo definitivo (no se puede decodificar, o no es mono ni estéreo) no se reintenta; lo demás sí.
   it.each([true, false])("a refused conversion says why, and whether it is for good (%s)", async (final) => {
+    vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => { throw new DOMException("Unable to decode audio data", "EncodingError"); }; });
     const { error } = await convert((worker) => worker.onmessage?.({ data: { type: "error", message: "Unable to decode audio data", final } }));
     expect(error instanceof UnconvertibleWavError).toBe(final);
-    expect(error?.message).toBe("Could not convert WAV to MASTER MP3 at 320 kbps. Unable to decode audio data");
+    // jsdom puts the name of the DOMException first; the browser does not.
+    expect(error?.message).toMatch(/^Could not convert WAV to MASTER MP3 at 320 kbps\. (EncodingError: )?Unable to decode audio data$/);
+  });
+
+  it("with no memory for the browser to decode it, another try may work", async () => {
+    vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => { throw new RangeError("Array buffer allocation failed"); }; });
+    const { error } = await convert((worker) => worker.onmessage?.({ data: { type: "error", message: "Unable to decode audio data", final: true } }));
+    expect(error).not.toBeInstanceOf(UnconvertibleWavError);
+    expect(error?.message).toBe("Could not convert WAV to MASTER MP3 at 320 kbps. Array buffer allocation failed");
   });
 
   it("a Worker that breaks is closed, and another try may work", async () => {

@@ -62,6 +62,40 @@ describe("WAV to MP3", () => {
     expect(frames).toBeLessThanOrEqual(22);
   });
 
+  // What some programs leave in the header. [offset, value]: 4 is the size of the file, 40 that of the audio.
+  const UNKNOWN = 0xffff_ffff, sound = wavBytes({});
+  const patched = (sizes: readonly (readonly [number, number])[]) => {
+    const copy = sound.slice(0);
+    for (const [at, value] of sizes) new DataView(copy).setUint32(at, value, true);
+    return copy;
+  };
+  it.each([
+    ["the file, half", [[4, sound.byteLength / 2]]],
+    ["the file, a little short", [[4, sound.byteLength - 1008]]],
+    ["the file, only the header", [[4, 36]]],
+    ["the file, 0", [[4, 0]]],
+    ["the audio, 0", [[40, 0]]],
+    ["the audio, 0xFFFFFFFF", [[40, UNKNOWN]]],
+    ["the audio, more than there is", [[40, 0x7fff_f000]]],
+    ["both, 0", [[4, 0], [40, 0]]],
+    ["both, 0xFFFFFFFF", [[4, UNKNOWN], [40, UNKNOWN]]],
+    ["only the header and 0", [[4, 36], [40, 0]]],
+    ["only the header and 0xFFFFFFFF", [[4, 36], [40, UNKNOWN]]],
+  ] as const)("wrong sizes in the header (%s): the MP3 is the same, whole", async (_, sizes) => {
+    expect(await wavToMp3(new Blob([patched(sizes)]))).toEqual(await wavToMp3(new Blob([sound])));
+  });
+  it.each([["well written", null], ["with the size of the file short", 1000], ["never closed", 0]])("RF64 %s: whole", async (_, size) => {
+    const head = new DataView(new ArrayBuffer(48)), audio = sound.byteLength - 44;
+    [..."RF64\xff\xff\xff\xffWAVEds64"].forEach((letter, i) => head.setUint8(i, letter.charCodeAt(0)));
+    head.setUint32(16, 28, true); head.setUint32(20, size ?? sound.byteLength + 28, true); head.setUint32(28, size === 0 ? 0 : audio, true);
+    const rf64 = new Blob([head.buffer as ArrayBuffer, patched([[40, UNKNOWN]]).slice(12)]);
+    expect(await wavToMp3(rf64)).toEqual(await wavToMp3(new Blob([sound])));
+  });
+
+  it("audio already decoded by the browser is encoded as it is", async () => {
+    expect(mp3Frames(await wavToMp3([tone(22_050, 44_100)]), true)).toBeGreaterThanOrEqual(20);
+  });
+
   it.each([
     ["not audio", new Blob(["This is not a WAV file, whatever its name says."]), "Unable to decode audio data"],
     ["empty", new Blob([]), "Unable to decode audio data"],

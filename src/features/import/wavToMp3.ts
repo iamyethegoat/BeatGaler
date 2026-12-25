@@ -2,7 +2,7 @@
 // uncompressed in memory. It runs inside wavToMp3Worker.
 import { registerMp3Encoder } from "@mediabunny/mp3-encoder";
 import {
-  ADTS, AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, FLAC, Input, MP3, MP4, Mp3OutputFormat, OGG, Output, Quality, WAVE,
+  AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, Input, Mp3OutputFormat, Output, Quality, WAVE,
 } from "mediabunny";
 import { createResampler, type Block } from "./resample";
 import { UnconvertibleWavError } from "./unconvertibleWavError";
@@ -11,20 +11,52 @@ const RATE = 44_100;
 const BITRATE = 320_000;
 /** What goes to the encoder at once: 32 MP3 frames, under a second. */
 const PIECE = 1152 * 32;
-// A file named .wav that holds another format is converted too, as the browser's decoder did.
-const FORMATS = [WAVE, MP3, MP4, FLAC, OGG, ADTS];
 
 registerMp3Encoder();
 
-/** The audio of the file. One that cannot be understood never will be; a file that could not be read may be, later. */
-async function openAudio(input: Input) {
+/**
+ * The same file, with its whole length to read. Some programs write its size wrong in the header, or never write it, and the reader
+ * would stop there, with the beat cut or without audio. "0" means "not known": then the real size counts, also for the audio when its
+ * own is not written. In RF64, for files over 4 GB, the size is in the first chunk ("ds64").
+ */
+async function withoutStatedSize(wav: Blob): Promise<Blob> {
+  const head = new Uint8Array(await wav.slice(0, 28).arrayBuffer());
+  const kind = String.fromCharCode(...head.subarray(0, 4));
+  if (kind === "RIFF") head.fill(0, 4, 8);
+  else if (kind === "RF64") head.fill(0, 20, 28);
+  else return wav;
+  return new Blob([head, wav.slice(head.length)]);
+}
+
+/** The channels of a WAV and its audio, piece by piece. One that cannot be understood never will be; one that could not be read may be, later. */
+async function openWav(wav: Blob) {
   try {
+    const input = new Input({ source: new BlobSource(await withoutStatedSize(wav)), formats: [WAVE] });
     const track = await input.getPrimaryAudioTrack();
-    if (track && await track.canDecode()) return { track, channels: await track.getNumberOfChannels() };
+    if (track && await track.canDecode()) {
+      const channels = await track.getNumberOfChannels();
+      return { channels, blocks: blocksOf(new AudioSampleSink(track), channels) };
+    }
   } catch (cause) {
     if (cause instanceof DOMException) throw cause;
   }
   throw new UnconvertibleWavError("Unable to decode audio data");
+}
+
+/** The audio at 44.1 kHz. */
+async function* blocksOf(sink: AudioSampleSink, channels: number): AsyncGenerator<Block> {
+  let resampler: ReturnType<typeof createResampler> | null = null;
+  for await (const sample of sink.samples()) {
+    const block = Array.from({ length: channels }, (_, planeIndex) => {
+      const samples = new Float32Array(sample.numberOfFrames);
+      sample.copyTo(samples, { planeIndex, format: "f32-planar" });
+      return samples;
+    });
+    if (sample.sampleRate !== RATE) resampler ??= createResampler(sample.sampleRate, RATE, channels);
+    sample.close();
+    yield resampler ? resampler.push(block) : block;
+  }
+  if (resampler) yield resampler.flush();
 }
 
 /** Gathers samples into pieces of 16 bits. */
@@ -56,10 +88,9 @@ function createPieces(channels: number, send: (data: Int16Array) => Promise<void
   return { push, flush };
 }
 
-/** The bytes of the MP3 (320 kbps, 44.1 kHz, no tags) made from a mono or stereo WAV. */
-export async function wavToMp3(wav: Blob): Promise<ArrayBuffer> {
-  const input = new Input({ source: new BlobSource(wav), formats: FORMATS });
-  const { track, channels } = await openAudio(input);
+/** The bytes of the MP3 (320 kbps, 44.1 kHz, no tags) made from a mono or stereo WAV, or from audio already decoded at 44.1 kHz. */
+export async function wavToMp3(source: Blob | Block): Promise<ArrayBuffer> {
+  const { channels, blocks } = source instanceof Blob ? await openWav(source) : { channels: source.length, blocks: [source] };
   if (channels < 1 || channels > 2) throw new UnconvertibleWavError("The WAV must contain mono or stereo audio.");
 
   const target = new BufferTarget();
@@ -75,18 +106,7 @@ export async function wavToMp3(wav: Blob): Promise<ArrayBuffer> {
     await encoder.add(sample);
     sample.close();
   });
-  let resampler: ReturnType<typeof createResampler> | null = null;
-  for await (const sample of new AudioSampleSink(track).samples()) {
-    const block = Array.from({ length: channels }, (_, planeIndex) => {
-      const samples = new Float32Array(sample.numberOfFrames);
-      sample.copyTo(samples, { planeIndex, format: "f32-planar" });
-      return samples;
-    });
-    if (sample.sampleRate !== RATE) resampler ??= createResampler(sample.sampleRate, RATE, channels);
-    sample.close();
-    await pieces.push(resampler ? resampler.push(block) : block);
-  }
-  if (resampler) await pieces.push(resampler.flush());
+  for await (const block of blocks) await pieces.push(block);
   await pieces.flush();
   if (!sent) throw new UnconvertibleWavError("The WAV has no audio.");
   await output.finalize();
