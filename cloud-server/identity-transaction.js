@@ -15,7 +15,7 @@ function failure(code, cause) {
 }
 
 // `pg` se carga solo aquí, cuando el ejecutor ya trabaja con un pool real: los ayudantes puros de este módulo
-// (failure, requireRowCount, userWitness, deadlineQuery) los usan también el puerto de memoria P8-A y las guardas de
+// (failure, requireRowCount, userWitness, deadlineQuery) los usan también el puerto de memoria de las pruebas y las guardas de
 // regresión del job Web, que no instalan las dependencias de cloud-server.
 function serverRejected(error) {
   const { DatabaseError } = require('pg');
@@ -86,9 +86,9 @@ async function acquire(pool, budget) {
   }
 }
 
-// R1 (X80-C corte): a statement outside any transaction under the executor's rule. One deadline includes acquiring the
+// A statement outside any transaction under the executor's rule. One deadline includes acquiring the
 // client; past it the client is destroyed, never returned with its statement pending. Without it a hung connection keeps
-// the request and its pool client forever (the load test measured it: corte-accounts-load.integration.cjs, 2c).
+// the request and its pool client forever (measured by corte-accounts-load.integration.cjs).
 function deadlineQuery(pool, timeoutMs = 5000) {
   return (...args) => withDeadline(timeoutMs, async budget => {
     // As pool.query, a failure to connect reaches the caller as it is (its sqlState decides the answer and the alert);
@@ -259,7 +259,7 @@ function createIdentityTransactions({ pool }) {
       const timeouts = [lockTimeoutMs, statementTimeoutMs, idleTimeoutMs].map(ms => `${ms}ms`);
       let commandId;
       const outcome = await withDeadline(timeoutMs, async budget => {
-        // A caller that retries on its own (E5 §3.2: at most 3 attempts per command) passes maxAttempts: 1.
+        // A caller that retries on its own (at most 3 attempts per command) passes maxAttempts: 1.
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           commandId = randomUUID();
           const result = await useTransaction(pool, budget, timeouts, commandId, work);

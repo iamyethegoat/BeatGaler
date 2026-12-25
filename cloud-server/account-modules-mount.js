@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P10 unión 2 (punto de montaje). A y B entregan módulos instalables; C los monta aquí, una sola vez, sobre la
+// El punto de montaje: cada grupo de rutas de cuentas es un módulo instalable, montado aquí una sola vez sobre la
 // autoridad compuesta (identity-authority). Contrato de un módulo:
 //
 //   { name, routes: [{ method, path, guards: [nombres en orden] }], mount(app, deps) }
@@ -70,7 +70,7 @@ function mountAccountModules(app, { identity, modules, extra = {} } = {}) {
 }
 
 // Adaptador para los módulos de A y B, que exportan fábricas `create*Routes(deps) → express.Router` sin prefijo.
-// Las rutas se leen del propio router y cada una debe tener su cadena de guardas del inventario (inventario-C.md de A/B):
+// Las rutas se leen del propio router y cada una debe tener su cadena de guardas del inventario (account-route-inventory.js):
 // una ruta del router sin entrada, o una entrada sin ruta, detiene el montaje. El router se monta una vez en la raíz.
 function routerModule(name, router, guardsByRoute) {
   if (typeof router !== 'function' || !Array.isArray(router.stack)) throw fail(`module ${name} is not an Express router`);

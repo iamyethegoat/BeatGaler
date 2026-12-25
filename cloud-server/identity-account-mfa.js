@@ -72,7 +72,7 @@ function encryptStored(plaintext, keyring, aad) {
   return encryptSecretForStorage(plaintext, { key: keyring.encryptKey, keyVersion: keyring.activeKeyVersion, aad });
 }
 
-// P9 uses the same state discriminator and AAD for rotation. The caller owns the rotation transaction.
+// Rotation uses the same state discriminator and AAD. The caller owns the rotation transaction.
 function reencryptAccountReceipt(row, sourceKeyring, targetKeyring) {
   return encryptStored(decryptStored(row, 'receipt', row.receipt_key_version, sourceKeyring, receiptAad(row)),
     targetKeyring, receiptAad(row));

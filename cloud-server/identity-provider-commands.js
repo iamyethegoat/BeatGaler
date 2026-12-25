@@ -13,7 +13,7 @@ const { createOAuthFlow, readDeliveryEvidence, readFlowEvidence } = require('./i
 
 function createProviderCommands({ command, detached, guard, read, transactions, commandOptions, oauthFlows, providers, accountAuth,
   mfa, providerRegistrationOpen }) {
-  // One bridge per P5 claim; `target` is set only from a candidate that P5 then verifies against PostgreSQL.
+  // One bridge per claim of the flow engine; `target` is set only from a candidate that the engine then verifies against PostgreSQL.
   const bridges = new WeakMap();
   function bridgeFor(claim) {
     if (!oauthFlows) throw failure('OAUTH_FLOW_INVALID');
@@ -41,10 +41,10 @@ function createProviderCommands({ command, detached, guard, read, transactions, 
     state.verified = true;
   }
 
-  // D8 (B inventory, oauth/poll `ready`): the callback verified the provider subject of a reauth flow; the poll of the
+  // Reauthentication (oauth/poll `ready`): the callback verified the provider subject of a reauth flow; the poll of the
   // session that started it now completes it in ONE transaction: U of the actor → its live session → the provider
-  // identity of that subject at the live epoch → the permit (account_tokens) → P5 admits the flow in the synchronous
-  // beforeCommit with evidence read in this same transaction (epoch, G, session, subject). P5 keeps the permit
+  // identity of that subject at the live epoch → the permit (account_tokens) → the engine admits the flow in the synchronous
+  // beforeCommit with evidence read in this same transaction (epoch, generation, session, subject). The engine keeps the permit
   // (finish ok:true) only after the COMMIT is acknowledged or witnessed; a refusal before that finishes the flow ok:false.
   async function completeProviderReauth({ ticket, actor } = {}) {
     if (!oauthFlows || ticket?.purpose !== 'reauth' || typeof ticket.flowId !== 'string' || typeof ticket.provider !== 'string'
@@ -85,7 +85,7 @@ function createProviderCommands({ command, detached, guard, read, transactions, 
   return {
     completeProviderReauth,
     commands: {
-      // OAuth takes the P5 claim of the injected engine (`oauthFlows`); every decision of P5 uses evidence read here.
+      // OAuth takes a claim of the injected engine (`oauthFlows`); every decision of the engine uses evidence read here.
       // Order: providerCandidate (existing user → verified) → prepareProvider (new user → provisional → verified) →
       // completeProvider (claimCompletion → effect with admit in beforeCommit → finish) → reservePoll (route) →
       // confirmProviderDelivery (consume).
@@ -101,7 +101,7 @@ function createProviderCommands({ command, detached, guard, read, transactions, 
         if (!state.verified) await verify(claim, state, prepared);
         return prepared;
       }),
-      // §2.3: seal on the user; ev = the new session with its installation (login), seal only when linking.
+      // Seal on the user; ev = the new session with its installation (login), seal only when linking.
       completeProvider: ({ claim, candidate, tokenExpiresAt = null } = {}) => providerCommand(claim,
         { seal: true, sessionEvidence: claim?.purpose === 'login' }, async (state, flow) => {
           if (!state.verified || state.target?.userId !== candidate?.userId || state.target?.subject !== candidate?.subject) {
@@ -125,7 +125,7 @@ function createProviderCommands({ command, detached, guard, read, transactions, 
       // FINAL delivery writes nothing: U FOR SHARE, the installation, fresh reads, then consume before the COMMIT.
       confirmProviderDelivery: ({ ticket } = {}) => guard(null, async () => {
         if (!oauthFlows || typeof ticket?.flowId !== 'string') throw failure('OAUTH_FLOW_INVALID');
-        // §5.1: a failed flow (finish ok:false) has no user; P5 answers its final RESTART without evidence.
+        // A failed flow (finish ok:false) has no user; the engine answers its final RESTART without evidence.
         if (typeof ticket.userId !== 'string') return oauthFlows.consume(ticket, {});
         try {
           return await transactions.run(async tx => {

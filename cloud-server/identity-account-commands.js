@@ -41,7 +41,7 @@ function createAccountCommands({ pool, transactions, commandOptions, alert }) {
     [actor.userId, actor.permitHash, actor.sessionHash]);
     return rowCount === 1;
   }
-  // Each port call is one command: one deadline and at most 3 transactions, shared by the retries of P3/P4 (§3.2).
+  // Each port call is one command: one deadline and at most 3 transactions, shared by the retries of providers and signups.
   // `seal` and `user` tell store.run which user carries the seal when the module's result does not name one.
   const guard = (actor, start, options) => inCommand({ timeoutMs: commandOptions.timeoutMs, ...options }, start)
     .catch(error => contractError(error, () => permitElsewhere(actor), alert));

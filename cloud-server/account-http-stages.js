@@ -31,7 +31,7 @@ function createAccountHttpStages({ express, durable, memory, security }) {
       ...(session.record?.installation_id ? { installationId: String(session.record.installation_id) } : {}) });
     return next();
   });
-  // The session resolver already checks CSRF after the session and before anything reads the body (§2.5).
+  // The session resolver already checks CSRF after the session and before anything reads the body.
   const csrfGuard = () => (_req, _res, next) => next();
   const parseJson = path => {
     const parse = express.json({ limit: path.startsWith('/auth/email/change/') ? '16kb' : '256kb' });

@@ -36,7 +36,7 @@ async function readProfile(query, actor) {
       mfa_recovery_remaining: row.recovery_remaining } };
 }
 
-// Ola 3: the public name of a live user (today users.username; Ola 4 swaps it for the @ of the public profile), or null.
+// The public name of a live user (users.username), or null.
 // No session: the public page of a pack or link shows it. Only that column leaves; never the id, the email or anything private.
 async function publicNameOf(query, userId) {
   if (typeof userId !== 'string' || !userId) return null;

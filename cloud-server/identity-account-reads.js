@@ -38,7 +38,7 @@ async function tokenCandidate(query, kind, tokenHash) {
   return rows[0] ?? null;
 }
 
-// E2: a reset code is short, so it is looked up by the account's email and compared there (never globally by hash).
+// A reset code is short, so it is looked up by the account's email and compared there (never globally by hash).
 async function resetCandidate(query, email) {
   const { rows } = await query(`SELECT u.id AS "userId", lower(btrim(u.email)) AS email, t.token_hash AS "tokenHash"
     FROM users u JOIN account_tokens t ON t.user_id = u.id AND t.kind = 'password_reset'

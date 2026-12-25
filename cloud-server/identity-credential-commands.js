@@ -39,7 +39,7 @@ function createCredentialCommands({ command, read, pool, transactions, commandOp
   const { prepareMail } = accountAuth;
   // Expiries come from the PostgreSQL clock, like every check that later compares them.
   const clock = () => read(() => store.now(null));
-  // E2: reset and email-change codes are short (NNN-NNN, like the signup code). They are stored only as a keyed HMAC
+  // Reset and email-change codes are short (NNN-NNN, like the signup code). They are stored only as a keyed HMAC
   // bound to the account (and to the request for an email change), compared in constant time, single use, short lived
   // and invalidated after RESET_CODE_LIMIT / EMAIL_CHANGE_LIMIT wrong attempts.
   const codeHash = (label, ...parts) => {
@@ -117,7 +117,7 @@ function createCredentialCommands({ command, read, pool, transactions, commandOp
     return { ...candidate, tokenHash };
   }
 
-  // E2: the reset form sends the account's email with the code. A wrong code is a saved rejection on that account's
+  // The reset form sends the account's email with the code. A wrong code is a saved rejection on that account's
   // live code; the KDF runs only after a match.
   async function resetOwner(email, token) {
     const address = pgText(email ?? '', { max: 254, field: 'email' });

@@ -21,7 +21,7 @@ const { MAX_NEW_INSTALLATION_ID_LENGTH } = require('./postgres-storable');
 
 const signupAccepted = Object.freeze({ ok: true, signup_pending: true, status: 'CHECK_EMAIL',
   message: 'If this address can be used, verification instructions will be sent.' });
-// Contrato público de main (R2, login solo por email): el 401 no distingue la causa y un identificador que no es email
+// Login solo por email: el 401 no distingue la causa y un identificador que no es email
 // responde igual con EMAIL_LOGIN_REQUIRED, sin consultar la cuenta.
 const loginDenied = Object.freeze({ error: 'Invalid email or password.' });
 const emailLoginRequired = Object.freeze({ ...loginDenied, code: 'EMAIL_LOGIN_REQUIRED' });
@@ -322,7 +322,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
     return res.status(result.status).json(result.body);
   });
 
-  // E2: the short code (NNN-NNN) is bound to the account, so the form sends the email with it; `token` is the old name.
+  // The short code (NNN-NNN) is bound to the account, so the form sends the email with it; `token` is the old name.
   add('/auth/password/reset/complete', { session: 'optional', body: {
     email, token: body('code', 64, b => b.code ?? b.token ?? ''), newPassword: password('newPassword', 8),
   } }, async (req, res) => {

@@ -69,7 +69,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
     ...createMfaCommands({ ...run, mfa }),
     ...createSignupCommands({ ...run, signups, commandOptions, alert }),
 
-    // A read: the live session first, without locking U, so it never competes with the FOR SHARE admissions of §8.
+    // A read: the live session first, without locking U, so it never competes with the FOR SHARE admissions of other commands.
     exportAccount: ({ actor, receiptId }) => command(actor?.userId, {
       evidence: exists('SELECT 1 FROM account_notices WHERE id = $1 AND user_id = $2', [receiptId, actor?.userId]),
     }, tx => accountAuth.exportAccount(tx, { actor, receiptId }), actor),
@@ -79,7 +79,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
 
     claimDelivery: () => guard(null, () => processor.claim()),
     completeDelivery: (claimed, outcome) => guard(null, () => processor.complete(claimed, outcome)),
-    // §2.4: at most 100 expired tokens or receipts per call, SKIP LOCKED, and only account_tokens.
+    // At most 100 expired tokens or receipts per call, SKIP LOCKED, and only account_tokens.
     cleanup: () => guard(null, () => transactions.run(async tx => (await tx.query(`DELETE FROM account_tokens WHERE token_hash IN (
         SELECT token_hash FROM account_tokens WHERE expires_at <= clock_timestamp() ORDER BY expires_at
         LIMIT 100 FOR UPDATE SKIP LOCKED)`)).rowCount, commandOptions)),

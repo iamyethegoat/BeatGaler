@@ -1,11 +1,11 @@
 'use strict';
 
-// E5 · P10 (corte, unión 1). The ONLY composition of the account authority: PostgreSQL ports P9-B (`sessions` +
-// `sessions.accounts`), installations and vaults on one transaction executor, and the P5 engine created once with the
+// The ONLY composition of the account authority: PostgreSQL ports (`sessions` +
+// `sessions.accounts`), installations and vaults on one transaction executor, and the OAuth flow engine created once with the
 // epoch of the live single-Cloud lock. There is no JSON adapter and no fallback: a missing piece stops the boot.
 //
-// A and B receive `{ port, oauthFlows, actorOf }` through the boot context and never compose their own authority.
-// Losing the lock calls `close(reason)`: P5 is emptied synchronously, every new read or transaction of the authority is
+// The routes receive `{ port, oauthFlows, actorOf }` through the boot context and never compose their own authority.
+// Losing the lock calls `close(reason)`: the OAuth flows are emptied synchronously, every new read or transaction of the authority is
 // refused (SESSION_AUTHORITY_UNAVAILABLE through the port translation) and nothing reconnects in place.
 
 const { createIdentityTransactions, deadlineQuery } = require('./identity-transaction');
@@ -20,7 +20,7 @@ const { proveFlowCookie } = require('./oauth-flow-primitives');
 const EPOCH = /^[0-9a-f]{32}$/;
 const HASH = /^[0-9a-f]{64}$/;
 
-// Contract §10: the whole port. The guards require it complete at boot.
+// The whole port. The guards require it complete at boot.
 const PORT_METHODS = Object.freeze({
   sessions: Object.freeze(['resolve', 'issue', 'revoke', 'revokeAll', 'list', 'link']),
   accounts: Object.freeze(['loginCandidate', 'profile', 'providerCandidate', 'prepareProvider', 'permitProviderLink',
@@ -39,7 +39,7 @@ function stop(message) {
   return error;
 }
 
-// Throws unless every method of §10 is a function. `json` (the retired adapter) is refused by name too.
+// Throws unless every method of the port is a function. `json` (the retired adapter) is refused by name too.
 function assertCompletePort(port) {
   if (!port || typeof port !== 'object') throw stop('account authority port missing');
   if (port.json) throw stop('JSON account authority is retired');
@@ -63,7 +63,7 @@ function gatedPool(pool, isOpen) {
   });
 }
 
-// The pepper of signup challenges (P4/P2-C): required whenever the authority runs, at least 32 bytes in production.
+// The pepper of signup challenges: required whenever the authority runs, at least 32 bytes in production.
 function signupPepperFrom(env) {
   const pepper = String(env?.BEATGALER_SIGNUP_PEPPER || '').trim();
   if (!pepper) throw stop('BEATGALER_SIGNUP_PEPPER is required by the account authority');
@@ -104,7 +104,7 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveCook
     ...sessions, accounts: Object.freeze(accounts), installations: Object.freeze(installations), vaults: Object.freeze(vaults),
   }));
 
-  // D8 (B inventory): the callback of a provider reauth only proves that the claimed subject is the one PostgreSQL holds
+  // The callback of a provider reauth only proves that the claimed subject is the one PostgreSQL holds
   // for the flow's user, at the live epoch and G; it issues nothing.
   async function verifyProviderReauth({ claim, identity }) {
     const expected = claim?.expected;
@@ -122,13 +122,13 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveCook
     actorOf,
     mfa,
     verifyProviderReauth,
-    // D8: permit and admission of a verified reauth flow in one transaction (identity-accounts).
+    // Permit and admission of a verified reauth flow, in one transaction (identity-provider-commands).
     completeProviderReauth,
-    // Ola 3: userId → public name | null, without a session (identity-account-profile.publicNameOf). The catalog injects it as ownerNameOf.
+    // userId → public name | null, without a session (identity-account-profile). The catalog gets it as ownerNameOf.
     publicName,
     isOpen: () => open,
     closedReason: () => closedReason,
-    // Synchronous: empties P5 and closes admission before the caller drains HTTP and exits.
+    // Synchronous: empties the OAuth flows and closes admission before the caller drains HTTP and exits.
     close(reason = 'CLOUD_AUTHORITY_LOCK_LOST') {
       if (!open) return;
       open = false;

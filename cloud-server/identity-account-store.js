@@ -18,7 +18,7 @@ const MAX_SESSIONS_PER_ACCOUNT = 500;
 const OAUTH_RESERVATION_MS = 300_000;
 const HASH = /^[0-9a-f]{64}$/;
 
-// The store of P3 and P4. `tx` null means a detached autocommit read (never an authorization).
+// The store of providers and signups. `tx` null means a detached autocommit read (never an authorization).
 function createAccountStore({ pool, transactions, commandOptions = {} }) {
   const q = tx => (tx ? tx.query : (sql, values) => pool.query(sql, values));
   const one = async (tx, sql, values) => (await q(tx)(sql, values)).rows[0] ?? null;
@@ -42,12 +42,13 @@ function createAccountStore({ pool, transactions, commandOptions = {} }) {
 
   return {
     hasSession,
-    // P3 runs without a witness of its own: its result names the user and, when it issues or associates one, the session
-    // (ev). FINAL delivery writes nothing, so no seal. P4 brings its own witness.
+    // A provider command runs without a witness of its own: its result names the user and, when it issues or associates
+    // one, the session
+    // (ev). FINAL delivery writes nothing, so no seal. A signup brings its own witness.
     async run(work, { beforeCommit = null, witness = null } = {}) {
       const options = attemptOptions(commandOptions);
       const context = commandBudget.getStore();
-      // An OAuth flow (P5 claim) re-reads its evidence in PostgreSQL at the start of the attempt and after the work, so
+      // An OAuth flow (its claim) re-reads its evidence in PostgreSQL at the start of the attempt and after the work, so
       // the synchronous beforeCommit compares the claim with what this transaction sees, never with the claim itself.
       const oauth = context?.oauth;
       const body = oauth ? async tx => {
@@ -64,7 +65,7 @@ function createAccountStore({ pool, transactions, commandOptions = {} }) {
           return value;
         }, { ...options, witness });
       }
-      // Seal (§2.3, §4.2) only when the port asked for it: FINAL delivery and reads write nothing. ev = the session
+      // Seal only when the port asked for it: FINAL delivery and reads write nothing. ev = the session
       // only when this command created or moved it (not when linking: that session existed before).
       return createSealedCommand(transactions, options)({ user: value => value?.userId ?? context?.user ?? null,
         seal: context?.seal === true, beforeCommit: hook,

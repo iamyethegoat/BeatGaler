@@ -9,7 +9,7 @@ const UNIQUE_EMAIL = `NOT EXISTS (SELECT 1 FROM users other
 
 const ms = column => `(extract(epoch from ${column}) * 1000)::float8`;
 const NOW_MS = `SELECT ${ms('clock_timestamp()')} AS now`;
-// A vault is ready for a provisional while nothing has used the account yet (Ola 2: a vault has no chat to share).
+// A vault is ready for a provisional while nothing has used the account yet (a vault has no chat to share).
 const vaultUse = user => `EXISTS (SELECT 1 FROM vaults vv WHERE vv.user_id = ${user}) AND (
   EXISTS (SELECT 1 FROM catalog_libraries x WHERE x.user_id = ${user})
   OR EXISTS (SELECT 1 FROM library_beats x WHERE x.user_id = ${user})

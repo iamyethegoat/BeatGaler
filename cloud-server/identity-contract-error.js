@@ -6,13 +6,13 @@ const { failure } = require('./identity-command');
 
 const SQLSTATE = /^[0-9A-Z]{5}$/;
 
-// Module codes stay inside; the port answers with the contract names of §10 and a closed list of current codes.
+// Module codes stay inside; the port answers with the names of the port's contract and a closed list of current codes.
 const CONTRACT_CODES = Object.freeze({
   IDENTITY_PROOF_INVALID: 'ACCOUNT_PROOF_STALE', // stale G or S-bound proof; HTTP keeps each route's credential rejection
   EMAIL_VERIFICATION_REQUIRED: 'PASSWORD_VERIFIED_EMAIL_REQUIRED',
   SIGNUP_ACTIVATION_INVALID: 'SIGNUP_CONCESSION_LOST',
   '40P01': 'IDENTITY_TX_UNAVAILABLE', '40001': 'IDENTITY_TX_UNAVAILABLE', '55P03': 'IDENTITY_TX_UNAVAILABLE',
-  '57014': 'IDENTITY_TX_UNAVAILABLE', // §15.2: only the executor's own statement_timeout can cancel these statements
+  '57014': 'IDENTITY_TX_UNAVAILABLE', // only the executor's own statement_timeout can cancel these statements
   IDENTITY_SET_CHANGED: 'IDENTITY_TX_UNAVAILABLE',
   IDENTITY_ACCOUNT_RESTART: 'IDENTITY_TX_UNAVAILABLE',
 });
@@ -26,7 +26,7 @@ const PASS_CODES = new Set(['ACCOUNT_PROOF_STALE', 'ACCOUNT_TOKEN_INVALID', 'ACC
 // Passes with its name but still alerts: identity-installations hides the SQLSTATE (the port rethrows it when it can).
 const ALERTED_CODES = new Set(['INSTALLATION_AUTHORITY_UNAVAILABLE']);
 const PASS_PREFIX = /^(?:INSTALLATION|SIGNUP|EMAIL_CHANGE|OAUTH|GOOGLE|PROVIDER|MFA)_[A-Z0-9_]+$/;
-// 23505 → IDENTITY_CONFLICT with the field of the natural key (§2 rule 3 and §10).
+// 23505 → IDENTITY_CONFLICT with the field of the natural key.
 const CONFLICT_FIELDS = [[/email/, 'email'], [/username|name/, 'name'], [/provider/, 'provider']];
 
 async function contractError(error, permitElsewhere = async () => false, alert = () => {}) {

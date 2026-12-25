@@ -17,7 +17,7 @@ const SEND_ROUTES = new Set([
   APP_LINK_ROUTE,
 ]);
 
-// Anyone can send these with someone else's email, so a limit by email alone would let them lock out its owner (N4).
+// Anyone can send these with someone else's email, so a limit by email alone would let them lock out its owner.
 // Their target is the email from each address. The ones that always send a message to an existing account also have a
 // quota by email, which only stops new messages: the owner already has the ones that used it up, and they still work.
 const ANONYMOUS_EMAIL_ROUTES = new Set(['/auth/register', '/auth/password/reset/request', '/auth/email/verification/request']);
@@ -85,15 +85,15 @@ function targetIdentity(req, runtime) {
   } catch {}
   const body = req.accountInput ?? req.body ?? {};
   // The routers publish the installation as `installationId`. `provider` is never a target: every anonymous OAuth start
-  // shares it, so 20 starts in ten minutes would close Google or X sign-in to everyone (corte-accounts-load, 3).
+  // shares it, so 20 starts in ten minutes would close Google or X sign-in to everyone (see corte-accounts-load.integration.cjs).
   const values = [body.email, body.identifier, body.username, body.beatgalerUserId, body.installationId, body.flowId];
   const value = values.map(normalized).find(Boolean);
-  // X139: a field that is not text, when none is, shares one key: its attempts count there and by IP.
+  // A field that is not text, when none is, shares one key: its attempts count there and by IP.
   if (!value && values.some(item => item != null && item !== '' && typeof item !== 'string')) return 'invalid-input';
   return value ? `input:${value}` : '';
 }
 
-// By signup and address. Whoever starts it again (N5) gets the same ID, and could otherwise use up the owner's limit.
+// By signup and address. Whoever starts it again gets the same ID, and could otherwise use up the owner's limit.
 // Code guessing is also limited by email (identity-signups.js, EMAIL_FAILURES).
 function signupTarget(req) {
   try {
@@ -110,7 +110,7 @@ function quotaEmail(route, req, runtime) {
   const body = req.accountInput ?? req.body ?? {};
   try {
     if (route === '/auth/password/reset/request') return String(body.email || body.identifier || '').trim().toLowerCase();
-    // N5: replacing someone else's pending signup sends a new message to the same address.
+    // Replacing someone else's pending signup sends a new message to the same address.
     if (route === '/auth/register') return typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const anonymous = !targetIdentity(req, runtime).startsWith('user:');
     return route === '/auth/email/verification/request' && anonymous ? String(body.email || '').trim().toLowerCase() : '';
@@ -175,7 +175,7 @@ function createDurableAuthAbuseControls({ pool, runtime = null, env = requiredEn
     const policy = routePolicy(routePath, env);
     let blocked = null;
     try {
-      // In order, and only while allowed: a rejected request must not use up the limits that others share (N4).
+      // In order, and only while allowed: a rejected request must not use up the limits that others share.
       blocked = await check(routePath, req, policy);
       cleanupCounter += 1;
       if (cleanupCounter % 500 === 0) void store.cleanupExpired().catch(error => recordError('auth-limits', error));
@@ -219,10 +219,10 @@ function createDurableAuthAbuseControls({ pool, runtime = null, env = requiredEn
   return { ip, target };
 }
 
-// R1 (X80-C corte): at most `max` requests of one target (the key of its quota: account, email or signup) go past this
+// At most `max` requests of one target (the key of its quota: account, email or signup) go past this
 // stage at once; the others wait here, in memory and without a PostgreSQL client, up to `queueMs` and then get 503.
 // One account whose rows are locked or whose connections hang then holds at most `max` clients of the pool, and the
-// rest of the accounts keep theirs (corte-accounts-load.integration.cjs, 2a-2c).
+// rest of the accounts keep theirs (corte-accounts-load.integration.cjs).
 function withTargetConcurrency(controls, { runtime = null, max = 3, queueMs = 2000, queueMax = 64 } = {}) {
   const lanes = new Map();
   function busy(res) {

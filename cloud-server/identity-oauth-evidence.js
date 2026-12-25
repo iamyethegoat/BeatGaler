@@ -7,7 +7,8 @@ const { failure } = require('./identity-command');
 const { oauthSnapshot } = require('./identity-proofs');
 const { LIVE_USER } = require('./identity-sql');
 
-// P3 ↔ P5 (§3.3). P5 (oauth-flows) decides with assertActive/verified/claimCompletion/finish/consume and evidence that
+// Between the provider module and the flow engine. The engine (oauth-flows) decides, with
+// assertActive/verified/claimCompletion/finish/consume, over evidence that
 // only PostgreSQL gives: the epoch of the live guard holder, G, the live session, the provider subject and whether the
 // last bump is visible in the start snapshot. Nothing here copies a value from the claim into the evidence.
 const GUARD_EPOCH = `SELECT substring(a.application_name from '^beatgaler-single-cloud-guard:([0-9a-f]{32})$') AS epoch
@@ -48,7 +49,7 @@ async function readFlowEvidence(query, claim, target) {
     snapshotVisible: row.visible === true, provisional: row.provisional === true, bumpedHere: row.bumped_here === true };
 }
 
-// The P3 flow of one P5 claim. `user()` (required) names the target whose evidence is read. In a transaction the
+// The provider module's flow over one claim of the engine. `user()` (required) names the target whose evidence is read. In a transaction the
 // evidence is read at the start of the attempt (`begin`); after the work it stands only if the epoch is the same and G
 // moved by nothing but this transaction's own bump (`settle`). The final admission (admit: true) happens only inside
 // the synchronous beforeCommit of the completing command (`during`).
@@ -70,7 +71,7 @@ function createOAuthFlow({ flows, claim, user, registrationOpen = false }) {
     userId: claim.expected?.userId ?? null, generation: claim.expected?.g ?? null,
     sessionHash: claim.expected?.sessionHash ?? null,
     assertCurrent: check,
-    // Delivery goes through reservePoll/consume (confirmProviderDelivery of the port), never through P3.
+    // Delivery goes through reservePoll/consume (confirmProviderDelivery of the port), never through the provider module.
     assertDeliverable: () => { throw failure('OAUTH_FLOW_INVALID'); },
   });
   return {
@@ -115,7 +116,7 @@ async function readDeliveryEvidence(query, ticket) {
     sessionLive: Boolean(row?.session), installationId: row?.installation ?? null, associated: row?.associated === true };
 }
 
-// P5's readStart: the epoch (checked as the live guard holder) and the exact autocommit snapshot, before any flow exists.
+// The engine's readStart: the epoch (checked as the live guard holder) and the exact autocommit snapshot, before any flow exists.
 function createOAuthStart(pool, epoch) {
   return async () => ({ epoch, snapshot: await oauthSnapshot((sql, values) => pool.query(sql, values), epoch) });
 }

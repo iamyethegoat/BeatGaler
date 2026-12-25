@@ -4,11 +4,11 @@ const { randomBytes: systemRandom } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Client } = require('pg');
 
-// M7.4d: clave bigint de sesión "BGSCLOUD" en ASCII (0x424753434c4f5544).
+// Clave bigint de sesión "BGSCLOUD" en ASCII (0x424753434c4f5544).
 // PostgreSQL acota este lock a la base que contiene la autoridad del Cloud.
 const LOCK_KEY = BigInt('0x424753434c4f5544').toString();
 const APPLICATION_NAME = 'beatgaler-single-cloud-guard';
-// E5 §1.5: each acquisition publishes a new 128-bit epoch in its application_name BEFORE taking the lock, so the epoch read
+// Each acquisition publishes a new 128-bit epoch in its application_name BEFORE taking the lock, so the epoch read
 // by identity-oauth-evidence (guardEpoch) is always the one of the live holder: `beatgaler-single-cloud-guard:<32 hex>` (61 bytes).
 const EPOCH = /^[0-9a-f]{32}$/;
 const AUTHORITY_HELD = 'STOP-ENV CLOUD_AUTHORITY_ALREADY_HELD: otro Cloud ya sirve esta autoridad PostgreSQL.';

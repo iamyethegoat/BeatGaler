@@ -46,12 +46,12 @@ function createAuthAbuseControls(options = {}) {
 
   function dimensions(req) {
     const body = req.accountInput ?? req.body ?? {};
-    // The first field that is text. If none is but one was sent, it shares one key: its attempts still count (X139).
+    // The first field that is text. If none is but one was sent, it shares one key: its attempts still count.
     const first = values => values.map(normalized).find(Boolean) || (values.some(value => value != null && value !== "" && typeof value !== "string") ? INVALID : "");
     const account = req.beatgalerSessionSecurity?.userId || first([body.email, body.identifier, body.username, body.beatgalerUserId]);
     const tenant = first([body.installationId, body.tenantId, body.tenant_id, body.beatgalerUserId,
       body.installationHeader, req.accountInput ? null : req.headers?.["x-beatgaler-installation-id"]]);
-    // Anyone can sign up with someone else's email, so it must not be limited by email alone (N4).
+    // Anyone can sign up with someone else's email, so it must not be limited by email alone.
     const from = /^\/auth\/register\/?$/i.test(String(req.path || "")) ? `|ip:${requestIp(req)}` : "";
     return {
       ip: `ip:${opaque(requestIp(req))}`,

@@ -54,7 +54,7 @@ function createIdentityAccountAuth({ prepareDelivery, enqueue, cancelDeliveries,
     return rows[0].generation;
   }
 
-  // U (and any installation needed by the caller) is already locked. Rotation keeps metadata and expiry and records last_seen_at (§2.1).
+  // U (and any installation needed by the caller) is already locked. Rotation keeps metadata and expiry and records last_seen_at.
   async function endSession(tx, { userId, sessionHash, replacementHash = null, reason }) {
     await cancelPendingChange(tx, userId, sessionHash);
     await tx.query("DELETE FROM account_tokens WHERE user_id = $1 AND kind = 'reauth' AND session_key_hash = $2",
@@ -111,7 +111,7 @@ function createIdentityAccountAuth({ prepareDelivery, enqueue, cancelDeliveries,
     if (!current) return null;
     checkDelivery(delivery, { kind, userId, email, subjectRef: tokenHash });
     await enqueue(tx, delivery);
-    // E2: one live reset code per account; a new request invalidates the previous one.
+    // One live reset code per account; a new request invalidates the previous one.
     if (kind === 'password_reset') {
       await tx.query("DELETE FROM account_tokens WHERE user_id = $1 AND kind = 'password_reset'", [userId]);
     }
@@ -134,7 +134,7 @@ function createIdentityAccountAuth({ prepareDelivery, enqueue, cancelDeliveries,
     if (result.rowCount !== 1) throw failure('ACCOUNT_TOKEN_INVALID');
   }
 
-  // E2: a wrong reset code counts against that code (durable bucket on the PostgreSQL clock); at `limit` failures the
+  // A wrong reset code counts against that code (durable bucket on the PostgreSQL clock); at `limit` failures the
   // code is deleted and a new one must be requested. A saved rejection: the caller commits it and then throws.
   async function rejectResetCode(tx, { userId, tokenHash, limit, windowMs }) {
     if (!await lockUser(tx, userId)) return { code: 'ACCOUNT_TOKEN_INVALID' };

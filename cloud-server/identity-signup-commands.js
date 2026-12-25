@@ -23,7 +23,7 @@ function createSignupCommands({ guard, read, signups, commandOptions, alert }) {
         return contractError(error, undefined, alert);
       }
     },
-    // Login gate (§4.1): only the live, non-archived signup of that email counts.
+    // Login gate: only the live, non-archived signup of that email counts.
     signupGate: email => read(async query => {
       const row = (await query(`SELECT id, status FROM pending_signups WHERE email_normalized = $1 AND archived_at IS NULL`,
         [normalizeEmail(pgText(email ?? '', { max: 254, field: 'email' }))])).rows[0];
@@ -36,7 +36,7 @@ function createSignupCommands({ guard, read, signups, commandOptions, alert }) {
     signupStatus: input => guard(null, () => signups.status(input)),
     claimSignup: input => guard(null, () => signups.claimSignup(input)),
     finishSignup: input => guard(null, () => signups.finishSignup(input)),
-    // §4.2: failSignup leaves the UUID null, so its witness is the provisional's seal (stampFailure writes it).
+    // failSignup leaves the UUID null, so its witness is the provisional's seal (stampFailure writes it).
     failSignup: input => guard(null, () => signups.failSignup(input), { seal: true,
       user: typeof input?.signupId === 'string' && input.signupId ? stableUserId(input.signupId) : null }),
   };

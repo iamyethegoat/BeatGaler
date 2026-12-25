@@ -6,7 +6,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { performance } = require('node:perf_hooks');
 const { failure } = require('./identity-command');
 
-// One deadline and one attempt counter per port command (§3.2). P3/P4 retry through retryIdentityCommand, so each of
+// One deadline and one attempt counter per port command. Providers and signups retry through retryIdentityCommand, so each of
 // their transactions runs once (maxAttempts: 1) on what is left of the command's deadline.
 const commandBudget = new AsyncLocalStorage();
 const MAX_COMMAND_ATTEMPTS = 3;

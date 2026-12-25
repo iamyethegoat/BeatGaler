@@ -83,7 +83,7 @@ function createSignupActivation({ store, steps, bump, staleMs = MIN_LEASE_MS }) 
         const until = Math.min(row.expires_at, now + leaseMs);
         if (row.installation_id && installation?.user_id !== userId) {
           if (installation?.user_id != null) throw failure('INSTALLATION_CONFLICT');
-          // An expired reservation is free (§4.5 row 1, §1.5): its expiry is the release. §4.2 governs a
+          // An expired reservation is free : its expiry is the release. The rule below is for a
           // live one: only the previous UUID's own token is replaced; any other is busy, without changes.
           if (installation?.token && installation.until > now &&
               (!row.activation_id || installation.token !== tokenFor(row.id, row.activation_id))) {

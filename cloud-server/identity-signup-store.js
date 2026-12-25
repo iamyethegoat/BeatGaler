@@ -8,7 +8,7 @@ const { ms, vaultUse } = require('./identity-sql');
 const { requireRowCount } = require('./identity-transaction');
 const { PASSWORD_HASH_ALGORITHM } = require('./password-kdf');
 
-// pending_signups: the P4 store speaks database milliseconds; PostgreSQL keeps timestamptz.
+// pending_signups: the signup store speaks database milliseconds; PostgreSQL keeps timestamptz.
 const SIGNUP_TIMES = new Set(['challenge_expires_at', 'last_requested_at', 'last_sent_at', 'verified_at', 'expires_at',
   'created_at', 'updated_at', 'activation_until', 'archived_at']);
 const SIGNUP_COLUMNS = ['id', 'email_normalized', 'username_base', 'password_hash', 'password_salt', 'installation_id',
@@ -88,7 +88,7 @@ function createSignupStore(one) {
         RETURNING request_count`, [scope, sha256String(email), windowMs]);
       return { allowed: Number(row.request_count) <= limit };
     },
-    // §4.2 fence: a live reservation of another token is never overwritten (0 rows → INSTALLATION_CLAIM_BUSY).
+    // Fence: a live reservation of another token is never overwritten (0 rows → INSTALLATION_CLAIM_BUSY).
     async reserveInstallation(tx, { installationId, token, until }) {
       const { rowCount } = await tx.query(`INSERT INTO account_installations AS i (installation_id, reserved_by, reserved_until)
         VALUES ($1, $2, to_timestamp($3::float8 / 1000))

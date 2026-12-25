@@ -7,7 +7,7 @@ const { ADMISSION_ERRORS, admitBegin } = require('./identity-admission');
 
 const INVALID = 'SESSION_INVALID';
 const UNAVAILABLE = 'SESSION_AUTHORITY_UNAVAILABLE';
-// Ola 2: a vault is only the anchor of a library (catalog_libraries.vault_id). Its files live in shared drawers, so a new
+// A vault is only the anchor of a library (catalog_libraries.vault_id). Its files live in shared drawers, so a new
 // vault has no private chat and creating one is a single SQL command. Nothing here reads vaults.telegram_chat_id.
 const VAULT = 'SELECT v.id, v.title, v.created_at FROM vaults AS v WHERE v.user_id = $1';
 const LIVE_VAULT = `${VAULT} AND NOT EXISTS (SELECT 1 FROM account_tombstones AS t WHERE t.user_id = v.user_id)`;
@@ -33,7 +33,7 @@ function createIdentityVaults({ pool, transactions }) {
   }
 
   // The user's vault, created if it has none. Idempotent: a vault that exists (also an older one) is returned unchanged.
-  // E5 §4.3: the closed admission of the actor is mandatory; without one nothing is read or written.
+  // The closed admission of the actor is mandatory; without one nothing is read or written.
   async function create(input) {
     const { userId, admission } = input ?? {};
     checkUser(userId);

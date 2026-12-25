@@ -1,15 +1,16 @@
 'use strict';
 
-// E5 · P10 (unión 2, U1). The ONE composition of the account HTTP surface over the account authority composed by
-// identity-authority.js (PostgreSQL P9-B in production; the P8-A memory port only through the explicit test injection of
-// cloud-authority-boot.js). Everything A and B share is created here exactly once and handed to both:
+// The ONE composition of the account HTTP surface over the account authority composed by
+// identity-authority.js (PostgreSQL in production; the memory port only through the explicit test injection of
+// cloud-authority-boot.js). Everything the account routers share is created here exactly once:
 //
 //   sessions (createSessionAuthority) · security (createSessionSecurityRuntime) · durable + memory quotas ·
-//   one public delivery window · provePassword/factorProof/clearExpiredSetups of the same P2-B instance ·
-//   ensureVault (A) / ensureProviderVault (B) over one vault storage (cloud-storage-composition.js, SQL only) · OAuth adapters.
+//   one public delivery window · provePassword/factorProof/clearExpiredSetups of the same second-factor instance ·
+//   ensureVault (signup, login) / ensureProviderVault (Google, X) over one vault storage (cloud-storage-composition.js,
+//   SQL only) · OAuth adapters.
 //
 // The routers are mounted with routerModule (account-modules-mount.js), each with its inventory of guards in order
-// (inventario-C.md of A and B), before any app-wide parser or session resolver. The mail worker of B starts only after
+// (account-route-inventory.js), before any app-wide parser or session resolver. The mail worker starts only after
 // the Cloud listens and is stopped before PostgreSQL closes.
 
 const { performance } = require('node:perf_hooks');
@@ -34,7 +35,7 @@ const { createPublicDeliveryWindow } = require('./identity-account-delivery');
 const { failure } = require('./identity-command');
 const { entryAccountPayload } = require('./access-consumer-handlers');
 
-// D8: an account deletion is immediate (retention 0, no recoverable tombstone); the TX of P2-A spends the permit, writes
+// An account deletion is immediate (retention 0, no recoverable tombstone); its transaction spends the permit, writes
 // the notice and the tombstone, and revokes sessions and capabilities.
 const ACCOUNT_RETENTION_DAYS = 0;
 
@@ -65,10 +66,10 @@ function createAccountComposition({
     throw stop('the account composition requires the open account authority');
   }
   if (!identity.mfa || typeof identity.mfa.provePassword !== 'function' || typeof identity.mfa.factorProof !== 'function') {
-    throw stop('the account authority does not expose its P2-B proofs');
+    throw stop('the account authority does not expose its password and factor proofs');
   }
   if (typeof identity.verifyProviderReauth !== 'function' || typeof identity.completeProviderReauth !== 'function') {
-    throw stop('the account authority does not expose the D8 provider reauth');
+    throw stop('the account authority does not expose the provider reauth');
   }
   if (typeof storage?.ensureAssigned !== 'function') throw stop('vault storage missing');
   if (typeof resolveUserPlan !== 'function' || typeof registrationOpen !== 'function') throw stop('Access/registration missing');
@@ -78,7 +79,7 @@ function createAccountComposition({
   const sessions = createSessionAuthority(port);
   const accounts = sessions.accounts;
   const security = createSessionSecurityRuntime({ sessions });
-  // R1: the quota statements have the executor's deadline, and one target holds at most a few pool clients at once.
+  // The quota statements have the executor's deadline, and one target holds at most a few pool clients at once.
   const durable = withTargetConcurrency(createDurableAuthAbuseControls({ pool: pool && { query: deadlineQuery(pool) }, env,
     ...(durableStore ? { store: durableStore } : {}) }));
   const memory = createAuthAbuseControls({ env });
@@ -87,8 +88,8 @@ function createAccountComposition({
     transact: undefined });
   const { provePassword, factorProof, clearExpiredSetups } = identity.mfa;
 
-  // A: the vault of an admitted user (SQL only). If its creation fails or its outcome is unknown, the signup stays pending and a retry
-  // adopts the vault it may have created.
+  // The vault of an admitted user (SQL only). If its creation fails or its outcome is unknown, the signup stays pending
+  // and a retry adopts the vault it may have created.
   const ensureVault = ({ userId, admission }) => storage.ensureAssigned({ id: userId }, { admission });
 
   const common = { ...createAccountHttpStages({ express, durable, memory, security }), accounts };
@@ -104,7 +105,7 @@ function createAccountComposition({
     // Only the reservation of this flow's token, while no user holds the installation (identity-installations RELEASE).
     releaseProviderInstallation: ({ claim }) => sessions.installations.release({ installationId: claim.installationId,
       token: `oauth:${claim.flowId}` }),
-    // B: the vault under a closed admission that carries the epoch of the live lock (identity-admission.checkAdmission).
+    // The vault under a closed admission that carries the epoch of the live lock (identity-admission.checkAdmission).
     async ensureProviderVault({ claim, candidate, provisional }) {
       let admission;
       if (provisional) {
@@ -120,9 +121,9 @@ function createAccountComposition({
       await storage.ensureAssigned({ id: candidate.userId }, { admission });
     },
     verifyProviderReauth: input => identity.verifyProviderReauth(input),
-    // D8: permit and admission of the verified flow in one transaction of P9-B (identity-provider-commands.completeProviderReauth).
+    // Permit and admission of the verified flow, in one transaction (identity-provider-commands).
     completeProviderReauth: input => identity.completeProviderReauth(input),
-    // A/C: reads and the DTO before the port confirms the delivery; cookies and DTO only after it (render).
+    // Reads and the DTO before the port confirms the delivery; cookies and DTO only after it (render).
     async prepareSessionDelivery({ req, ticket }) {
       const profile = await accounts.profile({ userId: ticket.userId, sessionHash: ticket.sessionHash });
       const payload = await entryAccountPayload(profile, resolveUserPlan, { deliveryConfigured });
@@ -137,13 +138,16 @@ function createAccountComposition({
     },
   };
 
-  // B · email: the shared public window; the budget is checked before each read and handed to the port.
+  // Email verification: the shared public window; the budget is checked before each read and handed to the port.
   async function requestVerificationWithinBudget({ actor, email, remainingMs }) {
     const left = () => Math.floor(remainingMs());
     if (left() <= 0) return undefined;
     let address = email;
-    // X80-C policy (U1): the profile read is bounded by the same window; past it the request answers like any other.
-    if (!address && actor) address = (await withinBudget(accounts.profile({ userId: actor.userId, sessionHash: actor.sessionHash }), left()))?.user?.email;
+    // The profile read is bounded by the same window; past it the request answers like any other.
+    if (!address && actor) {
+      const profile = accounts.profile({ userId: actor.userId, sessionHash: actor.sessionHash });
+      address = (await withinBudget(profile, left()))?.user?.email;
+    }
     if (!address || left() <= 0) return undefined;
     return accounts.requestVerification({ actor: actor ? { userId: actor.userId, sessionHash: actor.sessionHash } : null,
       email: address, timeoutMs: left() });

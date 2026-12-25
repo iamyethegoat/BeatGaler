@@ -26,7 +26,7 @@ function createSessionCommands({ command, read, store, accountAuth }) {
     list: userId => read(async query => (await query(`SELECT s.session_key_hash, s.created_at, s.expires_at,
         s.installation_id, s.client_name, COALESCE(s.last_seen_at, s.created_at) AS last_seen_at
       ${LIVE_SESSION} AND s.user_id = $1 ORDER BY s.created_at DESC, s.session_key_hash`, [userId])).rows),
-    // `issue` exists only for a known proof (§1.3): password login, after the KDF and the second factor. Order (§2.1):
+    // `issue` exists only for a known proof: password login, after the KDF and the second factor. Order:
     // U NKU and G → installation → recovery code → session. The login links a free installation, renews its own link,
     // or turns its own reservation (token) into the link; another live owner keeps it (INSTALLATION_CONFLICT).
     issue({ userId, proof, installationId = null, reservationToken = null, clientKind = 'web' }) {
@@ -47,7 +47,7 @@ function createSessionCommands({ command, read, store, accountAuth }) {
         return token;
       });
     },
-    // Actor and target (§2.1): another session needs a live actor; a logout ends its own hash if it is still there.
+    // Actor and target: another session needs a live actor; a logout ends its own hash if it is still there.
     // A logout may name its installation: U → installation → session, and it unlinks only if it deleted the session
     // associated with that installation (or one without any), so a repeated logout never undoes another sign-in.
     revoke({ actor, target, installationId = null }) {
