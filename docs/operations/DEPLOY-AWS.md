@@ -22,7 +22,7 @@
 
 - `BEATGALER_POSTGRES_EXTERNAL_WAIT_POOL_MAX` limita las sesiones que esperan a Polar o Telegram (entero 1–100, por defecto 3). La adquisición usa `BEATGALER_POSTGRES_CONNECT_TIMEOUT_MS`.
 - Cloud con autoridad PostgreSQL: `BEATGALER_POSTGRES_POOL_MAX` + espera externa + 1 del cerrojo (14 por defecto). Worker de catálogo: solo el pool principal (10 por defecto). Ambos suman 24 por defecto.
-- Por CLI adicional: conciliación 10 + espera, reparación Direct 3 + espera, sandbox e2e 6 + espera, daily 6 + espera + 1, failed-renewal 8 + espera + 1, daily-repair 10. Sumar también las conexiones administrativas que coincidan.
+- Por CLI adicional: conciliación 10 + espera. Sumar también las conexiones administrativas que coincidan.
 - El límite efectivo de RDS y la reserva administrativa siguen **NO VERIFICADOS**.
 
 ## Desplegar
@@ -83,12 +83,12 @@ Las funciones opcionales se encienden en `/etc/beatgaler-production.env`, igual 
 | `BEATGALER_STORE_ENABLED` | Tienda | [APERTURA.md](../plans/tienda/APERTURA.md) |
 
 Desde el PC (Git Bash), sin entrar a la instancia: `bash scripts/aws/server.sh backup` (snapshot manual de RDS, antes de cada deploy), `bash scripts/aws/server.sh env` (ver banderas), `set CLAVE=valor …` (cambiarlas;
-guarda una copia del archivo antes), `restart` y `start <orden>` (`beatgaler-start` como ec2-user, p. ej. `start native readiness --environment <entorno> --allow-write-role`).
+guarda una copia del archivo antes), `restart` y `start <orden>` (`beatgaler-start` como ec2-user, p. ej. `start native readiness`).
 
 ### Antes de encender historial o Cowork
 
 1. Migrar (0090–0093) y **reiniciar Cloud y worker**: los dos guardan en memoria `access_door_kinds` la primera vez que lo leen y no ven el tipo `COWORK` hasta reiniciar.
-2. Ejecutar `beatgaler-start native readiness --environment <entorno> --allow-write-role` (solo lectura) y revisar la sección `ola6` hasta que diga `CLEAR`:
+2. Ejecutar `beatgaler-start native readiness` (solo lectura) y revisar la sección `ola6` hasta que diga `CLEAR`:
    - `legacy_cowork_doors`: puertas `COWORK` sin permiso en `catalog_cowork`. Revisarlas con el propietario antes de encender.
    - `history_not_intact`: archivos vigentes que no pasan la comprobación de historial. Con el historial encendido, editar ese beat falla con `BGN04` hasta reparar el archivo.
    - `delegated_in_flight`: operaciones de un colaborador sin terminar. Esperar a que terminen o cancelarlas; con Cowork apagado, cancelar las cierra (`FAILED`, `COWORK_CLOSED`).
