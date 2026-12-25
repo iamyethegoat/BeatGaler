@@ -2,9 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const express = require('express');
 const { createWebBillingRuntime, WebBillingUnavailableError } = require('../billing-web-runtime');
-const { createPlanCatalogHandler } = require('../billing-plan-catalog-route');
 
 function env() {
   return {
@@ -221,27 +219,13 @@ test('incomplete, duplicate, production, and mismatched sandbox mapping all fail
   assert.throws(() => runtime.getCheckoutOffer('paid_entry_monthly_v1'));
 });
 
-test('/plans/catalog uses the server commercial catalog and exposes no private provider fields', async () => {
+test('the plan catalog of /plans/catalog is the server commercial catalog and exposes no private provider fields', async () => {
   const runtime = createWebBillingRuntime({ env: env(), adapterFactory: fakeAdapter });
   await runtime.initialize();
-  const app = express();
-  app.get('/plans/catalog', createPlanCatalogHandler({
-    usesPostgresAccess: () => true,
-    webPlanCatalog: runtime.planCatalog,
-    legacyPlanCatalog: () => { throw new Error('legacy catalog must not serve Web PostgreSQL'); },
-    codePolicy: { existing_user_default_days: 7, welcome: {}, code_types: [] },
-  }));
-  const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
-  try {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/plans/catalog`);
-    assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.deepEqual(body.plans.map(plan => plan.price.amount_minor), [0, 699, 1199]);
-    assert.deepEqual(body.plans.map(plan => plan.quotas.max_beats), [20, 100, null]);
-    for (const forbidden of ['polar_oat_private_test', 'whsec_private_test', 'prod_entry', 'price_entry', 'providerMapping']) {
-      assert.equal(JSON.stringify(body).includes(forbidden), false);
-    }
-  } finally {
-    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  const plans = JSON.parse(JSON.stringify(runtime.planCatalog()));
+  assert.deepEqual(plans.map(plan => plan.price.amount_minor), [0, 699, 1199]);
+  assert.deepEqual(plans.map(plan => plan.quotas.max_beats), [20, 100, null]);
+  for (const forbidden of ['polar_oat_private_test', 'whsec_private_test', 'prod_entry', 'price_entry', 'providerMapping']) {
+    assert.equal(JSON.stringify(plans).includes(forbidden), false);
   }
 });

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { BILLING_V1_ACCESS_CATALOG } = require('../plan-definitions');
+const { PLAN_DEFINITIONS } = require('../plan-definitions');
 const {
   BillingAccessInputError,
   resolveBillingAccess,
@@ -17,9 +17,9 @@ function resolve(overrides = {}) {
 }
 
 test('V1 access catalog matches approved policy and removes historical commercial device/session limits', () => {
-  const free = BILLING_V1_ACCESS_CATALOG.free;
-  const paid = BILLING_V1_ACCESS_CATALOG.paid_entry;
-  const highest = BILLING_V1_ACCESS_CATALOG.highest_paid;
+  const free = PLAN_DEFINITIONS.free;
+  const paid = PLAN_DEFINITIONS.paid_entry;
+  const highest = PLAN_DEFINITIONS.highest_paid;
 
   assert.equal(free.quotas.max_beats, 20);
   assert.equal(free.capabilities.upload_project, false);
