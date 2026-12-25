@@ -1,0 +1,260 @@
+#!/usr/bin/env node
+// Recorrido completo: la Web real contra el Cloud real, en un Chrome sin ventana, como lo haría una persona nueva.
+//   registro con código → subir un MP3 con portada → recargar → la portada se ve y el beat suena →
+//   entrar desde otro navegador → se ve y suena igual → borrar la cuenta → ya no se puede entrar.
+// Lo hace dos veces: a 1280 px y como teléfono de 390 px. Termina en error si falla cualquier paso, si el Cloud
+// responde un 5xx o si la prueba manual no se cierra limpia.
+//
+//   node scripts/recorrido.mjs [--salida <carpeta fuera del repo>] [--solo 1280|390] [--puerto 5270]
+//
+// Levanta y para `scripts/prueba-manual.cjs` (base PostgreSQL desechable; correo, Telegram y cobro falsos). No prueba
+// el transporte real con Telegram, ni Safari, ni cobros. En GitHub, el PostgreSQL llega por BEATGALER_CLOUD_TEST_*.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { Mp3Encoder } from '@breezystack/lamejs';
+import { remote } from 'webdriverio';
+import { confirmSignupCode, ENTRY, logIn, register } from './prueba-manual/entrada.mjs';
+import { localChromeOptions, sleep } from './prueba-manual/navegador.mjs';
+
+const { solidPng } = createRequire(import.meta.url)('./prueba-manual/png.cjs');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { values } = parseArgs({ options: { salida: { type: 'string' }, solo: { type: 'string' }, puerto: { type: 'string', default: '5270' } } });
+const BASE = Number(values.puerto);
+const APP = `http://127.0.0.1:${BASE}`;
+const MAIL = `http://127.0.0.1:${BASE + 2}/correo.json`;
+const OUT = path.resolve(values.salida || path.join(os.tmpdir(), 'beatgaler-recorrido'));
+if (OUT.startsWith(ROOT + path.sep)) { console.error('NEGADO: la salida debe quedar fuera del repositorio.'); process.exit(2); }
+
+const PASSWORD = 'Recorrido-prueba-2026!';
+const BEAT = 'Beat del recorrido';
+const COVER = [200, 40, 90];
+const HZ = 440;
+const DEVICES = {
+  1280: { args: ['--window-size=1280,900'] },
+  390: { mobileEmulation: {
+    deviceMetrics: { width: 390, height: 664, pixelRatio: 2, mobile: true, touch: true },
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+  } },
+};
+
+/** Un MP3 de verdad (un tono de 440 Hz) con su portada dentro, en la etiqueta ID3. */
+function mp3WithCover(seconds) {
+  const rate = 44_100;
+  const encoder = new Mp3Encoder(1, rate, 128);
+  const samples = Int16Array.from({ length: rate * seconds }, (_, i) => Math.round(Math.sin((2 * Math.PI * HZ * i) / rate) * 9000));
+  const audio = [];
+  for (let at = 0; at < samples.length; at += 1152) audio.push(Buffer.from(encoder.encodeBuffer(samples.subarray(at, at + 1152))));
+  audio.push(Buffer.from(encoder.flush()));
+  const frame = (id, body) => { const head = Buffer.alloc(10); head.write(id, 0, 'latin1'); head.writeUInt32BE(body.length, 4); return Buffer.concat([head, body]); };
+  const tags = Buffer.concat([
+    frame('TIT2', Buffer.from(`\0${BEAT}`, 'latin1')),
+    frame('APIC', Buffer.concat([Buffer.from('\0image/png\0\x03\0', 'latin1'), solidPng(320, 320, COVER)])),
+  ]);
+  const size = [21, 14, 7, 0].map((shift) => (tags.length >> shift) & 0x7f);
+  return Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 3, 0, 0, ...size]), tags, ...audio]);
+}
+
+// ---------- La prueba manual, como un proceso aparte ----------
+function startApp() {
+  // Directorio temporal propio: su registro no choca con una prueba manual abierta por una persona.
+  const temp = path.join(OUT, 'tmp');
+  fs.mkdirSync(temp, { recursive: true });
+  const pass = ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'LANG', 'CI', 'BEATGALER_CLOUD_TEST_ADMIN_URL', 'BEATGALER_CLOUD_TEST_INSTANCE_ID'];
+  const env = { ...Object.fromEntries(pass.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]])), TEMP: temp, TMP: temp, TMPDIR: temp };
+  const child = spawn(process.execPath, [path.join(ROOT, 'scripts', 'prueba-manual.cjs'), '--puerto', String(BASE), '--beats', '0'], { env, stdio: ['pipe', 'pipe', 'inherit'] });
+  const exit = new Promise((resolve) => child.once('exit', resolve));
+  const ready = new Promise((resolve, reject) => {
+    let said = '';
+    child.stdout.on('data', (chunk) => { said += chunk; if (said.includes('Para PARAR')) resolve(); });
+    void exit.then((code) => reject(new Error(`la prueba manual terminó antes de estar lista (código ${code})`)));
+  });
+  return { ready, stop: async () => { if (child.exitCode === null) child.stdin.write('stop\n'); return exit; } };
+}
+
+// ---------- El navegador ----------
+async function openBrowser(device, name) {
+  const { chromedriver, chromeBinary } = localChromeOptions();
+  const { args = [], ...emulation } = DEVICES[device];
+  const profile = path.join(OUT, `perfil-${device}-${name}`);
+  fs.rmSync(profile, { recursive: true, force: true });
+  const browser = await remote({ logLevel: 'error', capabilities: {
+    browserName: 'chrome', 'goog:loggingPrefs': { performance: 'ALL' }, 'wdio:chromedriverOptions': { binary: chromedriver },
+    'goog:chromeOptions': { binary: chromeBinary, ...emulation, args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
+      '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--no-first-run', `--user-data-dir=${profile}`, ...args] },
+  } });
+  const ex = (fn, ...rest) => browser.execute(fn, ...rest);
+  async function waitFor(fn, what, timeout = 45_000) {
+    const until = Date.now() + timeout;
+    for (;;) {
+      const value = await fn().catch(() => null);
+      if (value) return value;
+      if (Date.now() > until) throw new Error(`no apareció: ${what}`);
+      await sleep(200);
+    }
+  }
+  const exists = (selector) => browser.$(selector).isExisting();
+  /** Pulsa el primer control visible y activo que empieza por ese texto (o con esa etiqueta). */
+  const press = (text) => waitFor(() => ex((wanted) => {
+    const usable = (node) => { const box = node.getBoundingClientRect(); return box.width > 0 && box.height > 0 && !node.disabled; };
+    const names = (node) => [node.getAttribute('aria-label') || '', node.textContent || ''].map((name) => name.trim());
+    const all = [...document.querySelectorAll('button, a, [role="menuitem"]')].filter(usable);
+    const node = all.find((item) => names(item).includes(wanted)) || all.find((item) => names(item).some((name) => name.startsWith(wanted)));
+    node?.click();
+    return Boolean(node);
+  }, text), `el botón «${text}»`, 20_000);
+  /** Respuestas 5xx del Cloud: una pantalla que «se ve bien» no las perdona. */
+  const serverErrors = async () => (await browser.getLogs('performance'))
+    .map((entry) => JSON.parse(entry.message).message)
+    .filter((message) => message.method === 'Network.responseReceived' && message.params.response.status >= 500)
+    .map((message) => `${message.params.response.status} ${message.params.response.url}`);
+  const shot = async (id) => fs.writeFileSync(path.join(OUT, `${device}-${id}.png`), Buffer.from(await browser.takeScreenshot(), 'base64'));
+  return { device, browser, ex, waitFor, exists, press, serverErrors, shot };
+}
+
+// ---------- Los pasos ----------
+const GALLERY = '[data-library-scroll="true"], [data-library-composition]';
+const CARD = `[data-beat-card-id] .bg-card-cover[aria-label$=" ${BEAT}"]`;
+
+async function signUp(at, email) {
+  await at.browser.url(`${APP}/signup`);
+  await register(at.browser, { email, password: PASSWORD });
+  const code = await at.waitFor(async () => (await (await fetch(MAIL)).json()).findLast((mail) => mail.to === email && mail.kind === 'email_verification')?.code, 'el código en el correo');
+  await confirmSignupCode(at.browser, code);
+  await at.waitFor(() => at.exists(GALLERY), 'la galería nueva', 90_000);
+}
+
+async function upload(at, file) {
+  await at.press('Add beat');
+  await at.press('Choose MP3 or WAV');
+  await at.waitFor(() => at.exists('input[type="file"]'), 'el selector de archivo');
+  await at.ex(() => { for (const input of document.querySelectorAll('input[type="file"]')) input.style.display = 'block'; });
+  await at.browser.$('input[type="file"]').addValue(file);
+  // El nombre y la portada salen del propio archivo: guardar antes de leerlos sería otra prueba.
+  await at.waitFor(() => at.ex((name) => [...document.querySelectorAll('input')].some((input) => input.value === name), BEAT), 'el nombre leído del MP3');
+  await at.shot('2-revision');
+  await at.press('Save and finish');
+  await at.waitFor(async () => (await at.exists(CARD)) && !(await at.exists('[data-pending-import], .bg-card-busy[data-state="busy"]')), 'el beat guardado', 120_000);
+}
+
+/** La tarjeta enseña NUESTRA portada: se lee el color del centro de la imagen, no solo que exista. */
+async function coverIsSeen(at) {
+  await at.waitFor(() => at.exists(CARD), 'la tarjeta del beat', 90_000);
+  await at.waitFor(() => at.ex((selector, color) => {
+    const image = document.querySelector(selector)?.querySelector('img');
+    if (!image?.complete || !image.naturalWidth) return false;
+    const canvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
+    const paint = canvas.getContext('2d');
+    paint.drawImage(image, 0, 0, 1, 1);
+    const pixel = paint.getImageData(0, 0, 1, 1).data;
+    return color.every((value, i) => Math.abs(value - pixel[i]) < 16);
+  }, CARD, COVER), 'la portada del MP3 en la tarjeta');
+}
+
+/** Suena NUESTRO audio: el reproductor avanza y la nota más fuerte es la del tono subido. */
+async function beatSounds(at) {
+  await at.ex(() => {
+    const play = HTMLMediaElement.prototype.play;
+    window.__players = new Set();
+    HTMLMediaElement.prototype.play = function playAndNote(...args) { window.__players.add(this); return play.apply(this, args); };
+  });
+  await at.ex((selector) => document.querySelector(selector).click(), CARD);
+  const heard = await at.waitFor(() => at.ex(async () => {
+    const player = [...window.__players].find((item) => !item.paused && item.currentTime > 0.5);
+    if (!player) return null;
+    const context = new AudioContext();
+    const analyser = Object.assign(context.createAnalyser(), { fftSize: 8192 });
+    context.createMediaStreamSource(player.captureStream()).connect(analyser);
+    const from = player.currentTime;
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const bins = new Float32Array(analyser.frequencyBinCount);
+    analyser.getFloatFrequencyData(bins);
+    const loudest = bins.indexOf(Math.max(...bins));
+    const hz = Math.round((loudest * context.sampleRate) / analyser.fftSize);
+    await context.close();
+    return { hz, level: Math.round(bins[loudest]), advanced: player.currentTime - from };
+  }), 'el sonido del beat', 60_000);
+  if (Math.abs(heard.hz - HZ) > 12 || heard.level < -70 || heard.advanced < 0.6) throw new Error(`el beat no suena como el archivo subido: ${JSON.stringify(heard)}`);
+}
+
+async function deleteAccount(at) {
+  await at.press('Account');
+  if (at.device === '390') await at.press('Account'); else await at.press('Settings');
+  await at.waitFor(() => at.ex(() => { const row = document.querySelector('[data-settings-account-data]'); row?.scrollIntoView({ block: 'end' }); return Boolean(row); }), 'los datos de la cuenta en Settings');
+  await at.press('Delete');
+  await at.browser.$('[data-settings-account-data] input[type="password"]').setValue(PASSWORD);
+  await at.shot('5-borrar');
+  await at.press('Delete my account');
+  await at.waitFor(async () => !(await at.exists(GALLERY)), 'la salida de la galería tras borrar');
+}
+
+async function entryIsRefused(at, email) {
+  await at.browser.url(`${APP}/gallery`);
+  await at.waitFor(() => at.exists(ENTRY), 'la entrada', 90_000);
+  await logIn(at.browser, email, PASSWORD);
+  await at.waitFor(() => at.ex(() => document.querySelector('.bg-auth-form [role="alert"], .bg-auth-shell [role="alert"]')?.textContent?.trim()), 'el rechazo de la entrada');
+  if (await at.exists(GALLERY)) throw new Error('una cuenta borrada volvió a entrar');
+}
+
+async function journey(device, file) {
+  const email = `recorrido-${device}-${Date.now().toString(36)}@prueba.local`;
+  const open = [];
+  const failures = [];
+  let step = '';
+  const at = async (name) => { const page = await openBrowser(device, name); open.push(page); return page; };
+  const run = async (name, fn) => { step = name; const from = Date.now(); await fn(); console.log(`  ok  ${device} · ${name} (${((Date.now() - from) / 1000).toFixed(1)} s)`); };
+  try {
+    const first = await at('primero');
+    await run('registro con código', () => signUp(first, email));
+    await first.shot('1-galeria-vacia');
+    await run('subir un MP3 con portada', () => upload(first, file));
+    await run('recargar: se ve', async () => { await first.browser.refresh(); await coverIsSeen(first); });
+    await run('recargar: suena', () => beatSounds(first));
+    await first.shot('3-tras-recargar');
+    const second = await at('segundo');
+    await run('otro navegador: entra y se ve', async () => { await second.browser.url(`${APP}/gallery`); await logIn(second.browser, email, PASSWORD); await coverIsSeen(second); });
+    await run('otro navegador: suena', () => beatSounds(second));
+    await second.shot('4-otro-navegador');
+    await run('borrar la cuenta', () => deleteAccount(second));
+    await run('la cuenta borrada no entra', () => entryIsRefused(second, email));
+    await second.shot('6-no-entra');
+    step = 'respuestas del Cloud';
+    for (const page of open) failures.push(...await page.serverErrors());
+    if (failures.length) throw new Error(`el Cloud respondió con errores: ${failures.join(' · ')}`);
+    return true;
+  } catch (error) {
+    console.error(`  FALLA ${device} · ${step}: ${error.message}`);
+    for (const [index, page] of open.entries()) {
+      await page.shot(`FALLA-${index + 1}`).catch(() => {});
+      for (const line of await page.serverErrors().catch(() => [])) console.error(`        Cloud: ${line}`);
+    }
+    return false;
+  } finally {
+    for (const page of open) await page.browser.deleteSession().catch(() => {});
+  }
+}
+
+const devices = Object.keys(DEVICES).filter((device) => !values.solo || values.solo === device);
+if (!devices.length) { console.error('--solo admite 1280 o 390.'); process.exit(2); }
+fs.mkdirSync(OUT, { recursive: true });
+const file = path.join(OUT, 'subida.mp3');
+fs.writeFileSync(file, mp3WithCover(20));
+
+const app = startApp();
+let ok = false;
+try {
+  await app.ready;
+  const results = [];
+  for (const device of devices) results.push(await journey(device, file));
+  ok = results.every(Boolean);
+} catch (error) {
+  console.error(`recorrido: ${error.message}`);
+}
+const code = await app.stop();
+if (code !== 0) { console.error(`recorrido: la prueba manual terminó con código ${code}`); ok = false; }
+console.log(ok ? 'recorrido: COMPLETO' : `recorrido: FALLA (capturas en ${OUT})`);
+process.exit(ok ? 0 : 1);

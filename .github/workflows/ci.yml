@@ -141,6 +141,53 @@ jobs:
           path: ${{ runner.temp }}/cloud-test-logs
           if-no-files-found: ignore
 
+  recorrido:
+    name: Recorrido completo (Web + Cloud en Chrome)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_USER: bg_ci_admin
+          POSTGRES_PASSWORD: bg-ci-ephemeral
+          POSTGRES_DB: postgres
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U bg_ci_admin -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      BEATGALER_CLOUD_TEST_ADMIN_URL: postgres://bg_ci_admin:bg-ci-ephemeral@127.0.0.1:54329/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            cloud-server/package-lock.json
+      - name: Instalar dependencias bloqueadas
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
+      - name: Centinela del PostgreSQL desechable
+        run: node scripts/ci/centinela-pg.cjs
+      - name: Registro, subida con portada, recarga, sonido y borrado de la cuenta (1280 y 390 px)
+        run: node scripts/recorrido.mjs --salida "$RUNNER_TEMP/recorrido"
+      - name: Guardar las capturas
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: recorrido-capturas
+          path: ${{ runner.temp }}/recorrido/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
   metrics:
     name: Trinquete de métricas
     runs-on: ubuntu-24.04

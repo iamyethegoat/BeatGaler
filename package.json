@@ -21,6 +21,7 @@
     "test:security-boundary": "node scripts/regression-task-5.1-hardening.mjs",
     "test:playback:transport-boundary": "node --test tests/playback-f/transport-boundary.test.mjs",
     "test:web:smoke": "wdio run wdio.web.conf.mjs",
+    "test:recorrido": "node scripts/recorrido.mjs",
     "check": "npm run test:fast && npm run build",
     "version:sync": "node scripts/version.mjs sync",
     "version:check": "node scripts/version.mjs check",
