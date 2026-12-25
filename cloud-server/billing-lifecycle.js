@@ -10,7 +10,7 @@ const {
   eventTime,
   pendingPlanFromSubscription,
 } = require('./billing-provider-records');
-const { upsertOrderProjection } = require('./billing-order-projection');
+const { applyOrder } = require('./billing-order-projection');
 const { saveCustomer, readSubscriptionForUpdate, assertReplaceableSubscription, saveSubscription } = require('./billing-subscription-store');
 
 const DEFAULT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -142,9 +142,8 @@ function createBillingLifecycle({ adapter, graceMs = DEFAULT_GRACE_MS } = {}) {
       return Object.freeze({ order, subscription });
     },
     async apply(client, context, prepared) {
-      const projected = await upsertOrderProjection(client, context, prepared.order, prepared.subscription, { catalog });
+      await applyOrder(client, context, prepared.order, prepared.subscription, { catalog });
       await stopDeletedAccount(client, context);
-      return projected;
     },
   });
 
