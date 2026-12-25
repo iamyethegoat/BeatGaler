@@ -1,4 +1,4 @@
-import { cleanTags, normalizeBeatMetadata, normalizeTag, validateBpm, validateMusicKey, validateTag } from "../../src/lib/metadataValidation.js";
+import { cleanTags, normalizeTag, validateBpm, validateMusicKey, validateTag } from "../../src/lib/metadataValidation.js";
 import { assert, deepEqual, equal, runSuite } from "../helpers/testHarness.js";
 
 function rng(seed = 0x5eed1234): () => number {
@@ -73,15 +73,12 @@ runSuite("Security/property fuzz", [
   }],
   ["metadata normalization is idempotent under adversarial metadata", () => {
     for (let i = 0; i < 1000; i += 1) {
-      const beat = {
-        name: randomString(20),
-        tags: Array.from({ length: Math.floor(random() * 40) }, () => randomString(10)),
-        bpm: randomString(6),
-        key: randomString(6),
-      };
-      const once = normalizeBeatMetadata(beat);
-      const twice = normalizeBeatMetadata(once);
-      deepEqual(twice, once, "normalizeBeatMetadata stopped being idempotent");
+      const { tags } = cleanTags(Array.from({ length: Math.floor(random() * 40) }, () => randomString(10)));
+      deepEqual(cleanTags(tags).tags, tags, "Cleaning clean tags changed them");
+      for (const validate of [validateBpm, validateMusicKey]) {
+        const once = validate(randomString(6));
+        if (once.valid) deepEqual(validate(once.normalized), once, "Validating a normalized value changed it");
+      }
     }
   }],
 ]);

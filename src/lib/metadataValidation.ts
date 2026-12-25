@@ -85,18 +85,6 @@ export function validateMusicKey(value: string): ValidationResult {
   return { valid: true, normalized };
 }
 
-export function normalizeBeatMetadata<T extends { tags: string[]; bpm: string; key: string }>(beat: T): T {
-  const cleaned = cleanTags(beat.tags || []);
-  const bpm = validateBpm(beat.bpm);
-  const key = validateMusicKey(beat.key);
-  return {
-    ...beat,
-    tags: cleaned.tags,
-    bpm: bpm.valid ? bpm.normalized : beat.bpm,
-    key: key.valid ? key.normalized : beat.key,
-  };
-}
-
 /** Máximo de caracteres (code points) del nombre de un beat. Se rechaza, nunca se recorta: espejo exacto de cloud-server/catalog/metadata-rules.js. */
 export const BEAT_NAME_MAX = 50;
 

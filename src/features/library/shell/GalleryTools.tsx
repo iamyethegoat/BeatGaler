@@ -2,8 +2,9 @@
 import { Button, Icon, MenuButton } from "../../../design-system/components";
 import { SearchToggle } from "./SearchToggle";
 import type { CatalogOrder } from "../catalog/catalogApi";
-import type { SortKey } from "../librarySelectors";
 
+/** How the Gallery is ordered. */
+export type SortKey = "name" | "bpm" | "rating" | "manual";
 const SORTS: readonly (readonly [SortKey, string])[] = [["manual", "Manual"], ["name", "Name"], ["bpm", "BPM"], ["rating", "Stars"]];
 
 /** The sort button and its menu: the current sort carries the arrow; choosing it again flips the direction, another sort starts in

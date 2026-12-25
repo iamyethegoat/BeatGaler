@@ -11,7 +11,7 @@ import "./floatingNotice.css";
 
 export const NOTICE_DURATION_MS: Record<NoticeTone, number | null> = { success: 4000, info: 6000, error: 30000, progress: null };
 
-export function FloatingNotice({ notice, onDismiss, lifted = false }: { notice: Notice | null; onDismiss: () => void; /** Hay Playbar. El aviso vive arriba y ya no la tapa; la marca se conserva para quien lo monta. */ lifted?: boolean }) {
+export function FloatingNotice({ notice, onDismiss }: { notice: Notice | null; onDismiss: () => void }) {
   const dismissRef = useRef(onDismiss); dismissRef.current = onDismiss;
   const tone = notice?.tone ?? null;
   const text = notice?.text ?? null;
@@ -23,7 +23,7 @@ export function FloatingNotice({ notice, onDismiss, lifted = false }: { notice: 
   }, [tone, text]);
   if (!notice) return null;
   return (
-    <div className={"bg-root bg-floating-notices" + (lifted ? " is-lifted" : "")} data-testid="floating-notices">
+    <div className="bg-root bg-floating-notices" data-testid="floating-notices">
       <p className={"bg-catalog-notice bg-floating-notice is-" + notice.tone} role={notice.tone === "error" ? "alert" : "status"} aria-live={notice.tone === "error" ? "assertive" : "polite"} data-notice-tone={notice.tone}>
         {notice.tone === "success" ? <Icon name="check" /> : <span className="bg-floating-notice-dot" aria-hidden="true" />}
         <span className="bg-floating-notice-text">{notice.text}</span>

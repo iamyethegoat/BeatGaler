@@ -10,9 +10,9 @@ import { CatalogBeatCard } from "../../src/features/library/catalog/CatalogBeatC
 import Player from "../../src/components/Player";
 import { useTagFilterState } from "../helpers/useTagFilterState";
 import { useTagColors } from "../../src/lib/tagColors";
-import { selectFilteredAndSortedBeats } from "../../src/features/library/librarySelectors";
+import { galleryBeats } from "../helpers/galleryBeats";
 import { getProceduralBeatBackgroundDataUrl } from "../../src/lib/proceduralBeatBackground";
-import type { SortKey } from "../../src/features/library/librarySelectors";
+import type { SortKey } from "../../src/features/library/shell/GalleryTools";
 import type { Beat } from "../../src/types";
 import { createBuyerApi } from "../../src/features/store/buyerApi";
 import { purchases } from "../../src/features/store/orders/purchases";
@@ -44,7 +44,7 @@ function GalleryFixture() {
   const [currentBeat,setCurrentBeat]=useState<Beat|null>(beats[0]);const [playing,setPlaying]=useState(false);
   const [progress,setProgress]=useState(1/6);const [volume,setVolume]=useState(.7);
   const [notice,setNotice]=useState("");
-  const sorted=selectFilteredAndSortedBeats(beats,search,filter.includedTags,filter.excludedTags,sortBy,"any");
+  const sorted=galleryBeats(beats,search,filter.includedTags,filter.excludedTags,sortBy);
   const filtered=sortOrder==="desc"?[...sorted].reverse():sorted;
   const finishSelection = () => { setSelectMode(false); setSelected(new Set()); };
   const showNotice = (message: string) => setNotice(message);

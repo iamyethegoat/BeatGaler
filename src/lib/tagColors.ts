@@ -35,10 +35,6 @@ function notify() {
 }
 function key(tag: string) { return tag.trim().toLowerCase(); }
 
-export function getTagColor(tag: string): string | null {
-  return colors[key(tag)] ?? null;
-}
-
 // hex === null limpia el color ("Ninguno"). El de un tag del sistema no cambia.
 export function setTagColor(tag: string, hex: string | null) {
   if (key(tag) in SYSTEM_TAG_COLORS) return;

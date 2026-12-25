@@ -395,7 +395,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {looks.layer}
       {moderation.layer}
       <NearLimitNotice plan={scope.settings.plans.current} beats={snapshot.totalLibrary} onUpgrade={() => scope.settings.openPlans("near_limit")} lifted={Boolean(currentBeat)} />
-      <FloatingNotice notice={notice} onDismiss={actions.dismissNotice} lifted={Boolean(currentBeat)} />
+      <FloatingNotice notice={notice} onDismiss={actions.dismissNotice} />
       <BeatTagPeekLayer peek={tagPeek.peek} />
     </div>
   );

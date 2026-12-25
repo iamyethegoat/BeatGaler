@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { Icon, type IconName } from "../../../design-system/components";
 import { setTagColor } from "../../../lib/tagColors";
-import { SYSTEM_TAG_STYLE, systemTagOf } from "../../../lib/systemTags";
+import { systemTagOf } from "../../../lib/systemTags";
 type GalleryTag = string;
 
 type Filter = "include" | "exclude";
@@ -27,7 +27,7 @@ const PALETTE = [
  *  or removed. Click shows only its beats or everything again. */
 export interface FixedTag { label: string; count: number; color: string; icon?: IconName | null; active: boolean; onToggle: () => void }
 /** A system tag's mark before its name, in the "icon" style (systemTags.ts). */
-const Mark = ({ icon }: { icon?: IconName | null }) => (SYSTEM_TAG_STYLE === "icon" && icon ? <Icon name={icon} /> : null);
+const Mark = ({ icon }: { icon?: IconName | null }) => (icon ? <Icon name={icon} /> : null);
 
 export default function TagNavigation({ filters, onCycleTag, onClear, tagColors, onRename, tags, fixed }: {
   fixed?: FixedTag | null;
