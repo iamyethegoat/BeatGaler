@@ -542,6 +542,20 @@ describe("beat visibility", () => {
     await g.teardown();
   });
 
+  it("the selection bar makes the selected beats public after one confirmation, and offers private once they are", async () => {
+    const g = await mountGallery();
+    await g.select("g0");
+    const dock = () => document.querySelector('[role="toolbar"][aria-label="Selection"]')!;
+    expect(byText("Make private", dock())).toBeFalsy();
+    press(byText("Make public", dock()));
+    expect(g.changes).toEqual([]);
+    press(byText("Save"));
+    await flush(12);
+    expect(g.changes.map((change) => change.body)).toEqual([expect.objectContaining({ kind: "BULK_PATCH", patch: {}, sharing: { privacy: "PUBLIC" } })]);
+    expect(notice()).toContain("Made public:");
+    await g.teardown();
+  });
+
   it("visibility capability off hides beat actions, filename dots and folder visibility", async () => {
     const g = await mountGallery({ visibility: false });
     expect(dot("g5", "shared")).toBeNull();

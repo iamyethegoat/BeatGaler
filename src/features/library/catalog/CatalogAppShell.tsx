@@ -66,6 +66,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   const scope = useCatalogGalleryScope({ services, accountId, context });
   const { snapshot, interaction, playback, audio, currentBeat, actions, filters, imports } = scope;
   const { selectMode, selectedCount } = scope.selection;
+  const selecting = selectedCount > 0 || selectMode;
   const { drawer, setDrawer } = scope.editor;
   // The one seam of the phone presentation: the same scope and props, another header (src/features/phone) and, in Playbar, another player.
   const phone = usePhone();
@@ -159,10 +160,10 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
         <InboxLayer acquire={chromeScope.acquireInbox} file={chromeScope.inboxFile} pauseGallery={pauseGallery} onSaveCopy={actions.onSaveCopy}
           notices={inboxNotices} cowork={chromeScope.cowork} onCoworkAccepted={refreshShared} />
       )}
-      {packs.dock || ((selectedCount > 0 || selectMode) && !packs.onPage) && (
+      {packs.dock || (selecting && !packs.onPage) && (
         <SelectionDock compact={phone} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll}
           onSend={collections.onBulkSend} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
-          onSell={selling.onBulkSell} onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
+          onPublic={owner.visibility.onBulkPublic} onPrivate={owner.visibility.onBulkPrivate} onSell={selling.onBulkSell} onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
       )}
       {scope.rename && <TagRenameDialog {...scope.rename} />}
       <div ref={scrollerRef} className="lab-gallery-main" data-library-scroll="true" aria-busy={scope.loading}>
@@ -194,7 +195,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {owner.profile.layer}
       {owner.looks.layer}
       {moderation.layer}
-      <NearLimitNotice plan={scope.settings.plans.current} beats={snapshot.totalLibrary} lifted={Boolean(currentBeat)}
+      <NearLimitNotice plan={scope.settings.plans.current} beats={snapshot.totalLibrary} lifted={Boolean(currentBeat) || selecting}
         onUpgrade={() => scope.settings.openPlans("near_limit")} />
       <FloatingNotice notice={scope.notice} onDismiss={actions.dismissNotice} />
       <BeatTagPeekLayer peek={tagPeek.peek} />

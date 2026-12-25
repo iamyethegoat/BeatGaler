@@ -55,7 +55,7 @@ export function GalleryWindows({ services, accountId, scope, shared, owner, addB
     )}
     {addBeat.window && <AddBeatModal {...addBeat.window} key={addBeat.window.initialFile ? "drop" : "pick"} />}
     {(!settings.entry || folder.uploading) && (
-      <BulkWindow bulk={folder.bulk} state={folder.state} limits={folder.limits} lifted={Boolean(scope.currentBeat)}
+      <BulkWindow bulk={folder.bulk} state={folder.state} limits={folder.limits} lifted={Boolean(scope.currentBeat) || selectedCount > 0 || scope.selection.selectMode}
         onChooseFolder={() => void folder.chooseFolder?.()} onUpgrade={owner.upgradable ? () => settings.openPlans("folder_limit") : null} />
     )}
     {review && !drawer && (

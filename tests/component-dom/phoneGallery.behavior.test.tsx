@@ -132,7 +132,7 @@ it("barra de selección compacta: carpeta, enviar y papelera a la vista; el rest
   expect(act1.onTrash).toHaveBeenCalledTimes(1);
   tap(labelled("More", bar));
   const menu = document.querySelector<HTMLElement>('[role="dialog"] [role="menu"]')!;
-  expect([...menu.querySelectorAll("button")].map((item) => item.firstChild?.nextSibling?.textContent)).toEqual(["Select All", "Quick Pack", "Edit", "Download"]);
+  expect([...menu.querySelectorAll("button")].map((item) => item.firstChild?.nextSibling?.textContent)).toEqual(["Select All", "Edit", "Quick Pack", "Download"]);
   tap(named("Edit", menu));
   expect(act1.onEdit).toHaveBeenCalledTimes(1);
   expect(document.querySelector('[role="dialog"]')).toBeNull();

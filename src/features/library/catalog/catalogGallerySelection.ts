@@ -51,11 +51,12 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
   function applyBulkUpdate({ rating, tagsOp, privacy }: BulkChange): Promise<void> {
     const patch = rating === undefined ? {} : { rating };
     const sharing = privacy && { privacy };
+    const action = !privacy || tagsOp || rating !== undefined ? "Bulk edit" : privacy === "PUBLIC" ? "Made public" : "Made private";
     return new Promise((resolve, reject) => {
       let accepted = false;
       const onAccepted = () => { accepted = true; resolve(); };
       void interactionStore.startBulk("BULK_PATCH", patch, tagsOp, sharing, onAccepted).then((r) => {
-        const report = bulkNotice("Bulk edit", r);
+        const report = bulkNotice(action, r);
         setNotice(sharing && r.report.notExecuted > 0 && report
           ? errorNotice(report.text + " Visibility is set by the folder for beats in folders.")
           : report);

@@ -58,12 +58,12 @@ export function FolderPublicObject({ folder, handle, busy, onSave, onClose }: { 
     intro={n === 0 ? "It will show" : n === 1 ? "Its beat will be public" : `All ${n} beats will be public`} />;
 }
 
-export function MakePublicObject({ name, handle, intro, firstBeat, busy, onSave, onClose }: {
-  name: string; handle: string | null; intro: string; firstBeat?: boolean; busy: boolean; onSave: () => void; onClose: () => void;
+export function MakePublicObject({ name, handle, intro, first, busy, onSave, onClose }: {
+  name: string; handle: string | null; intro: string; /** «It's your first public beat», when it is. */ first?: string | false; busy: boolean; onSave: () => void; onClose: () => void;
 }) {
   return (
     <GlassObject size="small" title={`Make ${name} public?`} onClose={onClose}>
-      <p className="bgo-text">{intro} on <b>{handle ? profileAddress(handle) : "your public profile"}</b>.{firstBeat && " It's your first public beat, so this also opens your public profile."}</p>
+      <p className="bgo-text">{intro} on <b>{handle ? profileAddress(handle) : "your public profile"}</b>.{first && ` ${first}, so this also opens your public profile.`}</p>
       <div className="bgo-pair"><Button size={48} autoFocus onClick={onClose}>Cancel</Button><Button variant="confirm" size={48} disabled={busy} onClick={onSave}>Save</Button></div>
     </GlassObject>
   );

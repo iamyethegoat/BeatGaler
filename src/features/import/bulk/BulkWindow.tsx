@@ -12,7 +12,7 @@ const progress = (state: BulkState) => `${Math.min(state.settled + 1, state.beat
 type Shelf = "beats" | "leftOut" | "notes";
 
 export function BulkWindow({ bulk, state, limits, lifted, onChooseFolder, onUpgrade }: {
-  bulk: BulkImport; state: BulkState; limits: BulkLimits | null; /** The playbar is showing. */ lifted: boolean; onChooseFolder: () => void; onUpgrade: (() => void) | null;
+  bulk: BulkImport; state: BulkState; limits: BulkLimits | null; /** The playbar or the selection bar is showing. */ lifted: boolean; onChooseFolder: () => void; onUpgrade: (() => void) | null;
 }) {
   const [shelf, setShelf] = useState<Shelf | null>(null);
   useEffect(() => { setShelf(null); }, [state.phase]);

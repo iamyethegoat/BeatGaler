@@ -8,7 +8,7 @@ import "./comingSoon.css";
 
 export const COMING_SOON = {
   quickPacks: true,     // selection dock and card menus: Quick Pack (on with capabilities.sharing)
-  bulkDownload: true,   // selection dock and the menu of several selected cards: Download
+  bulkDownload: true,   // the menu of several selected beats: Download
   prices: true,         // beat object: the price of a beat
 };
 export type SoonFeature = keyof typeof COMING_SOON;

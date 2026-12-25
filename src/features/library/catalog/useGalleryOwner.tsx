@@ -71,6 +71,8 @@ export function useGalleryOwner({ services, accountId, scope, phone, sharedOpen 
   const visibility = useCatalogBeatVisibility({
     enabled: services.visibility === true, mutations: services.mutations, profile, requireProfile,
     rejectOffline: actions.rejectOfflineMutation, notify: actions.notify, refresh: actions.refreshAfterMutation,
+    selection: { beats: scope.selection.selectedBeats, count: scope.selection.selectedCount },
+    saveSelection: async (privacy) => scope.editor.saveWebDrawer({ kind: "bulk", change: { privacy } }),
     onSaved: useCallback((id: string, change: Pick<Beat, "visibility">) => {
       setDrawer((open) => open?.beat.id === id ? { ...open, beat: { ...open.beat, ...change } } : open);
     }, [setDrawer]),

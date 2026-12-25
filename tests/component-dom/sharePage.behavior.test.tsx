@@ -195,6 +195,8 @@ describe("visitor's page", () => {
   it("Download all saves <title>.zip with every ready MP3 in order, each tagged and counted once", async () => {
     const { downloaded, media } = await show(PACK);
     act(() => button("Download all")!.click());
+    // The zip takes as long as the machine needs: wait for it, not for a number of turns.
+    await vi.waitFor(() => expect(saved).toHaveLength(1), 10_000);
     await settle();
     expect(saved.map((file) => file.filename)).toEqual(["Dark pack.zip"]);
     expect(downloaded.mock.calls).toEqual([["b1"], ["b2"]]);

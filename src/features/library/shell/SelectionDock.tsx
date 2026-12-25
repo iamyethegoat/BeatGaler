@@ -7,12 +7,13 @@ import { PhoneMenuSheet } from "../../phone/PhoneMenuSheet";
 import type { SoonFeature } from "../../comingSoon";
 import { PACK_BEATS_MIN } from "../../sharing/sharesApi";
 
-export function SelectionDock({ count, status, compact, onSelectAll, onAddToFolder, onQuickPack, onSell, onSend, onEdit, onUpload, onTrash }: {
+export function SelectionDock({ count, status, compact, onSelectAll, onAddToFolder, onQuickPack, onPublic, onPrivate, onSell, onSend, onEdit, onUpload, onTrash }: {
   onSend?: () => void;
   /** Phone: three actions in sight and the rest under «···»; the count goes up beside the header's «Done». */ compact?: boolean;
   count: number; /** State of the selection on the server; actions need it "active". */ status: string; onSelectAll: () => void;
   /** Present where the server has folders. */ onAddToFolder?: () => void;
   /** Present where the server shares (Quick Packs); absent, the action is "Coming soon". */ onQuickPack?: () => void;
+  /** Present where the server has visibility and a selected beat would change. */ onPublic?: () => void; onPrivate?: () => void;
   /** Present where the store is on. */ onSell?: () => void; onEdit: () => void;
   /** Absent where this build has no Publisher. */ onUpload?: () => void; onTrash: () => void;
 }) {
@@ -31,7 +32,9 @@ export function SelectionDock({ count, status, compact, onSelectAll, onAddToFold
   const packSoon = onQuickPack ? undefined : "quickPacks";
   if (compact) {
     // The rest, as a sheet. «Upload to YouTube» is left out: the Publisher does not open on a phone.
-    const rest: Record<string, (() => void) | undefined> = { all: onSelectAll, sell: onSell, pack: onQuickPack, edit: onEdit };
+    const rest: Record<string, (() => void) | undefined> = {
+      all: onSelectAll, edit: onEdit, pack: onQuickPack, public: onPublic, private: onPrivate, sell: onSell,
+    };
     return <>
       <div className="bgs-dock-count">{total}</div>
       <div className="bgs-dock" data-compact="" role="toolbar" aria-label="Selection">
@@ -40,24 +43,29 @@ export function SelectionDock({ count, status, compact, onSelectAll, onAddToFold
       </div>
       {more && <PhoneMenuSheet title={`${count} selected`} onClose={() => setMore(false)} onPick={(id) => rest[id]?.()} items={[
         { id: "all", label: "Select All", icon: "select" },
-        ...(onSell ? [{ id: "sell", label: "Sell", icon: "tag" as const, disabled: off() }] : []),
-        soonUnless(!packSoon, { id: "pack", label: "Quick Pack", icon: "pack", disabled: off(PACK_BEATS_MIN) }),
         { id: "edit", label: "Edit", icon: "edit", disabled: off() },
+        soonUnless(!packSoon, { id: "pack", label: "Quick Pack", icon: "pack", disabled: off(PACK_BEATS_MIN) }),
+        ...(onPublic ? [{ id: "public", label: "Make public", icon: "globe" as const, disabled: off() }] : []),
+        ...(onPrivate ? [{ id: "private", label: "Make private", icon: "lock" as const, disabled: off() }] : []),
+        ...(onSell ? [{ id: "sell", label: "Sell", icon: "tag" as const, disabled: off() }] : []),
         soonItem("bulkDownload", { id: "download", label: "Download", icon: "download" }),
       ]} />}
     </>;
   }
+  // The order of the menus: Edit, the ways to send them, where they live and who sees them, YouTube, and removing them last, apart. Of the
+  // two visibilities only one has room here (the card menu has both).
   return (
     <div className="bgs-dock" role="toolbar" aria-label="Selection">
       {total}
       <Button className="bgs-dock-all" variant="ghost" onClick={onSelectAll}>Select All</Button>
-      {folder}
-      {onSell && action("tag", "Sell", onSell)}
-      {action("pack", "Quick Pack", onQuickPack, packSoon, PACK_BEATS_MIN)}
-      {send}
       {action("edit", "Edit", onEdit)}
+      {send}
+      {action("pack", "Quick Pack", onQuickPack, packSoon, PACK_BEATS_MIN)}
+      <hr />
+      {folder}
+      {onPublic ? action("globe", "Make public", onPublic) : onPrivate && action("lock", "Make private", onPrivate)}
+      {onSell && action("tag", "Sell", onSell)}
       {onUpload && action("youtube", "Upload to YouTube", onUpload)}
-      {action("download", "Download", undefined, "bulkDownload")}
       <hr />
       <Button className="bgs-dock-trash" variant="bare" size={36} icon="trash" disabled={idle} onClick={onTrash}>Move to Trash</Button>
     </div>
