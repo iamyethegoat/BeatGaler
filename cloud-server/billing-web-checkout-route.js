@@ -1,6 +1,6 @@
 'use strict';
 
-const { PersistentCheckoutError } = require('./billing-checkout-persistent');
+const { PersistentCheckoutError } = require('./billing-checkout-request');
 
 function checkoutError(res, error) {
   if (error instanceof PersistentCheckoutError && error.code === 'SESSION_INVALID') {

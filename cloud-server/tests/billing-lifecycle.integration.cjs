@@ -7,7 +7,8 @@ const { applyMigrations, listMigrations } = require('../postgres-migrations');
 const { createCommercialCatalog } = require('../billing-commercial-catalog');
 const { createAccessRuntime } = require('../access-runtime');
 const { createLifecycleWorker } = require('../billing-lifecycle-runtime');
-const { createDurableWebhookInbox, DurableWebhookBindingError } = require('../billing-webhook-durable');
+const { createDurableWebhookInbox } = require('../billing-webhook-durable');
+const { DurableWebhookBindingError } = require('../billing-webhook-event');
 const {
   DEFAULT_GRACE_MS,
   createBillingLifecycle,
