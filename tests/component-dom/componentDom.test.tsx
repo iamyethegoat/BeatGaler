@@ -190,6 +190,23 @@ describe("Player real DOM", () => {
     expect(onVolumeChange).toHaveBeenCalledExactlyOnceWith(0.35);
   });
 
+  it("the menu closed at once leaves nothing listening to the page's clicks", async () => {
+    const beat = makeBeat();
+    const nothing = () => undefined;
+    await render(<Player beat={beat} playing={false} progress={0} duration={180} volume={0.8} queue={[beat]} currentIndex={0}
+      showQueue={false} canShowQueue shuffleEnabled={false} repeatMode="off" onToggle={nothing} onSeek={nothing} onPrev={nothing} onNext={nothing}
+      onVolumeChange={nothing} onToggleShuffle={nothing} onCycleRepeat={nothing} onToggleQueue={nothing} onPlayQueueIndex={nothing} />);
+    const listen = vi.spyOn(window, "addEventListener");
+    const clicks = () => listen.mock.calls.filter(([type]) => type === "click").length;
+    await click(host.querySelector('button[title="More"]')!);
+    expect(document.querySelector(".bg-playbar-menu")).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(document.querySelector(".bg-playbar-menu")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(clicks()).toBe(0);
+    listen.mockRestore();
+  });
+
   it("renders Pause when the player is already playing", async () => {
     const beat = makeBeat();
     await render(

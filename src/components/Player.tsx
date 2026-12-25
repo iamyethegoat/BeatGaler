@@ -74,10 +74,11 @@ function ContextMenu({ anchor, actions, onClose }: {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("beatcard:close-menus", onClose);
-    setTimeout(() => window.addEventListener("click", onAnyClick), 10);
+    const listen = window.setTimeout(() => window.addEventListener("click", onAnyClick), 10); // not the click that opened it
     window.addEventListener("contextmenu", onAnyContext, true);
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.clearTimeout(listen);
       window.removeEventListener("beatcard:close-menus", onClose);
       window.removeEventListener("click", onAnyClick);
       window.removeEventListener("contextmenu", onAnyContext, true);
