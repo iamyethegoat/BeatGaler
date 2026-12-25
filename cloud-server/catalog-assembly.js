@@ -35,12 +35,26 @@ function coworkOperationPorts(config, catalogConfig) {
 // fileKeys: claves de archivo envueltas con el anillo del servidor; null en el worker (sin anillo: crear operaciones → 503).
 function configureCatalogServices(config, catalogConfig, fileKeys) {
   // Con Cowork, la galería mixta resuelve el plan de cada dueño que me compartió algo (sin bandera no se usa).
-  const queries = catalogQueries.buildCatalogQueries(config ? { ...config, catalogConfig, resolveAccess: accessRuntime.catalogAccess } : null);
+  const queries = catalogQueries.buildCatalogQueries(
+    config ? { ...config, catalogConfig, resolveAccess: accessRuntime.catalogAccess } : null,
+  );
   // Con BEATGALER_LOOKS_ENABLED, nada se hace público sin «Create profile» (también en el worker, que corre los lotes).
-  const commands = catalogCommands.buildCatalogCommands(config ? { ...config, catalogConfig, lookGate: require('./looks/public-gate').lookGateOf(catalogConfig) } : null);
+  const commands = catalogCommands.buildCatalogCommands(
+    config ? { ...config, catalogConfig, lookGate: require('./looks/public-gate').lookGateOf(catalogConfig) } : null,
+  );
   // La cuota usa Access (quotas.max_beats; null = sin límite comercial, con tope de uso razonable).
-  const operations = catalogOperations.buildCatalogOperations(config ? { ...config, catalogConfig, resolveAccess: accessRuntime.catalogAccess, drawers: DRAWER_SQL, fileKeys,
-    cowork: coworkOperationPorts(config, catalogConfig) } : null);
+  const operations = catalogOperations.buildCatalogOperations(
+    config
+      ? {
+          ...config,
+          catalogConfig,
+          resolveAccess: accessRuntime.catalogAccess,
+          drawers: DRAWER_SQL,
+          fileKeys,
+          cowork: coworkOperationPorts(config, catalogConfig),
+        }
+      : null,
+  );
   return { queries, commands, operations };
 }
 
@@ -49,36 +63,68 @@ function configureCatalogServices(config, catalogConfig, fileKeys) {
 // (invitar, enlace, aceptar, cerrar), las ediciones del colaborador, sus lecturas, el historial que lee (sin restaurar) y sus estrellas
 // personales, todo en la biblioteca del dueño validado.
 // resolveAccess: la cuota del plan (por defecto access-runtime.catalogAccess; las pruebas de integración inyectan la suya).
-function assembleOla6({ pool, authority, catalogConfig, fileKeys, keyring, queries, doors, social, resolveAccess = accessRuntime.catalogAccess }) {
+function assembleOla6({
+  pool,
+  authority,
+  catalogConfig,
+  fileKeys,
+  keyring,
+  queries,
+  doors,
+  social,
+  resolveAccess = accessRuntime.catalogAccess,
+}) {
   const tx = (variant) => createLibraryTx({ pool, authority, variant });
   const historyTx = catalogConfig.historyEnabled && authority ? tx('history') : null;
-  const history = historyTx ? Object.freeze({
-    ...require('./catalog/history').createHistory({ libraryTx: historyTx, catalogConfig }),
-    ...require('./catalog/history-media').createHistoryMedia({ libraryTx: historyTx, catalogConfig, cursorSigner: queries.signer, fileKeys,
-      media: require('./catalog/media') }),
-  }) : null;
+  const history = historyTx
+    ? Object.freeze({
+        ...require('./catalog/history').createHistory({ libraryTx: historyTx, catalogConfig }),
+        ...require('./catalog/history-media').createHistoryMedia({
+          libraryTx: historyTx,
+          catalogConfig,
+          cursorSigner: queries.signer,
+          fileKeys,
+          media: require('./catalog/media'),
+        }),
+      })
+    : null;
   if (!history || !coworkOn(catalogConfig) || !doors || !social || !keyring) return { history, cowork: null };
   const graph = require('./social/graph');
   const libraryTx = tx('cowork');
   const ports = { pool, libraryTx, catalogConfig, resolveAccess };
-  const grants = require('./catalog/cowork').createCowork({ ...ports, inbox: social.inbox, signer: queries.signer, graph,
-    tokens: require('./catalog/door-tokens').createDoorTokens({ keyring }) });
+  const grants = require('./catalog/cowork').createCowork({
+    ...ports,
+    inbox: social.inbox,
+    signer: queries.signer,
+    graph,
+    tokens: require('./catalog/door-tokens').createDoorTokens({ keyring }),
+  });
   const edits = require('./catalog/cowork-edits').createCoworkEdits({ ...ports, doorStore: doors.doorStore, lockUsers: graph.lockUsers });
   const reads = require('./catalog/cowork-reads').createCoworkReads({ ...ports, cursorSigner: queries.signer });
   // Decisiones del propietario (2026-12-19): el colaborador ve el historial del beat (lo restaura por cowork.edits) y pone sus propias estrellas.
-  const guestHistory = require('./catalog/history-media').createHistoryMedia({ libraryTx: historyTx, catalogConfig, cursorSigner: queries.signer, fileKeys,
-    media: require('./catalog/media'), guest: { pool, resolveAccess } });
+  const guestHistory = require('./catalog/history-media').createHistoryMedia({
+    libraryTx: historyTx,
+    catalogConfig,
+    cursorSigner: queries.signer,
+    fileKeys,
+    media: require('./catalog/media'),
+    guest: { pool, resolveAccess },
+  });
   const ratings = require('./catalog/cowork-ratings').createCoworkRatings(ports);
   return { history, cowork: grants && reads ? Object.freeze({ grants, edits, reads, history: guestHistory, ratings }) : null };
 }
 
 function configurePurge(config, gateway, journalDir) {
   // El journal externo es obligatorio para cualquier borrado físico.
-  return catalogPurge.buildCatalogPurge(config ? {
-    ...config,
-    gateway,
-    journal: journalDir ? createFileDeletionJournal({ dir: journalDir }) : null,
-  } : null);
+  return catalogPurge.buildCatalogPurge(
+    config
+      ? {
+          ...config,
+          gateway,
+          journal: journalDir ? createFileDeletionJournal({ dir: journalDir }) : null,
+        }
+      : null,
+  );
 }
 
 // Perfiles, carpetas, galería pública y denuncias. Solo existen con las puertas (BEATGALER_DOORS_ENABLED): sin ellas,
@@ -90,11 +136,20 @@ function assemblePublicSide({ pool, authority, doors, queries, lookGate = null, 
   const tx = (variant, options) => createLibraryTx({ pool, authority, variant, ...options });
   const reader = tx('public', { readDeadlineMs: API_TIMEOUT_MS });
   const handles = { resolveHandle };
-  const gallery = createPublicGallery({ pool, libraryTx: reader, sharedMedia: doors.sharedMedia, cursorSigner: queries.signer, looks, planTagOf, store });
+  const gallery = createPublicGallery({
+    pool,
+    libraryTx: reader,
+    sharedMedia: doors.sharedMedia,
+    cursorSigner: queries.signer,
+    looks,
+    planTagOf,
+    store,
+  });
   return Object.freeze({
     profiles: createProfiles({ libraryTx: tx('profiles'), doorStore: { insertDoorInTx } }),
     folders: createFolders({ libraryTx: tx('folders'), lookGate }),
-    gallery, sessions: doors.sharePublic?.sessionsFor(gallery.visitorDoor),
+    gallery,
+    sessions: doors.sharePublic?.sessionsFor(gallery.visitorDoor),
     moderation: createModeration({ pool, libraryTx: reader, profiles: handles, doorStore: doors.doorStore }),
   });
 }
@@ -111,7 +166,10 @@ function membershipMonitorOperator({ pool, log }) {
       try {
         signal?.throwIfAborted();
         return await createDrawerOperator({ pool, master: session.port, log }).monitorOnce();
-      } finally { signal?.removeEventListener('abort', close); await close(); }
+      } finally {
+        signal?.removeEventListener('abort', close);
+        await close();
+      }
     },
   });
 }
@@ -157,68 +215,196 @@ async function assembleServerCatalog({ ctx, env, onGatewayConfigured, keyring = 
 
   // Direct B: apagado por defecto. En producción exige el dictamen G2 o riesgo aceptado.
   if (directFlag && catalogConfig.production && !catalogConfig.g2Approved && !reusedBotRiskAccepted) {
-    throw new Error('STOP-GATE: BEATGALER_CATALOG_DIRECT_ENABLED=true in production requires proven G2 or owner-accepted unrotated-bot risk; refusing to start.');
+    throw new Error(
+      'STOP-GATE: BEATGALER_CATALOG_DIRECT_ENABLED=true in production requires proven G2 or owner-accepted unrotated-bot risk; refusing to start.',
+    );
   }
   // Los arriendos de bots de los cajones (solo con Direct B; sin ellos, sesiones, tickets y MAIN responden 503 DRAWERS_NOT_READY).
   const drawers = directFlag && authority ? createDrawers({ pool, log: console.warn }) : null;
   // El gateway solo comprueba el mensaje publicado por el navegador.
-  const prefixPacks = catalogPrefixPacks.buildPrefixPacks(authority ? {
-    pool, authority, gateway: mediaGateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, log: console.warn,
-  } : null);
+  const prefixPacks = catalogPrefixPacks.buildPrefixPacks(
+    authority
+      ? {
+          pool,
+          authority,
+          gateway: mediaGateway,
+          drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket },
+          fileKeys,
+          log: console.warn,
+        }
+      : null,
+  );
   const publisherPresets = catalogPublisherPresets.buildPublisherPresets(authority ? { pool, authority } : null);
-  const publishPermits = catalogPublishPermits.buildPublishPermits(authority ? { pool, authority, resolveAccess: accessRuntime.catalogAccess } : null);
+  const publishPermits = catalogPublishPermits.buildPublishPermits(
+    authority ? { pool, authority, resolveAccess: accessRuntime.catalogAccess } : null,
+  );
   // La sesión del bot y el vínculo con la clave temporal del navegador: los mismos para dueños (TRANSPORT) y visitantes (VISITOR).
   const sessionSource = ({ botId, sessionId }) => getCatalogTelegramTransport().catalogDirectSession({ botId, sessionId });
   const bindBuilder = (session, metadata) => require('./productive-temp-auth-boundary').transformSession(session, metadata);
-  const direct = catalogDirect.buildCatalogDirect(drawers && operations ? {
-    pool, authority, operations, drawers, resolveProjectAccess: accessRuntime.projectAccess, sessionSource, bindBuilder, log: console.warn,
-  } : null);
+  const direct = catalogDirect.buildCatalogDirect(
+    drawers && operations
+      ? {
+          pool,
+          authority,
+          operations,
+          drawers,
+          resolveProjectAccess: accessRuntime.projectAccess,
+          sessionSource,
+          bindBuilder,
+          log: console.warn,
+        }
+      : null,
+  );
   // Los visitantes sin cuenta de un pack o enlace arriendan bots VISITOR (solo leen los cajones); solo con puertas y Direct B.
-  const visitorDirect = catalogConfig.doorsEnabled && drawers
-    ? createVisitorDirect({ drawers: createDrawers({ pool, principal: 'VISITOR', log: console.warn }), sessionSource, bindBuilder, log: console.warn })
-    : null;
+  const visitorDirect =
+    catalogConfig.doorsEnabled && drawers
+      ? createVisitorDirect({
+          drawers: createDrawers({ pool, principal: 'VISITOR', log: console.warn }),
+          sessionSource,
+          bindBuilder,
+          log: console.warn,
+        })
+      : null;
   // Puertas de acceso compartido y packs y enlaces: solo con BEATGALER_DOORS_ENABLED; si no, null y sus rutas responden 404.
   const doors = require('./catalog/shared-media').buildDoors({
-    catalogConfig, enabled: catalogConfig.doorsEnabled, pool, authority, fileKeys, keyring, resolveAccess: accessRuntime.catalogAccess, visitorDirect, ownerNameOf, log: console.warn,
+    catalogConfig,
+    enabled: catalogConfig.doorsEnabled,
+    pool,
+    authority,
+    fileKeys,
+    keyring,
+    resolveAccess: accessRuntime.catalogAccess,
+    visitorDirect,
+    ownerNameOf,
+    log: console.warn,
   });
-  // Amigos, Inbox, Send to friend (con las puertas) y copias guardadas (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null: /social/v1 y POST /copies responden 404.
-  // El catálogo no importa social/: guardar una copia recibe aquí el Inbox para avisar al autor.
-  const social = catalogConfig.socialEnabled && authority ? require('./social/routes').buildSocial({ pool, profiles: require('./catalog/social-profiles'), ...(doors?.doorStore && { doorStore: doors.doorStore }) }) : null;
-  const copies = social ? require('./catalog/saved-copies').createSavedCopies({ pool, authority, catalogConfig, fileKeys, resolveAccess: accessRuntime.catalogAccess, inbox: social.inbox }) : null;
+  // Amigos, Inbox, Send to friend (con las puertas) y copias guardadas (BEATGALER_SOCIAL_ENABLED, que exige las puertas); si no, null: /social/v1 y
+  // POST /copies responden 404. El catálogo no importa social/: guardar una copia recibe aquí el Inbox para avisar al autor.
+  const social =
+    catalogConfig.socialEnabled && authority
+      ? require('./social/routes').buildSocial({
+          pool,
+          profiles: require('./catalog/social-profiles'),
+          ...(doors?.doorStore && { doorStore: doors.doorStore }),
+        })
+      : null;
+  const copies = social
+    ? require('./catalog/saved-copies').createSavedCopies({
+        pool,
+        authority,
+        catalogConfig,
+        fileKeys,
+        resolveAccess: accessRuntime.catalogAccess,
+        inbox: social.inbox,
+      })
+    : null;
   const stopInboxSweep = social
-    ? require('./social/inbox-sweep').startInboxSweep({ inbox: social.inbox, log: (event, fields) => console.warn(`[social] ${event} ${JSON.stringify(fields)}`) })
+    ? require('./social/inbox-sweep').startInboxSweep({
+        inbox: social.inbox,
+        log: (event, fields) => console.warn(`[social] ${event} ${JSON.stringify(fields)}`),
+      })
     : null;
   // La foto de perfil por capas (BEATGALER_LOOKS_ENABLED, con PostgreSQL); si no, null y /looks/v1 responde 404. Con el Inbox
   // avisa de las piezas desbloqueadas (0113); sin él, la pantalla de desbloqueo de la Web basta.
-  const looks = catalogConfig.looksEnabled && authority
-    ? require('./looks/routes').buildLooks({ pool, store: require('./auth-durable-abuse-controls').createDurableRateLimitStore(pool), inbox: social ? social.inbox : null })
-    : null;
+  const looks =
+    catalogConfig.looksEnabled && authority
+      ? require('./looks/routes').buildLooks({
+          pool,
+          store: require('./auth-durable-abuse-controls').createDurableRateLimitStore(pool),
+          inbox: social ? social.inbox : null,
+        })
+      : null;
   // El lado público: la foto del dueño en su página y, con la bandera, nada público sin «Create profile».
-  const publicSide = assemblePublicSide({ pool, authority, doors, queries, lookGate: looks ? require('./looks/public-gate').lookGateOf(catalogConfig) : null,
-    looks: looks ? Object.freeze({ looksInTx: require('./looks/looks').looksInTx, hasInTx: require('./looks/public-gate').hasLookProfileInTx }) : null,
-    planTagOf: (userId) => accessRuntime.publicPlanTag(pool, userId), store: Boolean(catalogConfig.storeEnabled && authority) });
+  const publicSide = assemblePublicSide({
+    pool,
+    authority,
+    doors,
+    queries,
+    lookGate: looks ? require('./looks/public-gate').lookGateOf(catalogConfig) : null,
+    looks: looks
+      ? Object.freeze({ looksInTx: require('./looks/looks').looksInTx, hasInTx: require('./looks/public-gate').hasLookProfileInTx })
+      : null,
+    planTagOf: (userId) => accessRuntime.publicPlanTag(pool, userId),
+    store: Boolean(catalogConfig.storeEnabled && authority),
+  });
   // La tienda de beats (BEATGALER_STORE_ENABLED, con las puertas); si no, null y sus rutas responden 404.
-  const store = catalogConfig.storeEnabled && authority && doors
-    ? require('./store').buildStoreServices({ pool, authority, keyring, fileKeys, env, webOrigin: require('./billing-web-checkout-runtime').callbackOrigin(env),
-      sharePublic: doors.sharePublic ?? null, inbox: social ? social.inbox : null, sendMail, log: console.warn })
-    : null;
+  const store =
+    catalogConfig.storeEnabled && authority && doors
+      ? require('./store').buildStoreServices({
+          pool,
+          authority,
+          keyring,
+          fileKeys,
+          env,
+          webOrigin: require('./billing-web-checkout-runtime').callbackOrigin(env),
+          sharePublic: doors.sharePublic ?? null,
+          inbox: social ? social.inbox : null,
+          sendMail,
+          log: console.warn,
+        })
+      : null;
   const { history, cowork } = assembleOla6({ pool, authority, catalogConfig, fileKeys, keyring, queries, doors, social });
   // La pertenencia de los bots a los cajones la mantiene el monitor (MASTER, fuera de toda petición); el Cloud solo lee SQL.
   const monitorLog = (event, fields) => console.warn(`[catalog] ${event} ${JSON.stringify(fields)}`);
   const stopMembershipMonitor = drawers
-    ? require('./drawer-operator').startMembershipMonitor({ operator: membershipMonitorOperator({ pool, log: monitorLog }), log: monitorLog })
+    ? require('./drawer-operator').startMembershipMonitor({
+        operator: membershipMonitorOperator({ pool, log: monitorLog }),
+        log: monitorLog,
+      })
     : null;
 
   // Precalentamiento en segundo plano, sin bloquear el arranque ni /readyz. Después, los bots VISITOR (con la misma bandera; 0
   // apaga los dos), para que ningún visitante pague el login del bot.
   if (direct && maxBots > 0) {
     const timer = setTimeout(() => {
-      direct.prewarm({ maxBots }).catch(() => {}).then(() => visitorDirect?.prewarm()).catch(() => {});
+      direct
+        .prewarm({ maxBots })
+        .catch(() => {})
+        .then(() => visitorDirect?.prewarm())
+        .catch(() => {});
     }, 3000);
     if (typeof timer.unref === 'function') timer.unref();
   }
-  console.log(`[catalog] native=${authority ? 'enabled' : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'} social=${social ? 'on' : 'off'} history=${history ? 'on' : 'off'} cowork=${cowork ? 'on' : 'off'} looks=${looks ? 'on' : 'off'}${store ? ` store=${store.paymentsConfigured ? 'on' : 'no-payments'}` : ''}`);
-  return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, publicSide, social, copies, history, cowork, stopMembershipMonitor, stopInboxSweep, looks, store };
+  const on = (service) => (service ? 'on' : 'off');
+  const mounted = [
+    `native=${authority ? 'enabled' : 'not-mounted'}`,
+    `cursor-keys=${queries ? queries.keySource : 'n/a'}`,
+    `gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'}`,
+    `journal=${journalDir ? 'file' : 'none'}`,
+    `drawers=${on(drawers)}`,
+    `doors=${on(doors)}`,
+    `share=${on(doors?.sharePublic)}`,
+    `social=${on(social)}`,
+    `history=${on(history)}`,
+    `cowork=${on(cowork)}`,
+    `looks=${on(looks)}`,
+    ...(store ? [`store=${store.paymentsConfigured ? 'on' : 'no-payments'}`] : []),
+  ];
+  console.log(`[catalog] ${mounted.join(' ')}`);
+  return {
+    authority,
+    queries,
+    commands,
+    operations,
+    playback,
+    media,
+    purge,
+    prefixPacks,
+    publisherPresets,
+    publishPermits,
+    direct,
+    drawers,
+    doors,
+    publicSide,
+    social,
+    copies,
+    history,
+    cowork,
+    stopMembershipMonitor,
+    stopInboxSweep,
+    looks,
+    store,
+  };
 }
 
 // The worker never migrates, never reads or decrypts accounts. catalog-worker.js checks the authority, the exact
@@ -235,7 +421,12 @@ async function assembleWorkerCatalog({ ctx, env }) {
   const purge = configurePurge(config, mediaGateway, catalogConfig.journalDir);
   const { createCatalogWorker } = require('./catalog/worker');
   const worker = createCatalogWorker({
-    pool, operations, queries, commands, transport: mediaGateway, purge,
+    pool,
+    operations,
+    queries,
+    commands,
+    transport: mediaGateway,
+    purge,
     log: (...args) => console.warn(...args),
     options: { pollMs: catalogConfig.workerPollMs },
   });
