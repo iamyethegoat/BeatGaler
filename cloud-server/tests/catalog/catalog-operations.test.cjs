@@ -5,12 +5,13 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const ops = require('../../catalog/operations.js');
 const { cipherSizeOf } = require('../../catalog/file-keys.js');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de commit', async (t) => {
   const cases = [
-    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: '3b91e6340d2f3c64ca03c7998e5282cd746657ff7ae9b3908640e010e26b7d06' },
-    { kind: 'REPLACE', metadata: { rating: 5 }, version: '2', golden: '942f01565abe0befaa900223a35b01b30c49e18e95adee345a3489e0b99e5f05' },
-    { kind: 'REPLACE', metadata: null, version: '2', golden: 'b1317950beb2b17c908c971326b4c79cce3c6c69735372eadb46a4a04fff5c28' },
+    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: '0d1835dea7abeba7948242262f3a268fc6f86c18844b3d69101f5d2487f1c919' },
+    { kind: 'REPLACE', metadata: { rating: 5 }, version: '2', golden: 'bfd69b1370b2bdb36ecba02aacc4e0eea6f2cef21cdab0197bdf070402582b30' },
+    { kind: 'REPLACE', metadata: null, version: '2', golden: '10a6d79d8a8214a0372735d1dd6419caacb201c82f56b4056e223ddf0204fecf' },
   ];
   for (const { kind, metadata, version, golden } of cases) {
     await t.test(`${kind} ${JSON.stringify(metadata)}`, async () => {
@@ -30,7 +31,8 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
         [/RETURNING revision::text/, [{ revision: '8' }]],
         [/max\(event_seq\)/, [{ seq: '2' }]],
       ];
-      const client = { async query(sql, args = []) {
+      const client = { async query(text, args = []) {
+        const sql = plainSql(text);
         trace.push([sql, args]);
         if (sql.startsWith("UPDATE catalog_transfer_operations SET status = 'COMMITTED'")) {
           operation.status = 'COMMITTED';
@@ -163,7 +165,8 @@ function fakeJobFailure({ attempts = 8, status = 'RUNNING', kind = 'OPERATION_ST
   };
   let pending;
   const client = {
-    async query(sql, params) {
+    async query(text, params) {
+      const sql = plainSql(text);
       if (sql === 'BEGIN') { pending = structuredClone(stored); return { rows: [] }; }
       assert.ok(pending, 'las consultas de fallo se ejecutan dentro de la misma transacción');
       if (sql === 'COMMIT') { stored = pending; pending = null; return { rows: [] }; }
@@ -280,13 +283,15 @@ function coworkLab({ open = true, operation = {}, parts = [{}], rows = [], confi
     [/RETURNING revision::text/, [{ revision: '8' }]],
     [/max\(event_seq\)/, [{ seq: '2' }]],
   ];
-  const client = { async query(sql, args = []) {
+  const client = { async query(text, args = []) {
+    const sql = plainSql(text);
     trace.push([sql, args]);
     const status = /^UPDATE catalog_transfer_operations SET status = '([A-Z]+)'/.exec(sql);
     if (status) { op.status = status[1]; if (status[1] === 'COMMITTED') op.result_json = args[2]; return { rows: [{ operation_id: op.operation_id }] }; }
     return { rows: table.find(([pattern]) => pattern.test(sql))?.[1] ?? [] };
   }, release() {} };
-  const pool = { connect: async () => client, async query(sql) {
+  const pool = { connect: async () => client, async query(text) {
+    const sql = plainSql(text);
     if (/FROM catalog_cowork WHERE grant_id/.test(sql)) return { rows: [{ user_id: 'owner' }] };
     if (/FROM catalog_cowork_operations/.test(sql)) return { rows: [{ beat_id: 'b1', grant_version: '2' }] };
     return { rows: [] };

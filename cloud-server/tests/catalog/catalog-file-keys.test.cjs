@@ -8,6 +8,7 @@ const fk = require('../../catalog/file-keys.js');
 const ops = require('../../catalog/operations.js');
 const { validateSlot } = require('../../catalog/media.js');
 const { testKeyring, testFileKeys, TEST_KEK } = require('../helpers/catalog-file-keys.cjs');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 const KEY_ID = '0b8f7e1c-2d3a-4b5c-8d6e-7f8091a2b3c4';
 const OWNER = 'u-owner';
@@ -120,7 +121,8 @@ test('sentencias de claves: el error no lleva texto de PostgreSQL; 23505 → KEY
 // Doble de cliente para createOperation: responde lo mínimo y guarda cada sentencia con sus parámetros.
 function fakeCreate({ replayHash = null } = {}) {
   const trace = [];
-  const client = { async query(sql, params = []) {
+  const client = { async query(text, params = []) {
+    const sql = plainSql(text);
     trace.push([sql, params]);
     if (/idempotency_key = \$2/.test(sql)) return { rows: replayHash ? [{ operation_id: 'top-1', request_hash: replayHash }] : [] };
     if (/active_count::int AS a/.test(sql)) return { rows: [{ a: 0, t: 0, p: 0, n: 0, copies: 0 }] };

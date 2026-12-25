@@ -7,12 +7,13 @@ const commands = require('../../catalog/commands.js');
 const authority = require('../../catalog/authority.js');
 const { beatRowsFromDoc, patchBeatDto } = require('../../catalog/beat-projection');
 const { createCoworkEdits } = require('../../catalog/cowork-edits');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 function fakePool({ lib = null, onQuery = null } = {}) {
   const statements = [];
   const client = {
     async query(sql, params) {
-      const text = String(sql); statements.push({ sql: text, params: params || [] });
+      const text = plainSql(sql); statements.push({ sql: text, params: params || [] });
       const custom = onQuery && onQuery(text, params);
       if (custom) return custom;
       if (/FROM control_plane_flush_quarantine/.test(text)) return { rows: [] };
@@ -188,8 +189,8 @@ test('PATCH conserva la forma y el orden del beat en la respuesta', async (t) =>
 
 test('PATCH conserva escrituras y orden de facetas cuando cambian o se conservan los tags', async (t) => {
   const cases = [
-    { patch: { rating: 5 }, tags: ['trap'], golden: '844f9979126002bca14ab665015ccb61733892a9e87326378710e7fe46afeb90' },
-    { patch: { rating: 5, tags: ['dark', 'trap'] }, tags: ['dark', 'trap'], golden: 'c9ceba85514714d80ee8a8905ef966b77af01226017a411c8f34da70b9747544' },
+    { patch: { rating: 5 }, tags: ['trap'], golden: '4b5cad541e6418317f606e87989af371a0b83ca1013e937d621112a96abb6a98' },
+    { patch: { rating: 5, tags: ['dark', 'trap'] }, tags: ['dark', 'trap'], golden: '9bec195bc1b83d6340f88d21267a76148fd9b35e179c88cc89f705544cb20bf4' },
   ];
   for (const { patch, tags, golden } of cases) {
     await t.test(JSON.stringify(patch), async () => {

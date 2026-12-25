@@ -7,6 +7,7 @@ const express = require('express');
 const { createCatalogRouter } = require('../../catalog/routes.js');
 const { CatalogQueryError } = require('../../catalog/cursor.js');
 const { createCatalogDirect, SESSION_PROTOCOL } = require('../../catalog/direct.js');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 function listen(router) { const app = express(); app.use(express.json()); app.use(router); return new Promise((resolve) => { const server = http.createServer(app); server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })); }); }
 function raw(port, method, p, { headers = {}, body = null } = {}) {
@@ -219,7 +220,8 @@ test('S8 colaborador: ticket, informe y recibo con su arriendo y su bot sobre la
   const h = { userId: 'guest', grantId: 'g', webSessionHash: HASH, sessionId: SID, era: 'e', epoch: '1', operationId: 'top-1', partKey: 'm' };
   const part = { delegated: true, role: 'PROJECT', op_status: 'PREPARED', dispatch_state: 'PENDING', sender_id: 'UNBOUND', chat_id: '-1001', declared_size: '100', plain_size: '84' };
   const seen = { leases: [], project: [], jobs: [], receipts: [], sql: [] }; let cap = null;
-  const client = { async query(sql, args = []) {
+  const client = { async query(text, args = []) {
+    const sql = plainSql(text);
     seen.sql.push(sql);
     if (sql.includes('FROM catalog_operation_parts')) { assert.equal(args[0], 'owner'); return { rows: [part] }; }
     if (sql.startsWith('SELECT coalesce')) return { rows: [{ n: 1 }] };

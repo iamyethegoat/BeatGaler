@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const queries = require('../../catalog/queries.js');
 const authority = require('../../catalog/authority.js');
 const gallery = require('../../catalog/cowork-gallery.js');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const ON = Object.freeze({ historyEnabled: true, coworkEnabled: true });
@@ -22,7 +23,7 @@ function fakePool({ owners = [], rows = [], sharedCount = '0' } = {}) {
   const statements = [];
   const client = {
     async query(sql, params) {
-      const text = String(sql); statements.push({ sql: text, params: params || [] });
+      const text = plainSql(sql); statements.push({ sql: text, params: params || [] });
       if (/FROM control_plane_flush_quarantine WHERE user_id = \$1/.test(text)) return { rows: [] };
       if (/FROM catalog_libraries l WHERE/.test(text)) return { rows: [LIB] };
       if (/FROM catalog_native_activation/.test(text)) return { rows: [{ environment_id: 'lab', run_id: 'r', transport_bot_ids: '["Bot20"]', direct_token_exposure: 'FRESH_BOTS', activated_at: new Date() }] };

@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const queries = require('../../catalog/queries.js');
 const authority = require('../../catalog/authority.js');
 const { itemDto } = require('../../catalog/beat-projection');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const LIB = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '1', revision: '5', active_generation_id: 'native-g',
@@ -17,7 +18,7 @@ function fakePool({ lib = LIB, rows = [], count = '3', onQuery = null } = {}) {
   const statements = [];
   const client = {
     async query(sql, params) {
-      const text = String(sql); statements.push({ sql: text, params: params || [] });
+      const text = plainSql(sql); statements.push({ sql: text, params: params || [] });
       const custom = onQuery && onQuery(text, params);
       if (custom) return custom;
       if (/FROM control_plane_flush_quarantine/.test(text)) return { rows: [] };
