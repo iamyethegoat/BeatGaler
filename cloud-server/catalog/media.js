@@ -11,7 +11,7 @@
 // Solo SQL + desenvolver la clave.
 
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
-const { requireMatch } = require('./inputs');
+const { HASH_RE, requireMatch } = require('./inputs');
 const { createLibraryTx } = require('./library-tx');
 const { loadFileKey, cipherSizeOf, keyMissing, noKeyring } = require('./file-keys');
 
@@ -219,7 +219,7 @@ function createCatalogMedia({ pool = null, authority = null, fileKeys = null, ac
   async function confirmBytes({ userId, fileId, partIndex, sha256, size } = {}) {
     requireMatch(fileId, FILE_ID_RE, 'FILE_ID');
     if (!Number.isSafeInteger(partIndex) || partIndex < 0) throw inputInvalid('PART_INDEX');
-    if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) throw inputInvalid('SHA256');
+    requireMatch(sha256, HASH_RE, 'SHA256');
     if (!Number.isSafeInteger(size) || size <= 0) throw inputInvalid('SIZE');
     const row = await libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
       const found =

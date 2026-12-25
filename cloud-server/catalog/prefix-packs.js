@@ -15,7 +15,7 @@
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
 const { CatalogQueryError } = require('./cursor');
-const { requireMatch } = require('./inputs');
+const { HASH_RE, requireMatch } = require('./inputs');
 const { createLibraryTx } = require('./library-tx');
 const { packCaptionFor } = require('./transport-gateway');
 const fileKeysMod = require('./file-keys');
@@ -25,7 +25,6 @@ const MAIN_REBUILD_THRESHOLD = 5; // decisión del propietario: reconstruir con 
 const MAIN_BUILD_TTL_MS = 10 * 60_000; // una construcción STAGED más antigua se da por abandonada
 const MAX_ENTRIES = 20_000;
 const PACK_ID_RE = /^pk-[A-Za-z0-9_-]{8,60}$/;
-const SHA_RE = /^[0-9a-f]{64}$/;
 const FILE_ID_RE = /^[A-Za-z0-9._:-]{1,120}$/;
 const MP3_SQL = "(lower(coalesce(fv.mime, '')) IN ('audio/mpeg', 'audio/mp3') OR lower(coalesce(fv.filename, '')) LIKE '%.mp3')";
 
@@ -215,7 +214,7 @@ function createPrefixPacks({
     for (const e of sorted) {
       if (!e || typeof e !== 'object' || typeof e.fileId !== 'string' || !FILE_ID_RE.test(e.fileId) || seen.has(e.fileId))
         throw inputInvalid('ENTRY_FILE');
-      if (!SHA_RE.test(String(e.fileSha256)) || !SHA_RE.test(String(e.prefixSha256))) throw inputInvalid('ENTRY_HASH');
+      if (!HASH_RE.test(String(e.fileSha256)) || !HASH_RE.test(String(e.prefixSha256))) throw inputInvalid('ENTRY_HASH');
       if (
         !Number.isSafeInteger(e.fileSize) ||
         e.fileSize <= 0 ||
@@ -253,7 +252,7 @@ function createPrefixPacks({
     requireMatch(packId, PACK_ID_RE, 'PACK_ID');
     if (!/^[0-9]{1,18}$/.test(String(baseVersion))) throw inputInvalid('BASE_VERSION');
     if (!Number.isSafeInteger(plainSize) || plainSize <= 0) throw inputInvalid('PLAIN_SIZE');
-    if (!Number.isSafeInteger(sizeBytes) || !SHA_RE.test(String(sha256))) throw inputInvalid('DOCUMENT');
+    if (!Number.isSafeInteger(sizeBytes) || !HASH_RE.test(String(sha256))) throw inputInvalid('DOCUMENT');
     if (sizeBytes !== fileKeysMod.cipherSizeOf(plainSize)) throw inputInvalid('CIPHER_SIZE');
     if (!fileKeysMod.isKeyId(keyId)) throw inputInvalid('KEY_ID');
     const raw = fileKeysMod.decodeRawKey(key);

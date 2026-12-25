@@ -12,7 +12,7 @@
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
 const { CatalogQueryError, inputInvalid } = require('./cursor');
-const { HASH_RE, requireMatch } = require('./inputs');
+const { HASH_RE, isText, requireMatch } = require('./inputs');
 const { sharedTx } = require('./library-tx');
 
 const LEASE_LOCK_KEY = 0x42474458;
@@ -276,8 +276,7 @@ function createDrawers({
     const uid = checkOwner({ userId, webSessionHash });
     if (visitor ? typeof doorId !== 'string' || !DOOR_RE.test(doorId) : doorId !== null) throw inputInvalid('DOOR_ID');
     if (visitor ? typeof originHash !== 'string' || !HASH_RE.test(originHash) : originHash !== null) throw inputInvalid('ORIGIN');
-    if (preferBotId !== null && (typeof preferBotId !== 'string' || !preferBotId || preferBotId.length > BOT_ID_MAX))
-      throw inputInvalid('PREFER_BOT');
+    if (preferBotId !== null && !isText(preferBotId, BOT_ID_MAX)) throw inputInvalid('PREFER_BOT');
     if (
       !Array.isArray(warmBotIds) ||
       warmBotIds.length > PREWARM_MAX ||
@@ -426,7 +425,7 @@ function createDrawers({
   // Un bot de este papel en flood (el quórum de informes lo decide quien llama): deja de ser elegible hasta now() + la espera (tope
   // VISITOR_FLOOD_MAX_MS) y sus arriendos reciben relevo al renovar. Nunca acorta una espera ya puesta.
   async function markFlood({ botId, retryAfterMs } = {}) {
-    if (typeof botId !== 'string' || !botId || botId.length > BOT_ID_MAX) throw inputInvalid('BOT_ID');
+    if (!isText(botId, BOT_ID_MAX)) throw inputInvalid('BOT_ID');
     if (!Number.isFinite(retryAfterMs) || retryAfterMs <= 0) throw inputInvalid('RETRY_AFTER');
     const ms = Math.min(Math.ceil(retryAfterMs), VISITOR_FLOOD_MAX_MS);
     const r = await tx((client) =>
