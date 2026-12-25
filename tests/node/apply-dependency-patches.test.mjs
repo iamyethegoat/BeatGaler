@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const script = fileURLToPath(new URL('../scripts/apply-dependency-patches.mjs', import.meta.url));
+const script = fileURLToPath(new URL('../../scripts/apply-dependency-patches.mjs', import.meta.url));
 
 test('production-only install omits the build-time patch tool', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'beatgaler-prod-patches-'));

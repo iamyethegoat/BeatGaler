@@ -1,8 +1,8 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { assessTempStorage } from '../scripts/v1-temp-storage-check.mjs';
+import { assessTempStorage } from '../../scripts/v1-temp-storage-check.mjs';
 
 const reader = ({ free = 5000n, entries = [] } = {}) => ({
   lstatSync: () => ({ isDirectory: () => true }),
@@ -34,7 +34,7 @@ test('temp storage probe rejects symlink directory', () => {
 });
 
 test('CLI failure does not print a configured path', () => {
-  const script = fileURLToPath(new URL('../scripts/v1-temp-storage-check.mjs', import.meta.url));
+  const script = fileURLToPath(new URL('../../scripts/v1-temp-storage-check.mjs', import.meta.url));
   const result = spawnSync(process.execPath, [script], { encoding: 'utf8', env: {
     ...process.env, BEATGALER_PROJECT_UPLOAD_TEMP_DIR: '/missing/private-marker',
     BEATGALER_PROJECT_UPLOAD_TEMP_BUDGET_BYTES: '1000',

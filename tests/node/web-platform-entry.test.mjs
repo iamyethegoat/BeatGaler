@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { onTestFinished, test } from 'vitest';
 import { JSDOM } from "jsdom";
 import { createServer } from "vite";
 
 for (const hasTauri of [false, true]) {
-  test(`Web entry stays Web ${hasTauri ? "with" : "without"} Tauri globals`, async (context) => {
+  test(`Web entry stays Web ${hasTauri ? "with" : "without"} Tauri globals`, async () => {
     const { window } = new JSDOM('<div id="root"></div>', { url: "https://beatgaler.test/" });
     window.fetch = () => { throw new Error("Unexpected network request in entry test"); };
     if (hasTauri) window.__TAURI_INTERNALS__ = {};
     globalThis.window = window;
     globalThis.document = window.document;
-    context.after(() => {
+    onTestFinished(() => {
       window.close();
       delete globalThis.window;
       delete globalThis.document;

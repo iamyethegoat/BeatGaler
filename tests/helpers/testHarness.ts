@@ -1,3 +1,5 @@
+import { describe, it } from "vitest";
+
 export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -25,31 +27,5 @@ export function throws(fn: () => unknown, message: string): void {
 }
 
 export function runSuite(name: string, cases: Array<[string, () => void]>): void {
-  let passed = 0;
-  for (const [caseName, fn] of cases) {
-    try {
-      fn();
-      passed += 1;
-      console.log(`  PASS ${caseName}`);
-    } catch (error) {
-      console.error(`  FAIL ${caseName}`);
-      throw error;
-    }
-  }
-  console.log(`PASS ${name}: ${passed}/${cases.length}`);
-}
-
-export async function runAsyncSuite(name: string, cases: Array<[string, () => Promise<void>]>): Promise<void> {
-  let passed = 0;
-  for (const [caseName, fn] of cases) {
-    try {
-      await fn();
-      passed += 1;
-      console.log(`  PASS ${caseName}`);
-    } catch (error) {
-      console.error(`  FAIL ${caseName}`);
-      throw error;
-    }
-  }
-  console.log(`PASS ${name}: ${passed}/${cases.length}`);
+  describe(name, () => { for (const [caseName, fn] of cases) it(caseName, fn); });
 }

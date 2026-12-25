@@ -1,6 +1,6 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { assessProductionEnv, assessStatic } from '../scripts/v1-deploy-preflight.mjs';
+import { assessProductionEnv, assessStatic } from '../../scripts/v1-deploy-preflight.mjs';
 
 const production = {
   NODE_ENV: 'production', BEATGALER_DEPLOYMENT_ENV: 'production',

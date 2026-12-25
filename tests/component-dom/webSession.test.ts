@@ -230,6 +230,13 @@ describe("Web session kept only by its cookie", () => {
     expect([localStorage.getItem(WEB_SESSION_MARKER_KEY), getBeatGalerAuthToken()]).toEqual(["1", "browser-cookie-session"]);
   });
 
+  it("two parts of the page restoring at once share one request", async () => {
+    localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
+    const sent = sessionServer(() => new Response(JSON.stringify({ user: kept, csrf_token: "c" })));
+    await expect(Promise.all([restoreBeatGalerSession(), restoreBeatGalerSession()])).resolves.toEqual([kept, kept]);
+    expect(sent.map(([route]) => route)).toEqual(["/auth/session"]);
+  });
+
   it("with its marker the browser keeps its own installation and does not ask for another", async () => {
     localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
     const own = await getBeatGalerInstallationId();

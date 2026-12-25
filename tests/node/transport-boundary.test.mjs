@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { FramedWriter, write } from '@fuman/io';
 
 // The fake writable has the same send boundary as the WebSocket adapter.

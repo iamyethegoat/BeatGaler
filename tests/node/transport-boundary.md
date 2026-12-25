@@ -8,7 +8,7 @@ El parche versionado `patches/@fuman+io+0.0.21.patch` cambia las salidas ESM y C
 
 ```powershell
 npm ci
-npm run test:playback:transport-boundary
+npx vitest run tests/node/transport-boundary.test.mjs
 ```
 
 `transport-boundary.test.mjs` usa un socket falso que captura `send()`. Solapa dos encodes con microtasks, prueba ambos órdenes de finalización y exige dos llamadas con tamaños y patrones exactos, buffers independientes y contenido estable tras mutar los payloads originales. No requiere Telegram ni sleeps. Sin el parche fallan las dos variantes en la aserción de una llamada `send()` por paquete; con él pasaron 25 ejecuciones consecutivas.
@@ -17,4 +17,3 @@ npm run test:playback:transport-boundary
 
 La instalación del parche no modifica objetos `FramedWriter` ya cargados en procesos o pestañas abiertos. Al desplegar, reiniciar el proceso de la app y recargar una vez las pestañas Web activas; eso crea un Web Worker, `TelegramClient` y socket nuevos con el writer corregido. Los siguientes reconnects también recrean el writer. No hay reconexión por RPC ni reconexión periódica añadida. Una pestaña que permanezca con el bundle antiguo seguirá usando el writer antiguo hasta su recarga; esa recarga forma parte del rollout.
 
-Ver [RESULTS.md](RESULTS.md) para los resultados y límites de esta implementación.

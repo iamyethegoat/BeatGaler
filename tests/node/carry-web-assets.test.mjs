@@ -1,5 +1,5 @@
 // Una publicación conserva los /assets de las releases anteriores (pestañas abiertas) y los deja caducar.
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';

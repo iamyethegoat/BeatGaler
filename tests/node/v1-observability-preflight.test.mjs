@@ -1,6 +1,6 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { assessObservability, CONDITIONS } from '../scripts/v1-observability-preflight.mjs';
+import { assessObservability, CONDITIONS } from '../../scripts/v1-observability-preflight.mjs';
 
 test('observability preflight identifies every missing route without sending anything', () => {
   const result = assessObservability({});
