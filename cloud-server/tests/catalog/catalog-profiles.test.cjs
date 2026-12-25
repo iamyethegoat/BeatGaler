@@ -1,6 +1,6 @@
 'use strict';
 // Reglas del @, entradas de perfiles, y entradas y cursores de la galería pública, sin DB: lo que se rechaza antes de abrir
-// una transacción. El comportamiento con PostgreSQL está en catalog-ola4-public.integration.cjs.
+// una transacción. El comportamiento con PostgreSQL está en catalog-public-gallery.integration.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');

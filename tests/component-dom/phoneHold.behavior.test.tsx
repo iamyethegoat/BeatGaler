@@ -10,7 +10,7 @@ import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppSh
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
-import { folderId, json, ola4Server, profileOf } from "../helpers/ola4FakeServer";
+import { folderId, json, foldersProfileServer, profileOf } from "../helpers/foldersProfileFakeServer";
 import { mount, stubPhoneMedia } from "./phoneMedia";
 import { bringGalleryPieces } from "../helpers/galleryPieces";
 
@@ -31,14 +31,14 @@ async function gallery({ phone = true } = {}) {
   if (phone) stubPhoneMedia();
   installDomPolyfills();
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(6) });
-  const ola4 = ola4Server(catalog.fetchImpl, { folders: [{ folderId: F1, name: "Late nights", visibility: "PRIVATE", version: 1, beatIds: ["g1"] }], profile: profileOf() });
-  const { api } = ola4.withFolders(createCatalogFakeApi({ n: 6, generate: (i) => ({ name: `Beat ${i}` }) }));
+  const server = foldersProfileServer(catalog.fetchImpl, { folders: [{ folderId: F1, name: "Late nights", visibility: "PRIVATE", version: 1, beatIds: ["g1"] }], profile: profileOf() });
+  const { api } = server.withFolders(createCatalogFakeApi({ n: 6, generate: (i) => ({ name: `Beat ${i}` }) }));
   const context = { authority_era: "e1", authority_epoch: "1" };
-  const services = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: ola4.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
+  const services = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: server.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
     context: { ...context, capabilities: { folders: true, profile: true } } });
   mount(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ ...context, revision: "1" }} viewportHeightFallback={800} /></div>);
   await flush(10);
-  return { ola4, selected: () => services.interaction.getSnapshot().selection.count };
+  return { server, selected: () => services.interaction.getSnapshot().selection.count };
 }
 
 const card = (id: string) => document.querySelector<HTMLElement>(`[data-beat-card-id="${id}"]`)!;
@@ -110,7 +110,7 @@ it("mover el dedo tras levantar cierra el menú y lleva la tarjeta; soltarla en 
   expect(chip.textContent).toBe("Late nights");
   expect(carryTo("g0", chip)).toEqual({ carrying: true, menu: 0, over: true });
   await flush();
-  expect(g.ola4.of("POST", `/folders/${F1}/items`)[0].body).toEqual({ beatIds: ["g0"] });
+  expect(g.server.of("POST", `/folders/${F1}/items`)[0].body).toEqual({ beatIds: ["g0"] });
   expect(document.documentElement.hasAttribute("data-beat-drag")).toBe(false);
   expect(liftedCard()).toBeNull();
 });
@@ -122,7 +122,7 @@ it("la carpeta de la fila de arriba recibe el beat igual que la de la bandeja", 
   expect(carryTo("g2", pile.querySelector(".bg-card") ?? pile)).toMatchObject({ carrying: true });
   expect(pile.hasAttribute("data-drop-over")).toBe(false); // the mark leaves with the finger
   await flush();
-  expect(g.ola4.of("POST", `/folders/${F1}/items`)[0].body).toEqual({ beatIds: ["g2"] });
+  expect(g.server.of("POST", `/folders/${F1}/items`)[0].body).toEqual({ beatIds: ["g2"] });
 });
 
 it("un beat soltado sobre otro abre «New folder» con los dos", async () => {
@@ -134,7 +134,7 @@ it("un beat soltado sobre otro abre «New folder» con los dos", async () => {
   type(name, "Dúos");
   act(() => { name.form!.requestSubmit(); });
   await flush();
-  expect(g.ola4.of("POST", "/folders")[0].body).toMatchObject({ name: "Dúos", beatIds: ["g0", "g4"] });
+  expect(g.server.of("POST", "/folders")[0].body).toMatchObject({ name: "Dúos", beatIds: ["g0", "g4"] });
 });
 
 it("soltado en «New folder» de la bandeja, la carpeta nueva lleva ese beat; soltado sobre sí mismo o en ningún sitio, nada", async () => {
@@ -152,8 +152,8 @@ it("soltado en «New folder» de la bandeja, la carpeta nueva lleva ese beat; so
   type(name, "Sola");
   act(() => { name.form!.requestSubmit(); });
   await flush();
-  expect(g.ola4.of("POST", "/folders")[0].body).toMatchObject({ name: "Sola", beatIds: ["g2"] });
-  expect(g.ola4.of("POST", `/folders/${F1}/items`)).toEqual([]);
+  expect(g.server.of("POST", "/folders")[0].body).toMatchObject({ name: "Sola", beatIds: ["g2"] });
+  expect(g.server.of("POST", `/folders/${F1}/items`)).toEqual([]);
 });
 
 it("«···» abre el mismo menú con un toque, sin levantar la tarjeta", async () => {
@@ -188,7 +188,7 @@ it("en computadora mantener no abre ningún menú, no hay Select ni bandeja, y u
   carryTo("g0", cover("g4"));
   await flush();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(g.ola4.of("POST", "/folders")[0].body).toEqual({ name: "New folder", beatIds: ["g0", "g4"] });
+  expect(g.server.of("POST", "/folders")[0].body).toEqual({ name: "New folder", beatIds: ["g0", "g4"] });
   act(() => { card("g0").querySelector<HTMLElement>(".bg-card-more")!.click(); });
   expect(menuLabels()).toContain("Edit");
   expect(menuLabels()).not.toContain("Select");

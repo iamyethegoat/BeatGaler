@@ -2,14 +2,14 @@
 // Edit on a friend's beat (coworkBeatEdit): files and a new cover go as the same REPLACE as the owner's, but on the grant
 // (/cowork/:grantId/operations): the OWNER's era/epoch, If-Match of the version read, the grant's version, my own Direct session; its
 // pending operation is kept apart from mine and nothing reaches my library's routes. Removing the cover goes in the grant's PATCH; the
-// rating never travels. The grant routes are ola6FakeServer; behind them, the operations of a catalog double stand in for the owner's.
+// rating never travels. The grant routes are historyCoworkFakeServer; behind them, the operations of a catalog double stand in for the owner's.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCatalogCoworkApi } from "../../src/features/library/catalog/catalogCoworkApi";
 import { createCoworkBeatEdit, createCoworkReplacer } from "../../src/features/library/catalog/coworkBeatEdit";
 import { isEditConflict } from "../../src/lib/editConflict";
 import type { Beat } from "../../src/types";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
-import { grantId, ola6Server } from "../helpers/ola6FakeServer";
+import { grantId, historyCoworkServer } from "../helpers/historyCoworkFakeServer";
 
 const BASE = () => "https://cloud.invalid/api";
 const G = grantId(1);
@@ -24,7 +24,7 @@ async function collaborator({ direct = true } = {}) {
   const owner = createCatalogFakeCommands({ beats: [{ ...fakeBeats(1)[0], id: "b-haze", version: 7, name: "Haze" }] });
   const ownerCalls: string[] = [];
   const inner: typeof fetch = async (input, init) => { ownerCalls.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`); return owner.fetchImpl(input, init); };
-  const server = ola6Server(inner, { viewerId: "u-me", libraries: { "u-owner": OWNER_LIB },
+  const server = historyCoworkServer(inner, { viewerId: "u-me", libraries: { "u-owner": OWNER_LIB },
     grants: [{ grantId: G, ownerId: "u-owner", guestId: "u-me", state: "ACTIVE", version: 2, target: "BEAT", targetId: "b-haze", name: "Haze", beatIds: ["b-haze"] }],
     ownerBeats: [{ ownerId: "u-owner", beatId: "b-haze", version: 7, metadata: { name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 4 }, slots: [{ slotKey: "MASTER", role: "MASTER", filename: "haze.mp3" }] }] });
   const common = { fetchImpl: server.fetchImpl, baseUrl: BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "era-me", epoch: "4" }) };

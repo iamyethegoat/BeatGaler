@@ -1,5 +1,5 @@
 // @vitest-environment node
-// History and Cowork clients against doubles of their routes (tests/helpers/ola6FakeServer.ts): each write names its
+// History and Cowork clients against doubles of their routes (tests/helpers/historyCoworkFakeServer.ts): each write names its
 // library (own era/epoch for the owner's commands, the OWNER's for anything on a grant), carries CSRF, Idempotency-Key and If-Match,
 // a retry with the same key gets the same effect once, cursors page, a refusal on a grant is a 404 and a stale context is a 409. Plus
 // the explicit target: a collaborator's REPLACE runs the same mutations on /cowork/:grantId/operations, and a grant's file is read by
@@ -14,7 +14,7 @@ import { createCatalogMutations, createLocalOperationRefStore } from "../../src/
 import { createCatalogMediaClient } from "../../src/features/library/catalog/catalogMediaClient";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
-import { grantId, historyId, ola6Server, type FakeGrant, type FakeOwnBeat, type FakeOwnerBeat } from "../helpers/ola6FakeServer";
+import { grantId, historyId, historyCoworkServer, type FakeGrant, type FakeOwnBeat, type FakeOwnerBeat } from "../helpers/historyCoworkFakeServer";
 
 const BASE = () => "https://cloud.invalid/api";
 const ME = { era: "era-me", epoch: "4" };
@@ -32,7 +32,7 @@ function ownBeat(): FakeOwnBeat {
 
 describe("history client", () => {
   it("lists newest first in pages, reads one state and a file grant; reads carry the epoch and no write headers", async () => {
-    const server = ola6Server(undefined, { libraries, beats: [ownBeat()] });
+    const server = historyCoworkServer(undefined, { libraries, beats: [ownBeat()] });
     const history = createCatalogHistoryApi(client(server.fetchImpl));
     const first = await history.list("b-1", { limit: 2 });
     expect(first.currentVersion).toBe("9");
@@ -52,7 +52,7 @@ describe("history client", () => {
   });
 
   it("restores once per key (a lost answer retried with the same key is a replay), asks again with keepCurrentName on NAME_TAKEN and never retries a conflict", async () => {
-    const server = ola6Server(undefined, { libraries, beats: [ownBeat()], takenNames: ["Night Drive v1"] });
+    const server = historyCoworkServer(undefined, { libraries, beats: [ownBeat()], takenNames: ["Night Drive v1"] });
     const history = createCatalogHistoryApi(client(server.fetchImpl));
     const taken = await refusal(history.restore("b-1", historyId(2), { currentVersion: "9", idempotencyKey: "k-1" }));
     expect(taken).toMatchObject({ status: 409, code: "NAME_TAKEN" });
@@ -72,7 +72,7 @@ describe("history client", () => {
   });
 
   it("a library whose epoch moved on answers 409 to reads and writes; another beat or state is a 404", async () => {
-    const server = ola6Server(undefined, { libraries, beats: [ownBeat()] });
+    const server = historyCoworkServer(undefined, { libraries, beats: [ownBeat()] });
     const stale = createCatalogHistoryApi(client(server.fetchImpl, () => ({ era: "era-me", epoch: "3" })));
     expect(await refusal(stale.list("b-1"))).toMatchObject({ status: 409, code: "CATALOG_EPOCH_STALE" });
     expect(await refusal(stale.restore("b-1", historyId(1), { currentVersion: "9", idempotencyKey: "k-1" }))).toMatchObject({ code: "CATALOG_EPOCH_STALE" });
@@ -89,7 +89,7 @@ const received = (patch: Partial<FakeGrant> = {}): FakeGrant => ({ grantId: gran
 
 describe("Cowork client · the guest", () => {
   it("answers a pending grant in the OWNER's library, then reads and edits the owner's beats with the target the read gives", async () => {
-    const server = ola6Server(undefined, { libraries, grants: [received()], ownerBeats: ownerBeats() });
+    const server = historyCoworkServer(undefined, { libraries, grants: [received()], ownerBeats: ownerBeats() });
     const cowork = createCatalogCoworkApi(client(server.fetchImpl));
     const { items: [pending] } = await cowork.list("received");
     expect(pending).toMatchObject({ state: "PENDING", ownerId: "u-owner", era: "era-fake", epoch: "1", targetId: null });
@@ -122,7 +122,7 @@ describe("Cowork client · the guest", () => {
   });
 
   it("once the owner revokes, every read and edit of that grant is the same 404, and so is a grant that was never theirs", async () => {
-    const server = ola6Server(undefined, { libraries, grants: [received({ state: "ACTIVE", version: 2 }), received({ grantId: grantId(2), guestId: "u-other" })], ownerBeats: ownerBeats() });
+    const server = historyCoworkServer(undefined, { libraries, grants: [received({ state: "ACTIVE", version: 2 }), received({ grantId: grantId(2), guestId: "u-other" })], ownerBeats: ownerBeats() });
     const cowork = createCatalogCoworkApi(client(server.fetchImpl));
     const target = coworkTarget(await cowork.getBeat(grantId(1), "g1"));
     server.state.grants[0].state = "CLOSED";
@@ -134,7 +134,7 @@ describe("Cowork client · the guest", () => {
   });
 
   it("leaves an active grant", async () => {
-    const server = ola6Server(undefined, { libraries, grants: [received({ state: "ACTIVE", version: 2 })], ownerBeats: ownerBeats() });
+    const server = historyCoworkServer(undefined, { libraries, grants: [received({ state: "ACTIVE", version: 2 })], ownerBeats: ownerBeats() });
     const cowork = createCatalogCoworkApi(client(server.fetchImpl));
     const { items: [active] } = await cowork.list("received");
     expect(await cowork.leave(active, "k-leave")).toMatchObject({ state: "CLOSED", version: "3" });
@@ -144,7 +144,7 @@ describe("Cowork client · the guest", () => {
 
 describe("Cowork client · the owner", () => {
   it("invites a friend in its own library, refuses a second invite and a stranger, and revokes", async () => {
-    const server = ola6Server(undefined, { libraries, friends: ["u-friend"], beats: [ownBeat()] });
+    const server = historyCoworkServer(undefined, { libraries, friends: ["u-friend"], beats: [ownBeat()] });
     const cowork = createCatalogCoworkApi(client(server.fetchImpl));
     const invited = await cowork.invite("u-friend", { folderId: "fo-night" }, "k-1");
     expect(invited).toMatchObject({ state: "PENDING", version: "1", replay: false });
@@ -159,13 +159,13 @@ describe("Cowork client · the owner", () => {
 
   it("an invite link: the same link on every ask; whoever opens it previews, accepts in the owner's library and becomes a friend", async () => {
     const grants: FakeGrant[] = []; const friends: string[] = [];
-    const owner = ola6Server(undefined, { viewerId: "u-owner", libraries, grants, friends });
+    const owner = historyCoworkServer(undefined, { viewerId: "u-owner", libraries, grants, friends });
     const link = await createCatalogCoworkApi(client(owner.fetchImpl, () => OWNER)).inviteLink({ folderId: "fo-1" }, "k-link");
     expect(link).toMatchObject({ state: "PENDING", path: expect.stringMatching(/^\/collab#/) });
     expect((await createCatalogCoworkApi(client(owner.fetchImpl, () => OWNER)).inviteLink({ folderId: "fo-1" }, "k-link-2")).grantId).toBe(link.grantId);
     const token = link.path!.slice("/collab#".length);
 
-    const guest = ola6Server(undefined, { viewerId: "u-me", libraries, grants, friends });
+    const guest = historyCoworkServer(undefined, { viewerId: "u-me", libraries, grants, friends });
     const cowork = createCatalogCoworkApi(client(guest.fetchImpl));
     const preview = await cowork.previewLink(token);
     expect(preview).toMatchObject({ state: "PENDING", target: "FOLDER", ownerId: "u-owner", grantId: null, ...OWNER });
@@ -181,7 +181,7 @@ describe("Cowork client · the owner", () => {
 describe("explicit target: a collaborator's files and edits", () => {
   it("the same replaceBeat runs on /cowork/:grantId/operations with the owner's era/epoch, If-Match and grantVersion; the owner's own path is untouched", async () => {
     const owner = createCatalogFakeCommands({ beats: fakeBeats(3) }); // answers the operations as the owner's library
-    const server = ola6Server(owner.fetchImpl, { libraries, grants: [received({ state: "ACTIVE", version: 2 })], ownerBeats: ownerBeats() });
+    const server = historyCoworkServer(owner.fetchImpl, { libraries, grants: [received({ state: "ACTIVE", version: 2 })], ownerBeats: ownerBeats() });
     const cowork = createCatalogCoworkApi(client(server.fetchImpl));
     const read = await cowork.getBeat(grantId(1), "g1");
     const common = client(server.fetchImpl);
@@ -222,7 +222,7 @@ describe("explicit target: a collaborator's files and edits", () => {
     const owner = createCatalogFakeCommands({ beats: fakeBeats(3) });
     // The double hands out the real BGE1 access of the owner's file g1 for any grant read.
     const access = async () => (await owner.fetchImpl("https://cloud.invalid/api/catalog/v1/files/f-g1/access", { method: "POST", headers: { "X-Catalog-Era": "era-fake", "X-Catalog-Epoch": "1" } })).json();
-    const server = ola6Server(owner.fetchImpl, { libraries, grants: [received({ state: "ACTIVE", version: 2 })], ownerBeats: ownerBeats(), beats: [ownBeat()], access });
+    const server = historyCoworkServer(owner.fetchImpl, { libraries, grants: [received({ state: "ACTIVE", version: 2 })], ownerBeats: ownerBeats(), beats: [ownBeat()], access });
     let n = 0;
     const media = createCatalogMediaClient({ ...client(server.fetchImpl), accountId: () => "u-me", direct: owner.directPort, mseSupported: () => false, createObjectURL: () => `blob:${++n}`, revokeObjectURL: () => {} });
     const cowork = createCatalogCoworkApi(client(server.fetchImpl));

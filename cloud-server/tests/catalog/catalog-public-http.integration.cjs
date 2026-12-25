@@ -2,7 +2,7 @@
 // El lado público por HTTP contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): el router del catálogo sobre
 // los servicios que arma catalog-assembly.assemblePublicSide con las puertas reales (shared-media.buildDoors). Las peticiones entran a la
 // aplicación Express en el mismo proceso, sin socket: la política de red de esta suite solo deja salir hacia PostgreSQL (el HTTP por un
-// socket de verdad lo prueba catalog-ola4-routes.test.cjs).
+// socket de verdad lo prueba catalog-public-routes.test.cjs).
 // Un dueño publica por HTTP (perfil, beat suelto, carpeta) y un visitante sin sesión lo ve por el @; lo privado y lo retirado responden el
 // mismo 404; una cuenta con correo verificado denuncia y el dueño ve su retirada y apela. Sin Telegram ni correo.
 const test = require('node:test');
@@ -20,7 +20,7 @@ const { createModerationDesk } = require('../../catalog/moderation-desk.js');
 const { assemblePublicSide } = require('../../catalog-assembly.js');
 const { emailHash } = require('../../email-verification-authority.js');
 const { testKeyring, testFileKeys } = require('../helpers/catalog-file-keys.cjs');
-const { KEYS, withDb, auth, nativeLibrary, seedBeats } = require('../helpers/catalog-ola4-lab.cjs');
+const { KEYS, withDb, auth, nativeLibrary, seedBeats } = require('../helpers/catalog-library-lab.cjs');
 
 const SESSION = 'a'.repeat(64);
 const userOf = (req) => (/^Bearer (.+)$/.exec(req.headers.authorization || '') || [])[1] || null;

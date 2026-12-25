@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const queries = require('../../catalog/queries.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createFolders, LIMITS } = require('../../catalog/folders.js');
-const { db, mig, Pool, KEYS, H, sha, uuid, withDb, activateLab, auth, nativeLibrary, seedBeats, hdr, rejects, sharingOf, revisionOf, lastEvent, ids, rawSharing } = require('../helpers/catalog-ola4-lab.cjs');
+const { db, mig, Pool, KEYS, H, sha, uuid, withDb, activateLab, auth, nativeLibrary, seedBeats, hdr, rejects, sharingOf, revisionOf, lastEvent, ids, rawSharing } = require('../helpers/catalog-library-lab.cjs');
 
 const mods = (pool) => {
   const a = auth(pool);

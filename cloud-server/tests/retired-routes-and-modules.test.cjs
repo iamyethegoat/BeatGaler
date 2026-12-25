@@ -1,6 +1,5 @@
 'use strict';
-// Arranca el Cloud por loopback, así que la ejecuta
-// run-cloud-tests y no la suite t03 de catalog-check (red denegada).
+// Arranca el Cloud en 127.0.0.1, así que la ejecuta run-cloud-tests y no catalog-check, que corre sin red.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

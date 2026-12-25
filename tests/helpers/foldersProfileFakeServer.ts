@@ -15,7 +15,7 @@ export interface FakeFolder { folderId: string; name: string; visibility: "PRIVA
 export const profileOf = (patch: Partial<MyProfile> = {}): MyProfile => ({ profileId: "pf-00000000-0000-4000-8000-000000000001", handle: "purp4821", line: "Producer · Mexico City", colors: [],
   xVerified: false, version: "3", handleChangeAvailableAt: null, publicBeats: 0, publicFolders: 0, held: false, ...patch });
 
-export function ola4Server(inner: typeof fetch = async () => json(404, {}), { folders = [] as FakeFolder[], profile = null as MyProfile | null, suggestion = "purp4821", taken = [] as string[],
+export function foldersProfileServer(inner: typeof fetch = async () => json(404, {}), { folders = [] as FakeFolder[], profile = null as MyProfile | null, suggestion = "purp4821", taken = [] as string[],
   putRefusal = null as Response | null, createRefusal = null as Response | null } = {}) {
   const calls: Call[] = [];
   const state = { folders: folders.map((f) => ({ ...f, beatIds: [...f.beatIds] })), profile, next: folders.length + 1, putRefusal, createRefusal };

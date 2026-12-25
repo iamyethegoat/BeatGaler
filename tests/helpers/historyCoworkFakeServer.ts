@@ -1,4 +1,4 @@
-// Doubles of the history and Cowork routes of /catalog/v1, as the server answers them (routes.js mountOla6, history-media.js,
+// Doubles of the history and Cowork routes of /catalog/v1, as the server answers them (routes-cowork.js, history-media.js,
 // history.js, cowork.js, cowork-reads.js, cowork-edits.js, cowork-ratings.js; api-manifest v24). Every other path goes on to `inner`; the operations of a
 // grant (/cowork/:grantId/operations…) are checked here (grant, owner's era/epoch, If-Match, grantVersion) and then answered by `inner`
 // as the owner's own /operations (pass createCatalogFakeCommands().fetchImpl to run a whole REPLACE).
@@ -19,7 +19,7 @@ export interface FakeGrant { grantId: string; ownerId: string; guestId: string |
  *  stars on it (0094; never the owner's `metadata.rating`). */
 export interface FakeOwnerBeat { ownerId: string; beatId: string; version: number; metadata: Json; slots: CoworkBeat["slots"]; history?: FakeSnapshot[]; currentActor?: string | null; myRating?: number }
 type FakeAccess = (read: { kind: "history" | "cowork"; ownerId: string; beatId: string; slotKey: string; historyId?: string }) => unknown | Promise<unknown>;
-type Ola6Call = { method: string; path: string; query: string; headers: Record<string, string>; body: Json | undefined };
+type ServerCall = { method: string; path: string; query: string; headers: Record<string, string>; body: Json | undefined };
 
 export const historyId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 export const grantId = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -34,9 +34,9 @@ const page = <T>(all: T[], cursor: string | null, limit: number, keyOf: (x: T) =
 };
 const defaultAccess: FakeAccess = (read) => ({ fileId: `f-${read.beatId}-${read.slotKey}`, beatId: read.beatId, slotKey: read.slotKey, cacheKey: JSON.stringify(read), encryption: null });
 
-export function ola6Server(inner: typeof fetch = async () => notFound(), { viewerId = "u-me", libraries = {} as Record<string, FakeLibrary>, beats = [] as FakeOwnBeat[], grants = [] as FakeGrant[],
+export function historyCoworkServer(inner: typeof fetch = async () => notFound(), { viewerId = "u-me", libraries = {} as Record<string, FakeLibrary>, beats = [] as FakeOwnBeat[], grants = [] as FakeGrant[],
   ownerBeats = [] as FakeOwnerBeat[], friends = [] as string[], takenNames = [] as string[], access = defaultAccess } = {}) {
-  const calls: Ola6Call[] = [];
+  const calls: ServerCall[] = [];
   const state = { beats, grants, ownerBeats, friends, takenNames, revision: 100, nextGrant: grants.length + 1, nextHistory: 1000 };
   const done = new Map<string, { hash: string; result: Json }>();
   const library = (owner: string) => libraries[owner] ?? { era: `era-${owner}`, epoch: "1" };

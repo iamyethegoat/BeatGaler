@@ -8,7 +8,7 @@ const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createCursorSigner } = require('../../catalog/cursor.js');
 const { createProfiles, resolveHandle } = require('../../catalog/profiles.js');
 const { createPublicGallery } = require('../../catalog/public-gallery.js');
-const { KEYS, uuid, withDb, auth, nativeLibrary, seedBeats, hdr, rejects, rawSharing } = require('../helpers/catalog-ola4-lab.cjs');
+const { KEYS, uuid, withDb, auth, nativeLibrary, seedBeats, hdr, rejects, rawSharing } = require('../helpers/catalog-library-lab.cjs');
 
 const insertDoorInTx = async (client, uid, { kind, mode }) => {
   const doorId = `door-${uuid()}`;

@@ -16,7 +16,7 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { dragBeat } from "../helpers/beatDrag";
-import { folderId, json, ola4Server, profileOf, type FakeFolder } from "../helpers/ola4FakeServer";
+import { folderId, json, foldersProfileServer, profileOf, type FakeFolder } from "../helpers/foldersProfileFakeServer";
 import { bringGalleryPieces } from "../helpers/galleryPieces";
 
 beforeAll(bringGalleryPieces, 30_000);
@@ -54,7 +54,7 @@ function type(input: HTMLInputElement, value: string) {
   act(() => { input.dispatchEvent(new Event("input", { bubbles: true })); });
 }
 
-async function mountGallery({ folders = true, profile = true as boolean, visibility = true, server = {} as Parameters<typeof ola4Server>[1] } = {}) {
+async function mountGallery({ folders = true, profile = true as boolean, visibility = true, server = {} as Parameters<typeof foldersProfileServer>[1] } = {}) {
   installDomPolyfills();
   const catalog = createCatalogFakeCommands({ beats: fakeBeats(6) });
   const changes: Array<{ path: string; body: Record<string, unknown>; ifMatch: string | null }> = [];
@@ -79,14 +79,14 @@ async function mountGallery({ folders = true, profile = true as boolean, visibil
     }
     return catalog.fetchImpl(input, init);
   };
-  const ola4 = ola4Server(fetchVisibility, { folders: twoFolders(), profile: profileOf(), ...server });
-  const { api, lists } = ola4.withFolders(createCatalogFakeApi({ n: 6, generate: (i) => ({ name: `Beat ${i}` }) }));
+  const fakeServer = foldersProfileServer(fetchVisibility, { folders: twoFolders(), profile: profileOf(), ...server });
+  const { api, lists } = fakeServer.withFolders(createCatalogFakeApi({ n: 6, generate: (i) => ({ name: `Beat ${i}` }) }));
   const list = api.listBeats;
   api.listBeats = async (...args) => {
     const page = await list(...args);
     return { ...page, items: page.items.map((item) => ({ ...item, visibility: published.has(item.id) ? "PUBLIC" : "PRIVATE", shared: item.id === "g5" })) };
   };
-  const services = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: ola4.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
+  const services = createCatalogServices({ api: api as never, accountId: "u1", fetchImpl: fakeServer.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c",
     context: { authority_era: "e1", authority_epoch: "1", capabilities: { ...(folders ? { folders: true } : {}), ...(profile ? { profile: true } : {}), ...(visibility ? { visibility: true } : {}) } } });
   const el = mount(<div style={{ height: 800 }}><CatalogAppShell services={services} accountId="u1" context={{ authority_era: "e1", authority_epoch: "1", revision: "1" }} viewportHeightFallback={800} /></div>);
   await flush(10);
@@ -99,7 +99,7 @@ async function mountGallery({ folders = true, profile = true as boolean, visibil
   const piles = () => [...el.querySelectorAll<HTMLElement>("[data-folder-card]")];
   const openCardMenu = (id: string) => press(el.querySelector(`[data-beat-card-id="${id}"] .bg-card-more`));
   const openFolder = async (name: string) => { press(el.querySelector(`button[aria-label="Open ${name}"]`)); await flush(8); };
-  return { el, services, ola4, lists, catalog, changes, hold: api.fake.hold, release: api.fake.release, select, cards, piles, openCardMenu, openFolder, teardown: () => act(async () => { await services.teardown(); }) };
+  return { el, services, fakeServer, lists, catalog, changes, hold: api.fake.hold, release: api.fake.release, select, cards, piles, openCardMenu, openFolder, teardown: () => act(async () => { await services.teardown(); }) };
 }
 
 it("a right click on a folder opens the same actions as the «···» of its header", async () => {
@@ -174,13 +174,13 @@ describe("folders follow the server's capability", () => {
     expect(byText("Add to folder", dock)).toBeUndefined();
     g.openCardMenu("g1");
     expect(menuItem("Add to folder")).toBeUndefined();
-    expect(g.ola4.calls).toEqual([]);
+    expect(g.fakeServer.calls).toEqual([]);
     await g.teardown();
   });
 
   it("on: the piles come first in the grid, with their note and the dot of a public one; the grid after them holds only the loose beats", async () => {
     const g = await mountGallery();
-    expect(g.ola4.of("GET", "/folders").length).toBeGreaterThan(0);
+    expect(g.fakeServer.of("GET", "/folders").length).toBeGreaterThan(0);
     expect(g.lists[0]).toMatchObject({ loose: true });
     const piles = g.piles();
     expect(piles.map((pile) => pile.dataset.folderCard)).toEqual([F1, F2]);
@@ -277,7 +277,7 @@ describe("an open folder", () => {
     g.hold();
     press(byText("Delete folder", document.querySelector<HTMLElement>('[role="alertdialog"]')!));
     await flush(10); await wait(450);
-    expect(g.ola4.of("POST", `/folders/${F1}/delete`).length).toBe(1);
+    expect(g.fakeServer.of("POST", `/folders/${F1}/delete`).length).toBe(1);
     expect(document.body.textContent).not.toContain("This folder no longer exists.");
     g.release(); await flush(8);
     expect(g.el.querySelector(".bgf-head")).toBeNull();
@@ -293,7 +293,7 @@ describe("an open folder", () => {
     g.openCardMenu("g1");
     press(menuItem("Remove from folder"));
     await flush(8);
-    const [call] = g.ola4.of("POST", `/folders/${F1}/items/remove`);
+    const [call] = g.fakeServer.of("POST", `/folders/${F1}/items/remove`);
     expect(call.body).toEqual({ beatIds: ["g1"] });
     expect(call.headers["If-Match"]).toBeUndefined();
     expect(g.cards()).toEqual(["g2"]);
@@ -308,19 +308,19 @@ describe("an open folder", () => {
     type(input, "After hours");
     act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
     await flush(8);
-    const [rename] = g.ola4.of("PATCH", `/folders/${F1}`);
+    const [rename] = g.fakeServer.of("PATCH", `/folders/${F1}`);
     expect(rename.body).toEqual({ name: "After hours" });
     expect(rename.headers["If-Match"]).toBe('W/"f-1"');
     expect(g.el.querySelector(".bgf-head h1")!.textContent).toBe("After hours");
 
     press(g.el.querySelector('.bgf-head button[aria-label="More options"]'));
     press(menuItem("Delete folder"));
-    expect(g.ola4.of("POST", `/folders/${F1}/delete`)).toEqual([]);
+    expect(g.fakeServer.of("POST", `/folders/${F1}/delete`)).toEqual([]);
     const confirm = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
     expect(confirm.textContent).toContain("Delete After hours?");
     press(byText("Delete folder", confirm));
     await flush(10);
-    const [removed] = g.ola4.of("POST", `/folders/${F1}/delete`);
+    const [removed] = g.fakeServer.of("POST", `/folders/${F1}/delete`);
     expect(removed.headers["If-Match"]).toBe('W/"f-2"');
     // Back in the Gallery: the folder is gone and its beats are loose again.
     expect(g.piles().map((pile) => pile.dataset.folderCard)).toEqual([F2]);
@@ -339,10 +339,10 @@ describe("Add to folder", () => {
     expect(row("New folder", picker)).toBeDefined();
     expect(row("Late nights", picker)!.textContent).toContain("Private · 2 beats");
     expect(row("Best of", picker)!.querySelector('.bg-dot[data-tone="public"]')).not.toBeNull();
-    expect(g.ola4.calls.filter((call) => call.method !== "GET")).toEqual([]);
+    expect(g.fakeServer.calls.filter((call) => call.method !== "GET")).toEqual([]);
     press(row("Late nights", picker));
     await flush(8);
-    const [call] = g.ola4.of("POST", `/folders/${F1}/items`);
+    const [call] = g.fakeServer.of("POST", `/folders/${F1}/items`);
     expect(call.body).toEqual({ beatIds: ["g0"] });
     expect(call.headers).toMatchObject({ "X-Catalog-Era": "e1", "X-Catalog-Epoch": "1", "X-BeatGaler-CSRF": "c" });
     expect(call.headers["Idempotency-Key"]).toBeTruthy();
@@ -364,12 +364,12 @@ describe("Add to folder", () => {
     expect(row("Late nights", picker)!.textContent).toContain("Beat 1 is here");
     press(row("Late nights", picker));
     await flush(4);
-    expect(g.ola4.of("POST", `/folders/${F1}/items`)).toEqual([]);
+    expect(g.fakeServer.of("POST", `/folders/${F1}/items`)).toEqual([]);
     // Another folder takes it: a beat lives in one folder.
     press(row("Best of", picker));
     await flush(8);
-    expect(g.ola4.of("POST", `/folders/${F2}/items`)[0].body).toEqual({ beatIds: ["g1"] });
-    expect(g.ola4.state.folders.find((f) => f.folderId === F1)!.beatIds).toEqual(["g2"]);
+    expect(g.fakeServer.of("POST", `/folders/${F2}/items`)[0].body).toEqual({ beatIds: ["g1"] });
+    expect(g.fakeServer.state.folders.find((f) => f.folderId === F1)!.beatIds).toEqual(["g2"]);
     expect(g.cards()).toEqual(["g2"]);
     await g.teardown();
   });
@@ -394,7 +394,7 @@ describe("Add to folder", () => {
     type(picker.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!, "Summer pack");
     press(byText("Create", picker));
     await flush(10);
-    const created = g.ola4.of("POST", "/folders");
+    const created = g.fakeServer.of("POST", "/folders");
     const { name: sent, beatIds } = created[created.length - 1].body as { name: string; beatIds: string[] };
     expect([sent, [...beatIds].sort()]).toEqual(["Summer pack", ["g0", "g4"]]);
     expect(dialog("Add to folder")).toBeNull();
@@ -413,21 +413,21 @@ describe("making a folder public", () => {
     press(byText("Public", pill()));
     let confirm = dialog("Make Late nights public?")!;
     expect(confirm.textContent).toContain("All 2 beats will be public on beatgaler.com/purp4821.");
-    expect(g.ola4.of("PATCH", `/folders/${F1}`)).toEqual([]);
+    expect(g.fakeServer.of("PATCH", `/folders/${F1}`)).toEqual([]);
     press(byText("Cancel", confirm));
     expect(dialog("Make Late nights public?")).toBeNull();
     expect(byText("Private", pill())!.getAttribute("aria-pressed")).toBe("true");
-    expect(g.ola4.calls.filter((call) => call.method !== "GET")).toEqual([]);
+    expect(g.fakeServer.calls.filter((call) => call.method !== "GET")).toEqual([]);
 
     press(byText("Public", pill()));
     confirm = dialog("Make Late nights public?")!;
     press(byText("Save", confirm));
     await flush(10);
-    const [call] = g.ola4.of("PATCH", `/folders/${F1}`);
+    const [call] = g.fakeServer.of("PATCH", `/folders/${F1}`);
     expect(call.body).toEqual({ visibility: "PUBLIC" });
     expect(call.headers["If-Match"]).toBe('W/"f-1"');
     // The profile exists already: it is not written.
-    expect(g.ola4.of("PUT", "/me/profile")).toEqual([]);
+    expect(g.fakeServer.of("PUT", "/me/profile")).toEqual([]);
     expect(dialog("Make Late nights public?")).toBeNull();
     expect(notice()).toContain("Late nights and its 2 beats are public");
     expect(g.el.querySelector(".bgf-head p")!.textContent).toBe("Public · 2 beats");
@@ -446,7 +446,7 @@ describe("making a folder public", () => {
     press(byText("Private", g.el.querySelector('[role="group"][aria-label="Folder visibility"]')!));
     await flush(8);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    const [call] = g.ola4.of("PATCH", `/folders/${F2}`);
+    const [call] = g.fakeServer.of("PATCH", `/folders/${F2}`);
     expect(call.body).toEqual({ visibility: "PRIVATE" });
     expect(call.headers["If-Match"]).toBe('W/"f-4"');
     expect(g.el.querySelector('.bgf-head button[aria-label="Copy link"]')).toBeNull();
@@ -461,10 +461,10 @@ describe("making a folder public", () => {
     expect(confirm.textContent).toContain("beatgaler.com/mika0042");
     press(byText("Save", confirm));
     await flush(10);
-    const writes = g.ola4.calls.filter((call) => call.method !== "GET");
+    const writes = g.fakeServer.calls.filter((call) => call.method !== "GET");
     expect(writes.map((call) => `${call.method} ${call.path}`)).toEqual([`PATCH /catalog/v1/folders/${F1}`]);
     expect(writes[0].headers["If-Match"]).toBe('W/"f-1"');
-    expect(g.ola4.state.profile?.handle).toBe("mika0042");
+    expect(g.fakeServer.state.profile?.handle).toBe("mika0042");
     expect(g.el.querySelector('.bgf-head button[aria-label="Copy link"]')).not.toBeNull();
     await g.teardown();
   });
@@ -474,7 +474,7 @@ describe("making a folder public", () => {
     await g.openFolder("Late nights");
     expect(g.el.querySelector(".bgf-head")).not.toBeNull();
     expect(g.el.querySelector('[role="group"][aria-label="Folder visibility"]')).toBeNull();
-    expect(g.ola4.calls.some((call) => call.path.startsWith("/catalog/v1/me/profile"))).toBe(false);
+    expect(g.fakeServer.calls.some((call) => call.path.startsWith("/catalog/v1/me/profile"))).toBe(false);
     await g.teardown();
   });
 });
@@ -565,7 +565,7 @@ describe("holding a beat and dropping it on a folder", () => {
       expect(dragBeat(cover(), pile(g, F1).querySelector(".bg-pile"), { pointerType: "touch" })).toEqual({ lifted: true, marked: true });
     } finally { vi.useRealTimers(); }
     await flush(8);
-    expect(g.ola4.of("POST", `/folders/${F1}/items`)[0].body).toEqual({ beatIds: ["g0"] });
+    expect(g.fakeServer.of("POST", `/folders/${F1}/items`)[0].body).toEqual({ beatIds: ["g0"] });
     expect(notice()).toContain("Added to Late nights");
     await g.teardown();
   });
@@ -575,7 +575,7 @@ describe("holding a beat and dropping it on a folder", () => {
     await g.select("g0"); await g.select("g4");
     dragBeat(g.el.querySelector('[data-beat-card-id="g4"] .bg-card-cover')!, pile(g, F2));
     await flush(8);
-    expect([...(g.ola4.of("POST", `/folders/${F2}/items`)[0].body.beatIds as string[])].sort()).toEqual(["g0", "g4"]);
+    expect([...(g.fakeServer.of("POST", `/folders/${F2}/items`)[0].body.beatIds as string[])].sort()).toEqual(["g0", "g4"]);
     expect(g.services.interaction.getSnapshot().selection.count).toBe(0);
     await g.teardown();
   });
@@ -589,7 +589,7 @@ describe("dropping a beat on another", () => {
     const g = await mountGallery();
     expect(dragBeat(cover(g, "g0"), cover(g, "g4"))).toEqual({ lifted: true, marked: true });
     await flush(12);
-    expect(g.ola4.of("POST", "/folders")[0].body).toEqual({ name: "New folder", beatIds: ["g0", "g4"] });
+    expect(g.fakeServer.of("POST", "/folders")[0].body).toEqual({ name: "New folder", beatIds: ["g0", "g4"] });
     expect(g.cards().sort()).toEqual(["g0", "g4"]);
     const field = nameField(g)!;
     expect(document.activeElement).toBe(field);
@@ -597,7 +597,7 @@ describe("dropping a beat on another", () => {
     type(field, "Duets");
     act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
     await flush(8);
-    expect(g.ola4.of("PATCH", `/folders/${folderId(3)}`)[0].body).toEqual({ name: "Duets" });
+    expect(g.fakeServer.of("PATCH", `/folders/${folderId(3)}`)[0].body).toEqual({ name: "Duets" });
     expect(g.el.querySelector(".bgf-head h1")?.textContent).toBe("Duets");
     await g.teardown();
   });
@@ -606,7 +606,7 @@ describe("dropping a beat on another", () => {
     const g = await mountGallery({ server: { folders: [{ folderId: F1, name: "new folder", visibility: "PRIVATE", version: 1, beatIds: ["g1"] }] } });
     dragBeat(cover(g, "g0"), cover(g, "g4"));
     await flush(12);
-    expect(g.ola4.of("POST", "/folders")[0].body.name).toBe("New folder 2");
+    expect(g.fakeServer.of("POST", "/folders")[0].body.name).toBe("New folder 2");
     await g.teardown();
   });
 
@@ -615,7 +615,7 @@ describe("dropping a beat on another", () => {
     await g.select("g0"); await g.select("g5");
     dragBeat(cover(g, "g5"), cover(g, "g4"));
     await flush(12);
-    expect([...(g.ola4.of("POST", "/folders")[0].body.beatIds as string[])].sort()).toEqual(["g0", "g4", "g5"]);
+    expect([...(g.fakeServer.of("POST", "/folders")[0].body.beatIds as string[])].sort()).toEqual(["g0", "g4", "g5"]);
     expect(g.services.interaction.getSnapshot().selection.count).toBe(0);
     await g.teardown();
   });
@@ -630,7 +630,7 @@ describe("dropping a beat on another", () => {
     expect(g.cards().sort()).toEqual(["g1", "g2"]);
     expect(dragBeat(cover(g, "g1"), cover(g, "g2")).marked).toBe(false);
     await flush(8);
-    expect(g.ola4.of("POST", "/folders")).toEqual([]);
+    expect(g.fakeServer.of("POST", "/folders")).toEqual([]);
     await g.teardown();
   });
 });
