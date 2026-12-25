@@ -49,7 +49,30 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
+async function openEdit(onWebSave: WebDrawerSave, onClose = vi.fn()) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  cleanup = async () => act(async () => root.unmount());
+  await act(async () => root.render(<Drawer beat={beat()} mode="edit" mutationAllowed onClose={onClose} onWebSave={onWebSave} />));
+  return { host, onClose };
+}
+const button = (label: string) => Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.trim() === label);
+const press = (key: string, target: Element = document.body) =>
+  act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+
 describe("Web edit Drawer", () => {
+  it("saves once, however many times Enter is pressed while the save is on its way", async () => {
+    let finish!: () => void;
+    const onWebSave = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const { onClose } = await openEdit(onWebSave);
+    await press("Enter");
+    await press("Enter");
+    expect(onWebSave).toHaveBeenCalledOnce();
+    await act(async () => finish());
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("hands Save changes to whoever owns the save, waits for it, and only then closes", async () => {
     const source = beat();
     let finish!: () => void;

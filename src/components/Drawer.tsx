@@ -255,7 +255,7 @@ export default function Drawer({
     }
   };
 
-  const handleSave = useCallback(async () => {
+  const save = useCallback(async () => {
     if (!mutationAllowed) {
       setError("Connect to the internet before saving changes. Offline mode is read-only.");
       return;
@@ -339,6 +339,13 @@ export default function Drawer({
       setSaveProgress(null);
     }
   }, [original, baseVersion, data, tagText, isBulk, bulkCount, bulkTagsMode, bulkRating, bulkPrivacyChange, onClose, reviewInfo, mutationAllowed, maxNameChars, onWebSave, submitEdit, openClash]);
+  /** One save at a time: Enter arrives again before `saving` is drawn, and a second save would clash with the first. */
+  const savingRef = useRef(false);
+  const handleSave = useCallback(async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try { await save(); } finally { savingRef.current = false; }
+  }, [save]);
 
   useEffect(() => {
     if (!isEdit && !isBulk) return;
