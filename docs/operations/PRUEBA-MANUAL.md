@@ -16,7 +16,7 @@ La primera vez tarda uno o dos minutos. Hace falta WSL con PostgreSQL 18: si su 
 
 - **la app**: `http://127.0.0.1:5170`;
 - **la bandeja de correo**: `http://127.0.0.1:5172/correo` (también en `correo.txt`, en el directorio que se indica);
-- **acciones de cuenta**: `http://127.0.0.1:5172/cuenta`, para lo que la Web de esta versión aún no tiene (generar nuevos códigos de recuperación, sesiones, exportar y borrar la cuenta). Usa la sesión abierta en la app;
+- **acciones de cuenta**: `http://127.0.0.1:5172/cuenta`, atajo de prueba para generar códigos de recuperación, ver sesiones, exportar y borrar la cuenta (la app lo tiene además en Settings → Account). Usa la sesión abierta en la app;
 - una **cuenta de ejemplo** con 12 beats: `demo@prueba.local` y la contraseña que se muestra. Esos beats no tienen sonido. Sube un MP3 tuyo para oír algo.
 
 ## Qué probar (y qué debería verse)
@@ -69,11 +69,11 @@ Con la prueba arrancada, en otra ventana:
 node scripts/prueba-manual/sonda-movil.mjs --clave <contraseña de la cuenta de ejemplo> --salida <carpeta fuera del repositorio>
 ```
 
-Recorre las pantallas con Chrome imitando un teléfono táctil y guarda una captura y unas medidas por pantalla (`resultado.json`). Opciones: `--ancho 390 --alto 664` y `--solo landing,galeria`. No sustituye a un teléfono real: no reproduce el teclado, la barra del navegador ni el tacto. La lista de fallos vigente está en [O1-9-MOVIL.md](../plans/lanzamiento-comercial/O1-9-MOVIL.md).
+Recorre las pantallas con Chrome imitando un teléfono táctil y guarda una captura y unas medidas por pantalla (`resultado.json`). Opciones: `--ancho 390 --alto 664` y `--solo landing,galeria`. No sustituye a un teléfono real: no reproduce el teclado, la barra del navegador ni el tacto.
 
-## Publicar en YouTube (solo en desarrollo)
+## Publicar en YouTube
 
-El Publisher no está en producción. Para verlo en la prueba, arranca con `--publisher`:
+El Publisher solo existe en las compilaciones que nombran un cliente de Google (producción lo lleva). Para verlo en la prueba, arranca con `--publisher`:
 
 ```powershell
 node scripts/prueba-manual.cjs --publisher
