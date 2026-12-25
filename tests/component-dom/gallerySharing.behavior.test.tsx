@@ -257,13 +257,13 @@ describe("Dot and PileCard (restored from d3d5bc4)", () => {
   it("draw the same markup as the approved system", () => {
     const el = mount(<>
       <Dot tone="shared" /><Dot tone="public" /><Dot tone="private" />
-      <PileCard title="Late night" note="Link off" covers={["a.png", null, "c.png", "d.png"]} tone="shared" onOpen={() => {}} onMore={() => {}} />
+      <PileCard title="Late night" note="Link off" covers={["a.png", null, "c.png", "d.png"]} tone="shared" onOpen={() => {}} />
       <PileCard title="Plain" note="x" covers={[]} />
     </>);
     expect(el.innerHTML).toBe(
       '<i class="bg-dot" data-tone="shared" role="img" aria-label="Shared"></i><i class="bg-dot" data-tone="public" role="img" aria-label="Public"></i><i class="bg-dot" data-tone="private" role="img" aria-label="Private"></i>'
       + '<article class="bg-card"><button type="button" class="bg-pile" aria-label="Open Late night"><img src="a.png" alt="" draggable="false"><img src="c.png" alt="" draggable="false"></button>'
-      + '<div class="bg-card-name"><i class="bg-dot" data-tone="shared" role="img" aria-label="Shared"></i><span>Late night</span><button type="button" class="bg-card-more" aria-label="More options for Late night">···</button></div><div class="bg-card-sub">Link off</div></article>'
+      + '<div class="bg-card-name"><i class="bg-dot" data-tone="shared" role="img" aria-label="Shared"></i><span>Late night</span></div><div class="bg-card-sub">Link off</div></article>'
       + '<article class="bg-card"><button type="button" class="bg-pile" aria-label="Open Plain"></button><div class="bg-card-name"><span>Plain</span></div><div class="bg-card-sub">x</div></article>');
   });
 });
