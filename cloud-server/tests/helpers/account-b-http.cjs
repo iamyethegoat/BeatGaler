@@ -27,7 +27,6 @@ function testGuards({ resolveActor = async () => null, onStep = () => true } = {
       return json(req, res, error => error ? res.sendStatus(error.status === 413 ? 413 : 400) : next());
     },
     clearSession: (_req, res) => res.append('Set-Cookie', 'cleared=; Max-Age=0'),
-    notifyRevoked() {},
   };
 }
 

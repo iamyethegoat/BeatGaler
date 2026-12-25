@@ -7,7 +7,7 @@
 // A fixture from `await create()` gives: `port` ({ sessions, accounts }), `reopen()` (another port over the same stored
 // data: restart or second writer), async `seed.{user,installation,vault,capability,provider,token}`, `capabilityStatus(id)`,
 // `tokenExists(hash)`, `ageSession(hash, { startedMsAgo, expiresInMs })` (moves a session's sign-in and expiry relative to
-// the store's clock), `alerts` (what the port's alert received, when the adapter has one), `epoch` (the live OAuth guard epoch), `vaults` (identity-vaults) and `locks`. Each adapter declares what it leaves PENDING.
+// the store's clock), `notices(userId)` (the stored security notices), `alerts` (what the port's alert received, when the adapter has one), `epoch` (the live OAuth guard epoch), `vaults` (identity-vaults) and `locks`. Each adapter declares what it leaves PENDING.
 // The memory adapter has no locks (`locks: false`): this suite proves results, isolation, revocation, tombstones, secrets
 // and no loss, NOT lock order, waits or races. Those stay with the PostgreSQL probes and P9-B.
 
@@ -17,12 +17,12 @@ const { createHmac, randomBytes, randomUUID } = require('node:crypto');
 const { sha256String } = require('../auth-helpers');
 const { deterministicId } = require('../identity-primitives');
 
-const SESSION_PORT_METHODS = Object.freeze(['resolve', 'issue', 'revoke', 'revokeAll', 'list', 'link', 'unlink']);
+const SESSION_PORT_METHODS = Object.freeze(['resolve', 'issue', 'revoke', 'revokeAll', 'list', 'link']);
 const ACCOUNT_PORT_METHODS = Object.freeze([
   'loginCandidate', 'profile', 'providerCandidate', 'prepareProvider', 'permitProviderLink', 'completeProvider',
   'disconnectProvider', 'changePassword', 'requestReset', 'resetPassword', 'requestVerification', 'verifyEmail',
   'startEmailChange', 'resendEmailChange', 'confirmEmailChange', 'issueReauth', 'inspectMfa', 'enableMfa', 'disableMfa',
-  'regenerateRecovery', 'notices', 'exportAccount', 'deleteAccount', 'register', 'signupGate', 'verifySignup',
+  'regenerateRecovery', 'exportAccount', 'deleteAccount', 'register', 'signupGate', 'verifySignup',
   'resendSignup', 'signupStatus', 'claimSignup', 'finishSignup', 'failSignup', 'claimDelivery', 'completeDelivery',
   'cleanup', 'setupMfa', 'confirmProviderDelivery',
 ]);
@@ -150,7 +150,7 @@ covers(['revokeAll', 'issue'], 'closing every session bumps G: proofs taken befo
   await assert.rejects(f.port.sessions.revokeAll({ actor }), code('SESSION_INVALID'));
 });
 
-covers(['changePassword', 'notices', 'loginCandidate'], 'a password change rotates only the actor session and keeps the others (D-F)', async f => {
+covers(['changePassword', 'loginCandidate'], 'a password change rotates only the actor session and keeps the others (D-F)', async f => {
   const { userId, email } = await account(f, 'changer');
   const actor = await signIn(f.port, email);
   const other = await signIn(f.port, email);
@@ -169,8 +169,7 @@ covers(['changePassword', 'notices', 'loginCandidate'], 'a password change rotat
   assert.equal(await f.capabilityStatus(theirs), 'ACTIVE');
   assert.equal((await f.port.accounts.loginCandidate(email)).hash, password('second').hash);
   await assert.rejects(f.port.sessions.issue({ userId, proof: other.proof }), code('ACCOUNT_PROOF_STALE'));
-  const notices = await f.port.accounts.notices({ userId, sessionHash: replacementHash });
-  assert.deepEqual(notices.map(item => item.type), ['password_changed']);
+  assert.deepEqual((await f.notices(userId)).map(item => item.type), ['password_changed']);
 });
 
 covers(['changePassword'], 'a rejected command changes nothing', async f => {
@@ -181,7 +180,7 @@ covers(['changePassword'], 'a rejected command changes nothing', async f => {
     replacementHash: freshHash(), noticeId: id('notice') }), code('ACCOUNT_PROOF_STALE'));
   assert.ok(await f.port.sessions.resolve(actor.sessionHash));
   assert.equal((await f.port.accounts.loginCandidate(email)).hash, password('rejected').hash);
-  assert.deepEqual(await f.port.accounts.notices(actor), []);
+  assert.deepEqual(await f.notices(actor.userId), []);
   // Fails at its last write (the notice id is taken): the bump, the password and the rotation roll back with it.
   const peer = await account(f, 'peer');
   const peerActor = await signIn(f.port, peer.email);
@@ -199,7 +198,7 @@ covers(['changePassword'], 'a rejected command changes nothing', async f => {
     password: password('never'), replacementHash: freshHash(), noticeId: id('notice') }), code('PASSWORD_VERIFIED_EMAIL_REQUIRED'));
 });
 
-covers(['issueReauth', 'exportAccount', 'notices'], 'export spends one permit of the same session and shows no secret', async f => {
+covers(['issueReauth', 'exportAccount'], 'export spends one permit of the same session and shows no secret', async f => {
   const { userId, email } = await account(f, 'exporter');
   await f.seed.installation(userId, 'install-exporter');
   await f.seed.vault(userId, { title: 'Vault exporter' });
@@ -229,7 +228,7 @@ covers(['issueReauth', 'exportAccount', 'notices'], 'export spends one permit of
     assert.equal(text.includes(secret), false, 'no secret in the export');
   }
   await assert.rejects(f.port.accounts.exportAccount({ actor: granted, receiptId: id('receipt') }), code('REAUTH_REQUIRED'));
-  assert.deepEqual((await f.port.accounts.notices(actor)).map(item => item.type), ['account_exported']);
+  assert.deepEqual((await f.notices(userId)).map(item => item.type), ['account_exported']);
 });
 
 covers(['deleteAccount', 'issueReauth'], 'deleting the account leaves a tombstone that closes everything', async f => {
@@ -249,7 +248,7 @@ covers(['deleteAccount', 'issueReauth'], 'deleting the account leaves a tombston
   assert.equal(await f.port.accounts.loginCandidate(email), null);
   assert.equal(await f.capabilityStatus(cap), 'REVOKED');
   await assert.rejects(f.port.sessions.issue({ userId, proof: stale }), code('ACCOUNT_PROOF_STALE'));
-  await assert.rejects(f.port.accounts.notices(actor), code('SESSION_INVALID'));
+  assert.deepEqual(await f.notices(userId), []);
   await assert.rejects(f.port.accounts.deleteAccount({ actor: granted, receiptId: id('receipt'), retentionDays: 30 }),
     code('SESSION_INVALID'));
   const survivor = await account(f, 'survivor');
@@ -268,7 +267,7 @@ covers(['issue', 'resolve', 'changePassword'], 'committed writes survive a resta
   await assert.rejects(f.port.sessions.issue({ userId, proof: actor.proof }), code('ACCOUNT_PROOF_STALE'));
   const restarted = f.reopen();
   assert.equal((await restarted.accounts.loginCandidate(email)).hash, password('durable-2').hash);
-  assert.deepEqual((await restarted.accounts.notices({ userId, sessionHash: replacementHash })).map(n => n.type),
+  assert.deepEqual((await f.notices(userId)).map(n => n.type),
     ['password_changed']);
 });
 
@@ -453,7 +452,7 @@ covers(['register', 'verifySignup', 'claimSignup'], 'a signup never takes over a
   assert.equal(await f.installationOwner(installationId), null);
 }, ['reservations', 'sql']);
 
-covers(['link', 'unlink', 'revoke', 'resolve'], 'link and unlink the actor installation; a logout frees it once and never undoes another sign-in', async f => {
+covers(['link', 'revoke', 'resolve'], 'link the actor installation; a logout frees it once and never undoes another sign-in', async f => {
   const { email } = await account(f, 'linkage');
   const actor = await signIn(f.port, email);
   const installationId = id('install-link');
@@ -464,12 +463,6 @@ covers(['link', 'unlink', 'revoke', 'resolve'], 'link and unlink the actor insta
   const linked = await f.port.sessions.resolve(actor.sessionHash);
   assert.equal(linked.installation_id, installationId);
   assert.ok(linked.installation_linked_at);
-  assert.equal(await f.port.sessions.unlink({ actor, installationId }), true);
-  assert.equal((await f.port.sessions.resolve(actor.sessionHash)).installation_linked_at, null);
-  assert.equal(await f.port.sessions.unlink({ actor, installationId }), false, 'no longer linked');
-  await assert.rejects(f.port.sessions.unlink({ actor, installationId: id('install-other') }),
-    code('INSTALLATION_NOT_AUTHORIZED'));
-  assert.equal(await f.port.sessions.link({ actor, installationId }), true);
   const stranger = await signIn(f.port, (await account(f, 'linkage-b')).email);
   await assert.rejects(f.port.sessions.link({ actor: stranger, installationId }), code('INSTALLATION_CONFLICT'));
   // §2.1: the logout ends the session and frees its installation; the next account can link it.

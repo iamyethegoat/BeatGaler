@@ -112,7 +112,7 @@ function decodeCallbackQuery(req) {
 function createAccountOAuthRoutes(deps) {
   const { express, accounts, oauthFlows, webOrigin, requestHost, epoch, getProviderConfig, exchangeProvider,
     reserveProviderInstallation, releaseProviderInstallation = async () => {}, ensureProviderVault, verifyProviderReauth,
-    completeProviderReauth, prepareSessionDelivery, notifyRevoked, webOrigins = [], now = () => performance.now(),
+    completeProviderReauth, prepareSessionDelivery, webOrigins = [], now = () => performance.now(),
   } = deps;
   const origin = new URL(webOrigin);
   if (origin.protocol !== 'https:' || origin.origin !== webOrigin) throw new TypeError('OAuth requires an HTTPS Web origin');
@@ -257,7 +257,6 @@ function createAccountOAuthRoutes(deps) {
     const claim = allowedHost(host) ? oauthFlows.claimCallback({ provider: name, state, proof }) : null;
     if (!claim) return sendExpired(res, webHosts.has(host) && loginLink(flowId)); // the callback host has no /login
     returns.delete(claim.flowId);
-    let changedUser;
     let reservation;
     try {
       if (!code) throw failure('OAUTH_FLOW_INVALID');
@@ -281,7 +280,6 @@ function createAccountOAuthRoutes(deps) {
           provisional = true;
         }
         await ensureProviderVault({ claim, candidate, provisional });
-        changedUser = candidate.userId;
         await accounts.completeProvider({ claim, candidate, tokenExpiresAt });
       }
     } catch (error) {
@@ -291,11 +289,9 @@ function createAccountOAuthRoutes(deps) {
       if (reservation?.reserved && error?.code !== 'IDENTITY_COMMIT_INDETERMINATE') {
         try { await releaseProviderInstallation({ claim }); } catch { /* the reservation expires on its own */ }
       }
-      if (changedUser && error?.code === 'IDENTITY_COMMIT_INDETERMINATE') notifyRevoked(changedUser);
       const status = unavailableCodes.has(error?.code) ? 503 : error?.code === 'IDENTITY_CONFLICT' ? 409 : 400;
       return sendResult(res, status, 'BeatGaler sign-in failed', 'Please try again from BeatGaler.', loginLink(claim.flowId));
     }
-    if (changedUser) notifyRevoked(changedUser);
     return sendResult(res, 200, 'Connected to BeatGaler', 'You can close this window or go on here.', loginLink(claim.flowId));
   });
 
@@ -403,15 +399,9 @@ function createAccountOAuthRoutes(deps) {
     },
   }, async (req, res) => {
     const actor = actorWithPermit(req);
-    try {
-      await accounts.disconnectProvider({ actor, provider: req.accountInput.provider });
-      notifyRevoked(actor.userId);
-      // Contrato público de main: `{ ok: true }`, haya habido o no vínculo (`connected` del puerto es interno).
-      return res.json({ ok: true });
-    } catch (error) {
-      if (error?.code === 'IDENTITY_COMMIT_INDETERMINATE') notifyRevoked(actor.userId);
-      throw error;
-    }
+    await accounts.disconnectProvider({ actor, provider: req.accountInput.provider });
+    // Contrato público de main: `{ ok: true }`, haya habido o no vínculo (`connected` del puerto es interno).
+    return res.json({ ok: true });
   });
   return router;
 }

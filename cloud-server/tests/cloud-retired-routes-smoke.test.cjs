@@ -1,9 +1,7 @@
 'use strict';
 
-// Caracterización de las rutas RETIRADAS (M1.C1a). El humo de composición solo
-// pide las rutas montadas; este fija lo que responde el Cloud ante los literales
-// que mencionaban http-containment.js, legacy-media-upload-disable.js (retirado)
-// y la mitad "install" de productive-temp-auth-boundary.js, pero que ya nadie registra.
+// Caracterización de las rutas RETIRADAS. El humo de composición solo pide las rutas montadas; este fija lo que responde
+// el Cloud ante las que se quitaron: transporte y subidas antiguas, eventos en directo y rutas sin cliente.
 // Autoridad JSON (fakes). Mismo formato de fila que cloud-composition-smoke.
 
 const assert = require('node:assert/strict');
@@ -17,15 +15,13 @@ const loginBody = {
   beatgalerUserId: account.beatgalerUserId,
 };
 
-// Literales que nombraban http-containment.js (subidas, dueño del cuerpo, temas,
-// instalación) y legacy-media-upload-disable.js, y las rutas /transport/* retiradas
-// del transporte antiguo.
 const POST_LITERALS = [
   '/library/upsert', '/auth/register', '/auth/login', '/auth/session', '/auth/oauth/start',
   '/auth/oauth/poll', '/auth/logout', '/transport/project/upload',
   '/metadata/artwork', '/beats/upload', '/projects/upload', '/cloud-files/upload',
   '/metadata/upsert', '/library/artwork', '/beats/delete-topic',
   '/events/ticket', '/telegram/connect/start', '/telegram/disconnect',
+  '/auth/lifecycle/status', '/auth/security/notifications', '/auth/email/change',
   '/transport/session/start', '/transport/session/activate', '/transport/session/heartbeat',
   '/transport/session/stop', '/transport/operation/begin', '/transport/capability/authorize',
   '/transport/operation/end', '/transport/operation/renew', '/transport/index/commit',
@@ -34,16 +30,15 @@ const POST_LITERALS = [
   '/transport/project/authorize', '/transport/routing/reconcile', '/transport/topic/ensure',
   '/transport/upload/confirm', '/beats/delete-topics-batch',
 ];
-const GET_LITERALS = ['/auth/oauth/:provider/callback', '/telegram/connect/status'];
+const GET_LITERALS = ['/auth/oauth/:provider/callback', '/telegram/connect/status', '/auth/health', '/transport/status', '/events',
+  '/billing/checkout/:requestId'];
 // Montadas hoy (las cubre cloud-composition-smoke): aquí solo se exige que lo sigan estando.
 const MOUNTED_LITERALS = new Set([
   'POST /auth/register', 'POST /auth/login', 'POST /auth/session', 'POST /auth/oauth/start',
-  'POST /auth/oauth/poll', 'POST /auth/logout', 'POST /events/ticket',
-  'POST /telegram/connect/start', 'POST /telegram/disconnect',
-  'GET /auth/oauth/:provider/callback', 'GET /telegram/connect/status',
+  'POST /auth/oauth/poll', 'POST /auth/logout', 'GET /auth/oauth/:provider/callback',
 ]);
 // POST /auth/sessions demuestra que la sesión se usa (401 sin sesión, 200 con sesión).
-const CONTROLS = ['GET /auth/health', 'GET /transport/status', 'GET /catalog/v1/context', 'POST /auth/sessions'];
+const CONTROLS = ['GET /plans/catalog', 'GET /catalog/v1/context', 'POST /auth/sessions'];
 const LITERAL_CONTROLS_UNMOUNTED = new Set(['GET /catalog/v1/context']);
 // Termina la sesión: se observa la última con sesión.
 const sessionEnding = 'POST /auth/logout';

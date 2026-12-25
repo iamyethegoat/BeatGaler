@@ -64,6 +64,3 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/bgct_6_d6_2
         run: node cloud-server/tests/identity-installations-cloud.integration.cjs
-
-      - name: Re-run D6 containment adversarial regression
-        run: node scripts/regression-http-containment.mjs

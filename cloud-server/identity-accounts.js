@@ -28,7 +28,7 @@ const { createIdentityAccountProviders } = require('./identity-account-providers
 const { createIdentitySignups } = require('./identity-signups');
 const { emailKey, lockIdentityKeys } = require('./identity-keys');
 const { createSealedCommand } = require('./identity-admission');
-const { bindInstallation, lockInstallation: lockInstallationRow, readOwner, unbindInstallation } = require('./identity-installations');
+const { bindInstallation, lockInstallation: lockInstallationRow, unbindInstallation } = require('./identity-installations');
 const { SESSION_MAX_AGE_MS, SESSION_TTL_MS } = require('./session-authority');
 
 const RESET_CODE_LIMIT = 5;
@@ -902,23 +902,6 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
         return true;
       }, actor);
     },
-    // /telegram/disconnect: unlinks the installation of the actor's own session. False if it was no longer linked;
-    // INSTALLATION_CONFLICT if another account holds it.
-    unlink({ actor, installationId }) {
-      return command(actor?.userId, {}, async tx => {
-        await lockActor(tx, actor);
-        await viaInstallations(tx, query => lockInstallationRow(query, installationId));
-        const { rows } = await tx.query(`SELECT installation_id FROM auth_sessions WHERE user_id = $1 AND session_key_hash = $2
-          AND expires_at > statement_timestamp() FOR NO KEY UPDATE`, [actor.userId, actor.sessionHash]);
-        if (rows.length !== 1) throw failure('SESSION_INVALID');
-        if (rows[0].installation_id !== installationId) throw failure('INSTALLATION_NOT_AUTHORIZED');
-        if (await viaInstallations(tx, query => unbindInstallation(query, { installationId, userId: actor.userId }))) return true;
-        // E5 (/telegram/disconnect): another account holds it now (403); false if it was no longer linked at all.
-        const owner = await viaInstallations(tx, query => readOwner(query, installationId));
-        if (owner != null && owner !== actor.userId) throw failure('INSTALLATION_CONFLICT');
-        return false;
-      }, actor);
-    },
     revokeAll({ actor }) {
       return command(actor?.userId, {}, async tx => {
         await lockActor(tx, actor);
@@ -1092,8 +1075,7 @@ function createPostgresAccounts({ pool, transactions, keyring: keyringConfig, si
       tx => mfa.disableMfa(tx, { actor, proof, noticeId: noticeOf(noticeId) }), actor),
     regenerateRecovery: ({ actor, noticeId }) => command(actor?.userId, { evidence: codesEvidence(actor?.userId) },
       tx => mfa.regenerateRecovery(tx, { actor, noticeId: noticeOf(noticeId) }), actor),
-    // A read: the live session in the same statement order as listNotices, without U.
-    notices: actor => read(query => auth.listNotices({ query }, actor)),
+    // A read: the live session first, without locking U, so it never competes with the FOR SHARE admissions of §8.
     exportAccount: ({ actor, receiptId }) => command(actor?.userId, {
       evidence: exists('SELECT 1 FROM account_notices WHERE id = $1 AND user_id = $2', [receiptId, actor?.userId]),
     }, tx => accountAuth.exportAccount(tx, { actor, receiptId }), actor),

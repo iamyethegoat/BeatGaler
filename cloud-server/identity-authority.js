@@ -21,11 +21,11 @@ const HASH = /^[0-9a-f]{64}$/;
 
 // Contract §10: the whole port. The guards require it complete at boot.
 const PORT_METHODS = Object.freeze({
-  sessions: Object.freeze(['resolve', 'issue', 'revoke', 'revokeAll', 'list', 'link', 'unlink']),
+  sessions: Object.freeze(['resolve', 'issue', 'revoke', 'revokeAll', 'list', 'link']),
   accounts: Object.freeze(['loginCandidate', 'profile', 'providerCandidate', 'prepareProvider', 'permitProviderLink',
     'completeProvider', 'confirmProviderDelivery', 'disconnectProvider', 'changePassword', 'requestReset', 'resetPassword',
     'requestVerification', 'verifyEmail', 'startEmailChange', 'resendEmailChange', 'confirmEmailChange', 'issueReauth',
-    'setupMfa', 'inspectMfa', 'enableMfa', 'disableMfa', 'regenerateRecovery', 'notices', 'exportAccount', 'deleteAccount',
+    'setupMfa', 'inspectMfa', 'enableMfa', 'disableMfa', 'regenerateRecovery', 'exportAccount', 'deleteAccount',
     'register', 'signupGate', 'verifySignup', 'resendSignup', 'signupStatus', 'claimSignup', 'finishSignup', 'failSignup',
     'claimDelivery', 'completeDelivery', 'cleanup']),
   installations: Object.freeze(['owner', 'check', 'list', 'reserve', 'renew', 'release']),

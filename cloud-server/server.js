@@ -6,7 +6,6 @@ const express = require("express");
 const { prepareCloudBoot, prepareCloudCatalog } = require("./cloud-boot");
 const { createGuardContext } = require("./account-route-guards");
 const { assertProductionStateDir } = require("./state-dir");
-const { installHttpContainment } = require("./http-containment");
 const { resolveSecretEnvelopeKeyring } = require("./secret-envelope-provider");
 const { createAccountEmailNotifier } = require("./account-email-provider");
 const { createModerationMail } = require("./moderation-mail");
@@ -133,8 +132,6 @@ async function start(boot) {
     alert: portAlerts.alert,
   });
   installProductiveTempAuthBoundary(guardContext);
-  // Direct containment of the core routes that act for an installation, on the session the resolver accepted.
-  installHttpContainment(guardContext);
   prepareCloudBoot({ guards: guardContext, identity, account });
 
   const catalogContext = Object.freeze({ pool, config: readCatalogConfig(env), postgres: pgConfig });

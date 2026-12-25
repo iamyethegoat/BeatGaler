@@ -148,7 +148,6 @@ test('H3: disconnect without recent reauth has no command or revocation effect',
     ...testGuards({ resolveActor: async () => ({ userId: 'owner', sessionHash: 'live-session' }) }),
     webOrigin: origin,
     accounts: { disconnectProvider: async input => { effects.push(input); return { ok: true, connected: true }; } },
-    notifyRevoked: userId => effects.push(userId),
   }));
   t.after(server.close);
   const call = body => server.request('/auth/oauth/disconnect', { body });
@@ -161,7 +160,7 @@ test('H3: disconnect without recent reauth has no command or revocation effect',
   assert.equal(done.status, 200);
   assert.deepEqual(done.body, { ok: true }, 'main contract: connected from the port stays internal');
   assert.deepEqual(effects, [{ actor: { userId: 'owner', sessionHash: 'live-session',
-    permitHash: sha256String('test-permit') }, provider: 'x' }, 'owner']);
+    permitHash: sha256String('test-permit') }, provider: 'x' }]);
 });
 
 test('H4: same host and per-flow cookie are required for callback and poll', async t => {
@@ -406,7 +405,6 @@ test('public verification returns the same 202 after its window, with a 1200 ms 
   assert.deepEqual(waits, [1500, 1500]);
   assert.deepEqual(inputs, [['matching@example.test', 1200], ['absent@example.test', 1200]]);
   assert.deepEqual(alerts, ['PUBLIC_DELIVERY_FAILED']);
-  assert.equal((await server.request('/auth/email/change', { raw: '{' })).status, 409);
 });
 
 test('the app link goes only to the confirmed email of the session, and says when it cannot be sent', async t => {

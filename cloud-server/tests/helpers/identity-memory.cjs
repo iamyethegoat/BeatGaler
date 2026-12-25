@@ -153,15 +153,6 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
       session.expiresAt = Math.max(session.expiresAt, Math.min(now() + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS));
       return true;
     }),
-    unlink: ({ actor, installationId }) => command(s => {
-      requireSession(s, actor);
-      if (s.sessions.get(actor.sessionHash).installationId !== installationId) throw failure('INSTALLATION_NOT_AUTHORIZED');
-      const owner = s.installations.get(installationId)?.userId;
-      if (owner != null && owner !== actor.userId) throw failure('INSTALLATION_CONFLICT');
-      if (owner == null) return false;
-      s.installations.delete(installationId);
-      return true;
-    }),
     revokeAll: ({ actor }) => command(s => {
       requireSession(s, actor);
       let count = 0;
@@ -218,13 +209,6 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
       s.tokens.set(sha256String(token), { userId: actor.userId, kind: 'reauth', sessionHash: actor.sessionHash,
         method: 'password', expiresAt: now() + REAUTH_TTL_MS });
       return { ok: true, reauth_token: token, expires_in_ms: REAUTH_TTL_MS };
-    }),
-    notices: actor => read(s => {
-      requireSession(s, actor);
-      return s.notices.filter(notice => notice.userId === actor.userId)
-        .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1)).slice(0, 50)
-        .map(({ id, type, details, createdAt }) => ({ id, type, details: structuredClone(details),
-          created_at: new Date(createdAt).toISOString() }));
     }),
     exportAccount: ({ actor, receiptId }) => command(s => {
       requireSession(s, actor);
@@ -309,6 +293,8 @@ function createMemoryFixture({ pending = [] } = {}) {
     port: open(),
     reopen: open,
     seed,
+    notices: async userId => store.data.notices.filter(notice => notice.userId === userId)
+      .map(({ type, details }) => ({ type, details: structuredClone(details) })),
     capabilityStatus: id => store.data.capabilities.get(id)?.status ?? null,
     ageSession: async (sessionHash, { startedMsAgo, expiresInMs }) => {
       const session = store.data.sessions.get(sessionHash);

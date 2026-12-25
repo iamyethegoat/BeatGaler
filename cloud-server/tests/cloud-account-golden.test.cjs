@@ -21,13 +21,10 @@ const huge = { padding: 'x'.repeat(300 * 1024) };
 const sessionRoutes = {
   '/auth/session': { beatgalerUserId: installation },
   '/auth/account': {},
-  '/auth/lifecycle/status': {},
-  '/auth/security/notifications': {},
   '/auth/sessions': {},
   '/auth/sessions/revoke': { session_id: 'ses_unknown' },
   '/auth/sessions/revoke-all': {},
   '/auth/logout': {},
-  '/telegram/disconnect': { beatgalerUserId: installation },
   '/auth/password/change': { currentPassword: account.password, newPassword: 'replacement secret' },
   '/auth/mfa/setup': {},
   '/auth/mfa/enable': {},
@@ -50,8 +47,7 @@ const publicRoutes = {
 };
 // Every other POST: only the IP stage is checked here (its later stages need a signup cookie, a flow or a token).
 const otherPosts = ['/auth/signup/verify', '/auth/signup/resend', '/auth/signup/status', '/auth/password/reset/complete',
-  '/auth/oauth/start', '/auth/oauth/poll', '/auth/email/verification/request', '/auth/email/verification/confirm',
-  '/auth/email/change'];
+  '/auth/oauth/start', '/auth/oauth/poll', '/auth/email/verification/request', '/auth/email/verification/confirm'];
 
 const EXPECTED_INVENTORY = [
   ...Object.keys(sessionRoutes), ...Object.keys(publicRoutes), ...otherPosts,
@@ -155,11 +151,6 @@ test('golden §2.5 on the real server.js with the injected memory port', { timeo
     const account2 = await call('/auth/account', { body: {}, headers: live });
     assert.equal(account2.status, 200, account2.data);
     assert.equal(JSON.parse(account2.data).user.id, account.id);
-
-    // U3a: the Direct containment of server.js is mounted on the core routes. It names the installation from the
-    // session the resolver accepted (never from the body), so a ticket request without one is served for its own.
-    const ticket = await request('POST', '/events/ticket', { rawWeb: true, body: {}, headers: { ...web, ...live } });
-    assert.equal(ticket.status, 200, ticket.data);
   }, {
     prepare() {
       Object.assign(process.env, { BEATGALER_AUTH_RATE_IP_MAX: '100000', BEATGALER_AUTH_RATE_ACCOUNT_MAX: '100000',

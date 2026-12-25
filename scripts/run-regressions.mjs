@@ -75,14 +75,6 @@ try {
   for (const retired of ['pinMasterIndexMessage', 'commitIndexCopyOnWriteWithMaster', 'verifyProjectMediaFromClient', 'copyLegacyProjectPartFromClient']) {
     if (directTransportControl.includes(retired)) fail("Retired MASTER INDEX/PROJECT transport code reappeared in direct-transport-control.js: " + retired);
   }
-  if (!cloudServer.includes('telegramTransportReachable')) fail("Cloud status lost runtime Telegram reachability probing.");
-  if (!cloudServer.includes('telegramPublicEdgeReachable')) fail("Connectivity must probe Telegram's public edge; a local Bot API response is not enough.");
-  if (cloudServer.includes('telegramReachabilityProbe = { checkedAt:')) fail("Connectivity reintroduced a stale positive reachability cache across Wi-Fi/app restart transitions.");
-  // An unauthorized installation gets a 403. For an authorized one, the status always reports whether Telegram is reachable.
-  const statusRoute = cloudServer.match(/app\.get\("\/telegram\/connect\/status"[\s\S]*?\n\}\);/)?.[0] || "";
-  const installationGate = cloudServer.match(/function authenticatedInstallation\([\s\S]*?\n\}/)?.[0] || "";
-  if (!statusRoute.includes("authenticatedInstallation(req, res)") || !statusRoute.includes("await telegramTransportReachable()") || !/connected: true,\s+reachable,/.test(statusRoute) ||
-      !/installationId !== own \|\| !linkedAt\) \{\s+res\.status\(403\)/.test(installationGate)) fail("Unlinked-vs-offline status is ambiguous again.");
   if (cloudServer.includes('TEST: MASTER missing from cloud')) fail("Production MASTER streaming still contains a hard-coded test 404 fault injection.");
 } finally {
   rmSync(buildDir, { recursive: true, force: true });

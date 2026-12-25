@@ -11,7 +11,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -27,7 +27,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -43,7 +43,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": true
@@ -61,7 +61,7 @@
       "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -76,7 +76,7 @@
       "cache-control": "no-store",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -123,14 +123,6 @@
       [401,"auth",{"code":"string","error":"string"}],
       [200,"auth",{"ok":"boolean","user":{"email":"string","email_delivery_configured":"boolean","email_verified":"boolean","email_verified_at":"string","has_password":"boolean","id":"string","mfa_enabled":"boolean","mfa_recovery_remaining":"number","official_username":"boolean","plan":{"access_source":"string","base_plan_id":"string","effective_plan_id":"string","effective_until":"null","entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"label":"string","quotas":{"max_active_devices":"number","max_beats":"number","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","max_simultaneous_sessions":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"},"referral":{"reward_days":"number","reward_plan_id":"string","rewarded_referrals_per_month":"number"}},"providers":{"google":{"connected":"boolean"},"x":{"connected":"boolean"}},"retention_policy_configured":"boolean","storage_ready":"boolean","username":"string","username_source":"string"}}]
     ],
-    "POST /auth/lifecycle/status": [
-      [401,"auth",{"code":"string","error":"string"}],
-      [200,"auth",{"email_delivery_configured":"boolean","email_verified":"boolean","email_verified_at":"string","mfa_recovery_remaining":"number","ok":"boolean","retention_policy_configured":"boolean"}]
-    ],
-    "POST /auth/security/notifications": [
-      [401,"auth",{"code":"string","error":"string"}],
-      [200,"auth",{"notifications":[],"ok":"boolean"}]
-    ],
     "POST /auth/sessions": [
       [401,"auth",{"code":"string","error":"string"}],
       [200,"auth",{"ok":"boolean","sessions":[{"client_name":"null","created_at":"string","current":"boolean","expires_at":"string","id":"string","last_seen_at":"string"}]}]
@@ -146,10 +138,6 @@
     "POST /auth/logout": [
       [401,"auth",{"code":"string","error":"string"}],
       [200,"authWithCookie",{"ok":"boolean"}]
-    ],
-    "POST /telegram/disconnect": [
-      [401,"webJson",{"code":"string","error":"string"}],
-      [200,"webNoStore",{"ok":"boolean"}]
     ],
     "POST /auth/password/change": [
       [401,"auth",{"code":"string","error":"string"}],
@@ -207,10 +195,6 @@
       [503,"auth",{"code":"string","error":"string"}],
       [503,"auth",{"code":"string","error":"string"}]
     ],
-    "POST /auth/email/change": [
-      [409,"auth",{"code":"string","error":"string"}],
-      [409,"auth",{"code":"string","error":"string"}]
-    ],
     "POST /auth/email/change/start": [
       [401,"authWithCookie",{"code":"string","error":"string"}],
       [400,"auth",{"code":"string","error":"string"}]
@@ -235,18 +219,6 @@
       [401,"authWithCookie",{"code":"string","error":"string"}],
       [401,"auth",{"code":"string","error":"string"}]
     ],
-    "POST /events/ticket": [
-      [401,"webJson",{"error":"string"}],
-      [200,"webJson",{"expires_in_ms":"number","ok":"boolean","ticket":"string"}]
-    ],
-    "GET /events": [
-      [401,"webJson",{"error":"string"}],
-      [401,"webJson",{"error":"string"}]
-    ],
-    "GET /auth/health": [
-      [200,"auth",{"account_auth":"boolean","ok":"boolean"}],
-      [200,"auth",{"account_auth":"boolean","ok":"boolean"}]
-    ],
     "GET /plans/catalog": [
       [200,"webJson",{"code_policy":{"code_types":["string"],"existing_user_default_days":"number"},"ok":"boolean","plans":[{"entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","quotas":{"max_active_devices":"null","max_beats":"null","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","max_simultaneous_sessions":"number","youtube_uploads_per_day":"null","youtube_uploads_per_month":"null"}},{"entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","quotas":{"max_active_devices":"number","max_beats":"number","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","max_simultaneous_sessions":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"}}]}],
       [200,"webJson",{"code_policy":{"code_types":["string"],"existing_user_default_days":"number"},"ok":"boolean","plans":[{"entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","quotas":{"max_active_devices":"null","max_beats":"null","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","max_simultaneous_sessions":"number","youtube_uploads_per_day":"null","youtube_uploads_per_month":"null"}},{"entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","quotas":{"max_active_devices":"number","max_beats":"number","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","max_simultaneous_sessions":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"}}]}]
@@ -258,10 +230,6 @@
     "POST /billing/checkout": [
       [401,"webJson",{"error":"string"}],
       [400,"webJson",{"code":"string","error":"string"}]
-    ],
-    "GET /billing/checkout/:requestId": [
-      [401,"webJson",{"error":"string"}],
-      [503,"webJson",{"code":"string","error":"string"}]
     ],
     "GET /billing/portal/availability": [
       [401,"webJson",{"error":"string"}],
@@ -286,18 +254,6 @@
     "POST /image/fetch": [
       [401,"webJson",{"error":"string"}],
       [400,"webJson",{"error":"string"}]
-    ],
-    "POST /telegram/connect/start": [
-      [401,"webJson",{"error":"string"}],
-      [200,"webJson",{"connected":"boolean","manager_only":"boolean","storage_ready":"boolean"}]
-    ],
-    "GET /telegram/connect/status": [
-      [401,"webJson",{"error":"string"}],
-      [200,"webJson",{"beatgaler_account_id":"string","beatgaler_username":"string","connected":"boolean","connected_at":"number","reachable":"boolean","storage_chat_title":"string","storage_ready":"boolean","telegram_username":"string"}]
-    ],
-    "GET /transport/status": [
-      [200,"auth",{"bots":[],"direct":"boolean","ok":"boolean"}],
-      [200,"auth",{"bots":[],"direct":"boolean","ok":"boolean"}]
     ],
     "POST /share/v1/open": [
       [404,"webNoStore",{"code":"string","detail":{},"error":"string"}],

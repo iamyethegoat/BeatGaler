@@ -11,7 +11,6 @@ const { createSessionSecurityRuntime, SESSION_COOKIE, CSRF_COOKIE } = require('.
 const { createAuthAbuseControls } = require('../auth-abuse-controls');
 const { createDurableAuthAbuseControls } = require('../auth-durable-abuse-controls');
 const { sha256String } = require('../auth-helpers');
-const { createEventStreams } = require('../cloud-event-streams');
 const { createIdentityAccountMfa } = require('../identity-account-mfa');
 const { createPostgresAccounts } = require('../identity-accounts');
 const { createPublicDeliveryWindow } = require('../identity-account-delivery');
@@ -63,13 +62,6 @@ async function fixture(t, overrides = {}) {
     app.disable('x-powered-by');
     app.use(security.cors);
     overrides.configureApp?.(app);
-    const streams = createEventStreams({ sessions, safeRequestId: value => value,
-      authenticatedInstallation(req) {
-        const { record } = requestSession(req);
-        return { beatgalerUserId: record.installation_id };
-      } });
-    app.post('/beatgaler-api/events/ticket', security.requestMiddleware, security.requireSession, streams.issueTicket);
-    app.get('/beatgaler-api/events', streams.open);
     app.use('/beatgaler-api', createAccountEntryRoutes({
       sessions, security, durable: createDurableAuthAbuseControls({ env: {}, store }),
       memory: createAuthAbuseControls({ env: { BEATGALER_AUTH_RATE_IP_MAX: '10000',
@@ -111,13 +103,10 @@ const publicCases = [
 const protectedCases = [
   ['/auth/session', { beatgalerUserId: 'inst-a' }],
   ['/auth/account', {}],
-  ['/auth/lifecycle/status', {}],
-  ['/auth/security/notifications', {}],
   ['/auth/sessions', {}],
   ['/auth/sessions/revoke', { session_id: 'ses_x' }],
   ['/auth/sessions/revoke-all', {}],
   ['/auth/logout', {}],
-  ['/telegram/disconnect', { beatgalerUserId: 'inst-a' }],
   ['/auth/password/change', { currentPassword: initialPassword, newPassword: 'replacement' }],
 ];
 
@@ -264,30 +253,12 @@ test('R2: every login denial keeps the public contract of main, and a username n
   assert.deepEqual(looked, [email, 'nobody@example.test']);
 });
 
-test('E5: /telegram/disconnect answers 403 when the installation is no longer of this account (held by another or by none)', async t => {
+test('the account carries email_verified_at from the port (ISO date)', async t => {
   const f = await fixture(t);
-  const headers = cookieAuth(f.token);
-  const other = f.seed.user({ username: 'other#0001', email: 'other@example.test' });
-  f.seed.installation(other, 'inst-a');
-  const foreign = await f.post('/telegram/disconnect', { beatgalerUserId: 'inst-a' }, headers);
-  assert.deepEqual([foreign.status, foreign.body], [403, { error: 'This installation is not authorized for the signed-in account.' }]);
-  f.seed.installation(f.userId, 'inst-a');
-  const own = await f.post('/telegram/disconnect', { beatgalerUserId: 'inst-a' }, headers);
-  assert.deepEqual([own.status, own.body], [200, { ok: true }]);
-  const gone = await f.post('/telegram/disconnect', { beatgalerUserId: 'inst-a' }, headers);
-  assert.deepEqual([gone.status, gone.body], [403, { error: 'This installation is not authorized for the signed-in account.' }]);
-});
-
-test('lifecycle status and the account carry email_verified_at from the port (ISO date or null)', async t => {
-  const f = await fixture(t);
-  const headers = cookieAuth(f.token);
-  const status = await f.post('/auth/lifecycle/status', {}, headers);
-  assert.equal(status.status, 200);
-  assert.equal(status.body.email_verified, true);
-  assert.match(status.body.email_verified_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-  const account = await f.post('/auth/account', {}, headers);
+  const account = await f.post('/auth/account', {}, cookieAuth(f.token));
   assert.equal(account.status, 200);
-  assert.equal(account.body.user.email_verified_at, status.body.email_verified_at);
+  assert.equal(account.body.user.email_verified, true);
+  assert.match(account.body.user.email_verified_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 });
 
 test('/auth/session renews the session in use and gives a browser that lost its storage the installation it holds', async t => {
@@ -308,7 +279,8 @@ test('/auth/session renews the session in use and gives a browser that lost its 
 
   // Without the request, or once the account no longer holds that installation, the browser's own id is linked as before.
   assert.equal((await restore({ beatgalerUserId: 'inst-b' })).body.installation_id, 'inst-b');
-  assert.equal((await f.post('/telegram/disconnect', { beatgalerUserId: 'inst-b' }, cookieAuth(f.token))).status, 200);
+  const other = f.seed.user({ username: 'other#0001', email: 'other@example.test' });
+  f.seed.installation(other, 'inst-b');
   assert.equal((await restore({ beatgalerUserId: 'inst-c', adoptInstallation: true })).body.installation_id, 'inst-c');
 });
 
@@ -474,22 +446,6 @@ test('signup KDF can outlast the write budget without ever borrowing a transacti
   assert.deepEqual(writes, ['pending_signups', 'auth_delivery_outbox']);
 });
 
-test('logout closes an open stream when the authority confirms revocation', async t => {
-  const f = await fixture(t);
-  const headers = cookieAuth(f.token);
-  const { body: { ticket } } = await f.post('/events/ticket', {}, headers);
-  const stream = await fetch(f.base + '/events?beatgalerUserId=inst-a&ticket=' + ticket, { signal: AbortSignal.timeout(4000) });
-  assert.equal(stream.status, 200);
-  const reader = stream.body.getReader();
-  assert.match(Buffer.from((await reader.read()).value).toString('utf8'), /event: ready/);
-  assert.equal((await f.post('/auth/logout', {}, headers)).status, 200);
-  const closed = await Promise.race([reader.read(), new Promise(resolve => {
-    const timeout = setTimeout(() => resolve({ done: false }), 750);
-    timeout.unref();
-  })]);
-  assert.equal(closed.done, true);
-});
-
 test('signup with no created continuation gives a generic 202 with no cookie or ID', async t => {
   const requests = [];
   const f = await fixture(t, { accounts: { register: async input => { requests.push(input); return { created: false }; } } });
@@ -532,7 +488,7 @@ test('uncertain vault creation retains the signup concession and sends no sessio
   ]);
 });
 
-test('H4 (corte R1): reset/complete derives nothing for a dead token and revalidates only its owner after the command', async t => {
+test('H4 (corte R1): reset/complete derives nothing for a dead token', async t => {
   const derived = [];
   let outcome = null;
   const f = await fixture(t, {
@@ -548,8 +504,6 @@ test('H4 (corte R1): reset/complete derives nothing for a dead token and revalid
     },
     dependencies: { derivePassword: async (secret, salt) => { derived.push(secret); return derive(secret, salt); } },
   });
-  const notified = [];
-  f.sessions.watchRevocations(userId => notified.push(userId));
   const reset = (code, address = 'Owner@Example.test') => f.post('/auth/password/reset/complete',
     { email: address, code, newPassword: 'replacement secret' }, web);
 
@@ -557,20 +511,16 @@ test('H4 (corte R1): reset/complete derives nothing for a dead token and revalid
   assert.equal(dead.status, 400);
   assert.equal(dead.body.code, 'PASSWORD_RESET_INVALID');
   assert.deepEqual(derived, [], 'no KDF for a token that does not exist');
-  assert.deepEqual(notified, [], 'no stream is revalidated for a refused reset');
   assert.equal((await reset('123-456', 'other@example.test')).status, 400, 'E2: the code is bound to its account');
   assert.equal((await reset('123-456', 'not-an-email')).body.code, 'PASSWORD_RESET_INVALID');
   assert.deepEqual(derived, []);
 
   assert.equal((await reset('123-456')).status, 200);
-  assert.deepEqual(notified, ['reset-owner']);
 
   outcome = 'IDENTITY_TX_TIMEOUT';
   assert.equal((await reset('123-456')).status, 503);
-  assert.deepEqual(notified, ['reset-owner'], 'a command that did not commit revokes nothing');
 
   outcome = 'IDENTITY_COMMIT_INDETERMINATE';
   assert.equal((await reset('123-456')).status, 503);
-  assert.deepEqual(notified, ['reset-owner', 'reset-owner'], 'an unknown COMMIT may have revoked: its owner only');
   assert.equal(derived.length, 3);
 });

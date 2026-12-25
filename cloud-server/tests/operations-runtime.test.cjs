@@ -51,12 +51,8 @@ test('PostgreSQL pool saturation emits once until capacity recovers', () => {
 test('request route failures and latency emit specific sanitized conditions', () => {
   const lines = [];
   const runtime = createOperationsRuntime({ env: process.env, logger: { log: line => lines.push(JSON.parse(line)) } });
-  for (const [path, condition] of [
-    ['/webhooks/polar', 'billing_webhook_failure'], ['/transport/status', 'direct_unavailable'],
-  ]) {
-    runtime.recordHttp({ path, statusCode: 503, durationMs: 20 });
-    assert.equal(lines.filter(line => line.condition === condition).length, 1, condition);
-  }
+  runtime.recordHttp({ path: '/webhooks/polar', statusCode: 503, durationMs: 20 });
+  assert.equal(lines.filter(line => line.condition === 'billing_webhook_failure').length, 1);
   for (let index = 0; index < 3; index += 1) {
     runtime.recordHttp({ path: '/billing/portal/availability', statusCode: 200, durationMs: 5001 });
   }

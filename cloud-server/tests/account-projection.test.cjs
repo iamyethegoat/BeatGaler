@@ -69,7 +69,7 @@ test('payload: literal golden for every account shape', () => {
   }
 });
 
-test('the Cloud account payload and lifecycle endpoint share the authority status', async () => {
+test('the Cloud account payload carries the authority status', async () => {
   await withCloud(async (_app, send, { authority: { port } }) => {
     const raw = await port.issue({ userId: account.id, proof: { kind: 'password', userId: account.id, generation: '1' } });
     const headers = { authorization: `Bearer ${raw}` };
@@ -78,15 +78,12 @@ test('the Cloud account payload and lifecycle endpoint share the authority statu
       assert.equal(response.status, 200, response.data);
       return JSON.parse(response.data);
     };
-    const { ok, ...status } = await call('/auth/lifecycle/status');
-    assert.equal(ok, true);
-    assert.equal(status.email_verified, true);
-    assert.equal(status.email_delivery_configured, false);
-    assert.equal(status.mfa_recovery_remaining, 0);
     const view = await call('/auth/account');
     assert.equal(view.user.id, account.id);
     assert.equal(view.user.storage_ready, true);
-    assert.deepEqual(Object.fromEntries(Object.keys(status).map(key => [key, view.user[key]])), status);
+    assert.equal(view.user.email_verified, true);
+    assert.equal(view.user.email_delivery_configured, false);
+    assert.equal(view.user.mfa_recovery_remaining, 0);
   });
 });
 

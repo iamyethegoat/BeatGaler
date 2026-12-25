@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const test = require('node:test');
 const { login, password, seedAccount, sessionHashes, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 
-test('M7.1e: login, sesión y lifecycle con revocación PostgreSQL desde otro proceso', async () => {
+test('M7.1e: login, sesión y cuenta con revocación PostgreSQL desde otro proceso', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'pg-sessions', 1);
     const a = await start('a');
@@ -16,9 +16,9 @@ test('M7.1e: login, sesión y lifecycle con revocación PostgreSQL desde otro pr
 
     const resumed = await a.post('session', { beatgalerUserId: account.installation }, tokenA);
     assert.equal(resumed.user.id, account.id);
-    const lifecycle = await a.post('lifecycle/status', {}, tokenA);
-    assert.equal(lifecycle.ok, true);
-    assert.equal(lifecycle.email_verified, false);
+    const view = await a.post('account', {}, tokenA);
+    assert.equal(view.ok, true);
+    assert.equal(view.user.email_verified, false);
 
     const listA = await a.post('sessions', {}, tokenA);
     assert.equal(listA.ok, true);
@@ -91,15 +91,14 @@ test('M7.1e: cambio escalonado de email con reenvío, rotación del código y re
     await cloud.post('sessions', {}, token, 401);
     await login(cloud, account, { status: 401 });
     const newSession = await signIn(cloud, account, { email });
-    const status = await cloud.post('lifecycle/status', {}, newSession);
+    const { user: status } = await cloud.post('account', {}, newSession);
     assert.equal(status.email_verified, true);
     // U3a abierto: el estado trae la fecha de la verificación vigente (la del cambio confirmado).
     assert.ok(Date.parse(status.email_verified_at) > Date.now() - 120_000, status.email_verified_at);
-    assert.equal((await cloud.post('account', {}, newSession)).user.email_verified_at, status.email_verified_at);
   });
 });
 
-test('E2b: dos Cloud ven al instante emisión, logout y revoke-all; reinicio, lápida y ticket SSE dependen de PostgreSQL', async () => {
+test('E2b: dos Cloud ven al instante emisión, logout y revoke-all; reinicio y lápida dependen de PostgreSQL', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'pg-e2b', 3);
     const deleted = await seedAccount(pool, 'pg-e2b-deleted', 4);
@@ -112,13 +111,6 @@ test('E2b: dos Cloud ven al instante emisión, logout y revoke-all; reinicio, l�
     const b = await start('b');
     const current = async (cloud, token) => (await cloud.post('sessions', {}, token)).sessions.filter(session => session.current).length;
     const rejected = async (cloud, token) => assert.equal((await cloud.post('sessions', {}, token, 401)).code, 'SESSION_INVALID');
-    const events = (cloud, token, ticket) => fetch(`http://127.0.0.1:${cloud.port}/events${ticket ? `?${new URLSearchParams({ ticket, beatgalerUserId: account.installation })}` : '/ticket'}`, {
-      method: ticket ? 'GET' : 'POST', signal: AbortSignal.timeout(15_000),
-      ...(!ticket && {
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ beatgalerUserId: account.installation }),
-      }),
-    });
 
     // Emisión y logout: B no conocía la sesión, pero se aplican en su siguiente petición.
     const first = await signIn(a, account);
@@ -131,22 +123,10 @@ test('E2b: dos Cloud ven al instante emisión, logout y revoke-all; reinicio, l�
     await rejected(a, first);
     assert.deepEqual(await sessionHashes(pool, account), [sha256(second)]);
 
-    // Ticket emitido por A y sesión revocada en B: el canje en A falla, el stream abierto en B se cierra y el ticket no se reutiliza.
-    const ticketResponse = await events(a, second);
-    assert.equal(ticketResponse.status, 200);
-    const { ticket } = await ticketResponse.json();
-    // La instalación se vinculó en A. E3: B emite su propio ticket sin volver a vincularla.
-    const streamTicket = (await (await events(b, second)).json()).ticket;
+    // Una sesión emitida en A y revocada en B deja de valer en las dos.
     await b.post('session', { beatgalerUserId: account.installation }, second);
-    const stream = await events(b, null, streamTicket);
-    assert.equal(stream.status, 200);
     const third = await signIn(b, account);
     await b.post('sessions/revoke-all', {}, third);
-    assert.match(await stream.text(), /event: ready/, 'el stream termina al revocar en su proceso');
-    const redeemed = await events(a, null, ticket);
-    assert.equal(redeemed.status, 401);
-    assert.equal((await redeemed.json()).code, 'SESSION_INVALID');
-    assert.equal((await events(a, null, ticket)).status, 401);
     for (const token of [second, third]) for (const cloud of [a, b]) await rejected(cloud, token);
 
     // Reinicio: siguen vigentes solo las sesiones de PG.

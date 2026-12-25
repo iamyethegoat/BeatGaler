@@ -25,17 +25,17 @@ withCloud(async (_app, send) => {
   assert.equal(unlisted.headers['access-control-allow-origin'], undefined, 'unlisted origins get no CORS grant');
   assert.equal(unlisted.headers['access-control-allow-credentials'], undefined);
 
-  const health = await send('GET', '/auth/health', { headers: { origin: stranger } });
-  assert.equal(health.status, 200);
-  assert.equal(health.headers['access-control-allow-origin'], undefined);
-  assert.equal(health.headers['access-control-allow-credentials'], undefined);
-  assert.equal(health.headers['x-content-type-options'], 'nosniff');
-  assert.equal(health.headers['x-frame-options'], 'DENY');
-  assert.equal(health.headers['referrer-policy'], 'no-referrer');
-  assert.equal(health.headers['permissions-policy'], 'camera=(), microphone=(), geolocation=()');
-  assert.equal(health.headers['content-security-policy'], "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-  assert.equal(health.headers['cache-control'], 'no-store');
-  assert.equal(health.headers.pragma, 'no-cache');
+  const sessions = await send('POST', '/auth/sessions', { headers: { origin: stranger } });
+  assert.equal(sessions.status, 401);
+  assert.equal(sessions.headers['access-control-allow-origin'], undefined);
+  assert.equal(sessions.headers['access-control-allow-credentials'], undefined);
+  assert.equal(sessions.headers['x-content-type-options'], 'nosniff');
+  assert.equal(sessions.headers['x-frame-options'], 'DENY');
+  assert.equal(sessions.headers['referrer-policy'], 'no-referrer');
+  assert.equal(sessions.headers['permissions-policy'], 'camera=(), microphone=(), geolocation=()');
+  assert.equal(sessions.headers['content-security-policy'], "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+  assert.equal(sessions.headers['cache-control'], 'no-store');
+  assert.equal(sessions.headers.pragma, 'no-cache');
 
   const catalog = await send('GET', '/catalog/v1/context', { headers: {} });
   assert.equal(catalog.headers['x-content-type-options'], 'nosniff', 'security headers cover every API route');

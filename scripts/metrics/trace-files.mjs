@@ -48,7 +48,6 @@ const SC = {
     ['cloud-server/server-core.js', 'mountCatalog'],
     ['cloud-server/catalog-boot.js', 'createCatalogRouter'],
     ['cloud-server/session-security.js', 'function createSessionSecurityRuntime'],
-    ['cloud-server/http-containment.js', 'wrapHttpContainmentPost'],
     ['cloud-server/catalog/routes.js', '/beats/:id`'],
     ['cloud-server/catalog/authority.js', 'createCatalogAuthority'],
     ['cloud-server/catalog/commands.js', 'libraryTx.mutate'],

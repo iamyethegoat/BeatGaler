@@ -277,17 +277,6 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
       return res.json(isWebClient(req) ? payload : { ...payload, token: requestSession(req).presentedToken });
     } catch (error) { return security.respondAuthorityError(req, res, error); }
   });
-  add('/auth/lifecycle/status', {}, async (req, res) => {
-    try {
-      const { status } = await accounts.profile(actorFromRequest(req));
-      return res.json({ ok: true, ...status, email_delivery_configured: deliveryConfigured,
-        retention_policy_configured: retentionConfigured });
-    } catch (error) { return security.respondAuthorityError(req, res, error); }
-  });
-  add('/auth/security/notifications', {}, async (req, res) => {
-    try { return res.json({ ok: true, notifications: await accounts.notices(actorFromRequest(req)) }); }
-    catch (error) { return security.respondAuthorityError(req, res, error); }
-  });
   add('/auth/sessions', {}, security.listSessions);
   add('/auth/sessions/revoke', { limit: '16kb', body: {
     sessionId: body('sessionId', 64, b => b.session_id ?? b.sessionId ?? '', value => value.trim()),
@@ -301,25 +290,6 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
       if (isWebClient(req)) clearBrowserCookies(req, res);
       return res.json({ ok: true });
     } catch (error) { return security.respondAuthorityError(req, res, error); }
-  });
-
-  add('/telegram/disconnect', { body: { installationId: installation(2000) } }, async (req, res) => {
-    const actor = actorFromRequest(req);
-    const installationId = req.accountInput.installationId || req.accountInput.installationHeader;
-    if (!installationId) return res.status(400).json({ error: 'beatgalerUserId is required.' });
-    try {
-      // E5: 403 when the installation is no longer this account's (main: authenticatedInstallation).
-      if (await sessions.unlink({ actor, installationId }) === false) {
-        return res.status(403).json({ error: 'This installation is not authorized for the signed-in account.' });
-      }
-      return res.json({ ok: true });
-    } catch (error) {
-      // Same refusal as /events/ticket for a session whose installation another account now holds.
-      if (error?.code === 'INSTALLATION_CONFLICT' || error?.code === 'INSTALLATION_NOT_AUTHORIZED') {
-        return res.status(403).json({ error: 'This installation is not authorized for the signed-in account.' });
-      }
-      return security.respondAuthorityError(req, res, error);
-    }
   });
 
   add('/auth/password/change', { ...web, early: { reauthToken: header('x-beatgaler-reauth', 512) }, body: {
@@ -341,15 +311,13 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
       }
       const replacement = await preparePassword(newPassword, derivePassword);
       const token = randomBytes(32).toString('base64url');
-      try {
-        const permit = bodyReauthToken || reauthToken;
-        const result = await accounts.changePassword({ actor: { ...actor, permitHash: permit ? sha256String(permit) : null },
-          proof, email: address, password: replacement, replacementHash: sha256String(token) });
-        const live = await sessions.resolve(sha256String(token));
-        if (live?.user_id !== actor.userId) return security.respondAuthorityError(req, res, { code: 'SESSION_INVALID' });
-        if (res.destroyed) return;
-        return security.sendSession(req, res, { ok: true, session_rotated: true }, token);
-      } finally { sessions.notifyRevoked(actor.userId); }
+      const permit = bodyReauthToken || reauthToken;
+      await accounts.changePassword({ actor: { ...actor, permitHash: permit ? sha256String(permit) : null },
+        proof, email: address, password: replacement, replacementHash: sha256String(token) });
+      const live = await sessions.resolve(sha256String(token));
+      if (live?.user_id !== actor.userId) return security.respondAuthorityError(req, res, { code: 'SESSION_INVALID' });
+      if (res.destroyed) return;
+      return security.sendSession(req, res, { ok: true, session_rotated: true }, token);
     } catch (error) {
       if (error?.code === 'ACCOUNT_PROOF_STALE') return res.status(401).json({ error: 'Current password is incorrect.' });
       if (['REAUTH_REQUIRED', 'REAUTH_SCOPE_DENIED'].includes(error?.code)) return res.status(401).json(reauthRequired);
@@ -376,18 +344,11 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
   } }, async (req, res) => {
     const { email: address, token, newPassword } = req.accountInput;
     if (!token) return res.status(400).json(resetInvalid);
-    // The port checks the token before the KDF runs and names its owner; only that user's streams are revalidated, and
-    // only when the command committed or may have (an unknown COMMIT acknowledgement).
-    let owner = null;
+    // The port checks the token before the KDF runs.
     try {
-      await accounts.resetPassword({ email: address, token, password: async ({ userId }) => {
-        owner = userId;
-        return preparePassword(newPassword, derivePassword);
-      } });
-      if (owner !== null) sessions.notifyRevoked(owner);
+      await accounts.resetPassword({ email: address, token, password: async () => preparePassword(newPassword, derivePassword) });
       return res.json({ ok: true, sessions_revoked: true });
     } catch (error) {
-      if (owner !== null && error?.code === 'IDENTITY_COMMIT_INDETERMINATE') sessions.notifyRevoked(owner);
       if (error?.code === 'ACCOUNT_TOKEN_INVALID') return res.status(400).json(resetInvalid);
       return security.respondAuthorityError(req, res, error);
     }

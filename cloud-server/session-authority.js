@@ -10,9 +10,6 @@ const INSTALLATION_REFUSALS = new Map([
   ['INSTALLATION_CLAIM_BUSY', {
     status: 403, message: 'This installation is already being claimed by another authenticated flow. Try again.',
   }],
-  ['INSTALLATION_NOT_AUTHORIZED', {
-    status: 403, message: 'This installation is not authorized for the signed-in account.',
-  }],
   ['INSTALLATION_LIMIT', { status: 403, message: 'This account has reached its installation limit.' }],
   ['INSTALLATION_ID_INVALID', { status: 400, message: 'installationId is invalid.' }],
 ]);
@@ -25,12 +22,6 @@ function failure(code) {
 function requestSession(req) {
   const session = req?.beatgalerSessionSecurity;
   return session?.ok ? session : null;
-}
-
-// The vault in the same row as the session, as `vaults.read` returns it, or null if its user has none.
-function sessionVault(record) {
-  if (!record?.vault_id) return null;
-  return { id: record.vault_id, title: record.vault_title ?? null, created_at: record.vault_created_at ?? null };
 }
 
 function sendSessionInvalid(res) {
@@ -68,10 +59,8 @@ function actorFromRequest(req) {
   return session ? { userId: session.userId, sessionHash: session.innerHash } : null;
 }
 
-// The port owns session and installation decisions. Local watchers revalidate after potential changes.
+// The port owns session and installation decisions.
 function createSessionAuthority(port, { accounts = port.accounts, installations = port.installations, vaults = port.vaults } = {}) {
-  const watchers = new Set();
-
   async function call(target, operation, input) {
     try {
       return await target[operation](input);
@@ -85,42 +74,15 @@ function createSessionAuthority(port, { accounts = port.accounts, installations 
     return Object.fromEntries(names.map(name => [name, input => call(target, name, input)]));
   }
 
-  // `change` (only from the writes below) says which session and installation a write touched; without it a watcher
-  // must assume anything of the user changed.
-  function notifyRevoked(userId, change = null) {
-    for (const watcher of watchers) watcher(userId == null ? null : String(userId), change);
-  }
-
-  async function changing(target, operation, input) {
-    try {
-      return await target[operation](input);
-    } finally {
-      // A missing COMMIT acknowledgement can still leave sessions or installations changed.
-      notifyRevoked(input.actor?.userId ?? input.userId ?? null, Object.freeze({ operation,
-        sessionHash: input.actor?.sessionHash ?? null,
-        installationId: input.installationId ?? input.installation?.installationId ?? null }));
-    }
-  }
-
   return Object.freeze({
-    ...forward(['resolve', 'list'], port),
+    ...forward(['resolve', 'list', 'issue', 'revoke', 'revokeAll', 'link'], port),
     accounts,
     installations,
     vaults,
-    issue: input => changing(port, 'issue', input),
-    revoke: input => changing(port, 'revoke', input),
-    revokeAll: input => changing(port, 'revokeAll', input),
-    link: input => changing(port, 'link', input),
-    unlink: input => changing(port, 'unlink', input),
-    notifyRevoked,
-    watchRevocations(watcher) {
-      watchers.add(watcher);
-      return () => watchers.delete(watcher);
-    },
   });
 }
 
 module.exports = {
   SESSION_MAX_AGE_MS, SESSION_TTL_MS, createSessionAuthority, actorFromRequest, requestSession, sendAuthorityFailure,
-  sendSessionInvalid, sendSessionUnavailable, sessionVault,
+  sendSessionInvalid, sendSessionUnavailable,
 };
