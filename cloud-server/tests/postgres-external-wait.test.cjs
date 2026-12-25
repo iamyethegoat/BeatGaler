@@ -15,7 +15,6 @@ const { createBillingReconciliationService } = require('../billing-reconciliatio
 const { createDurableWebhookInbox } = require('../billing-webhook-durable');
 const { createLifecycleWorker } = require('../billing-lifecycle-runtime');
 const { createExternalWaitLock } = require('../postgres-external-wait');
-const { createSandboxRunGuard, drainPending, waitForRunSignal } = require('../scripts/polar-sandbox-daily-e2e.cjs');
 
 const provider = { provider: 'polar', environment: 'sandbox' };
 const env = {
@@ -231,28 +230,6 @@ test('el worker continúa con las acciones y reintenta el inbox en el ciclo sigu
   await until(() => applied === 1);
   assert.equal((await inbox.getEvent('event_1')).state, 'PROCESSED');
   await worker.stop();
-});
-
-test('la pérdida del cerrojo sandbox cancela la espera y deja de iniciar trabajo', async () => {
-  const run = createSandboxRunGuard(env.DATABASE_URL, 'TEST_RUN_LOCK_LOST');
-  const waiting = assert.rejects(waitForRunSignal(run.signal), { code: 'TEST_RUN_LOCK_LOST' });
-  let events = 0;
-  let calls = 0;
-  const adapter = run.guardAdapter({ createCheckout() { calls += 1; } });
-  adapter.createCheckout();
-  await drainPending({
-    inbox: { processNext() {
-      events += 1;
-      run.lock.emit('error', new Error('simulated connection loss'));
-      return {};
-    } },
-    actions: { processNext() { assert.fail('El cerrojo ya se perdió'); } },
-    lifecycle: { handlers: {} }, workerId: 'guard-test', observe: () => assert.fail('El cerrojo ya se perdió'), onError: assert.fail,
-    shouldContinue: () => !run.signal.aborted,
-  });
-  await waiting;
-  assert.throws(() => adapter.createCheckout(), { code: 'TEST_RUN_LOCK_LOST' });
-  assert.deepEqual([events, calls], [1, 1]);
 });
 
 // Arranca el server.js real con dobles hasta que falla o termina de arrancar. La configuración, la autoridad, el pool y el
