@@ -22,7 +22,7 @@ function checkoutError(res, error) {
   return res.status(status).json({ error: error.message, code, ...details });
 }
 
-// E5 §8: `getActor(req)` is the session that session-security resolved ({ userId, sessionHash }); the service admits it
+// `getActor(req)` is the session that session-security resolved ({ userId, sessionHash }); the service admits it
 // in PostgreSQL before Polar and before delivering the URL. Without an actor nothing is created.
 function createCheckoutHandlers({ getUser, getActor, currentCheckout }) {
   if (typeof getActor !== 'function') throw new TypeError('Checkout requires the request actor.');

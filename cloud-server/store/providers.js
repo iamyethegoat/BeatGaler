@@ -1,6 +1,7 @@
 'use strict';
 // Con quién cobran los productores. Cada proveedor de pago es un objeto con la misma forma (stripe-provider.js, paypal-provider.js) y el
-// resto de la tienda solo usa esa forma. Para añadir otro: escribir su archivo, ponerlo en la lista de index.js y darle aquí su ruta de avisos.
+// resto de la tienda solo usa esa forma. Para añadir otro: escribir su archivo, ponerlo en la lista de index.js,
+// darle aquí su ruta de avisos y admitir su id en la base (los CHECK de `provider`, 0124 y 0125).
 
 const { CatalogQueryError } = require('../catalog/cursor');
 const { PaymentError } = require('./payment-error');

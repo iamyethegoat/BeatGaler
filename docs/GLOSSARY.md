@@ -100,6 +100,6 @@ Decisión técnica en [ADR-0008](adr/0008-amigos-inbox-copias-guardadas.md). Tod
 Contrato en [plans/tienda/CONTRATO.md](plans/tienda/CONTRATO.md).
 
 - **Licencia** — Una de cinco fijas (`BASIC`, `PREMIUM`, `TRACKOUT`, `UNLIMITED`, `EXCLUSIVE`); el pedido congela su precio, sus archivos y el texto del contrato (`cloud-server/store/licenses.js`).
-- **Vendedor** — Productor que cobra en su propia cuenta de Stripe o de PayPal, según su país (`cloud-server/store/store.js`).
+- **Vendedor** — Productor que cobra en su propia cuenta de Stripe o de PayPal, según su país (`cloud-server/store/sellers.js`).
 - **Pedido** — Compra de una licencia: `PENDING`, `PAID`, `DISPUTED`, `REFUNDED`, `REVOKED` o `EXPIRED`. Sin cuenta se abre con el enlace `/o/<token>` (`cloud-server/store/payments.js`, `delivery.js`).
 - **IVA de la plataforma** — En los países de la UE y Reino Unido que se abran, se suma al precio y lo cobra la plataforma (`cloud-server/store/vat.js`; [cómo](plans/tienda/COMPRA-CON-IMPUESTO.md)).
