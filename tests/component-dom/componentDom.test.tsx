@@ -30,13 +30,8 @@ function makeBeat(overrides: Partial<Beat> = {}): Beat {
   return {
     id: "beat-1",
     name: "Purple Beat",
-    folder_path: "C:/beats/Purple Beat",
-    mp3_path: "C:/beats/Purple Beat/Purple Beat.mp3",
-    wav_path: null,
-    playback_path: "C:/beats/Purple Beat/Purple Beat.mp3",
     bpm: "140",
     key: "F#m",
-    needs_resolution: false,
     tags: ["dark", "trap"],
     rating: 4,
     image_base64: null,
@@ -44,22 +39,9 @@ function makeBeat(overrides: Partial<Beat> = {}): Beat {
     image_crop: null,
     has_wav: false,
     has_stems: false,
-    has_samples: false,
-    samples_path: null,
-    has_flp: false,
-    has_als: false,
-    stems_path: null,
-    flp_path: null,
-    als_path: null,
-    other_files: [],
+    has_project: false,
     color: "#111111",
     color2: "#222222",
-    has_loop: false,
-    loop_path: null,
-    cloud_status: "SYNCED",
-    telegram_file_id: null,
-    telegram_message_id: null,
-    offline_available: false,
     ...overrides,
   };
 }
@@ -289,7 +271,7 @@ describe("BeatCard real DOM", () => {
 
   it("clicking synced artwork calls onPlay with the rendered beat", async () => {
     const onPlay = vi.fn();
-    const beat = makeBeat({ cloud_status: "SYNCED" });
+    const beat = makeBeat();
     await render(<BeatCard {...cardProps(beat, onPlay)} />);
 
     const artwork = document.querySelector('[data-beat-artwork-id="beat-1"]');
@@ -301,13 +283,13 @@ describe("BeatCard real DOM", () => {
   });
 
   it.each([
-    { status: "UPLOADING", playbackInteractive: true },
-    { status: "PLAYBACK_PREPARING", playbackInteractive: true },
-    { status: "SYNCED", playbackInteractive: false },
-  ] as const)("rejects Play for $status when playbackInteractive is $playbackInteractive", async ({ status, playbackInteractive }) => {
+    { name: "its files are being changed", busy: true, playbackInteractive: true },
+    { name: "this card is not for playing", busy: false, playbackInteractive: false },
+  ])("rejects Play while $name", async ({ busy, playbackInteractive }) => {
     const onPlay = vi.fn();
-    const beat = makeBeat({ cloud_status: status });
+    const beat = makeBeat();
     await render(<BeatCard {...cardProps(beat, onPlay)} playbackInteractive={playbackInteractive} />);
+    if (busy) await act(async () => { window.dispatchEvent(new CustomEvent("beatgaler:beat-cloud-busy", { detail: { beatId: beat.id, active: true } })); });
 
     const artwork = document.querySelector('[data-beat-artwork-id="beat-1"]');
     expect(artwork?.getAttribute("aria-disabled")).toBe("true");

@@ -14,7 +14,7 @@ vi.mock("../../src/platform", () => ({
 import Drawer, { type WebDrawerSave } from "../../src/components/Drawer";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const beat = (over: Partial<Beat> = {}): Beat => ({ id: "review-1", name: "Review Beat", folder_path: "web-file://review-1", mp3_path: "Review Beat.mp3", wav_path: null, playback_path: "blob:review", bpm: "", key: "", needs_resolution: false, tags: [], rating: 0, image_base64: null, has_wav: false, has_stems: false, has_samples: false, samples_path: null, has_flp: false, has_als: false, stems_path: null, flp_path: null, als_path: null, other_files: [], color: "#777777", color2: "#999999", has_loop: false, loop_path: null, ...over }) as Beat;
+const beat = (over: Partial<Beat> = {}): Beat => ({ id: "review-1", name: "Review Beat", bpm: "", key: "", tags: [], rating: 0, image_base64: null, has_wav: false, has_stems: false, has_project: false, color: "#777777", color2: "#999999", ...over }) as Beat;
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => { await cleanup?.(); cleanup = null; document.body.innerHTML = ""; });
 

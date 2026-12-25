@@ -1,12 +1,3 @@
-import { isBeatPlaybackBlocked } from "../playback/playbackReadiness.js";
-
-export function beatCardPlaybackBlocked(
-  beat: { cloud_status?: string | null },
-  slotUpdating: boolean,
-): boolean {
-  return isBeatPlaybackBlocked(beat) || slotUpdating;
-}
-
 export type ReviewFooterInput = {
   mutationAllowed: boolean;
   saving: boolean;

@@ -8,7 +8,7 @@
 //    en memoria nunca marca una subida como exitosa.
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import type { Beat } from "../../../types";
-import type { BeatAssets, GalerCloudObjectRef } from "../../../domain/beat";
+import { emptyBeat, type BeatAssets, type GalerCloudObjectRef } from "../../../domain/beat";
 import { CatalogApiError, type CatalogBeatDto } from "./catalogApi";
 import { dataUrlToFile } from "./catalogFileKinds";
 import { assertBeatNameWithinLimit } from "./catalogCommandsApi";
@@ -83,12 +83,11 @@ export function createLocalOperationRefStore(storage: Pick<Storage, "getItem" | 
 /** `artworkFailed`: la portada no pudo cargarse → la carátula vuelve al fondo de «sin portada» en vez de quedarse esperando. */
 export function beatFromCatalogDetail(d: CatalogBeatDto & Partial<CatalogBeatDetail>, artworkDataUrl: string | null = null, artworkFailed = false): Beat {
   const ref = (r: { fileId: string; revision: string } | null, filename: string | null = null): GalerCloudObjectRef | null => (r ? { object_id: `catalog:${r.fileId}`, revision: r.revision, filename } : null);
-  const assets: BeatAssets = { master: ref(d.playback, null), wav: d.hasWav ? { object_id: `catalog:${d.id}:WAV`, revision: d.version } : null, artwork: ref(d.artwork), project: d.hasProject ? { object_id: `catalog:${d.id}:PROJECT`, revision: d.version } : null, samples: null, stems: d.hasStems ? { object_id: `catalog:${d.id}:STEMS`, revision: d.version } : null, loop: null };
+  const assets: BeatAssets = { master: ref(d.playback, null), wav: d.hasWav ? { object_id: `catalog:${d.id}:WAV`, revision: d.version } : null, artwork: ref(d.artwork), project: d.hasProject ? { object_id: `catalog:${d.id}:PROJECT`, revision: d.version } : null, stems: d.hasStems ? { object_id: `catalog:${d.id}:STEMS`, revision: d.version } : null };
   return {
-    id: d.id, name: d.name, folder_path: "", mp3_path: "", wav_path: null, playback_path: "", bpm: d.bpm, key: d.key, needs_resolution: false, tags: [...d.tags], rating: d.rating,
-    image_base64: artworkDataUrl, image_preview_base64: artworkDataUrl, artwork_pending: Boolean(d.artwork) && !artworkDataUrl && !artworkFailed, image_crop: null, has_wav: d.hasWav, has_stems: d.hasStems, has_samples: false, samples_path: null, has_flp: d.hasProject, has_als: false,
-    stems_path: null, flp_path: null, als_path: null, other_files: [], color: d.color ?? "#666666", color2: d.color2 ?? "#999999", has_loop: false, loop_path: null,
-    cloud_status: "SYNCED", telegram_file_id: assets.master?.object_id ?? null, telegram_message_id: null, offline_available: false, assets,
+    ...emptyBeat(d.id, d.name), bpm: d.bpm, key: d.key, tags: [...d.tags], rating: d.rating,
+    image_base64: artworkDataUrl, image_preview_base64: artworkDataUrl, artwork_pending: Boolean(d.artwork) && !artworkDataUrl && !artworkFailed, image_crop: null,
+    has_wav: d.hasWav, has_stems: d.hasStems, has_project: d.hasProject, color: d.color ?? "#666666", color2: d.color2 ?? "#999999", assets,
     ...(d.visibility && { visibility: d.visibility }),
     ...(d.copy ? { copy: "source" in d.copy ? { source: d.copy.source } : {} } : {}),
     ...(d.owner ? { sharedBy: { userId: d.owner.userId, handle: d.owner.handle, displayName: d.owner.displayName || d.owner.handle } } : {}),

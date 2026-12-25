@@ -29,10 +29,6 @@ try {
     cwd: root,
     stdio: "inherit",
   });
-  execFileSync(process.execPath, [path.join(buildDir, "scripts", "regression-playback-readiness.js")], {
-    cwd: root,
-    stdio: "inherit",
-  });
   execFileSync(process.execPath, [path.join(root, "scripts", "regression-direct-manager-only.mjs"), "--v1"], {
     cwd: root,
     stdio: "inherit",

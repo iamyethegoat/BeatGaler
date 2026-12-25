@@ -66,12 +66,14 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   const beats = useMemo(() => {
     const kept = new Set((stored ?? []).flatMap((guest) => [guest.file, guest.wav?.file]));
     for (const [file, url] of urls.current) if (!kept.has(file)) { URL.revokeObjectURL(url); urls.current.delete(file); }
-    return (stored ?? []).map((guest) => {
-      const { file } = guestPlayback(guest);
-      if (!urls.current.has(file)) urls.current.set(file, URL.createObjectURL(file));
-      return guestAsBeat(guest, urls.current.get(file)!);
-    });
+    return (stored ?? []).map(guestAsBeat);
   }, [stored]);
+  /** The file a beat plays and downloads, with its address. */
+  const fileOf = (beatId: string) => {
+    const { file, fileName } = guestPlayback(stored!.find((guest) => guest.id === beatId)!);
+    if (!urls.current.has(file)) urls.current.set(file, URL.createObjectURL(file));
+    return { url: urls.current.get(file)!, fileName };
+  };
   useEffect(() => () => { for (const url of urls.current.values()) URL.revokeObjectURL(url); }, []);
   // A beat that leaves the gallery stops playing.
   const { playingId } = audio.state; const { releaseFile } = audio;
@@ -124,7 +126,7 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   const play = (beat: Beat) => {
     if (audio.state.playingId === beat.id) { audio.togglePause(); return; }
     setCurrentId(beat.id);
-    audio.play(beat.id, [beat.playback_path]);
+    audio.play(beat.id, [fileOf(beat.id).url]);
   };
   const remove = async (beat: Beat) => {
     if (!window.confirm(`Remove ${beat.name}? It only exists in this browser.`)) return;
@@ -133,7 +135,8 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   };
   const download = (beat: Beat) => {
     const link = document.createElement("a");
-    link.href = beat.playback_path; link.download = beat.mp3_path;
+    const { url, fileName } = fileOf(beat.id);
+    link.href = url; link.download = fileName;
     link.click();
   };
   const cancelReview = () => { wantsMore.current = false; if (review) platform.importer.releaseBeat(review.id); setReview(null); };

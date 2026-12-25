@@ -164,8 +164,6 @@ export default function Drawer({
         !reviewInfo ? current[field] || beat[field] : editedRef.current.has(field) ? current[field] : beat[field] || current[field];
       setData(current => ({
         ...current,
-        mp3_path: current.mp3_path || beat.mp3_path,
-        playback_path: current.playback_path || beat.playback_path,
         bpm: arriving("bpm", current),
         key: arriving("key", current),
         tags: current.tags.length > 0 ? current.tags : beat.tags,
@@ -329,7 +327,7 @@ export default function Drawer({
     setSaveProgress(null);
     setError(null);
     try {
-      if (reviewInfo) await onWebSave({ kind: "review", updated: { ...validatedData, cloud_status: "PENDING_UPLOAD" }, onProgress: setSaveProgress });
+      if (reviewInfo) await onWebSave({ kind: "review", updated: validatedData, onProgress: setSaveProgress });
       else {
         try { await submitEdit(original, validatedData, baseVersion); }
         catch (cause) { if (!openClash(cause, validatedData)) throw cause; }

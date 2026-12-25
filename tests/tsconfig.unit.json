@@ -17,11 +17,9 @@
   "include": [
     "helpers/testHarness.ts",
     "unit/metadataValidation.test.ts",
-    "unit/playbackReadiness.test.ts",
     "unit/securityFuzz.test.ts",
     "unit/proceduralBeatBackground.test.ts",
     "../src/lib/metadataValidation.ts",
-    "../src/features/playback/playbackReadiness.ts",
     "../src/lib/proceduralBeatBackground.ts",
     "component/componentLogic.test.ts",
     "../src/features/components/componentLogic.ts",

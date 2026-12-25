@@ -28,7 +28,6 @@ try {
 
   const tests = [
     "metadataValidation.test.js",
-    "playbackReadiness.test.js",
     "proceduralBeatBackground.test.js",
     "securityFuzz.test.js",
     "userVisibleError.test.js",

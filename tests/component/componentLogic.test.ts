@@ -1,22 +1,10 @@
 import { equal, runSuite } from "../helpers/testHarness.js";
 import {
-  beatCardPlaybackBlocked,
   getReviewFooterState,
   playerMetaLabel,
   playerToggleTitle,
   reviewHeaderLabel,
 } from "../../src/features/components/componentLogic.js";
-
-runSuite("BeatCard component contract", [
-  ["uploading and playback-preparing beats remain non-interactive", () => {
-    equal(beatCardPlaybackBlocked({ cloud_status: "UPLOADING" }, false), true, "UPLOADING must block Play");
-    equal(beatCardPlaybackBlocked({ cloud_status: "PLAYBACK_PREPARING" }, false), true, "PLAYBACK_PREPARING must block Play");
-    equal(beatCardPlaybackBlocked({ cloud_status: "UPLOAD_COMPLETE" }, false), false, "completed beat should be playable");
-  }],
-  ["slot update blocks Play independently from cloud status", () => {
-    equal(beatCardPlaybackBlocked({ cloud_status: "UPLOAD_COMPLETE" }, true), true, "slot update must block Play");
-  }],
-]);
 
 runSuite("Review Beat / Drawer component contract", [
   ["review header handles known and streaming totals", () => {

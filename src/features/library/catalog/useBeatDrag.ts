@@ -145,7 +145,7 @@ export function useBeatDrag(ports: BeatDragPorts) {
       if (event.button !== 0 || !event.isPrimary || press || lifted) return;
       const from = event.target as Element | null;
       // The card's own controls keep their press: its «···», its stars, its flags.
-      if (!from || from.closest(".bg-card-more, .bg-stars, .bg-card-flag, input, textarea")) return;
+      if (!from || from.closest(".bg-card-more, .bg-stars, input, textarea")) return;
       const card = from.closest<HTMLElement>("[data-beat-card-id]");
       const beatId = card?.dataset.beatCardId;
       if (!card || !beatId || !scroller.contains(card)) return;

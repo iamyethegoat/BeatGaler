@@ -16,8 +16,6 @@
   },
   "include": [
     "regression-dragdrop.ts",
-    "regression-playback-readiness.ts",
-    "../src/features/playback/playbackReadiness.ts",
     "../src/types/index.ts",
     "../src/features/dragdrop/browserArtwork.ts"
   ]

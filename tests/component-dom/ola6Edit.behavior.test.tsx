@@ -500,7 +500,7 @@ async function mountCollaborator() {
       history: [{ historyId: historyId(6), version: 6, actor: "u-owner", archivedAt: local(2026, 11, 18, 21, 40), changed: { fields: ["bpm"], slots: [] }, metadata: { name: "Haze", bpm: "80", key: "A", tags: [] }, files: mp3("haze_v6.mp3") }] }] });
   const cowork = createCatalogCoworkApi({ fetchImpl: server.fetchImpl, baseUrl: BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "era-me", epoch: "4" }) });
   const read = await cowork.getBeat(G, "b-haze");
-  const shown = { ...fakeBeats(1)[0], id: "b-haze", name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 0, folder_path: "", mp3_path: "", playback_path: "", image_base64: null } as unknown as Beat;
+  const shown = { ...fakeBeats(1)[0], id: "b-haze", name: "Haze", bpm: "84", key: "A", tags: ["ambient"], rating: 0, image_base64: null } as unknown as Beat;
   const beat = withCoworkMetadata(shown, read.beat);
   const edit = createCoworkBeatEdit({ cowork, read, historyKept: true });
   const acquireGranted = vi.fn(async (grant: MediaGrant, signal: AbortSignal) => { await grant(signal); return { url: "blob:earlier", cacheKey: "k", bytes: 3, release: vi.fn() }; });

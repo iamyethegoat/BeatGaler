@@ -142,7 +142,7 @@ describe("the stars of my own card", () => {
 });
 
 describe("while selecting", () => {
-  const beat = { id: "g1", name: "Beat g1", bpm: "120", key: "Cm", tags: [], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
+  const beat = { id: "g1", name: "Beat g1", bpm: "120", key: "Cm", tags: [], rating: 3, path: "", added_at: 1 } as unknown as Beat;
   const noop = () => undefined;
   const render = (props: { selectMode: boolean; interactive?: boolean }) => {
     const onRate = vi.fn(); const onToggleSelect = vi.fn(); const onPlay = vi.fn(); const onEdit = vi.fn();

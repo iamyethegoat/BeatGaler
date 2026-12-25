@@ -22,7 +22,7 @@ const flush = async () => { for (let i = 0; i < 4; i++) await act(async () => { 
 
 function candidateFor(fileName: string) {
   const file = new File([new Uint8Array(10)], fileName, { type: "audio/mpeg" });
-  const beat = { id: `local_file_${fileName}`, name: fileName.replace(/\.[^.]+$/, ""), mp3_path: fileName, folder_path: fileName, tags: [], bpm: "", key: "", rating: 0 } as unknown as Beat;
+  const beat = { id: `local_file_${fileName}`, name: fileName.replace(/\.[^.]+$/, ""), tags: [], bpm: "", key: "", rating: 0 } as unknown as Beat;
   port.fileForBeat.mockImplementation((id: string) => (id === beat.id ? file : null));
   port.pickBeat.mockResolvedValue({ beat, hydrated: Promise.resolve(beat) });
   return { file, beat };
@@ -66,7 +66,7 @@ describe("Add beat: nombre ≤ 50 caracteres", () => {
     expect(onAdd).toHaveBeenCalledTimes(1);
     const [added] = onAdd.mock.calls[0][0] as Beat[];
     expect(added.name).toBe("ñ".repeat(50)); // metadato editado y recortado solo en los bordes por el usuario
-    expect([added.id, added.mp3_path, added.folder_path]).toEqual([beat.id, beat.mp3_path, beat.folder_path]); // identidad y archivo originales intactos
+    expect(added.id).toBe(beat.id); // identidad y archivo originales intactos
     expect(port.fileForBeat(beat.id)).toBe(file); expect(file.name).toBe("Mi beat larguísimo de prueba v2 con un título aún más extenso para superar el límite.mp3");
     expect(onClose).toHaveBeenCalledTimes(1); expect(port.releaseBeat).not.toHaveBeenCalled();
     expect(hydrated).toHaveBeenCalledTimes(1);

@@ -23,7 +23,7 @@ export function useGuestMigration({ accountId, ready, importBeat, onImported, on
   useEffect(() => {
     let current = true;
     void browserGuestBeatBox().list().then((stored) => {
-      if (current) setCards(stored.filter((guest) => !guest.accountId || guest.accountId === accountId).map((guest) => ({ id: guest.id, beat: guestAsBeat(guest, ""), realId: null })));
+      if (current) setCards(stored.filter((guest) => !guest.accountId || guest.accountId === accountId).map((guest) => ({ id: guest.id, beat: guestAsBeat(guest), realId: null })));
     }, () => {});
     return () => { current = false; setCards([]); };
   }, [accountId]);

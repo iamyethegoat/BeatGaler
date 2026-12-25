@@ -366,7 +366,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
           mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}
           bulkVisibility={services.visibility} renderSale={selling.renderSale}
           // The object's own actions (detail: a saved copy): a beat without a playable file cannot be played.
-          playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.telegram_file_id ? actions.onPlay : undefined}
+          playing={audio.playingId === drawer.beat.id && audio.isPlaying} onPlay={drawer.beat.assets?.master ? actions.onPlay : undefined}
           onDownload={shared.routed?.onCloudFiles ?? actions.onCloudFiles}
           {...(sharedOpen ? { ...ownerEdit, ...shared.editOf(drawer.beat.id), owned: false } : ownerEdit)} />
       )}

@@ -54,7 +54,7 @@ try {
         const slots = webImportPort.slotFilesForBeat(beat.id);
         const bytes = new Uint8Array(await slots.MASTER.arrayBuffer());
         const context = new OfflineAudioContext(2, 1, 44100);
-        const decoded = await context.decodeAudioData(await (await fetch(beat.playback_path)).arrayBuffer());
+        const decoded = await context.decodeAudioData(bytes.slice().buffer);
         results.push({ channels, bits, sampleRate, originalPreserved: slots.WAV === source,
           master: slots.MASTER.name, mime: slots.MASTER.type, bitrateIndex: bytes[2] >> 4,
           decodedChannels: decoded.numberOfChannels, duration: decoded.duration,

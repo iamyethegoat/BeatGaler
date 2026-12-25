@@ -1,4 +1,5 @@
 import type { AudioClock } from "../hooks/useAudio";
+import { emptyBeat } from "../domain/beat";
 import type { Beat } from "../types";
 import type { ShareBeat } from "./shareApi";
 
@@ -31,5 +32,8 @@ export function audioClock(audio: HTMLAudioElement, duration: () => number): Aud
 
 /** The playbar reads only these fields of a beat (name, key, BPM and its cover). */
 export function playerBeat(beat: Pick<ShareBeat, "beatId" | "name" | "key" | "bpm" | "color" | "color2">, picture?: string): Beat {
-  return { id: beat.beatId, name: beat.name, key: beat.key ?? "", bpm: beat.bpm ? String(beat.bpm) : "", color: beat.color ?? "#1b1b1d", color2: beat.color2 ?? "#232325", image_base64: picture } as Beat;
+  return {
+    ...emptyBeat(beat.beatId, beat.name), key: beat.key ?? "", bpm: beat.bpm ? String(beat.bpm) : "",
+    color: beat.color ?? "#1b1b1d", color2: beat.color2 ?? "#232325", image_base64: picture ?? null,
+  };
 }

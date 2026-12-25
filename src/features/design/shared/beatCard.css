@@ -2,7 +2,6 @@
    Here is only what the real card has and the prototype does not: a title that is a button, upload states,
    file drops, warnings, and the tag peek. */
 .bg-card { user-select: none; -webkit-user-select: none; }
-.bg-card[data-raised] { z-index: 1000; }
 .bg-card[data-selectable] { cursor: pointer; }
 
 /* The cover holds the real artwork (cover image or the procedural one), not a bare <img>. */
@@ -51,10 +50,6 @@
 
 /* Marks over the cover: HQ, a conflict to resolve, a failed upload with its diagnostic. */
 .bg-card-hq { position: absolute; right: 8px; top: 8px; z-index: 3; height: 18px; padding: 0 6px; border-radius: var(--bg-r-pill); display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; color: var(--bg-text-1); background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); pointer-events: none; }
-.bg-card-flag { position: absolute; left: 8px; z-index: 4; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; font: inherit; font-size: 12px; font-weight: 600; line-height: 1; color: var(--bg-red); background: var(--bg-glass-menu); box-shadow: var(--bg-edge); }
-.bg-card-flag[data-tone="conflict"] { top: 8px; cursor: pointer; color: var(--bg-yellow); }
-.bg-card-flag[data-tone="error"] { top: 122px; cursor: help; }
-.bg-card-tip { position: absolute; left: 26px; bottom: 0; z-index: 80; width: 380px; max-width: min(380px, calc(100vw - 70px)); padding: 12px 14px; border-radius: var(--bg-r-16); background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu); color: var(--bg-text-2); font-size: 11px; font-weight: 500; line-height: 1.5; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; }
 
 /* Card menus: the system's Menu, placed where the pointer or the «···» is. An entry that is not available yet is off. */
 .bg-card-menu { position: fixed; z-index: 9999; }

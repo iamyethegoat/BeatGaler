@@ -51,7 +51,7 @@ describe("catalogMutations", () => {
     // patch mínimo: los valores legacy no editados no viajan
     expect(metadataPatch({ name: "a", bpm: "1", key: "C", tags: ["x"], rating: 1, color: "#1", color2: "#2" }, { name: "a ", bpm: "2", key: "C", tags: ["x"], rating: 1, color: "#1", color2: "#2" })).toEqual({ bpm: "2" });
     const beat = beatFromCatalogDetail(detail);
-    expect([beat.id, beat.cloud_status, beat.assets?.master?.object_id]).toEqual(["g1", "SYNCED", "catalog:f-g1"]);
+    expect([beat.id, beat.assets?.master?.object_id]).toEqual(["g1", "catalog:f-g1"]);
   });
 
   it("trash/restore por lotes ≤50: 120 ítems → 3 lotes; un conflicto en el lote 2 detiene el 3 y el reporte nunca es éxito total; restore idempotente", async () => {

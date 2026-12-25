@@ -3,7 +3,7 @@ import type { Beat } from "../../src/types";
 import { selectFilteredAndSortedBeats } from "../../src/features/library/librarySelectors";
 
 function beat(id: string, name: string, bpm: string, key: string, tags: string[], rating: number): Beat {
-  return { id, name, bpm, key, tags, rating, other_files: [] } as unknown as Beat;
+  return { id, name, bpm, key, tags, rating } as unknown as Beat;
 }
 
 const beats = [

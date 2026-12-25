@@ -21,11 +21,10 @@ import "../../src/styles/design-foundations.css";
 const names = ["Night Drive", "Amethyst", "Blue Hour", "Slow Motion", "Afterglow", "Velvet", "Orbit", "Dawn"];
 const tags = ["Ambient", "Dark", "Melodic", "Trap", "Textures", "Late Night", "Synth", "Cinematic"];
 const beats = Array.from({length:24},(_,i)=>({
-  id:`visual-${i}`,name:`${names[i%names.length]} ${i+1}`,folder_path:"",mp3_path:"",wav_path:null,playback_path:"",
+  id:`visual-${i}`,name:`${names[i%names.length]} ${i+1}`,
   bpm:String(90+i*3),key:i%2?"D minor":"A major",tags:[tags[i%8],tags[(i+2)%8],tags[(i+3)%8],tags[(i+5)%8]],rating:1+i%5,
-  image_base64:getProceduralBeatBackgroundDataUrl(`visual-${i}`),color:"#0c0c0c",color2:"#0c0c0c",needs_resolution:false,
-  has_wav:false,has_stems:false,has_samples:false,samples_path:null,has_flp:false,has_als:false,stems_path:null,flp_path:null,als_path:null,
-  other_files:[],has_loop:false,loop_path:null,cloud_status:"CLOUD_ONLY",
+  image_base64:getProceduralBeatBackgroundDataUrl(`visual-${i}`),color:"#0c0c0c",color2:"#0c0c0c",
+  has_wav:false,has_stems:false,has_project:false,
   // copies.tsx: the tenth beat is a saved copy of someone else's.
   ...(i===9&&new URLSearchParams(window.location.search).has("copy")?{copy:{}}:{}),
 })) as Beat[];

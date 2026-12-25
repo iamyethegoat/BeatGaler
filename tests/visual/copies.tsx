@@ -21,10 +21,10 @@ if (view === "menu") {
   const cover = getProceduralBeatBackgroundDataUrl("visual-9");
   const file = (name: string) => ({ object_id: `catalog:${name}`, revision: "1", filename: name });
   const haze = {
-    id: "visual-9", name: "Haze", folder_path: "", mp3_path: "", wav_path: null, playback_path: "", bpm: "84", key: "A major", tags: ["ambient", "sampled", "soul", "chill"], rating: 3,
-    image_base64: cover, image_preview_base64: cover, color: "#0c0c0c", color2: "#0c0c0c", needs_resolution: false, has_wav: true, has_stems: false, has_samples: false, samples_path: null,
-    has_flp: false, has_als: false, stems_path: null, flp_path: null, als_path: null, other_files: [], has_loop: false, loop_path: null, cloud_status: "SYNCED",
-    assets: { master: file("haze.mp3"), wav: file("haze_master.wav"), artwork: null, project: null, samples: null, stems: null, loop: null },
+    id: "visual-9", name: "Haze", bpm: "84", key: "A major", tags: ["ambient", "sampled", "soul", "chill"], rating: 3,
+    image_base64: cover, image_preview_base64: cover, color: "#0c0c0c", color2: "#0c0c0c", has_wav: true, has_stems: false, 
+    has_project: false, 
+    assets: { master: file("haze.mp3"), wav: file("haze_master.wav"), artwork: null, project: null, stems: null },
     copy: { source: view === "deleted" ? null : { userId: "u-sol", handle: "sol.wav" } },
   } as Beat;
   const host = document.body.appendChild(document.createElement("div"));
