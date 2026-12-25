@@ -1,4 +1,4 @@
-// Pantalla de planes (plan de lanzamiento comercial, O1-5 a O1-7): la única de la aplicación. Vive en la sección «Plan» de Settings y a ella llegan
+// Pantalla de planes: la única de la aplicación. Vive en la sección «Plan» de Settings y a ella llegan
 // el botón Upgrade junto a la foto, el límite de beats, el bloqueo de PROJECT y la vuelta del pago.
 import React, { useEffect, useState } from "react";
 import { Button, Icon, List, Row, Segmented } from "../../design-system/components";
