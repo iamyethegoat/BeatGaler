@@ -1,7 +1,7 @@
 // Ola pendientes · press and hold a beat to drop it on a folder or a Quick Pack (owner's decision, 2026-12-19), or on another beat.
 //  - Touch and pen: hold still (HOLD_MS), then the beat lifts and follows the finger; moving before that is a scroll, as always. A hold
 //    released without moving leaves the long-press menu to the browser.
-//  - Mouse: a hold, or a press that moves past MOVE_PX, lifts it (the cover never drags a ghost of its own: BeatCard stops dragstart).
+//  - Mouse: a hold, or a press that moves past SLOP_PX, lifts it (the cover never drags a ghost of its own: BeatCard stops dragstart).
 //  - Selecting, a selected card carries the whole selection; any other card carries itself.
 //  - While a beat is lifted, the scroller follows it near its top and bottom edges, so the Quick Packs row and the folders above the grid
 //    are reachable from anywhere in the Gallery. The place under the pointer is marked; letting go there drops, anywhere else cancels.
@@ -11,14 +11,12 @@
 // No interface of its own beyond the lifted picture (beatDrag.css); what a drop does is the caller's (`drop`).
 import { useEffect, useRef, type RefObject } from "react";
 import { cloneDrawn } from "../../../design-system/cloneDrawn";
+import { HOLD_MS, SLOP_PX, edgeStep } from "../../../design-system/gestures";
 import { SIDE_PX } from "../../../design-system/usePointerGesture";
 import "./beatDrag.css";
 
-const HOLD_MS = 320;
-const MOVE_PX = 8;
-/** Near this many pixels of the scroller's top or bottom edge, a lifted beat scrolls it, faster the closer it is. */
-const EDGE_PX = 80;
-const EDGE_SPEED = 18;
+/** Near the scroller's top or bottom edge, a lifted beat scrolls it, faster the closer it is. */
+const EDGE = { zone: 80, perPx: 18 / 80, max: 18 };
 /** After a finger lets go, its click may come this much later. */
 const TOUCH_CLICK_MS = 400;
 
@@ -89,9 +87,7 @@ export function useBeatDrag(ports: BeatDragPorts) {
     const edgeScroll = () => {
       const drag = lifted;
       if (!drag) return;
-      const box = scroller.getBoundingClientRect();
-      const fromTop = drag.y - box.top, fromBottom = box.bottom - drag.y;
-      const step = fromTop < EDGE_PX ? -EDGE_SPEED * (1 - Math.max(0, fromTop) / EDGE_PX) : fromBottom < EDGE_PX ? EDGE_SPEED * (1 - Math.max(0, fromBottom) / EDGE_PX) : 0;
+      const step = edgeStep(drag.y, scroller.getBoundingClientRect(), EDGE);
       if (step) { scroller.scrollTop += step; place(drag.x, drag.y); }
       drag.frame = requestAnimationFrame(edgeScroll);
     };
@@ -159,13 +155,13 @@ export function useBeatDrag(ports: BeatDragPorts) {
         const far = Math.hypot(event.clientX - lifted.x, event.clientY - lifted.y);
         if (lifted.picture) { if (far > 2) lifted.moved = true; }
         // Its menu is open: a finger that only trembles keeps it; one that moves takes the beat with it (if it can be carried).
-        else if (far > MOVE_PX && lifted.ids.length) { lifted.moved = true; carryWith(live.current.picture?.() ?? ghostOf(lifted.card, lifted.ids.length)); }
+        else if (far > SLOP_PX && lifted.ids.length) { lifted.moved = true; carryWith(live.current.picture?.() ?? ghostOf(lifted.card, lifted.ids.length)); }
         else return;
         place(event.clientX, event.clientY);
         return;
       }
       if (!press || event.pointerId !== press.pointerId) return;
-      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= MOVE_PX) return;
+      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= SLOP_PX) return;
       // A finger that moves before the hold is scrolling; a mouse that moves is dragging.
       if (press.touch) cancelPress(); else { lift(press.x, press.y); if (lifted) { lifted.moved = true; place(event.clientX, event.clientY); } }
     };

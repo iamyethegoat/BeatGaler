@@ -1,6 +1,8 @@
 // The list of beats while it is being ordered (the Publish step): a row is grabbed, follows the pointer and lands in its new place, the rest
 // glide, and the dates each beat would take are shown before letting go. It also keeps the active row in view.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { HOLD_MS, edgeStep } from "../../../design-system/gestures";
+import { reducedMotion } from "../../../lib/reducedMotion";
 import { chronological, dayAfter } from "../publishPlan";
 import { SCHEDULE_STEP } from "./publisherParts";
 import type { PublishPlan } from "./usePublishPlan";
@@ -105,10 +107,9 @@ export function useScheduleDrag({ plan, step, onGrab }: {
     const edge = () => {
       const q = press.current, root = listRef.current;
       if (!q || !q.live || !root) return;
-      const box = root.getBoundingClientRect(), zone = 44;
-      const push = q.y < box.top + zone ? -(box.top + zone - q.y) : q.y > box.bottom - zone ? q.y - (box.bottom - zone) : 0;
+      const push = edgeStep(q.y, root.getBoundingClientRect(), { zone: 44, perPx: .3, max: 14 });
       if (push) {
-        root.scrollTop += Math.max(-14, Math.min(14, push * .3));
+        root.scrollTop += push;
         aimDrag();
       }
       q.frame = requestAnimationFrame(edge);
@@ -151,7 +152,7 @@ export function useScheduleDrag({ plan, step, onGrab }: {
     };
     press.current = {
       id, pointerId, startY: e.clientY, x: e.clientX, y: e.clientY, grab: 0, mouse, live: false,
-      timer: window.setTimeout(beginDrag, mouse ? 320 : 260), frame: 0, el: e.currentTarget, off
+      timer: window.setTimeout(beginDrag, mouse ? HOLD_MS : 260), frame: 0, el: e.currentTarget, off
     };
   };
   useEffect(() => {
@@ -192,7 +193,7 @@ export function useScheduleDrag({ plan, step, onGrab }: {
   useLayoutEffect(() => {
     const root = listRef.current;
     if (!root) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const still = reducedMotion();
     const next = new Map<number, number>();
     root.querySelectorAll<HTMLElement>("[data-beat]").forEach(el => {
       const id = Number(el.dataset.beat), top = el.offsetTop, prev = rowTops.current.get(id);
@@ -218,7 +219,7 @@ export function useScheduleDrag({ plan, step, onGrab }: {
     const top = row.offsetTop, bottom = top + row.offsetHeight;
     const target = top < root.scrollTop ? top : bottom > root.scrollTop + root.clientHeight ? bottom - root.clientHeight : null;
     if (target !== null) root.scrollTo({
-      top: target, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"
+      top: target, behavior: reducedMotion() ? "auto" : "smooth"
     });
   }, [active, step, orderKey, drag === null]);
   return {

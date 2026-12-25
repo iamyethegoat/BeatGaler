@@ -7,8 +7,8 @@
 //    again with keepCurrentName; 409 VERSION_CONFLICT: someone changed it, read it again (never retried here).
 // Write policy as the other catalog clients: session CSRF, era/epoch of the library, Idempotency-Key (a retry repeats the same key)
 // and If-Match "<current version>". Reads carry the epoch so a stale library answers 409 CATALOG_EPOCH_STALE instead of old data.
-import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "./catalogHttp";
-import type { CatalogMetadataPatch, CatalogWriteHeaders } from "./catalogCommandsApi";
+import { createCatalogHttp, type CatalogHttpOptions, type LibraryEra } from "./catalogHttp";
+import type { CatalogMetadataPatch } from "./catalogCommandsApi";
 import type { MediaAccessWire } from "./catalogMediaClient";
 
 /** What the NEXT edit changed, going from this state to the one after it (cloud-server/catalog/history.js `change`): metadata fields
@@ -23,24 +23,12 @@ export interface HistoryFile { slotKey: string; role: string; filename: string |
 export interface HistoryDetail extends HistoryEntry { metadata: Omit<CatalogMetadataPatch, "artwork">; files: HistoryFile[] }
 export interface HistoryRestoreResult { beatId: string; version: string; revision: string; changed: HistoryChanged; replay: boolean }
 
-export function createCatalogHistoryApi(options: CatalogHttpOptions & { headers: () => CatalogWriteHeaders }) {
+export function createCatalogHistoryApi(options: CatalogHttpOptions & { headers: () => LibraryEra }) {
   const http = createCatalogHttp(options, 20_000);
-  async function request<T>(method: "GET" | "POST", path: string, { body, idempotencyKey, ifMatch, signal }: { body?: unknown; idempotencyKey?: string; ifMatch?: string; signal?: AbortSignal } = {}): Promise<T> {
-    const { era, epoch } = options.headers();
-    const headers: Record<string, string> = { "X-Catalog-Epoch": epoch };
-    if (method !== "GET") {
-      const csrf = http.csrf();
-      if (csrf) headers["X-BeatGaler-CSRF"] = csrf;
-      headers["X-Catalog-Era"] = era;
-      headers["Content-Type"] = "application/json";
-    }
-    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-    if (ifMatch) headers["If-Match"] = ifMatch;
-    const response = await http.send(method, path, { headers, body, signal });
-    const payload = await readCatalogJson(response);
-    if (!response.ok) throw catalogHttpError(response, payload);
-    return payload as T;
-  }
+  const request = <T>(method: "GET" | "POST", path: string, { body, idempotencyKey, ifMatch, signal }: {
+    body?: unknown; idempotencyKey?: string; ifMatch?: string; signal?: AbortSignal;
+  } = {}) => http.json<T>(method, path, { body, signal, library: options.headers,
+    headers: { "X-Catalog-Epoch": options.headers().epoch, "Idempotency-Key": idempotencyKey, "If-Match": ifMatch } }).then((reply) => reply.body);
   const of = (beatId: string, historyId?: string) => `/catalog/v1/beats/${encodeURIComponent(beatId)}/history${historyId ? `/${encodeURIComponent(historyId)}` : ""}`;
   return Object.freeze({
     list: (beatId: string, { cursor = null, limit }: { cursor?: string | null; limit?: number } = {}, signal?: AbortSignal) => {

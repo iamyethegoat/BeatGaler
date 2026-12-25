@@ -10,8 +10,9 @@ import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { createCatalogCoworkApi, type CatalogCoworkApi, type CoworkLinkPreview } from "../../library/catalog/catalogCoworkApi";
 import { userAvatar } from "../userAvatar";
 import { coworkGalleryLocation } from "./coworkOpen";
+import { codeOf } from "../../../lib/errorCode";
 import { CoworkCan } from "./CoworkCan";
-import { codeOf, coworkErrorText } from "./coworkText";
+import { coworkErrorText } from "./coworkText";
 
 const toGallery = (path = "/gallery") => window.location.replace(path);
 const tokenOf = (hash: string) => { try { return decodeURIComponent(hash.replace(/^#/, "")).trim(); } catch { return ""; } };

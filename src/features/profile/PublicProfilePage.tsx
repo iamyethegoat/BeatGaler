@@ -11,6 +11,8 @@ import { GalleryHeader } from "../library/shell/GalleryHeader";
 import { SearchToggle } from "../library/shell/SearchToggle";
 import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
 import { FloatingNotice } from "../../components/FloatingNotice";
+import { copyLink } from "../../lib/copyText";
+import { beatsOf } from "../../lib/words";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../../lib/sessionMarker";
 import { ProfileAura } from "./ProfileAura";
@@ -227,14 +229,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const openMyProfile = () => { requestMyProfile(); onNavigate("/gallery"); };
   // And so does Edit, on your own beats.
   const editBeat = (item: PublicBeat) => { requestBeatEdit(item.beatId); onNavigate("/gallery"); };
-  function copyLink(path: string) {
-    void (async () => {
-      try {
-        await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
-        setNotice(successNotice("Link copied"));
-      } catch { setNotice(errorNotice("Couldn't copy the link")); }
-    })();
-  }
+  const copyPage = (path: string) => { void copyLink(new URL(path, window.location.origin).href, setNotice); };
   const tags = !folder && !beat ? data.tags ?? [] : [];
   const pages = !beat && !empty && <BeatPages key={`${tag ?? ""}\u0000${folder ? "" : query}`} api={api} route={canonicalRoute} tag={tag} q={folder ? undefined : query || undefined}
     emptyText={folder ? "No beats in this folder yet" : query ? `No beats match “${query}”` : undefined} onBeats={folder && setListed}
@@ -242,7 +237,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       beats={beats} prepare={media?.prepare} prepareFirst={media?.prepareLater} playingId={media?.playing ? media.current?.beatId : undefined} loadingId={media?.loading ? media.current?.beatId : undefined} currentId={media?.current?.beatId} loadCover={media?.loadCover}
       folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
       onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
-      onOpen={isOwner ? editBeat : setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
+      onOpen={isOwner ? editBeat : setDetails} onCopyLink={item => copyPage(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
       onAction={action => { void action().catch(() => setNotice(errorNotice("Couldn't complete the action"))); }} />} />;
   /** The folder's pile, from the first beats the server names; each its own cover, never a stand-in while it is on its way. */
   const pile = !folder ? [] : pickCoverIds(folder.coverBeatIds, folder.folderId).reverse().map(id => {
@@ -260,7 +255,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       {tags.length ? <ProfileTags tags={tags} colors={tagColors} chosen={tag} onChoose={setTag} /> : <span className="bgp-gap" />}
       <div className="bgs-tools">
         {!folder && !beat && !empty && <SearchToggle value={search} onChange={setSearch} />}
-        <Button float icon="link" label="Copy link" onClick={() => copyLink(publicProfilePath(canonicalRoute))} />
+        <Button float icon="link" label="Copy link" onClick={() => copyPage(publicProfilePath(canonicalRoute))} />
         {!beat && !data.viewer.isOwner && <MenuButton items={[{ id: "report", label: "Report" }]} label="Page actions" align="right" onPick={reportPage}>
           {(open, toggle) => <Button float icon="more" label={folder ? "Folder actions" : "Profile actions"}
             aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
@@ -269,7 +264,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       </div>
     </GalleryHeader>
     <div className="lab-gallery-main" data-library-scroll="true"><main className="bgp-main" data-kind={folder && "pack"}>
-      {folder ? <Collection covers={pile} title={folder.name} note={<>{face(20)}{owner.handle} · {folder.beatCount} {folder.beatCount === 1 ? "beat" : "beats"}</>}
+      {folder ? <Collection covers={pile} title={folder.name} note={<>{face(20)}{owner.handle} · {beatsOf(folder.beatCount)}</>}
         playing={media?.playing === true} onPlay={visitor.onPlay && listed[0] && (() => { if (media?.current) media.toggle(); else visitor.onPlay?.(listed[0]); })}>
         <div>{pages}</div>
       </Collection> :

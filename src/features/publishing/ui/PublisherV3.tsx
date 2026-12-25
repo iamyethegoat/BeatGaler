@@ -1,6 +1,7 @@
 // The Publisher: a fixed layer over the Gallery with four steps (Beats, Visual, Metadata, Publish). It presents and edits the plan;
 // generating and uploading happen outside. The plan is in usePublishPlan, each step in its own file, and the windows over it at the end.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { beatsOf } from "../../../lib/words";
 import "./publisher-v3.css";
 import { localDay, publishTiming, videoDetails, type BeatJob, type BeatMetadata } from "../publishPlan";
 import type { PublishItem, PublishQueueSnapshot } from "../publishQueue";
@@ -215,7 +216,7 @@ export default function PublisherV3(props: PublisherV3Props) {
       <section className="pv3-panel" aria-label="YouTube Publisher">
         <div className="pv3-close"><Round label="Close Publisher" icon="close" onClick={onClose} /></div>
         {step === 0 ? <div className="pv3-selection-stage">
-          <h1>{ids.length} {ids.length === 1 ? "beat" : "beats"} selected</h1>
+          <h1>{beatsOf(ids.length)} selected</h1>
           {ids.length > 0
             ? <CoverFlow beats={beats} ids={ids} choose={i => { choose(i); go(1); }} />
             : <p>Select some beats to continue.</p>}

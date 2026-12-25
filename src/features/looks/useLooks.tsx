@@ -3,7 +3,8 @@
 // what «My profile» edits of it, and the invite this device kept from a link. Without the server's `looks` capability (`api` null) there is
 // none of it and nothing is asked.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { errorNotice, successNotice, type Notice } from "../../lib/notice";
+import { copyLink } from "../../lib/copyText";
+import { successNotice, type Notice } from "../../lib/notice";
 import type { MyProfileLook } from "../profile/MyProfile";
 import type { MyProfileApi } from "../profile/myProfileApi";
 import { profileRefusalOf } from "../profile/myProfileApi";
@@ -87,8 +88,7 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
   /** «Invite friends»: the link is copied and said; the months, the pieces and the rest are in «My profile». */
   const copyInvite = useCallback(() => {
     if (!inviteHandle) return;
-    void Promise.resolve().then(() => navigator.clipboard.writeText(inviteUrl(inviteHandle)))
-      .then(() => notify(successNotice("Link copied")), () => notify(errorNotice("Couldn't copy the link")));
+    void copyLink(inviteUrl(inviteHandle), notify);
   }, [inviteHandle, notify]);
   /** What «My profile» edits of the picture, once the account has one. */
   const picture = useMemo<(MyProfileLook & { refresh: () => void }) | null>(() => api && me?.created ? {

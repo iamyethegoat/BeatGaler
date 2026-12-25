@@ -1,8 +1,8 @@
 // The menu of a beat's card, wherever the card is (the Gallery, a public profile): the same one from its «···», a right click or, on a phone,
 // holding the card.
-import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Menu, type MenuItem } from "../design-system/components";
+import { useOnlyMenu } from "../design-system/useDismiss";
 import { PhoneHoldMenu } from "../features/phone/PhoneHoldMenu";
 import "./cardMenu.css";
 
@@ -18,27 +18,8 @@ export const closeCardMenus = () => { window.dispatchEvent(new Event("beatcard:c
 export function CardMenu({ x, y, keyboard, label, items, onPick, onClose, phone }: { x: number; y: number; /** Opened with the keyboard: the first entry takes the focus. */ keyboard: boolean; label: string;
   items: readonly MenuItem[]; onPick: (id: string) => void; onClose: () => void;
   phone?: { /** The card (held: it lifts at x, y) or its «···». */ from: HTMLElement; lift: boolean } }) {
-  const veiled = Boolean(phone);
-  useEffect(() => {
-    const close = () => onClose();
-    const keydown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("beatcard:close-menus", close);
-    // The click that opened the menu must not close it; a menu closed before that never starts listening.
-    const listen = veiled ? undefined : window.setTimeout(() => window.addEventListener("click", close), 10);
-    // Capture, so this menu closes before another card opens its own.
-    if (!veiled) window.addEventListener("contextmenu", close, true);
-    window.addEventListener("keydown", keydown);
-    // Scroll events do not bubble: capture hears the gallery's scroller (and any other). Under the veil nothing scrolls but the menu.
-    if (!veiled) window.addEventListener("scroll", close, true);
-    return () => {
-      window.clearTimeout(listen);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("beatcard:close-menus", close);
-      window.removeEventListener("click", close);
-      window.removeEventListener("contextmenu", close, true);
-      window.removeEventListener("keydown", keydown);
-    };
-  }, [onClose, veiled]);
+  // Under the phone's veil nothing scrolls but the menu.
+  useOnlyMenu(onClose, { veiled: Boolean(phone), scroll: true });
 
   if (phone) return <PhoneHoldMenu from={phone.from} point={phone.lift ? { x, y } : null} onClose={onClose}><Menu label={label} items={items} onPick={onPick} /></PhoneHoldMenu>;
   const left = Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8));

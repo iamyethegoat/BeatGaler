@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../../design-system/components";
 import { errorNotice, type Notice } from "../../../lib/notice";
+import { codeOf } from "../../../lib/errorCode";
 import { track } from "../../analytics/analytics";
 import { canEmailAppLink, emailAppLink } from "../../auth/accountApi";
 
@@ -35,7 +36,7 @@ function OnYourComputer({ notify }: { notify: (notice: Notice) => void }) {
       track("app_link_sent");
     } catch (error) {
       setMail("ready");
-      notify(errorNotice((error as { code?: string }).code === "AUTH_RATE_LIMITED" ? "We already sent it today. Check your email." : "Couldn't send the email. Try again later."));
+      notify(errorNotice(codeOf(error) === "AUTH_RATE_LIMITED" ? "We already sent it today. Check your email." : "Couldn't send the email. Try again later."));
     }
   };
   return (

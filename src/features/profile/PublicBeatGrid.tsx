@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { CardMenu, closeCardMenus } from "../../components/CardMenu";
 import { getProceduralBeatBackgroundDataUrl, proceduralBeatGradient } from "../../lib/proceduralBeatBackground";
-import { Button, Icon, PileCard, Row, shortKey, type MenuItem } from "../../design-system/components";
-import { pickCoverIds } from "../../design-system/pileCovers";
+import { Button, Icon, PileCard, Row, beatNote, shortKey, type MenuItem } from "../../design-system/components";
+import { PENDING_COVER, pickCoverIds } from "../../design-system/pileCovers";
 import { useContextMenu } from "../../design-system/useContextMenu";
 import { whenNear } from "../../lib/nearView";
 import { usePhone } from "../../lib/phone";
@@ -10,7 +10,6 @@ import { SYSTEM_TAG_COLORS } from "../../lib/systemTags";
 import { useTagColors } from "../../lib/tagColors";
 import { BeatTagPeekLayer, useBeatTagPeek } from "../design/shared/BeatTagPeek";
 import { BeatTagRow } from "../design/shared/BeatTagRow";
-import { PENDING_COVER, beatNote } from "../../share/Collection";
 import type { PublicBeat, PublicFolder } from "./publicProfileApi";
 import { visitorSaveAction, type VisitorActions } from "./VisitorBeatObject";
 import { BeatPrice } from "../store/buy/BeatStore";

@@ -10,6 +10,7 @@ import { useAudio } from "../../hooks/useAudio";
 import { openInApp } from "../../app/inAppNavigation";
 import { track } from "../analytics/analytics";
 import { appAlert } from "../../lib/dialog";
+import { saveUrlWithBrowser } from "../../lib/saveBlob";
 import { BEAT_NAME_MAX } from "../../lib/metadataValidation";
 import { usePhone } from "../../lib/phone";
 import { platform } from "../../platform";
@@ -144,10 +145,8 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
     await refresh();
   };
   const download = (beat: Beat) => {
-    const link = document.createElement("a");
     const { url, fileName } = fileOf(beat.id);
-    link.href = url; link.download = fileName;
-    link.click();
+    saveUrlWithBrowser(url, fileName, () => {});
   };
   const cancelReview = () => { wantsMore.current = false; if (review) platform.importer.releaseBeat(review.id); setReview(null); };
 

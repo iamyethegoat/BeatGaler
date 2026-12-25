@@ -3,6 +3,7 @@ import { Button, GlassObject, Icon, List, Row } from "../design-system/component
 import { ObjectLayer } from "./ObjectLayer";
 import type { Beat } from "../types";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";
+import { messageOf } from "../lib/errorCode";
 import { platform } from "../platform";
 import { beatNameLength } from "../lib/metadataValidation";
 import type { PlatformImportCandidate } from "../platform/contracts";
@@ -36,7 +37,7 @@ export default function AddBeatModal({ onClose, onAdd, maxNameChars, initialFile
     initialStarted.current = true;
     setImporting(true);
     try { acceptRef.current?.(platform.importer.fromFile(initialFile)); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    catch (reason) { setError(messageOf(reason)); }
     finally { setImporting(false); }
   }, [initialFile]);
 
@@ -73,7 +74,7 @@ export default function AddBeatModal({ onClose, onAdd, maxNameChars, initialFile
       if (!candidate) return;
       acceptCandidate(candidate);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(messageOf(reason));
     } finally {
       setImporting(false);
     }

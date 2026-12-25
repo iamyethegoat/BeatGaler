@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import type { CatalogCoworkApi, CoworkGrant } from "../../library/catalog/catalogCoworkApi";
 import { actionKeys } from "../socialApi";
 import type { CoworkOpenRequest } from "./coworkOpen";
-import { codeOf } from "./coworkText";
+import { codeOf } from "../../../lib/errorCode";
 
 export type CoworkAnswer = "ACCEPT" | "DECLINE";
 export type CoworkOutcome = "accepted" | "declined" | "gone";

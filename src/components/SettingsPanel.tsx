@@ -5,6 +5,7 @@ import "./settings-panel.css";
 import { Button, GlassObject, Icon, List, Overlay, Row, Segmented } from "../design-system/components";
 import { PushPage } from "../design-system/PushPage";
 import { usePhone } from "../lib/phone";
+import { beatsOf } from "../lib/words";
 import { ProfileLook } from "../features/looks/ProfileLook";
 import { socialView } from "../features/social/socialView";
 import { canUpgrade } from "../features/billing/billingPresentation";
@@ -116,7 +117,7 @@ export default function SettingsPanel(props: Props) {
     // The Trash stays on screen until the server says the beats are gone.
     setPurging(true);
     setTrashError(null);
-    setTrashMessage(`Deleting ${requested} beat${requested === 1 ? "" : "s"} in background…`);
+    setTrashMessage(`Deleting ${beatsOf(requested)} in background…`);
 
     void (async () => {
       try {
@@ -127,7 +128,7 @@ export default function SettingsPanel(props: Props) {
           setTrashError(`${remaining.length} item(s) remain in Trash. The deletion can be retried.`);
           setTrashMessage(null);
         } else {
-          setTrashMessage(`${purged || requested} beat${(purged || requested) === 1 ? "" : "s"} permanently deleted.`);
+          setTrashMessage(`${beatsOf(purged || requested)} permanently deleted.`);
           window.setTimeout(() => setTrashMessage(null), 3500);
           props.onTrashEmptied?.();
         }
@@ -147,7 +148,7 @@ export default function SettingsPanel(props: Props) {
     <b>{reason.heading}</b>
     <span>{reason.body}</span>
     {plansEntry.source === "beat_limit" && trashItems.length > 0 && <div>
-      <span>Or free up space: the {trashItems.length} beat{trashItems.length === 1 ? "" : "s"} in your Trash still count{trashItems.length === 1 ? "s" : ""} toward the limit.</span>
+      <span>Or free up space: the {beatsOf(trashItems.length)} in your Trash still count{trashItems.length === 1 ? "s" : ""} toward the limit.</span>
       <Button size={36} variant="danger" disabled={purging || !props.networkOnline} onClick={() => void emptyTrash()}>{purging ? "Emptying…" : "Empty trash"}</Button>
     </div>}
     {plansEntry.source === "beat_limit" && <FormStatus error={trashError} />}

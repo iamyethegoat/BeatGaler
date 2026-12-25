@@ -3,6 +3,7 @@
 // Reglas: solo eventos explícitos; nada se guarda en el dispositivo (`persistence: 'memory'`); nunca viajan nombres de beats, archivos, correos,
 // nombres de usuario ni tokens. Fuera de producción no se carga la biblioteca ni se envía nada.
 import type { PostHogConfig } from "posthog-js";
+import { codeOf } from "../../lib/errorCode";
 
 // Clave pública del proyecto (va en el paquete del navegador por diseño). Región del proyecto: Unión Europea (D9).
 const PROJECT_KEY = "phc_oHHnSp8N5itWhuKhjEMK73dfR9b2Carw4ydFVWLghw8N";
@@ -52,8 +53,8 @@ export function beatsRange(count: number): string {
 
 /** El código de un fallo conocido («SIGNUP_CODE_INVALID»), nunca su texto: un mensaje puede traer lo que la persona escribió. */
 export function failureReason(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && /^[A-Z][A-Z0-9_]{2,60}$/.test(code) ? code : "UNKNOWN";
+  const code = codeOf(error);
+  return code && /^[A-Z][A-Z0-9_]{2,60}$/.test(code) ? code : "UNKNOWN";
 }
 
 export interface AnalyticsClient {

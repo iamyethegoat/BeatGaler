@@ -3,6 +3,7 @@ import type { Beat } from "../../../types";
 import { ObjectLayer } from "../../../components/ObjectLayer";
 import { MakePublicObject } from "./folderPicker";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
+import { codeOf } from "../../../lib/errorCode";
 import { profileAddress } from "../../profile/myProfileApi";
 import type { MyProfileScope } from "../../profile/useMyProfile";
 import type { CatalogBeatSharing } from "./catalogCommandsApi";
@@ -34,7 +35,7 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
       if (detail.copy) return false;
       const result = await mutations.patchBeat({ beatId: beat.id, expectedVersion: detail.version, etag: detail.etag, sharing: { privacy } });
       if (result.status !== "ok") {
-        const code = (result.error as { code?: string }).code;
+        const code = codeOf(result.error);
         if (code === "LOOK_PROFILE_REQUIRED" && requireProfile?.()) return false;
         notify(errorNotice(code === "FOLDER_CONTROLS_VISIBILITY" ? "This beat takes its visibility from its folder. Change it in the folder."
           : result.status === "conflict" ? "This beat changed on another device. Try again."

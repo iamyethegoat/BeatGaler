@@ -6,6 +6,7 @@
 //  - Chrome/Edge: PerformanceObserver `long-animation-frame` (qué script ocupó el fotograma). Sin él: `longtask` (si existe) + un reloj de 1 s
 //    que mide el retraso del bucle de eventos (pestaña visible).
 //  - Contexto: pestaña visible, Playbar montada, memoria JS (si el navegador la da) y las fuentes registradas (medios, prefijos, MAIN…).
+import { copyText } from "../../lib/copyText";
 
 type Snapshot = Record<string, unknown>;
 interface FreezeEvent { at: number; kind: "frame" | "task" | "drift"; ms: number; blockingMs?: number; renderMs?: number; scripts?: Array<{ invoker: string; source: string; fn: string; ms: number; layoutMs?: number }>; ctx: Snapshot }
@@ -182,7 +183,7 @@ export function installPerfMonitor(): void {
     configurable: true, enumerable: false,
     get() {
       const text = buildPerfReport();
-      try { void navigator.clipboard?.writeText(text)?.catch(() => {}); } catch { /* sin portapapeles: el texto se devuelve igual */ }
+      void copyText(text); // sin portapapeles, el texto se devuelve igual
       return text;
     },
   });

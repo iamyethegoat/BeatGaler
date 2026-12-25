@@ -2,7 +2,7 @@
 // and is forgotten from the guest box only once its import is confirmed; anything else leaves it there for a later
 // try with the same key, so a beat is never imported twice (see importBeat's `resume`). Every try of one import
 // encrypts its files with the same keys, kept with the beat before the import starts (D11).
-import { CatalogApiError } from "../library/catalog/catalogHttp";
+import { codeOf } from "../../lib/errorCode";
 import type { ImportResume, TransferFiles, TransferOutcome } from "../library/catalog/catalogMutations";
 import type { SlotKey } from "../library/catalog/catalogTransfer";
 import { BEAT_NAME_MAX } from "../../lib/metadataValidation";
@@ -32,7 +32,6 @@ export interface GuestMigrationResult {
 }
 
 const LOCK = "beatgaler:guest-migration";
-const codeOf = (error: unknown) => (error instanceof CatalogApiError ? error.code : null);
 /** Another name for a beat whose name is taken in the account, within the name limit. */
 const renamed = (name: string) => `${Array.from(name).slice(0, BEAT_NAME_MAX - 2).join("")} 2`;
 const wavOf = (beat: GuestBeat) => (beat.wav ? new File([beat.wav.file], beat.wav.fileName, { type: beat.wav.file.type || "audio/wav" }) : null);

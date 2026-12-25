@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FocusEvent as ReactFocusEvent, PointerEvent as ReactPointerEvent } from "react";
 import { Chip } from "../../../design-system/components";
+import { useDismiss } from "../../../design-system/useDismiss";
 import "./beatTagPeek.css";
 
 type Peek = {
@@ -88,16 +89,8 @@ export function useBeatTagPeek() {
     if (trigger && !trigger.contains(event.relatedTarget as Node)) hide();
   }, [hide]);
 
-  useEffect(() => {
-    const closeOnKey = (event: KeyboardEvent) => { if (event.key === "Escape") hide(); };
-    window.addEventListener("scroll", hide, { passive: true, capture: true });
-    window.addEventListener("keydown", closeOnKey);
-    return () => {
-      clearTimer();
-      window.removeEventListener("scroll", hide, true);
-      window.removeEventListener("keydown", closeOnKey);
-    };
-  }, [clearTimer, hide]);
+  useDismiss(true, hide, { scroll: true });
+  useEffect(() => clearTimer, [clearTimer]);
 
   return { peek, hide, onPointerOver, onPointerOut, onPointerDown, onFocusCapture, onBlurCapture };
 }

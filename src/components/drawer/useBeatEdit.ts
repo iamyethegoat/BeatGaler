@@ -7,7 +7,8 @@ import { platform } from "../../platform";
 import type { PlatformBeatEditFiles, PlatformBeatEditSlotKind, PlatformCloudCommitProgress } from "../../platform/contracts";
 import type { Beat } from "../../types";
 import { editChanges, reapplyEdits, type EditChange, type EditConflictPort } from "../EditConflict";
-import { messageOf, OFFLINE_SAVE, tagsToSave, useDrawerSave, type WebDrawerSave } from "./drawerSave";
+import { messageOf } from "../../lib/errorCode";
+import { OFFLINE_SAVE, tagsToSave, useDrawerSave, type WebDrawerSave } from "./drawerSave";
 
 /** What the file of an import brings after the review is open, and the person may have set by hand before it arrives. */
 type FromFile = "rating" | "bpm" | "key";

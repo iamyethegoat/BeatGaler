@@ -1,5 +1,6 @@
 // The blocks of the catalog query: which page can join the ones already loaded, how it becomes a block and which blocks are let go.
 // Nothing here keeps state; catalogQueryStore does.
+import { messageOf } from "../../../lib/errorCode";
 import { isCatalogApiError, type CatalogBeatDto, type CatalogPage } from "./catalogApi";
 import type { CatalogStoreSnapshot } from "./catalogQueryStore";
 
@@ -26,7 +27,7 @@ export const errorOf = (error: unknown, direction: CatalogEdgeError["direction"]
   isCatalogApiError(error) ? { code: error.code, status: error.status, message: error.message, direction }
     : {
       code: (error as { name?: string })?.name === "CatalogNetworkError" ? "OFFLINE" : "ERROR", status: null,
-      message: error instanceof Error ? error.message : String(error), direction
+      message: messageOf(error), direction
     };
 
 // Validación de una página contra el contexto vigente antes de publicarla (V04 §11).

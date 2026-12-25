@@ -7,7 +7,8 @@ import { sanitizeUserVisibleText } from "../../lib/userVisibleError";
 import type { Beat } from "../../types";
 import { ObjectLayer } from "../ObjectLayer";
 import { TagField } from "../TagField";
-import { messageOf, OFFLINE_SAVE, tagsToSave, useDrawerSave, type BeatPrivacy, type BulkChange, type WebDrawerSave } from "./drawerSave";
+import { messageOf } from "../../lib/errorCode";
+import { OFFLINE_SAVE, tagsToSave, useDrawerSave, type BeatPrivacy, type BulkChange, type WebDrawerSave } from "./drawerSave";
 import { StarsInput } from "./StarsInput";
 
 type TagsOp = NonNullable<BulkChange["tagsOp"]>["op"];

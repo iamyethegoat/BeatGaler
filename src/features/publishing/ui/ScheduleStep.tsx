@@ -1,4 +1,5 @@
 // «Publish»: the channel, who sees the active beat's video, when it goes out and every how many days the rest follow, beside the calendar.
+import { beatsOf } from "../../../lib/words";
 import { useRef, useState } from "react";
 import { zoneLabel } from "../publishPlan";
 import type { PublishQueueSnapshot } from "../publishQueue";
@@ -66,7 +67,7 @@ export function ScheduleStep({ beats, plan, view, today, queue, onConnect, onDis
         </div>
       </div>
       <div className="pv3-input-label pv3-scope-all">
-        <span>Interval <small>· all {ids.length} {ids.length === 1 ? "beat" : "beats"}</small></span>
+        <span>Interval <small>· all {beatsOf(ids.length)}</small></span>
         <div className="pv3-interval-mode" role="group" aria-label="Interval mode">
           <span className="pv3-interval-indicator" aria-hidden="true" style={{ transform: `translateX(${interval === null ? 0 : 100}%)` }} />
           <button type="button" aria-pressed={interval === null} onClick={plan.useOwnDates}>Custom</button>

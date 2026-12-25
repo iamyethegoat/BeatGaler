@@ -17,3 +17,7 @@ export function pickCovers<T>(items: readonly T[], key: string, idOf: (item: T) 
 }
 
 export const pickCoverIds = (ids: readonly string[], key: string, count = 3) => pickCovers(ids, key, (id) => id, count);
+
+/** The place of a cover that is still on its way, so nothing moves when it arrives. A valid 1×1 transparent GIF: Safari draws a
+ *  broken-image icon for an invalid one (Chrome draws nothing). */
+export const PENDING_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";

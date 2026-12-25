@@ -1,5 +1,6 @@
 // The covers of the chosen beats in one row: the ones near the pointer grow, and the wheel moves the row half a cover at a time.
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { reducedMotion } from "../../../lib/reducedMotion";
 import { facts, type PublisherViewBeat } from "./publisherParts";
 
 export function CoverFlow({ beats, ids, choose }: { beats: readonly PublisherViewBeat[]; ids: number[]; choose: (i: number) => void }) {
@@ -168,7 +169,7 @@ export function CoverFlow({ beats, ids, choose }: { beats: readonly PublisherVie
     };
   }, [ids]);
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== "mouse" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (e.pointerType !== "mouse" || reducedMotion()) return;
     pos.current = { x: e.clientX, y: e.clientY };
     requestPaint.current();
   };

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useDismiss } from "../../../design-system/useDismiss";
 import { PLAN_VARIABLES, PLAN_VARIABLE_PATTERN, tagList } from "../publishPlan";
 import type { PlanVariable } from "../publishPlan";
 
@@ -66,13 +67,8 @@ export function FloatingMenu({anchor,children,close,label,wide=false,numeric=fal
     window.addEventListener("scroll",update,true);
     return()=>{window.removeEventListener("resize",update);window.removeEventListener("scroll",update,true);};
   },[anchor,wide]);
-  useEffect(()=>{
-    const pointer=(e:PointerEvent)=>{if(!box.current?.contains(e.target as Node)&&!anchor.contains(e.target as Node))close();};
-    const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.stopPropagation();close();anchor.focus();}};
-    document.addEventListener("pointerdown",pointer);
-    document.addEventListener("keydown",key);
-    return()=>{document.removeEventListener("pointerdown",pointer);document.removeEventListener("keydown",key);};
-  },[anchor,close]);
+  // Escape closes the menu alone, not the Publisher under it.
+  useDismiss(true,close,{inside:()=>[box.current,anchor],first:true,onEscape:e=>{e.stopPropagation();anchor.focus();}});
   useLayoutEffect(()=>{const el=box.current,selected=el?.querySelector<HTMLElement>('[aria-pressed="true"]');if(el&&selected){el.scrollTop=Math.max(0,selected.offsetTop-el.clientHeight/2+selected.offsetHeight/2);}},[position.ready]);
   // Keep popovers in the native dialog top layer when the expanded editor is open.
   const host=anchor.closest("dialog")??document.body;

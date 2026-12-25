@@ -1,6 +1,8 @@
 // Upload of a finished video, from the browser straight to Google, with Google's resumable protocol: one request opens
 // the upload with the video's details and the bytes follow in pieces. After a network cut the upload asks Google how
 // much it already holds and continues from there, so nothing is sent twice and no video is duplicated.
+import { sleep } from "../../lib/async";
+
 type YouTubeVisibility = "public" | "unlisted" | "private";
 export interface YouTubeVideoDetails {
   readonly title: string;
@@ -46,14 +48,6 @@ async function call(input: string | URL, init: RequestInit, signal: AbortSignal)
   }
   if (response.status >= 500 || response.status === 429 || response.status === 408) throw new Interrupted();
   return response;
-}
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const stop = () => { clearTimeout(timer); reject(signal.reason); };
-    const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, ms);
-    signal.addEventListener("abort", stop, { once: true });
-  });
 }
 
 /** Prepares the upload of `video` with `details`. Nothing travels until `send` is called. */
@@ -135,7 +129,7 @@ export function createYouTubeUpload(details: YouTubeVideoDetails, video: Blob): 
       } catch (error) {
         if (!(error instanceof Interrupted)) throw error;
         if (failures === RETRY_WAITS_MS.length) throw new Error("The upload was interrupted. Check your connection and publish again: it continues where it stopped.");
-        await pause(RETRY_WAITS_MS[failures++], signal);
+        await sleep(RETRY_WAITS_MS[failures++], signal);
         ask = true;
       }
     }

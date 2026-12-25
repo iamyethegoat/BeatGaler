@@ -18,10 +18,10 @@ import { LookEditor } from "./LookEditor";
 import { playLookSound, prepareLookSounds } from "./lookSounds";
 import { PieceReveal, revealGroups, unlockedText, type RevealGroup } from "./PieceReveal";
 import { isLooksError, type LookLayer, type LooksApi, type LooksMe, type LooksPalette, type OwnedPiece } from "./looksApi";
+import { reducedMotion } from "../../lib/reducedMotion";
 
 export type FlowStep = "wall" | "roll" | "reveal" | "pieces" | "line" | "editor";
 const LINE_MAX = 80;
-const reducedMotion = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Seeded random, so a wall or a wheel is the same while it is on screen. */
 function random(seed: number) {

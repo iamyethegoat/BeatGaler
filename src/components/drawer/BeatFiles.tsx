@@ -4,7 +4,7 @@ import { Button, List, Row } from "../../design-system/components";
 import { platform } from "../../platform";
 import type { PlatformBeatEditFiles, PlatformBeatEditSlotKind, PlatformImportSlotKind } from "../../platform/contracts";
 import type { Beat } from "../../types";
-import { messageOf } from "./drawerSave";
+import { messageOf } from "../../lib/errorCode";
 
 const EDIT_SLOTS = [
   // `present`: the file is there but Galer Cloud didn't give its name; what it is, in the Download window's words.

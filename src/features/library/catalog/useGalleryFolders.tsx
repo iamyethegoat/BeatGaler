@@ -1,4 +1,3 @@
-import { PointerMenu, type MenuItem } from "../../../design-system/components";
 // Ola 4 · W2: the owner's folders in the Gallery (DISENO-OLA4 §3 «Carpetas en la galería», with the owner's decisions of §8).
 //  - The piles come first in the grid, only without a search or a tag; the grid after them shows the beats outside every
 //    folder (the query's `loose`, catalogQueryIdentity.withFolderScope).
@@ -7,63 +6,24 @@ import { PointerMenu, type MenuItem } from "../../../design-system/components";
 // Without the server's folders capability (`api` null) there is none of it and nothing is asked.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { PileCard } from "../../../design-system/components";
-import { pickCovers } from "../../../design-system/pileCovers";
-
-/** The pile's covers (3 of the candidates, at random for this page load); the first one is on top. */
-const pileOfFolder = (folder: CatalogFolder) => pickCovers(folder.covers, folder.folderId, (cover) => cover.beatId);
+import { PointerMenu, type MenuItem } from "../../../design-system/components";
 import { ObjectLayer } from "../../../components/ObjectLayer";
+import { copyLink } from "../../../lib/copyText";
+import { beatsOf } from "../../../lib/words";
 import { appConfirm } from "../../../lib/dialog";
+import { codeOf } from "../../../lib/errorCode";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
-import { getProceduralBeatBackgroundDataUrl } from "../../../lib/proceduralBeatBackground";
+import { useLiveRead } from "../../../lib/useLiveRead";
 import type { Beat } from "../../../types";
 import type { CatalogFileRef } from "./catalogApi";
-import { CatalogApiError } from "./catalogHttp";
+import type { CatalogApiError } from "./catalogHttp";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
-import { CatalogFolderHeader, beatsOf, folderNote } from "./CatalogFolderHeader";
+import { CatalogFolderHeader, folderNote } from "./CatalogFolderHeader";
 import { FOLDER_BATCH_MAX, type CatalogFolder, type CatalogFoldersApi, type FolderVisibility } from "./catalogFoldersApi";
 import { FolderPickerObject, FolderPublicObject } from "./folderPicker";
+import { FolderCard, useFolderCovers } from "./folderPiles";
 
-const COVERS_AT_ONCE = 4;
 const REFRESH_DELAY_MS = 400;
-const codeOf = (error: unknown) => (error instanceof CatalogApiError ? error.code : null);
-type CoverRef = CatalogFolder["covers"][number];
-const coverKey = (ref: CatalogFileRef) => `${ref.fileId}:${ref.revision}`;
-
-/** The covers of the folders that are on screen: each one is decrypted once by the catalog's media client, a few at a time. */
-function useFolderCovers(loadArtwork: (ref: CatalogFileRef, beatId: string) => Promise<string>) {
-  const [known, setKnown] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const load = useRef(loadArtwork); load.current = loadArtwork;
-  const work = useRef({ asked: new Set<string>(), queue: [] as CoverRef[], running: 0 });
-  const want = useCallback((covers: readonly CoverRef[]) => {
-    const state = work.current;
-    for (const cover of covers) {
-      if (!cover.artwork || state.asked.has(coverKey(cover.artwork))) continue;
-      state.asked.add(coverKey(cover.artwork)); state.queue.push(cover);
-    }
-    const pump = () => {
-      while (state.running < COVERS_AT_ONCE && state.queue.length) {
-        const { artwork, beatId } = state.queue.shift()!;
-        const key = coverKey(artwork!);
-        state.running++;
-        // A cover that fails is asked again the next time its folder is drawn.
-        load.current(artwork!, beatId).then((url) => setKnown((previous) => new Map(previous).set(key, url)), () => { state.asked.delete(key); })
-          .finally(() => { state.running--; pump(); });
-      }
-    };
-    pump();
-  }, []);
-  const urlOf = useCallback((cover: CoverRef | undefined) => (cover ? (cover.artwork && known.get(coverKey(cover.artwork))) || getProceduralBeatBackgroundDataUrl(cover.beatId) : null), [known]);
-  return { want, urlOf };
-}
-
-/** A folder in the grid: the beat card with a pile of its first covers (its first beat on top). */
-function FolderCard({ folder, showVisibility, want, urlOf, onOpen, onMenu }: {
-  onMenu: (x: number, y: number) => void; folder: CatalogFolder; showVisibility: boolean; want: (covers: readonly CoverRef[]) => void; urlOf: (cover: CoverRef | undefined) => string | null; onOpen: () => void }) {
-  const pile = useMemo(() => pileOfFolder(folder), [folder]);
-  useEffect(() => { want(pile); }, [pile, want]);
-  return <PileCard title={folder.name} tone={showVisibility && folder.visibility === "PUBLIC" ? "public" : undefined} covers={[...pile].reverse().map(urlOf)} note={showVisibility ? folderNote(folder) : beatsOf(folder.beatCount)} onOpen={onOpen} onContext={onMenu} />;
-}
 
 /** `ids`: every beat being added (`beats` are the ones this page can show); `create`: it opens on «New folder». */
 type Picking = { beats: readonly Beat[]; ids: readonly string[]; count: number; bulk: boolean; insideId: string | null; create?: boolean };
@@ -83,39 +43,21 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
   /** Ola 6, where the server has Cowork: «Invite to collaborate» in the folder's menu (with its first cover). */
   onInvite?: (folder: CatalogFolder, cover: string | null) => void;
 }) {
-  const [folders, setFolders] = useState<CatalogFolder[] | null>(null);
-  const [tried, setTried] = useState(false);
+  const read = useMemo(() => (api ? async () => (await api.list()).items : null), [api]);
+  const { value: folders, setValue: setFolders, settled, refresh, discard } = useLiveRead(read, { revision, againAfterMs: REFRESH_DELAY_MS });
   const [picking, setPicking] = useState<Picking | null>(null);
   const [confirming, setConfirming] = useState<CatalogFolder | null>(null);
   const [busy, setBusy] = useState(false);
   const current = useRef({ selection, notify, refreshLibrary, open, folderOfBeat, profile, folderId, requireProfile });
   current.current = { selection, notify, refreshLibrary, open, folderOfBeat, profile, folderId, requireProfile };
-  const covers = useFolderCovers(loadArtwork);
+  const covers = useFolderCovers<CatalogFolder>((folder) => folder.folderId, (_folder, artwork, beatId) => loadArtwork(artwork, beatId));
 
   const [context, setContext] = useState<{ id: string; x: number; y: number } | null>(null);
   const [edit, setEdit] = useState<{ id: string; revision: number } | null>(null);
-  const latest = useRef(0);
-  const known = useRef(false);
-  const refresh = useCallback(() => {
-    if (!api) return;
-    const ticket = ++latest.current;
-    // A failed read keeps what was known; the next refresh tries again.
-    api.list().then(({ items }) => { if (ticket === latest.current) { known.current = true; setFolders(items); } }, () => {}).finally(() => setTried(true));
-  }, [api]);
-  useEffect(() => {
-    if (!api) return;
-    const timer = window.setTimeout(refresh, known.current ? REFRESH_DELAY_MS : 0);
-    return () => window.clearTimeout(timer);
-  }, [api, refresh, revision]);
-  useEffect(() => {
-    if (!api) return;
-    window.addEventListener("focus", refresh);
-    return () => { latest.current++; window.removeEventListener("focus", refresh); };
-  }, [api, refresh]);
 
   // The picker shows each folder's first cover.
   const { want } = covers;
-  useEffect(() => { if (picking && folders) want(folders.flatMap((item) => pileOfFolder(item).slice(0, 1))); }, [picking, folders, want]);
+  useEffect(() => { if (picking && folders) folders.forEach((item) => want(item, 1)); }, [picking, folders, want]);
 
   const folder = folderId ? folders?.find((item) => item.folderId === folderId) ?? null : null;
   // The open folder is not there any more (deleted in another window): back to the Gallery.
@@ -181,10 +123,8 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
     void current.current.profile.refresh();
     current.current.notify(successNotice(target.beatCount ? `${target.name} and its ${beatsOf(target.beatCount)} are public` : `${target.name} is public`));
   }, () => "Couldn't make it public. Try again.");
-  const copyLink = (target: CatalogFolder, handle: string) => {
-    void navigator.clipboard.writeText(`${window.location.origin}/${handle}/f/${target.folderId}`).then(
-      () => current.current.notify(successNotice("Link copied")), () => current.current.notify(errorNotice("Couldn't copy the link.")));
-  };
+  const copyFolderLink = (target: CatalogFolder, handle: string) =>
+    copyLink(`${window.location.origin}/${handle}/f/${target.folderId}`, (notice) => current.current.notify(notice));
   const remove = async (target: CatalogFolder) => {
     if (!await appConfirm({ title: `Delete ${target.name}?`, message: "Its beats stay in your Gallery.", confirmLabel: "Delete folder", danger: true })) return;
     await run((a, idempotencyKey) => a.remove(target.folderId, { idempotencyKey, expectedVersion: target.version }),
@@ -205,8 +145,8 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
       setEdit(old => ({ id: target.folderId, revision: (old?.revision ?? 0) + 1 }));
       if (folderId !== target.folderId) open(target.folderId);
     } else if (id === "visibility") setVisibility(target, target.visibility === "PUBLIC" ? "PRIVATE" : "PUBLIC");
-    else if (id === "copy" && handle) copyLink(target, handle);
-    else if (id === "invite") onInvite?.(target, covers.urlOf(pileOfFolder(target)[0]));
+    else if (id === "copy" && handle) void copyFolderLink(target, handle);
+    else if (id === "invite") onInvite?.(target, covers.top(target));
     else if (id === "delete") void remove(target);
   };
   const menuFolder = context && folders?.find(item => item.folderId === context.id);
@@ -216,12 +156,12 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
       onRename={(name) => { setEdit(null); void run((a, idempotencyKey) => a.update(folder.folderId, { name }, { idempotencyKey, expectedVersion: folder.version }), () => {}, (code) => (code === "FOLDER_NAME_TAKEN" ? "You already have a folder with that name." : "Couldn't rename the folder.")); }}
       // A folder that is public already can always go back to private.
       onVisibility={visibility && (handle || folder.visibility === "PUBLIC") ? (visibility) => setVisibility(folder, visibility) : undefined}
-      onCopyLink={visibility && folder.visibility === "PUBLIC" && handle ? () => copyLink(folder, handle) : undefined} />
+      onCopyLink={visibility && folder.visibility === "PUBLIC" && handle ? () => { void copyFolderLink(folder, handle); } : undefined} />
   );
   const piles = api && folders && !folderId && !filtering ? folders : [];
   const layer: ReactNode = api && (picking ? (
     <ObjectLayer kind="share" onClose={() => setPicking(null)}>
-      <FolderPickerObject showVisibility={visibility} create={picking.create} beats={picking.beats} count={picking.count} folders={folders ?? []} insideId={picking.insideId} busy={busy} coverOf={(item) => covers.urlOf(pileOfFolder(item)[0])}
+      <FolderPickerObject showVisibility={visibility} create={picking.create} beats={picking.beats} count={picking.count} folders={folders ?? []} insideId={picking.insideId} busy={busy} coverOf={covers.top}
         onAdd={(target) => { void run((a, idempotencyKey) => a.addItems(target.folderId, ids(), { idempotencyKey }), () => placed(target.name), addRefusal); }}
         onCreate={(name) => { void run((a, idempotencyKey) => a.create({ name, beatIds: ids(), idempotencyKey }), () => placed(name), addRefusal); }}
         onClose={() => setPicking(null)} />
@@ -244,7 +184,7 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `New folder ${n}`;
     let made: CatalogFolder;
     void run(async (a, idempotencyKey) => { made = (await a.create({ name, beatIds: [...beatIds], idempotencyKey })).folder; }, () => {
-      latest.current++; // a list asked for before it was made does not have it, and would close it
+      discard(); // a list asked for before it was made does not have it, and would close it
       // Drawn before it opens: the open folder is read from the library's store, which may draw first and take it for a deleted one.
       flushSync(() => {
         setFolders((now) => [made, ...(now ?? [])]);
@@ -281,10 +221,14 @@ export function useGalleryFolders({ api, folderId, changing, open, filtering, se
     },
     createOpen,
     /** The first read came back (or failed): the piles it will draw are known. */
-    settled: !api || folders !== null || tried,
+    settled,
     head,
     /** The piles, first in the grid: they keep their place while the grid scrolls. */
-    leadCards: piles.map((item) => ({ id: item.folderId, kind: "folder" as const, node: <FolderCard folder={item} showVisibility={visibility} want={covers.want} urlOf={covers.urlOf} onOpen={() => { setEdit(null); open(item.folderId); }} onMenu={(x, y) => setContext({ id: item.folderId, x, y })} /> })),
+    leadCards: piles.map((item) => ({ id: item.folderId, kind: "folder" as const, node: (
+      <FolderCard folder={item} covers={covers} tone={visibility && item.visibility === "PUBLIC" ? "public" : undefined}
+        note={visibility ? folderNote(item) : beatsOf(item.beatCount)}
+        onOpen={() => { setEdit(null); open(item.folderId); }} onMenu={(x, y) => setContext({ id: item.folderId, x, y })} />
+    ) })),
     handlers,
     layer: <>{layer}{context && menuFolder && <PointerMenu point={context} items={menuFor(menuFolder)} label="Folder options"
       onClose={() => setContext(null)} onPick={id => pickMenu(menuFolder, id)} />}</>,

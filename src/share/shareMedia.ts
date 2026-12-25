@@ -12,6 +12,7 @@ import { BGE1_SCHEME, CIPHER_CHUNK_BYTES, PLAIN_CHUNK_BYTES, cipherSizeOf, impor
 import { WEB_CATALOG_READ_MAX_BYTES, type WebTransportCatalogReadInput } from "../features/cloud/webTransportWorkerProtocol";
 import type { ShareAccessItem, ShareApi, ShareMediaAccess, MediaSlot } from "./shareApi";
 import type { ShareTransport } from "./shareTransport";
+import { abortError } from "../lib/async";
 
 export interface ShareFilePart { partIndex: number; plainSize: number; cipherSize: number; cipherSha256: string | null; documentId: string; chatId: string; messageId: number }
 /** Un archivo concedido, listo para leer: lo que el reproductor necesita (`ShareAudioAccess`) y la clave ya importada. */
@@ -59,7 +60,6 @@ const ACCESS_BATCH_MAX = 24;
 const ACCESS_TTL_MARGIN_MS = 30_000;
 /** Datos en claro de una llamada al Worker: como mucho 256 trozos BGE1. */
 const READ_BLOCK_PLAIN_BYTES = (WEB_CATALOG_READ_MAX_BYTES / CIPHER_CHUNK_BYTES) * PLAIN_CHUNK_BYTES;
-const abortError = () => new DOMException("The operation was aborted.", "AbortError");
 const keyOf = (beatId: string, slot: MediaSlot) => `${beatId}\n${slot}`;
 
 /** Clave importada y partes en orden, sin huecos y con el tamaño cifrado de BGE1; si no, nunca se lee nada. */

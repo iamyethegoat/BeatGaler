@@ -2,6 +2,7 @@
 // leaves with its own movement although its owner simply stops rendering it. Styles: phone.css.
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { usePhone } from "../lib/phone";
+import { reducedMotion } from "../lib/reducedMotion";
 import { cloneDrawn } from "./cloneDrawn";
 import { usePointerGesture } from "./usePointerGesture";
 import "./phone.css";
@@ -18,7 +19,7 @@ export const pullsSheet = (dx: number, dy: number) => Math.abs(dy) > Math.abs(dx
 const NOT_A_SHEET = ".bg-auth-shell *";
 
 /** Nothing moves: the user asked for it (or the page cannot be asked). */
-export const still = () => typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const still = () => typeof matchMedia !== "function" || reducedMotion();
 
 /** The layer React is taking away stays as a lifeless copy, in the same place, for the time its exit takes (`ms`); nothing stays
  *  where nothing moves. Its styles draw the exit under `[data-leaving]`. */

@@ -1,4 +1,5 @@
 // The chosen beats at the side of the last three steps. In «Publish» they are in the order they go out, with their date, and can be dragged.
+import { beatsOf } from "../../../lib/words";
 import { dateLabel, SCHEDULE_STEP, tempo, timeLabel, type PublisherViewBeat } from "./publisherParts";
 import { Icon } from "./PublisherV3Controls";
 import type { PublishPlan } from "./usePublishPlan";
@@ -13,7 +14,7 @@ export function BeatList({ beats, plan, sorting, step, choose }: {
   const sortable = scheduling && ids.length > 1;
   return <aside className="pv3-beat-list" aria-label="Selected beats">
     <div className="pv3-list-heading">
-      {ids.length} {ids.length === 1 ? "beat" : "beats"}
+      {beatsOf(ids.length)}
       {sortable && <small>Drag to reorder</small>}
     </div>
     <div className="pv3-list-scroll" data-single={ids.length === 1} data-sortable={sortable || undefined}

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { reducedMotion } from "../lib/reducedMotion";
 
 const NARROW_MAX = 760;
 
@@ -40,7 +41,7 @@ export function usePlaybarLayout(rootRef: RefObject<HTMLElement | null>, seekRef
     const from = seekFromRef.current;
     seekFromRef.current = null;
     const seek = seekRef.current;
-    if (!seek || !from || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!seek || !from || reducedMotion()) return;
     const to = seek.getBoundingClientRect();
     if (!to.width || !from.width) return;
     const dx = from.left - to.left;

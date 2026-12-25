@@ -5,10 +5,11 @@ import {
   revokeBeatGalerSession,
 } from "../features/auth/accountApi";
 import type { BeatGalerAccount, BeatGalerSessionInfo } from "../features/auth/accountTypes";
-import MfaRecoveryCodes, { downloadTextFile } from "./MfaRecoveryCodes";
+import MfaRecoveryCodes from "./MfaRecoveryCodes";
 import type { CurrentPlan } from "../features/billing/billingPresentation";
 import type { AccountSettings } from "./SettingsAccount";
 import { FormActions, FormBlock, FormNote, IdentityFields, PlaceStatus, SettingsField } from "./settingsParts";
+import { saveBlobWithBrowser } from "../lib/saveBlob";
 
 const when = (iso?: string | null) => iso ? new Date(iso).toLocaleString() : "never";
 // The server names each session after its browser once that browser has opened the app.
@@ -49,7 +50,7 @@ export default function AccountSecurityActions({ model: m, account, plan }: { mo
   const exportData = () => m.run("export", async () => {
     const data = await exportBeatGalerAccount(await m.permit());
     const day = String(data.exported_at || "").slice(0, 10) || "now";
-    downloadTextFile(`beatgaler-account-export-${day}.json`, `${JSON.stringify(data.export, null, 2)}\n`, "application/json");
+    saveBlobWithBrowser(new Blob([`${JSON.stringify(data.export, null, 2)}\n`], { type: "application/json" }), `beatgaler-account-export-${day}.json`);
     m.closeForm();
     return "Account data downloaded.";
   });

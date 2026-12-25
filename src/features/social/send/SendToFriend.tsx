@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Field, GlassObject, Icon, List, Row, shortKey } from "../../../design-system/components";
+import { Button, Field, GlassObject, Icon, List, Row, beatNote } from "../../../design-system/components";
 import type { Beat } from "../../../types";
 import { socialApi, socialErrorText, type UserCard } from "../socialApi";
 import { userAvatar } from "../userAvatar";
@@ -46,7 +46,7 @@ export function SendToFriend({ beats, send, onClose, onSent, recipient }: {
     <GlassObject size="small" title="Send to friend" onClose={onClose}>
       <List style={{ marginBottom: 12 }}><Row hover={false} image={first.image_preview_base64 || first.image_base64}
         title={beats.length === 1 ? first.name : `${beats.length} beats`}
-        note={beats.length === 1 ? [first.bpm && `${first.bpm} BPM`, shortKey(first.key)].filter(Boolean).join(" · ") : beats.map(b => b.name).join(", ")} /></List>
+        note={beats.length === 1 ? beatNote(first) : beats.map(b => b.name).join(", ")} /></List>
       {recipient ? <List><Row hover={false} image={userAvatar(recipient)} round title={recipient.displayName || recipient.handle} end={<Icon name="check" />} /></List> : <>
         <Field label="Search friends" icon="search" clearable placeholder="Search friends" value={query} onChange={setQuery} style={{ width: "100%", marginBottom: 12 }} />
         <List style={{ height: 268, overflow: "auto" }}>

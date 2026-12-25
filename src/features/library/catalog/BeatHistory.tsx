@@ -7,17 +7,19 @@
 // and files, each with its download, and «Restore this version», which asks first (and, with unsaved changes in Edit, warns before that).
 // What a row says changed: the server keeps on each earlier state what the NEXT edit changed (cloud-server/catalog/history.js), so a
 // row reads its older neighbour's `changed`, and the current version reads the newest one's.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Beat } from "../../../types";
 import { Button, Chip, GlassObject, List, Row } from "../../../design-system/components";
 import { OverLayer } from "../../../components/ObjectLayer";
 import { appConfirm } from "../../../lib/dialog";
+import { mmss } from "../../../lib/words";
+import { codeOf } from "../../../lib/errorCode";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { saveBlobWithBrowser } from "../../../lib/saveBlob";
+import { useLeasePlayer } from "../../playback/useLeasePlayer";
 import { userAvatar } from "../../social/userAvatar";
-import { CatalogApiError } from "./catalogHttp";
 import type { CatalogHistoryApi, HistoryChanged, HistoryDetail, HistoryPage, HistoryRestoreResult } from "./catalogHistoryApi";
-import type { CatalogMediaClient, MediaGrant, MediaLease } from "./catalogMediaClient";
+import type { CatalogMediaClient, MediaGrant } from "./catalogMediaClient";
 import "./beatHistory.css";
 
 export interface BeatHistoryPorts {
@@ -67,41 +69,7 @@ function whenLabel(iso: string, now = new Date()): string {
   return `${at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(at.getFullYear() !== now.getFullYear() && { year: "numeric" }) })}, ${time}`;
 }
 
-const mmss = (seconds: number) => (Number.isFinite(seconds) ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}` : "0:00");
 const metaText = (m: HistoryDetail["metadata"]) => [m.bpm ? `${m.bpm} BPM` : "", m.key ?? "", (m.tags ?? []).join(", ")].filter(Boolean).join(" · ");
-
-/** One earlier state playing apart from the Playbar: its own audio element and lease, released when it stops. */
-function useVersionPlayer(media: BeatHistoryPorts["media"], pauseGallery: (() => void) | undefined, failed: () => void) {
-  const [playing, setPlaying] = useState<{ id: string; at: number; length: number } | null>(null);
-  const stop = useRef(() => {});
-  useEffect(() => () => stop.current(), []);
-  const toggle = useCallback(async (id: string, grant: MediaGrant) => {
-    stop.current();
-    stop.current = () => {};
-    if (playing?.id === id) { setPlaying(null); return; }
-    pauseGallery?.();
-    setPlaying({ id, at: 0, length: 0 });
-    const controller = new AbortController();
-    const audio = new Audio();
-    let lease: MediaLease | undefined;
-    stop.current = () => { controller.abort(); audio.ontimeupdate = audio.onended = audio.onerror = null; audio.pause(); audio.removeAttribute("src"); lease?.release(); };
-    const finish = () => { stop.current(); stop.current = () => {}; setPlaying((now) => (now?.id === id ? null : now)); };
-    try {
-      lease = await media.acquireGranted(grant, controller.signal);
-      if (controller.signal.aborted) { lease.release(); return; }
-      audio.ontimeupdate = () => setPlaying((now) => (now?.id === id ? { id, at: audio.currentTime, length: audio.duration } : now));
-      audio.onended = finish;
-      audio.onerror = () => { finish(); failed(); };
-      audio.src = lease.url;
-      await audio.play();
-    } catch {
-      if (controller.signal.aborted) return;
-      finish();
-      failed();
-    }
-  }, [media, pauseGallery, playing, failed]);
-  return { playing, toggle, stop: () => { stop.current(); stop.current = () => {}; setPlaying(null); } };
-}
 
 export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nameOf, pauseGallery, onRestored, newKey = defaultIdempotencyKey, shared = false }: BeatHistoryPorts & { beat: Beat; dirty: boolean }) {
   const [page, setPage] = useState<HistoryPage | null>(null);
@@ -116,7 +84,17 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
   const [restoring, setRestoring] = useState(false);
   const [windowOpen, setWindowOpen] = useState(false);
   const keys = useRef(new Map<string, string>());
-  const player = useVersionPlayer(media, pauseGallery, useCallback(() => setNotice("Couldn't play that version. Try again."), []));
+  const player = useLeasePlayer<string>(pauseGallery);
+  const { playing } = player;
+  const [time, setTime] = useState({ at: 0, length: 0 });
+  const listen = (historyId: string) => {
+    setTime({ at: 0, length: 0 });
+    void player.toggle(historyId, {
+      acquire: (signal) => media.acquireGranted(grant(historyId, "MASTER"), signal),
+      failed: () => setNotice("Couldn't play that version. Try again."),
+      onTime: (at, length) => setTime({ at, length }),
+    });
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -180,7 +158,7 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
       setConfirm(null);
       onRestored?.(beat.id, result);
     } catch (error) {
-      const code = error instanceof CatalogApiError ? error.code : null;
+      const code = codeOf(error);
       if (code === "NAME_TAKEN" && !keepCurrentName) {
         setRestoring(false);
         if (await appConfirm({ title: "That name is taken", message: `Another beat is already called “${detail.metadata.name}”. Restore everything else and keep the name “${beat.name}”?`, confirmLabel: "Keep name and restore" })) await restore(detail, true);
@@ -203,14 +181,18 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
     const name = actor === viewerId ? viewerName?.replace(/^@/, "") || who(actor) : who(actor);
     return name ? userAvatar({ userId: actor ?? "", handle: name, displayName: name }) : null;
   };
-  const playing = player.playing;
   const opened = (entry: Entry) => {
     const detail = details[entry.historyId];
     if (!detail) return <div className="bgo-history-open"><small>Loading…</small></div>;
     if (detail === "failed") return <div className="bgo-history-open"><small>Couldn't read this version. Try again.</small></div>;
     return (
       <div className="bgo-history-open">
-        {playing?.id === entry.historyId && <div className="bgo-history-seek" aria-label="Listening progress"><i><i style={{ width: `${playing.length ? Math.min(100, (playing.at / playing.length) * 100) : 0}%` }} /></i><span>{mmss(playing.at)} / {mmss(playing.length)}</span></div>}
+        {playing === entry.historyId && (
+          <div className="bgo-history-seek" aria-label="Listening progress">
+            <i><i style={{ width: `${time.length ? Math.min(100, (time.at / time.length) * 100) : 0}%` }} /></i>
+            <span>{mmss(time.at)} / {mmss(time.length)}</span>
+          </div>
+        )}
         <div className="bgo-history-data">{metaText(detail.metadata) || "No details"}</div>
         {detail.files.map((file) => {
           const title = FILE_TITLES[file.role] ?? file.role;
@@ -249,13 +231,14 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
                   <Row hover={false} image={face(page.currentActor ?? null)} round title={beat.name} note={[who(page.currentActor ?? null), beat.bpm ? `${beat.bpm} BPM` : "", beat.key, describeChange(items[0].changed)].filter(Boolean).join(" · ")} end={<Chip>Current</Chip>} />
                   {items.map((entry, index) => {
                     const when = whenLabel(entry.archivedAt);
+                    const on = playing === entry.historyId;
                     const known = details[entry.historyId];
                     const hasMaster = !known || known === "failed" || known.files.some((f) => f.slotKey === "MASTER");
                     return <div key={entry.historyId}>
                       <Row image={face(entry.actor)} round title={when} note={noteOf(index)} current={open === entry.historyId} onClick={() => choose(entry)}
-                        end={<Button size={36} variant={playing?.id === entry.historyId ? "primary" : "normal"} icon={playing?.id === entry.historyId ? "pause" : "play"} disabled={!hasMaster}
-                          label={playing?.id === entry.historyId ? `Pause the ${when} version` : `Listen to the ${when} version`}
-                          onClick={(event) => { event.stopPropagation(); void player.toggle(entry.historyId, grant(entry.historyId, "MASTER")); }} />} />
+                        end={<Button size={36} variant={on ? "primary" : "normal"} icon={on ? "pause" : "play"} disabled={!hasMaster}
+                          label={on ? `Pause the ${when} version` : `Listen to the ${when} version`}
+                          onClick={(event) => { event.stopPropagation(); listen(entry.historyId); }} />} />
                       {open === entry.historyId && opened(entry)}
                     </div>;
                   })}

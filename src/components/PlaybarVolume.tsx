@@ -5,8 +5,8 @@ import speaker2FillPng from "../assets/player-icons/speaker.2.fill.png";
 import speaker3FillPng from "../assets/player-icons/speaker.3.fill.png";
 import speakerFillPng from "../assets/player-icons/speaker.fill.png";
 import speakerSlashFillPng from "../assets/player-icons/speaker.slash.fill.png";
+import { useDismiss } from "../design-system/useDismiss";
 import PlaybarMaterial from "../features/playback/playbar/PlaybarMaterial";
-import { usePressOutside } from "./usePressOutside";
 
 // 5-step order: slash -> fill -> fill1 -> fill2 -> fill3
 const VOLUME_SYMBOLS = [speakerSlashFillPng, speakerFillPng, speaker1FillPng, speaker2FillPng, speaker3FillPng];
@@ -33,7 +33,7 @@ export function PlaybarVolume({ volume, open, onOpen, onClose, onChange }: {
 }) {
   const button = useRef<HTMLButtonElement | null>(null);
   const popover = useRef<HTMLDivElement | null>(null);
-  usePressOutside(open, [button, popover], onClose);
+  useDismiss(open, onClose, { inside: () => [button.current, popover.current], escape: false });
   return (
     <div className="bg-playbar-volume">
       <button type="button" ref={button} className="bg-playbar-volume-button" aria-expanded={open} onClick={() => onOpen(!open)} title="Volume">

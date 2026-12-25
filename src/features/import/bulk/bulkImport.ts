@@ -2,6 +2,7 @@
 // A beat never waits for the others, nor for the analysis: the BPM and key it lacks are listened for once it is in, one beat at a time.
 // Two beats travel at a time. One that fails does not stop the rest; one whose arrival could not be confirmed is never sent again.
 import { sleep } from "../../../lib/async";
+import { codeOf } from "../../../lib/errorCode";
 import { reportError } from "../../analytics/analytics";
 import { coverFileForUpload } from "../../../lib/coverImage";
 import { cleanTags } from "../../../lib/metadataValidation";
@@ -70,7 +71,6 @@ const RETRY_AFTER_MS = [2_000, 10_000];
 const REFRESH_EVERY_MS = 5_000;
 /** Trying again would end the same way. */
 const FINAL = new Set(["INPUT_INVALID", "PROJECT_TOO_LARGE", "OPERATION_PENDING", "PAYLOAD_TOO_LARGE"]);
-const codeOf = (error: unknown) => (error as { code?: string } | null)?.code ?? "";
 type Ending = { end: "added"; beatId: string | null } | { end: "taken" } | { end: "pending" } | { end: "full" } | { end: "stopped" } | { end: "failed"; why: string };
 
 export interface BulkImport {
@@ -166,7 +166,7 @@ export function createBulkImport(ports: BulkPorts): BulkImport {
       if (code === "QUOTA_EXCEEDED") return { ending: { end: "full" }, notes: [] };
       if (code === "OPERATION_PENDING") return { ending: { end: "pending" }, notes: [] };
       why = error ? importFailureMessage(error) : "It couldn’t be added";
-      if (FINAL.has(code)) break;
+      if (code && FINAL.has(code)) break;
     }
     return { ending: { end: "failed", why }, notes: [] };
   }

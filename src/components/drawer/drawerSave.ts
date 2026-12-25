@@ -19,7 +19,6 @@ export type WebDrawerSave = (request:
 ) => Promise<void> | void;
 
 export const OFFLINE_SAVE = "Connect to the internet before saving changes. Offline mode is read-only.";
-export const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 /** The confirmed tags and the one that was written without pressing Enter, which is saved too; or why that one is not a tag. */
 export function tagsToSave(tags: string[], typed: string): { tags: string[]; error?: undefined } | { error: string } {

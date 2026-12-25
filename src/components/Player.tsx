@@ -7,6 +7,7 @@ import queuePng from "../assets/player-icons/music.note.list.png";
 import pauseFillPng from "../assets/player-icons/pause.fill.png";
 import playFillPng from "../assets/player-icons/play.fill.png";
 import { Menu } from "../design-system/components";
+import { useDismiss, useOnlyMenu } from "../design-system/useDismiss";
 import { playerMetaLabel, playerToggleTitle } from "../features/components/componentLogic";
 import PlaybarMaterial from "../features/playback/playbar/PlaybarMaterial";
 import {
@@ -15,7 +16,6 @@ import {
 import { PlaybarVolume } from "./PlaybarVolume";
 import { Artwork } from "./ui";
 import { usePlaybarLayout } from "./usePlaybarLayout";
-import { usePressOutside } from "./usePressOutside";
 
 // The playbar: the approved capsule of Studio's Gallery 2 (glass that refracts the covers behind it) on the real
 // playback wiring. It exists only while a beat is loaded; every colour and size lives in player.css.
@@ -26,24 +26,7 @@ function ContextMenu({ anchor, actions, onClose }: {
   actions: readonly PlaybarAction[];
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const onAnyClick = () => onClose();
-    const onAnyContext = () => onClose();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("beatcard:close-menus", onClose);
-    const listen = window.setTimeout(() => window.addEventListener("click", onAnyClick), 10); // not the click that opened it
-    window.addEventListener("contextmenu", onAnyContext, true);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.clearTimeout(listen);
-      window.removeEventListener("beatcard:close-menus", onClose);
-      window.removeEventListener("click", onAnyClick);
-      window.removeEventListener("contextmenu", onAnyContext, true);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, []);
+  useOnlyMenu(onClose);
 
   // The system's menu: 240px wide, 44px rows, 8px padding. It opens upwards from the button, inside the window.
   const height = 16 + 44 * actions.length;
@@ -98,7 +81,9 @@ export default function Player({
 
   const isNarrow = usePlaybarLayout(rootRef, scrubberRef);
   const closeVolume = () => setShowVolume(false);
-  usePressOutside(showQueue, [queueButtonRef, queuePopoverRef], () => { closeVolume(); onToggleQueue(); });
+  useDismiss(showQueue, () => { closeVolume(); onToggleQueue(); }, {
+    inside: () => [queueButtonRef.current, queuePopoverRef.current], escape: false,
+  });
 
   useEffect(() => {
     if (!showEmptyQueueHint) return;

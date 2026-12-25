@@ -4,7 +4,7 @@
 // Nunca carga INDEX ni toca Telegram; las credenciales son la sesión Cloud existente. Errores estables como CatalogApiError.
 import { CatalogApiError, type CatalogBeatDto, type CatalogSort, type CatalogState } from "./catalogApi";
 import { validateBeatName } from "../../../lib/metadataValidation";
-import { catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
+import { createCatalogHttp, type LibraryEra } from "./catalogHttp";
 import type { PlaybackApi } from "./catalogPlaybackSession";
 
 /** Valida el nombre ANTES de cualquier petición: se rechaza con un mensaje claro, nunca se recorta. El servidor repite la regla. */
@@ -14,7 +14,6 @@ export function assertBeatNameWithinLimit(name: unknown): void {
   if (!r.valid) throw new CatalogApiError(400, "INPUT_INVALID", r.reason, { reason: "NAME_TOO_LONG", field: "name" });
 }
 
-export interface CatalogWriteHeaders { era: string; epoch: string }
 export interface CatalogBeatFile {
   fileId: string; role: string; revision: string; filename: string | null; mime: string | null; sizeBytes: string; status: string;
   verified: boolean; slot: string | null; partCount: number; current: boolean;
@@ -103,7 +102,7 @@ export interface CatalogCommandsOptions {
   baseUrl?: () => string;
   token?: () => string | null;
   csrf?: () => string | null;
-  headers: () => CatalogWriteHeaders;
+  headers: () => LibraryEra;
   timeoutMs?: number;
 }
 
@@ -113,25 +112,11 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
   const http = createCatalogHttp(options, 20_000);
 
   // Política: toda escritura lleva CSRF, era/época del contexto y Content-Type; idempotencia e If-Match cuando el comando los aporta.
-  async function request<T>(
-    method: "GET" | "POST" | "PATCH" | "PUT", path: string,
-    { body, signal, idempotencyKey, ifMatch }: { body?: unknown; signal?: AbortSignal; idempotencyKey?: string; ifMatch?: string | null } = {},
-  ): Promise<T> {
-    const headers: Record<string, string> = {};
-    if (method !== "GET") {
-      const c = http.csrf();
-      if (c) headers["X-BeatGaler-CSRF"] = c;
-      const h = options.headers();
-      headers["X-Catalog-Era"] = h.era; headers["X-Catalog-Epoch"] = h.epoch;
-      headers["Content-Type"] = "application/json";
-    }
-    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-    if (ifMatch) headers["If-Match"] = ifMatch;
-    const response = await http.send(method, path, { headers, body, signal });
-    const payload = await readCatalogJson(response);
-    if (!response.ok) throw catalogHttpError(response, payload);
-    return payload as T;
-  }
+  const request = <T>(method: "GET" | "POST" | "PATCH" | "PUT", path: string, { body, signal, idempotencyKey, ifMatch }: {
+    body?: unknown; signal?: AbortSignal; idempotencyKey?: string; ifMatch?: string | null;
+  } = {}) => http.json<T>(method, path, {
+    body, signal, library: options.headers, headers: { "Idempotency-Key": idempotencyKey, "If-Match": ifMatch },
+  }).then((reply) => reply.body);
   const enc = encodeURIComponent;
 
   return Object.freeze({
