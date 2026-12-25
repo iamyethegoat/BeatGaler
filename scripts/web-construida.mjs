@@ -22,8 +22,7 @@ try {
   await browser.url('http://127.0.0.1:4173/');
   await browser.$('#root > *').waitForExist({ timeout: 15_000, timeoutMsg: 'la Web construida no pintó nada en #root' });
   assert.equal(await browser.getTitle(), 'BeatGaler — Your beats, organized');
-  // getHTML carga cheerio, que package.json lleva con dependencias corregidas (overrides): así se ve que siguen encajando.
-  assert.match(await browser.$('#root').getHTML(), /<button|<a /, 'la Landing debe traer algo que pulsar');
+  assert.ok(await browser.$('#root button, #root a').isExisting(), 'la Landing debe traer algo que pulsar');
   console.log('web construida: abre en Chrome');
 } finally {
   await browser?.deleteSession().catch(() => {});
