@@ -92,7 +92,7 @@ export default defineConfig(async () => ({
     exclude: ["@mtcute/wasm"],
     // Solo se alcanzan desde un trabajo en segundo plano cargado bajo demanda: sin declararlas, el servidor de desarrollo
     // las descubre a mitad de uso y recarga la página.
-    include: ["mediabunny", "onnxruntime-web/wasm"],
+    include: ["mediabunny", "@mediabunny/mp3-encoder", "onnxruntime-web/wasm"],
   },
   server: {
     port: 1420,
