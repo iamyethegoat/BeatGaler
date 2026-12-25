@@ -1,13 +1,10 @@
-/* Ola 7 · the producer's side of the store: Settings → Selling, the «Sell» windows and the row in Edit. Layout only: every control is a
+/* The producer's side of the store: Settings → Selling, the «Sell» windows and the row in Edit. Layout only: every control is a
    component of the design system and every value one of its tokens. */
-
-/* A disputed sale. As text, the system's yellow cannot be read on the light glass. */
-:root { --bgsl-warn: var(--bg-yellow); }
-:root[data-theme="light"] { --bgsl-warn: #8a5f00; }
 
 /* The licenses: name and files on the left, price and switch in their own columns, whatever the prices are. */
 .bgsl-licenses .bg-row { gap: 12px; }
-.bgsl-licenses .bg-field[data-price] { flex: none; width: 92px; height: var(--bg-h-36); padding: 0 8px; justify-content: center; transition: opacity var(--bg-fast) var(--bg-ease); }
+.bgsl-licenses .bg-field[data-price] { flex: none; width: 92px; height: var(--bg-h-36); padding: 0 8px; justify-content: center;
+  transition: opacity var(--bg-fast) var(--bg-ease); }
 .bgsl-licenses .bg-field[data-price] > input { flex: 0 1 auto; transition: none; }
 .bgsl-licenses [data-off] .bg-field[data-price]:not(:focus-within) { opacity: .4; }
 .bgsl-licenses [data-off] b { opacity: .55; }
@@ -29,7 +26,7 @@
 
 /* «For sale» in Edit: the same row as the version history over it. */
 .bgsl-row { margin-top: 16px; }
-.bgsl-row .bg-list { padding: 4px; border-radius: var(--bg-r-16); margin: 0; }
+section.bgsl-row .bg-list { padding: 4px; border-radius: var(--bg-r-16); margin: 0; }
 .bgsl-row .bg-row { min-height: 48px; padding: 0 8px 0 10px; border-radius: var(--bg-r-12); cursor: pointer; }
 .bgsl-row .bg-row > span { display: flex; align-items: center; gap: 8px; }
 .bgsl-row small > [data-tone="money"] { color: var(--bg-green); font-weight: 600; }
@@ -58,7 +55,7 @@
 [data-sale] .bg-row-meta { font-size: 14px; font-weight: 600; }
 .bgst [data-sale] .bg-row-meta[data-tone="money"] { color: var(--bg-green); }
 [data-sale] .bg-row-meta > em { margin-right: 8px; font-size: 12px; font-style: normal; color: var(--bg-text-3); }
-[data-sale][data-status="DISPUTED"] .bg-row-meta > em { color: var(--bgsl-warn); }
+[data-sale][data-status="DISPUTED"] .bg-row-meta > em { color: var(--bg-warn); }
 [data-sale]:is([data-status="REFUNDED"], [data-status="REVOKED"]) .bg-row-meta { color: var(--bg-text-3); font-weight: 500; }
 
 /* Phone. Words and cards share the page's own margin, under the title. */

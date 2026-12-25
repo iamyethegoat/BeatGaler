@@ -11,7 +11,7 @@ export interface RowGeometry {
 export interface RowRange { start: number; end: number } // filas globales, [start, end)
 
 // Geometría aprobada (sistema de diseño): portada de 150px, separación horizontal fija de 46px y tantas portadas enteras como quepan,
-// centradas, en una página de ancho min(1326px, viewport − 48px). Los mismos números viven en CSS (gallery.css: --gallery-*); aquí solo sirven hasta que se mide.
+// centradas, en una página de ancho min(1326px, viewport − 48px). Los mismos números viven en CSS (shell.css: --gallery-*); aquí solo sirven hasta que se mide.
 const TILE_WIDTH = 150;
 const COLUMN_GAP = 46;
 const PAGE_MAX_WIDTH = 1326;

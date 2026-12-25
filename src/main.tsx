@@ -1,3 +1,4 @@
+import "./design-system/base";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import WebExperience from "./app/WebExperience";
@@ -7,7 +8,6 @@ import { installWebFetchBoundary } from "./features/auth/webFetchBoundary";
 import { reportError } from "./features/analytics/analytics";
 import { playTrace } from "./features/playback/playTrace";
 import { Button } from "./design-system/components";
-import "./styles/design-foundations.css";
 import "./styles/auth-ui.css";
 // The theme remembered on this device is applied before the first render (index.html already did it for the loader).
 import "./components/appTheme";

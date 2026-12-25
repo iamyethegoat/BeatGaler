@@ -1,5 +1,6 @@
 /* The price in three lines, in the license sheet and over the card. Every value comes from the tokens. */
-.bgb-bill { margin: 0; padding: 16px 20px; display: grid; gap: 8px; border-radius: var(--bg-r-24); background: var(--bg-well-soft); font-size: 15px; font-variant-numeric: tabular-nums; }
+.bgb-bill { margin: 0; padding: 16px 20px; display: grid; gap: 8px; border-radius: var(--bg-r-24); background: var(--bg-well-soft); font-size: 15px;
+  font-variant-numeric: tabular-nums; }
 .bgb-bill > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; color: var(--bg-text-2); }
 .bgb-bill :is(dt, dd) { margin: 0; }
 .bgb-bill small { font-size: 13px; color: var(--bg-text-3); }

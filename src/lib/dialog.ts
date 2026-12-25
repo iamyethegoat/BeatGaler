@@ -1,7 +1,4 @@
 import { sanitizeUserVisibleText } from "./userVisibleError";
-import "../design-system/tokens.css";
-import "../design-system/system.css";
-import "../components/objects.css";
 
 type ConfirmOptions = {
   title: string;
@@ -35,7 +32,7 @@ function makeButton(label: string, variant: "normal" | "primary" | "confirm"): H
   return button;
 }
 
-/** The dialog is a small glass object of the design system over its scrim (objects.css: .bgo-layer[data-kind="dialog"]). */
+/** The dialog is a small glass object of the design system over its scrim (objects.css: .bgo-layer[data-kind="dialog"]; ObjectLayer brings it). */
 function createShell(title: string, message: string) {
   // Only one application dialog can be active at once.
   activeDialogCleanup?.();

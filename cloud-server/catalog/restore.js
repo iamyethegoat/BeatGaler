@@ -9,9 +9,9 @@
 //   releaseRestoreHold     solo con la corrida RECONCILED (delega en purge.releaseRestoreHold, que además exige cleanup aprobado).
 const crypto = require('crypto');
 const { CatalogQueryError } = require('./cursor');
-const { partJobId } = require('./contract');
+const { ID_RE, partJobId } = require('./contract');
 const { enqueue } = require('./queue');
-const { PART_MAY_HAVE_SENT_SQL } = require('./operations'); // la misma condición de «pudo enviarse» que el cancel
+const { PART_MAY_HAVE_SENT_SQL } = require('./transfer-rows'); // la misma condición de «pudo enviarse» que el cancel
 
 const HISTORY_BATCH = 1000;
 const BLOCKING = Object.freeze(['UNRECOVERABLE', 'PROVIDER_UNREACHABLE', 'BYTES_MISMATCH', 'BYTES_MISSING']);
@@ -62,7 +62,7 @@ function createCatalogRestore({ pool, fileKeys = null, log = () => {} } = {}) {
   // Se «adopta» ANTES de abrirla al tráfico: exige la activación nativa (STOP-DATA si la copia es anterior), aplica la postura HELD y
   // ANALYZE. Idempotente: si ya hay una corrida abierta de esa copia devuelve ALREADY_ADOPTED sin subir otra época.
   async function adoptRestoredDatabase({ backupId, manifestSha256, takenAt, restoreId = `rs-${crypto.randomUUID()}` } = {}) {
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(backupId || ''))) throw new RestoreError('BACKUP_ID_INVALID', 'invalid backup id');
+    if (!ID_RE.test(String(backupId || ''))) throw new RestoreError('BACKUP_ID_INVALID', 'invalid backup id');
     const client = await pool.connect();
     try {
       await client.query('BEGIN');

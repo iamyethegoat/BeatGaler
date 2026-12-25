@@ -13,7 +13,6 @@ import { appConfirm } from "../../lib/dialog";
 import { errorNotice, infoNotice, successNotice, type Notice } from "../../lib/notice";
 import { packActivityLine, packStatusLine, pileOf, packCoverIds } from "./PacksRow";
 import { PACK_BEATS_MIN, type Pack, type PackSummary, type SharesApi } from "./sharesApi";
-import "./packs.css";
 
 /** The pack page's pile is 340 px (packs.css): big enough to keep the originals. */
 const PAGE_PILE_PX = 340;
@@ -116,7 +115,7 @@ export function PackPage({ view, editRequest, onMenu, coverOf, playingId, onPlay
       </aside>
       <List>
         <button type="button" className="bg-row bgs-pack-add" data-size="large" data-hover="" onClick={() => onAddBeats(pack)}>
-          <span className="bgs-pack-addbox"><Icon name="plus" /></span><span className="bg-row-text"><b>Add beats</b></span>
+          <span className="bgo-addbox"><Icon name="plus" /></span><span className="bg-row-text"><b>Add beats</b></span>
         </button>
         {pack.beats.map((beat) => (
           <Row key={beat.beatId} large image={coverOf(beat.beatId) ?? getProceduralBeatBackgroundDataUrl(beat.beatId) ?? PENDING_COVER} title={beat.name} note={beatNote(beat) || undefined}

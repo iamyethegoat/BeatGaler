@@ -4,7 +4,8 @@
 .bgl-near-limit .bg-floating-notice > .bg-btn { flex: none; }
 
 /* Phone: a card over the bottom row, which is never empty there (the small player, the «+» alone, or the selection's bar). */
-:root[data-phone] .bg-floating-notices.bgl-near-limit { top: auto; left: calc(12px + var(--safe-left)); right: calc(12px + var(--safe-right)); bottom: calc(84px + var(--safe-bottom)); width: auto; max-width: none; transform: none; }
+:root[data-phone] .bg-floating-notices.bgl-near-limit { top: auto; left: calc(12px + var(--safe-left)); right: calc(12px + var(--safe-right));
+  bottom: calc(84px + var(--safe-bottom)); width: auto; max-width: none; transform: none; }
 :root[data-phone] .bgl-near-limit .bg-floating-notice { width: 100%; max-width: none; }
 /* It belongs to the Gallery: a page or a sheet over it (the plans it leads to, for one) covers it. */
 :root:is([data-phone-page], [data-phone-sheet]) .bgl-near-limit { display: none; }

@@ -6,6 +6,7 @@ import type { CSSProperties } from "react";
 import { Icon } from "../design-system/components";
 import { cleanTags, normalizeTag, validateTag } from "../lib/metadataValidation";
 import { useTagColors } from "../lib/tagColors";
+import "./tagField.css";
 
 const MAX_TAGS = 30;
 const MAX_IDEAS = 6;

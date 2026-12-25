@@ -1,4 +1,5 @@
-.bg-country > select { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; appearance: none; background: none; color: var(--bg-text-1); font: inherit; cursor: pointer; text-overflow: ellipsis; }
+.bg-country > select { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; appearance: none; background: none; color: var(--bg-text-1);
+  font: inherit; cursor: pointer; text-overflow: ellipsis; }
 .bg-country[data-empty] > select { color: var(--bg-text-3); }
 .bg-country > select > option { color: #16161a; background: #fff; }
 .bg-country > .bg-icon { width: 16px; height: 16px; pointer-events: none; }

@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { createShareStore } = require('../../catalog/share-store.js');
 const { doorCommands, DOOR_BEATS_MAX } = require('../../catalog/door-store.js');
 const { createDoorTokens } = require('../../catalog/door-tokens.js');
-const { selectedBeatIdsInTx } = require('../../catalog/commands.js');
+const { selectedBeatIdsInTx } = require('../../catalog/selection.js');
 const { catalogLimits } = require('../../access-runtime.js');
 const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
 

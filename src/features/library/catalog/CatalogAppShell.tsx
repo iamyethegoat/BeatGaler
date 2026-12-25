@@ -5,9 +5,7 @@
 //   useGalleryCollections   links, Quick Packs, folders, invitations and sending a beat
 //   useGalleryAddBeat       «Add beat» and the files dropped on the page
 //   galleryCard / GalleryWindows   one card / the windows that open over the page
-// The header and the dock float over the only scroller (`lab-gallery-main`), whose rows are virtual. The styles of the approved design come
-// with GalleryChrome; here, only the geometry of the virtual rows (under data-catalog-mode="postgres").
-import "./catalog-gallery.css";
+// The header and the dock float over the only scroller (`lab-gallery-main`), whose rows are virtual (CatalogVirtualGallery).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FloatingNotice } from "../../../components/FloatingNotice";
 import Player from "../../../components/Player";

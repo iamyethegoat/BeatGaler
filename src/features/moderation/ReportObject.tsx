@@ -61,47 +61,47 @@ export function ReportObject({ api, target, subject, signedIn, onLogin, onClose 
 
   if (state === "sent") return (
     <GlassObject size="small" title="Thanks. We'll review it." onClose={onClose}>
-      <p className="o45-text">We'll email you when we decide. The owner never sees who reported.</p>
-      <Button className="vx-wide" variant="primary" size={48} onClick={onClose}>Done</Button>
+      <p className="bgr-text">We'll email you when we decide. The owner never sees who reported.</p>
+      <Button className="bgo-wide" variant="primary" size={48} onClick={onClose}>Done</Button>
     </GlassObject>
   );
   if (!signedIn || state === "login") return (
     <GlassObject size="small" title="Log in to report" onClose={onClose}>
-      <p className="o45-text">Reports come from accounts with a verified email, so we can answer you.</p>
-      <Button className="vx-wide" variant="primary" size={48} label="Continue with X" onClick={() => onLogin("x")}>Continue with<Icon name="xlogo" /></Button>
-      <Button className="vx-wide" size={48} onClick={() => onLogin("email")}>Continue with email</Button>
+      <p className="bgr-text">Reports come from accounts with a verified email, so we can answer you.</p>
+      <Button className="bgo-wide" variant="primary" size={48} label="Continue with X" onClick={() => onLogin("x")}>Continue with<Icon name="xlogo" /></Button>
+      <Button className="bgo-wide" size={48} onClick={() => onLogin("email")}>Continue with email</Button>
       {signedIn && <Button variant="bare" onClick={() => setState("ready")}>Try again</Button>}
     </GlassObject>
   );
   if (state === "verify") return (
     <GlassObject size="small" title="Verify your email to report" onClose={onClose}>
-      <p className="o45-text">Verify your email in your BeatGaler account, then try again.</p>
-      <Button className="vx-wide" variant="primary" size={48} onClick={() => setState("ready")}>Try again</Button>
+      <p className="bgr-text">Verify your email in your BeatGaler account, then try again.</p>
+      <Button className="bgo-wide" variant="primary" size={48} onClick={() => setState("ready")}>Try again</Button>
     </GlassObject>
   );
   return (
     <GlassObject size="medium" title="Report" onClose={onClose}>
       <List style={{ marginBottom: 12 }}><Row hover={false} {...subject} /></List>
-      <span className="o45-label">Why?</span>
-      <div className="o45-wrap">{REASONS.map(([value, name]) => (
+      <span className="bgo-question">Why?</span>
+      <div className="bgr-reasons">{REASONS.map(([value, name]) => (
         <Button key={value} size={36} variant={reason === value ? "primary" : "normal"} aria-pressed={reason === value}
           onClick={() => { setReason(value); setSworn(false); setProblem(null); }}>{name}</Button>
       ))}</div>
-      <div className="o45-stack">
+      <div className="bgo-answers">
         {copyright && <>
-          <span className="o45-label">Links to the original (optional)</span>
+          <span className="bgo-question">Links to the original (optional)</span>
           {links.map((link, index) => <Field key={index} label={`Link ${index + 1}`} icon="link" inputMode="url" placeholder="https://" value={link}
             onChange={(value) => setLinks((list) => list.map((item, at) => at === index ? value : item))} style={{ width: "100%" }} />)}
           {links.length < 5 && <div><Button variant="ghost" icon="plus" onClick={() => setLinks((list) => [...list, ""])}>link</Button></div>}
           <List><Row hover={false} title="I own this work or I'm authorized to act for its owner" note="A false claim can close your account"
             end={<Switch label="I own this work" checked={sworn} onChange={setSworn} />} /></List>
         </>}
-        <label className="bg-field o45-area"><textarea aria-label="Details" placeholder="Add details (optional)" value={details} maxLength={2000}
+        <label className="bg-field bgo-area"><textarea aria-label="Details" placeholder="Add details (optional)" value={details} maxLength={2000}
           onChange={(event) => setDetails(event.target.value)} /></label>
       </div>
-      <Button className="vx-wide" variant="primary" size={48} disabled={state === "sending" || (copyright && !sworn)}
+      <Button className="bgo-wide" variant="primary" size={48} disabled={state === "sending" || (copyright && !sworn)}
         onClick={() => void submit()}>{state === "sending" ? "Submitting…" : "Submit"}</Button>
-      {problem && <p className="vx-note" role="alert">{problem}</p>}
+      {problem && <p className="bgo-note" role="alert">{problem}</p>}
     </GlassObject>
   );
 }

@@ -12,6 +12,7 @@ const { assertAccountAuthorityConfig, assertExactSchema } = require('./cloud-aut
 const { guardEpoch } = require('./identity-oauth-evidence');
 const { recordError } = require('./error-log');
 const { installProcessGuards } = require('./process-guards');
+const { startPeriodicPass } = require('./periodic-pass');
 
 // E5 · P10 (§10.3): the worker starts AFTER the Cloud, on the exact schema, without migrating or decrypting accounts.
 // A live Cloud is the single holder of the authority lock with a published epoch; without it the worker refuses.
@@ -37,10 +38,12 @@ async function main() {
   const ctx = Object.freeze({ pool, config, postgres });
   const { worker, gatewayRuntime, mediaGateway } = await assembleWorkerCatalog({ ctx, env });
   let shuttingDown = false;
+  let stopHealth = () => {};
   const shutdown = async (signal, code = 0) => {
-    if (shuttingDown) return; shuttingDown = true;
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(`[catalog-worker] ${signal}: stopping (leases and checkpoints stay durable)`);
-    await worker.stop();
+    await Promise.all([stopHealth(), worker.stop()]);
     await gatewayRuntime?.close?.();
     await pool.end().catch(() => {});
     process.exit(code);
@@ -49,8 +52,16 @@ async function main() {
   process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
   process.on('SIGINT', () => { void shutdown('SIGINT'); });
   worker.start();
-  console.log(`[catalog-worker] started owner=${worker.owner} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} claimMax=${worker.options.claimMax} lease=${worker.options.leaseMs}ms concurrency=${worker.options.globalConcurrency}/${worker.options.perLibraryConcurrency}`);
-  setInterval(() => { worker.health().then((h) => console.log('[catalog-worker] health', JSON.stringify(h))).catch((error) => recordError('catalog-worker', error)); }, config.workerHealthMs).unref();
+  const { claimMax, leaseMs, globalConcurrency, perLibraryConcurrency } = worker.options;
+  console.log(
+    `[catalog-worker] started owner=${worker.owner} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} claimMax=${claimMax}` +
+      ` lease=${leaseMs}ms concurrency=${globalConcurrency}/${perLibraryConcurrency}`,
+  );
+  const reportHealth = async () => console.log('[catalog-worker] health', JSON.stringify(await worker.health()));
+  stopHealth = startPeriodicPass({
+    intervalMs: config.workerHealthMs,
+    run: () => reportHealth().catch((error) => recordError('catalog-worker', error)),
+  });
 }
 
 if (require.main === module) {

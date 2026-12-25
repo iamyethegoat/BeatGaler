@@ -5,8 +5,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const queries = require('../../catalog/queries.js');
+const listRequest = require('../../catalog/list-request.js');
+const listSql = require('../../catalog/list-sql.js');
 const authority = require('../../catalog/authority.js');
 const gallery = require('../../catalog/cowork-gallery.js');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const ON = Object.freeze({ historyEnabled: true, coworkEnabled: true });
@@ -22,7 +25,7 @@ function fakePool({ owners = [], rows = [], sharedCount = '0' } = {}) {
   const statements = [];
   const client = {
     async query(sql, params) {
-      const text = String(sql); statements.push({ sql: text, params: params || [] });
+      const text = plainSql(sql); statements.push({ sql: text, params: params || [] });
       if (/FROM control_plane_flush_quarantine WHERE user_id = \$1/.test(text)) return { rows: [] };
       if (/FROM catalog_libraries l WHERE/.test(text)) return { rows: [LIB] };
       if (/FROM catalog_native_activation/.test(text)) return { rows: [{ environment_id: 'lab', run_id: 'r', transport_bot_ids: '["Bot20"]', direct_token_exposure: 'FRESH_BOTS', activated_at: new Date() }] };
@@ -42,19 +45,19 @@ const make = (pool, opts = {}) => queries.createCatalogQueries({ pool, authority
   cursorKeys: KEYS, ...opts });
 
 test('parseListRequest: shared solo existe con Cowork; sin él, la petición y su hash son los de siempre', () => {
-  const plain = queries.parseListRequest({ shared: 'only', q: 'x' });
-  assert.equal(JSON.stringify(plain), JSON.stringify(queries.parseListRequest({ q: 'x' })), 'sin Cowork se ignora como cualquier parámetro desconocido');
-  const on = queries.parseListRequest({ q: 'x' }, { cowork: true });
+  const plain = listRequest.parseListRequest({ shared: 'only', q: 'x' });
+  assert.equal(JSON.stringify(plain), JSON.stringify(listRequest.parseListRequest({ q: 'x' })), 'sin Cowork se ignora como cualquier parámetro desconocido');
+  const on = listRequest.parseListRequest({ q: 'x' }, { cowork: true });
   assert.deepEqual([on.mix, on.shared, on.filterHash], [true, undefined, plain.filterHash], 'sin shared, el mismo hash de filtros');
-  const only = queries.parseListRequest({ q: 'x', shared: 'only' }, { cowork: true });
+  const only = listRequest.parseListRequest({ q: 'x', shared: 'only' }, { cowork: true });
   assert.deepEqual([only.mix, only.shared], [true, 'only']);
   assert.notEqual(only.filterHash, on.filterHash, 'shared=only liga el cursor');
   for (const q of [{ state: 'TRASH' }, { loose: 'true' }, { visibility: 'PRIVATE' }, { folder: `fo-${crypto.randomUUID()}` }]) {
-    assert.equal(queries.parseListRequest(q, { cowork: true }).mix, false, JSON.stringify(q));
-    assert.throws(() => queries.parseListRequest({ ...q, shared: 'only' }, { cowork: true }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'SHARED_SCOPE');
+    assert.equal(listRequest.parseListRequest(q, { cowork: true }).mix, false, JSON.stringify(q));
+    assert.throws(() => listRequest.parseListRequest({ ...q, shared: 'only' }, { cowork: true }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'SHARED_SCOPE');
   }
-  assert.throws(() => queries.parseListRequest({ shared: 'ONLY' }, { cowork: true }), (e) => e.detail.reason === 'ENUM');
-  assert.throws(() => queries.parseListRequest({ shared: ['only', 'only'] }, { cowork: true }), (e) => e.detail.reason === 'REPEATED_SCALAR');
+  assert.throws(() => listRequest.parseListRequest({ shared: 'ONLY' }, { cowork: true }), (e) => e.detail.reason === 'ENUM');
+  assert.throws(() => listRequest.parseListRequest({ shared: ['only', 'only'] }, { cowork: true }), (e) => e.detail.reason === 'REPEATED_SCALAR');
 });
 
 test('bandera apagada (o sin resolveAccess): mismas sentencias y mismo cable que sin configuración; nada nombra Cowork', async () => {
@@ -138,7 +141,7 @@ test('ownOperator: (tupla, yo) frente a (frontera, dueño) con el dueño constan
   for (const after of [true, false]) for (const inclusive of [true, false]) for (const [uid, bo] of [['u1', 'u0'], ['u1', 'u1'], ['u1', 'u2']]) {
     for (const t of [-1, 0, 1]) { // tupla frente a la frontera
       const full = t !== 0 ? (after ? t > 0 : t < 0) : (after ? (inclusive ? cmp(uid, bo) >= 0 : cmp(uid, bo) > 0) : (inclusive ? cmp(uid, bo) <= 0 : cmp(uid, bo) < 0));
-      const op = queries.ownOperator(after, inclusive, uid, bo);
+      const op = listSql.ownOperator(after, inclusive, uid, bo);
       const reduced = { '>': t > 0, '>=': t >= 0, '<': t < 0, '<=': t <= 0 }[op];
       assert.equal(reduced, full, JSON.stringify({ after, inclusive, uid, bo, t, op }));
     }
@@ -154,8 +157,8 @@ test('cowork-gallery: la ficha del dueño solo lleva datos públicos; decorate d
 // Decisión del propietario (2026-12-19): solo se colabora en carpetas; la galería por defecto con carpetas (loose=true) es solo mía y la
 // carpeta compartida se abre con shared=only&grant=<grantId>.
 test('sueltos (loose=true) nunca mezcla: lo compartido vive en su carpeta compartida; grant solo con shared=only', async () => {
-  const loose = queries.parseListRequest({ loose: 'true' }, { cowork: true });
-  assert.deepEqual([loose.mix, loose.filterHash], [false, queries.parseListRequest({ loose: 'true' }).filterHash], 'el mismo hash de sueltos que sin Cowork');
+  const loose = listRequest.parseListRequest({ loose: 'true' }, { cowork: true });
+  assert.deepEqual([loose.mix, loose.filterHash], [false, listRequest.parseListRequest({ loose: 'true' }).filterHash], 'el mismo hash de sueltos que sin Cowork');
   const pool = fakePool({ owners: ['u9'], rows: [OWN(1)], sharedCount: '1' });
   const q = make(pool, { catalogConfig: ON, resolveAccess: async () => ({}) });
   const page = await q.listBeats({ userId: 'u1', query: { loose: 'true', limit: '5' } });
@@ -163,13 +166,13 @@ test('sueltos (loose=true) nunca mezcla: lo compartido vive en su carpeta compar
   assert.deepEqual([page.items.map((i) => i.id), 'totalShared' in page, page.items.some((i) => 'owner' in i)], [['b1'], false, false]);
 
   const G = crypto.randomUUID();
-  const open = queries.parseListRequest({ shared: 'only', grant: G, sort: 'name' }, { cowork: true });
+  const open = listRequest.parseListRequest({ shared: 'only', grant: G, sort: 'name' }, { cowork: true });
   assert.deepEqual([open.mix, open.shared, open.grant], [true, 'only', G]);
-  assert.notEqual(open.filterHash, queries.parseListRequest({ shared: 'only', sort: 'name' }, { cowork: true }).filterHash, 'grant liga el cursor');
-  assert.equal(JSON.stringify(queries.parseListRequest({ grant: G })), JSON.stringify(queries.parseListRequest({})), 'sin Cowork se ignora');
-  assert.throws(() => queries.parseListRequest({ grant: G }, { cowork: true }), (e) => e.detail.reason === 'SHARED_SCOPE');
-  assert.throws(() => queries.parseListRequest({ grant: G, shared: 'only', loose: 'true' }, { cowork: true }), (e) => e.detail.reason === 'SHARED_SCOPE');
-  assert.throws(() => queries.parseListRequest({ grant: 'g-1', shared: 'only' }, { cowork: true }), (e) => e.detail.reason === 'GRANT');
+  assert.notEqual(open.filterHash, listRequest.parseListRequest({ shared: 'only', sort: 'name' }, { cowork: true }).filterHash, 'grant liga el cursor');
+  assert.equal(JSON.stringify(listRequest.parseListRequest({ grant: G })), JSON.stringify(listRequest.parseListRequest({})), 'sin Cowork se ignora');
+  assert.throws(() => listRequest.parseListRequest({ grant: G }, { cowork: true }), (e) => e.detail.reason === 'SHARED_SCOPE');
+  assert.throws(() => listRequest.parseListRequest({ grant: G, shared: 'only', loose: 'true' }, { cowork: true }), (e) => e.detail.reason === 'SHARED_SCOPE');
+  assert.throws(() => listRequest.parseListRequest({ grant: 'g-1', shared: 'only' }, { cowork: true }), (e) => e.detail.reason === 'GRANT');
 
   // La carpeta compartida abierta: solo la rama compartida, acotada a ese permiso por parámetro.
   const shared = fakePool({ owners: ['u9'], rows: [SHARED(2)], sharedCount: '1' });

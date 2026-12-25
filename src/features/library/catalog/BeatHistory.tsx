@@ -20,6 +20,7 @@ import { useLeasePlayer } from "../../playback/useLeasePlayer";
 import { userAvatar } from "../../social/userAvatar";
 import type { CatalogHistoryApi, HistoryChanged, HistoryDetail, HistoryPage, HistoryRestoreResult } from "./catalogHistoryApi";
 import type { CatalogMediaClient, MediaGrant } from "./catalogMediaClient";
+import "./beatHistory.css";
 
 export interface BeatHistoryPorts {
   /** Without `restore` nothing offers to restore. */

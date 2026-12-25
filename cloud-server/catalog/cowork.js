@@ -1,8 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { canonicalJson } = require('./authority');
-const { requestHash } = require('./requests');
+const { once, requestHash } = require('./requests');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { COWORK, HISTORY_PAGE, expectedVersion } = require('./history-contract');
 const { insertDoorInTx } = require('./door-store');
@@ -10,7 +9,8 @@ const { TOKEN_RE, tokenHashOf } = require('./door-tokens');
 const { enabled, validGrant, availableBeat, availableFolder, ownerOf, requirePlan } = require('./cowork-access');
 const { publicProfileSql } = require('./public-visibility');
 
-const conflict = code => new CatalogQueryError(code, 409, 'cowork request conflict', {});
+const CONFLICT = 'cowork request conflict';
+const conflict = code => new CatalogQueryError(code, 409, CONFLICT, {});
 const valid = id => typeof id === 'string' && id.length > 0 && id.length <= 256;
 const result = 'grant_id AS "grantId", state, version::text AS version';
 const notice = 'COWORK_INVITE';
@@ -63,19 +63,9 @@ async function activate(client, row, guest) {
 }
 
 // Serialized by the owner's library lock. Keys belong to the actor, including when acting on another library.
-async function coworkOnceInTx(client, { uid, actorId, idempotencyKey, hash }, apply) {
-  const key = [uid, actorId, idempotencyKey];
-  const prior = (await client.query(`SELECT request_hash,result_json FROM catalog_cowork_requests
-    WHERE user_id=$1 AND actor_id=$2 AND idempotency_key=$3`, key)).rows[0];
-  if (prior) {
-    if (prior.request_hash !== hash) throw conflict('IDEMPOTENCY_MISMATCH');
-    return { ...JSON.parse(prior.result_json), replay: true };
-  }
-  const value = await apply();
-  await client.query(`INSERT INTO catalog_cowork_requests(user_id,actor_id,idempotency_key,request_hash,result_json)
-    VALUES ($1,$2,$3,$4,$5)`, [...key, hash, canonicalJson(value)]);
-  return { ...value, replay: false };
-}
+const coworkOnceInTx = (client, { uid, actorId, idempotencyKey, hash }, apply) => once(client, {
+  table: 'catalog_cowork_requests', key: { user_id: uid, actor_id: actorId, idempotency_key: idempotencyKey }, hash, mismatch: CONFLICT,
+}, apply);
 
 function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, signer, graph, tokens }) {
   if (!enabled(catalogConfig)) return null;

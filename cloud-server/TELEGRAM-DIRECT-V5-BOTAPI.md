@@ -8,7 +8,7 @@ No account has a private chat. Libraries store encrypted bytes (BGE1) in shared 
 
 ## Drawer membership
 
-The Cloud never calls MASTER while it serves a request. Bot membership in drawers is kept by the membership monitor (`drawer-operator.js`, `startMembershipMonitor`): every 10 minutes it opens its own bounded MASTER session, checks every drawer, re-adds missing bots with post-only rights and closes the session. Operators create drawers and add bots with `operator/drawers-cli.js`. 001BeatGaler is manager-only: it issues managed-bot tokens and stays outside drawers and the data plane.
+The Cloud never calls MASTER while it serves a request. Bot membership in drawers is kept by the membership monitor (`drawer-monitor.js`, `startMembershipMonitor`): every 10 minutes it opens its own bounded MASTER session, checks every drawer, re-adds missing bots with post-only rights and closes the session. Operators create drawers and add bots with `operator/drawers-cli.js`. 001BeatGaler is manager-only: it issues managed-bot tokens and stays outside drawers and the data plane.
 
 ## Direct session and credentials
 

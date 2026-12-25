@@ -2,17 +2,17 @@
 // serves the first account that accepts it. Then what it opens: whose, which beat or folder and what you can do there; «Accept» makes the
 // two of you friends, starts the collaboration and lands in the Gallery, where the item now is. A link that is unknown, used, expired,
 // cancelled, your own or blocked is one neutral state. The token stays in the fragment and travels only in request bodies.
-import "./cowork.css";
-import "../../../components/objects.css";
 import { useEffect, useMemo, useState } from "react";
 import AuthExperienceGate from "../../auth/AuthExperienceGate";
-import { Button, GlassObject, Icon, List, Overlay, Row } from "../../../design-system/components";
+import { Button, GlassObject, List, Row } from "../../../design-system/components";
+import { ObjectLayer } from "../../../components/ObjectLayer";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { createCatalogCoworkApi, type CatalogCoworkApi, type CoworkLinkPreview } from "../../library/catalog/catalogCoworkApi";
 import { userAvatar } from "../userAvatar";
 import { coworkGalleryLocation } from "./coworkOpen";
 import { codeOf } from "../../../lib/errorCode";
-import { COWORK_CAN, COWORK_FOLDER_LATER, coworkErrorText } from "./coworkText";
+import { CoworkCan } from "./CoworkCan";
+import { coworkErrorText } from "./coworkText";
 
 const toGallery = (path = "/gallery") => window.location.replace(path);
 const tokenOf = (hash: string) => { try { return decodeURIComponent(hash.replace(/^#/, "")).trim(); } catch { return ""; } };
@@ -73,13 +73,7 @@ export function CollabPrompt({ api: given, token = tokenOf(window.location.hash)
         <Row hover={false} image={owner ? userAvatar(owner) : null} round title={<span style={{ fontWeight: 500 }}><b>{ownerName}</b> invited you to <b>{preview.name}</b></span>}
           note={folder ? "A folder · everything in it, now and later" : "A beat"} />
       </List>
-      <div className="bgc-can">
-        <span>You'll be able to</span>
-        <ul>
-          {COWORK_CAN.map((line) => <li key={line}><Icon name="check" />{line}</li>)}
-          {folder && <li><Icon name="check" /><b>{COWORK_FOLDER_LATER}</b></li>}
-        </ul>
-      </div>
+      <CoworkCan title="You'll be able to" folder={folder} />
       {error && <div className="bgc-alert" role="alert">{error}</div>}
       <Button className="bgo-wide" variant="primary" size={48} disabled={busy} onClick={() => void accept(preview)}>
         {preview.grantId ? "Open in your gallery" : busy ? "Accepting…" : "Accept"}
@@ -92,6 +86,6 @@ export function CollabPrompt({ api: given, token = tokenOf(window.location.hash)
 
 export default function CollabPage() {
   return <AuthExperienceGate onClose={() => toGallery()}>
-    <div className="bg-root" data-public-page-ready="true"><Overlay onClose={() => toGallery()}><CollabPrompt /></Overlay></div>
+    <div data-public-page-ready="true"><ObjectLayer kind="social" onClose={() => toGallery()}><CollabPrompt /></ObjectLayer></div>
   </AuthExperienceGate>;
 }

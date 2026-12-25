@@ -8,7 +8,6 @@ import { Button } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
 import { playLookSound } from "./lookSounds";
 import { previewLayers, type LookLayer, type OwnedPiece } from "./looksApi";
-import "./looks.css";
 import { reducedMotion } from "../../lib/reducedMotion";
 
 /** Pieces of the start (the draw) and the welcome need no screen of their own, beyond the Beta Hat's own step. */

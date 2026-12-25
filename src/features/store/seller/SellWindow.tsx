@@ -7,7 +7,6 @@ import { fileWord, LICENSES, missingFiles, type FileClass } from "../licenses";
 import { anyOn, sellable, type Prices } from "./prices";
 import type { SaleBeat } from "./selectedBeats";
 import type { SaleOptions, SellerStep } from "./sellerApi";
-import "./selling.css";
 import { beatsOf } from "../../../lib/words";
 
 /** Only while nobody can buy yet: what is left and how to get there. */

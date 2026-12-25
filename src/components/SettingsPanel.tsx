@@ -1,8 +1,6 @@
 // Settings: the approved glass object over the Gallery, with its four places — Plan, Account, Preferences and Trash.
 import { useEffect, useState, type ReactNode } from "react";
 import type { Beat } from "../types";
-import "../design-system/tokens.css";
-import "../design-system/system.css";
 import "./settings-panel.css";
 import { Button, GlassObject, Icon, List, Overlay, Row, Segmented } from "../design-system/components";
 import { PushPage } from "../design-system/PushPage";

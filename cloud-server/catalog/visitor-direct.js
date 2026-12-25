@@ -7,7 +7,7 @@
 //  - Flood: un informe solo vale con un arriendo vivo y propio y una espera de más de FLOOD_MIN_MS. El bot pasa a flood cuando dos orígenes
 //    distintos lo informan en FLOOD_QUORUM_MS (un visitante solo no puede sacar un bot del reparto); sus arriendos reciben relevo al renovar.
 //    El quórum vive en memoria: un solo proceso Cloud (ADR-0004).
-const { tempAuthExpiresAt, buildBootstrap, prewarmBots } = require('./direct');
+const { tempAuthExpiresAt, buildBootstrap, prewarmBots } = require('./direct-session');
 const { inputInvalid } = require('./cursor');
 
 const HASH_RE = /^[0-9a-f]{64}$/;

@@ -1,7 +1,5 @@
 import type {ReactNode} from "react";
-import "../shared/tokens.css";
-import "../../../design-system/tokens.css";
-import "./landing.css";
+import "./legal.css";
 import {SiteFooter} from "./SiteFooter";
 
 function Privacy() {

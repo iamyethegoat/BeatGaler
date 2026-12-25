@@ -1,8 +1,9 @@
 // One rule decides «phone»: a narrow screen, or a touch screen lying on its side (an iPhone in landscape). An iPad and a computer
-// are never one. The figure lives here alone: the styles read `:root[data-phone]`, React reads `usePhone()`.
+// are never one. The rule lives here alone: the styles read `:root[data-phone]`, React reads `usePhone()`.
 import { useSyncExternalStore } from "react";
+import { SCREENS } from "../design-system/screens";
 
-export const PHONE_QUERY = "(max-width: 600px), (pointer: coarse) and (max-height: 500px)";
+export const PHONE_QUERY = `(max-width: ${SCREENS.phone}px), (pointer: coarse) and (max-height: 500px)`;
 
 const media = () => typeof matchMedia === "function" ? matchMedia(PHONE_QUERY) : null;
 /** Whether the screen is a phone's now: for the code outside React. */

@@ -14,8 +14,9 @@ const { createCatalogOperations } = require('../catalog/operations');
 const { createCatalogCommands } = require('../catalog/commands');
 const { createPrefixPacks } = require('../catalog/prefix-packs');
 const { createCatalogQueries } = require('../catalog/queries');
-const { respondError } = require('../catalog/routes');
+const { respondError } = require('../catalog/http');
 const { recordError } = require('../error-log');
+const { plainSql } = require('./helpers/plain-sql.cjs');
 
 const H = { era: '1', epoch: '2' };
 const LIB = { authority: 'POSTGRES', active_generation_id: 'gen', revision: '7' };
@@ -24,7 +25,8 @@ const QUARANTINE = 'SELECT 1 FROM control_plane_flush_quarantine WHERE user_id =
 function fake({ lib = LIB, quarantined = false, state = 'IDLE', fail, rows = () => [], noLibrary } = {}) {
   const events = [];
   const client = {
-    async query(sql, params) {
+    async query(text, params) {
+      const sql = plainSql(text);
       events.push(sql);
       if (fail) await fail(sql);
       if (sql === QUARANTINE) return { rows: quarantined ? [{}] : [] };

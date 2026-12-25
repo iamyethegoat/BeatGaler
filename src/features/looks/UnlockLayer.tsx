@@ -6,9 +6,6 @@ import { createPortal } from "react-dom";
 import { useDismiss } from "../../design-system/useDismiss";
 import { PieceReveal, type RevealGroup } from "./PieceReveal";
 import { isLooksError, type LooksApi, type LooksMe, type OwnedPiece } from "./looksApi";
-import "../../design-system/tokens.css";
-import "../../design-system/system.css";
-import "./looks.css";
 
 export function UnlockLayer({ api, me, groups, onLooks, onClose }: {
   api: LooksApi; me: LooksMe; groups: readonly RevealGroup[]; onLooks: (me: LooksMe) => void; onClose: () => void;

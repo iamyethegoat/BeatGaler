@@ -24,7 +24,7 @@ import { sellerOf, storeServer, type FakeStoreBeat } from "../helpers/storeFakeS
 import type { Sale, SellerState } from "../../src/features/store/seller/sellerApi";
 import type { LookAsset, LookLayer, LookPiece, LooksMe, LookSlot } from "../../src/features/looks/looksApi";
 import { setTagColor } from "../../src/lib/tagColors";
-import "../../src/styles/design-foundations.css";
+import "../../src/design-system/base";
 
 // The catalog's double signs its cursors with Node's Buffer: the two calls it makes, for the browser.
 const b64 = { enc: (text: string) => btoa(unescape(encodeURIComponent(text))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), dec: (text: string) => decodeURIComponent(escape(atob(text.replace(/-/g, "+").replace(/_/g, "/")))) };

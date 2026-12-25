@@ -3,7 +3,7 @@
 import { Button, Icon } from "../../design-system/components";
 import { inviteAddress, inviteUrl } from "./inviteLink";
 import type { InviteState } from "./looksApi";
-import "./looks.css";
+import "./invitePanel.css";
 
 /** `onCopy`: the link is copied and said («Link copied»), where the device has no share sheet of its own. */
 export function InvitePanel({ invite, handle, onCopy }: { invite: InviteState; handle: string; onCopy: () => void }) {

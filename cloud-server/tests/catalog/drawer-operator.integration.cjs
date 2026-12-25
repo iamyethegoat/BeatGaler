@@ -10,6 +10,8 @@ const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
 const mig = require('../../postgres-migrations.js');
 const op = require('../../drawer-operator.js');
+const drawerMaster = require('../../drawer-master.js');
+const drawerRights = require('../../drawer-rights.js');
 const { createDrawersCli } = require('../../operator/drawers-cli.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
@@ -73,7 +75,7 @@ function fakeMaster(pool, clock) {
       throw rpcError(`UNEXPECTED_${req.className}`);
     },
   };
-  const port = op.createMasterPort({ client, masterId: 'Master01', botIdentity: async (botId) => ({ username: `${botId.toLowerCase()}_bot`, telegramUserId: TG[botId] }) });
+  const port = drawerMaster.createMasterPort({ client, masterId: 'Master01', botIdentity: async (botId) => ({ username: `${botId.toLowerCase()}_bot`, telegramUserId: TG[botId] }) });
   return { client, port, channels, timeline, failEdit, lookups, setAdminLog: (events) => { adminLog = events; }, channelOf: (chatId) => channels.get(String(chatId).replace(/^-100/, '')) };
 }
 function fakeClock() { let t = 0; return { now: () => t, sleep: async (ms) => { t += ms; }, advance: (ms) => { t += ms; } }; }
@@ -188,7 +190,7 @@ test('monitor: un bot ausente pasa a MISSING en SQL antes de repararlo; los dere
   assert.deepEqual((await pool.query('SELECT kind FROM drawer_membership_events WHERE drawer_id = $1 AND bot_id = $2 ORDER BY event_id', [d.drawerId, 'Bot21'])).rows.map((x) => x.kind), ['MISSING', 'READDED']);
 
   // Derechos de más (puede borrar): REPAIRING y RIGHTS_DRIFT; MASTER lo deja en solo publicar.
-  const wide = op.drawerAdminRights('TRANSPORT'); wide.deleteMessages = true;
+  const wide = drawerRights.drawerAdminRights('TRANSPORT'); wide.deleteMessages = true;
   m.channelOf(d.chatId).admins.set(TG.Bot20, wide);
   clock.advance(60_000);
   const drift = await o.monitorOnce();

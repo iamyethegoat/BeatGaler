@@ -15,14 +15,15 @@
 
 const crypto = require('crypto');
 const { canonicalJson } = require('./authority');
+const { ID_RE, CLIENT_KEY_RE } = require('./contract');
+const { requireIdempotencyKey } = require('./requests');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
-const { TUPLES, SORTS, ORDERS } = require('./queries');
+const { TUPLES } = require('./list-sql');
+const { SORTS, ORDERS } = require('./list-request');
 
 const REBUILD_BATCH = 240;
 const REBUILD_MAX_LOOPS = 64;
-const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const LEASE_MINUTES = 30;
 
 // Archivo MASTER vigente del miembro `m` (el que reproduce la Playbar): sorteo y vecino lo devuelven para que el cliente no pida el detalle del beat.
@@ -133,7 +134,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
   // ---------- POST /playback/rounds ----------
   async function startRound({ userId, era, epoch, setId, currentBeatId = null, consumerId, fromRoundId = null } = {}) {
     if (typeof setId !== 'string' || !ID_RE.test(setId)) throw inputInvalid('SET_ID');
-    if (typeof consumerId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(consumerId)) throw inputInvalid('CONSUMER_ID');
+    if (typeof consumerId !== 'string' || !CLIENT_KEY_RE.test(consumerId)) throw inputInvalid('CONSUMER_ID');
     if (fromRoundId !== null && (typeof fromRoundId !== 'string' || !ID_RE.test(fromRoundId))) throw inputInvalid('FROM_ROUND_ID');
     const roundId = `rnd-${randomUUID()}`;
     const created = await libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
@@ -182,7 +183,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
   async function nextInRound({ userId, era, epoch, roundId, sequence, idempotencyKey, rng = randomBytes } = {}) {
     if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
     if (!/^[0-9]{1,18}$/.test(String(sequence ?? ''))) throw inputInvalid('SEQUENCE');
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+    requireIdempotencyKey(idempotencyKey);
     return libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const round = await lockRound(client, uid, roundId);
       const replay = (await client.query('SELECT result_json FROM catalog_round_commands WHERE user_id = $1 AND round_id = $2 AND idempotency_key = $3', [uid, roundId, idempotencyKey])).rows[0];
@@ -206,7 +207,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
     if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
     if (typeof beatId !== 'string' || !beatId) throw inputInvalid('BEAT_ID');
     if (!/^[0-9]{1,18}$/.test(String(sequence ?? ''))) throw inputInvalid('SEQUENCE');
-    if (typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) throw inputInvalid('IDEMPOTENCY_KEY');
+    requireIdempotencyKey(idempotencyKey);
     return libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const round = await lockRound(client, uid, roundId);
       const replay = (await client.query('SELECT result_json FROM catalog_round_commands WHERE user_id = $1 AND round_id = $2 AND idempotency_key = $3', [uid, roundId, idempotencyKey])).rows[0];

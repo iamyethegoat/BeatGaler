@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { Menu, type MenuItem } from "../design-system/components";
 import { useOnlyMenu } from "../design-system/useDismiss";
 import { PhoneHoldMenu } from "../features/phone/PhoneHoldMenu";
-import "../features/design/shared/beatCard.css";
+import "./cardMenu.css";
 
 const MENU_WIDTH = 240;
 const menuHeight = (items: readonly MenuItem[]) => 16 + items.reduce((sum, item) => sum + (item.kind === "separator" ? 9 : 44), 0);

@@ -10,8 +10,6 @@ import { beatsOf } from "../../../lib/words";
 import { folderNote } from "./CatalogFolderHeader";
 import type { CatalogFolder } from "./catalogFoldersApi";
 import { profileAddress } from "../../profile/myProfileApi";
-import "../../../components/objects.css";
-import "./folders.css";
 
 const NAME_MAX = 60;
 
@@ -39,7 +37,7 @@ export function FolderPickerObject({ showVisibility, create = false, beats, coun
                   <Button type="submit" size={36} variant="primary" disabled={!title || busy}>Create</Button>
                 </Field>
               </form>
-            : <button type="button" className="bg-row bgf-new" data-size="large" data-hover="" onClick={() => setCreating(true)}>
+            : <button type="button" className="bg-row" data-size="large" data-hover="" onClick={() => setCreating(true)}>
                 <span className="bgo-addbox"><Icon name="plus" /></span><span className="bg-row-text"><b>New folder</b></span>
               </button>}
           {folders.map((folder) => {
