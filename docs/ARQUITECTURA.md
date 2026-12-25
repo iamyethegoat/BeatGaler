@@ -48,21 +48,22 @@ Cómo está hecho hoy. [Glosario](GLOSSARY.md) · [decisiones](adr/) · [desplie
 | Amigos e Inbox | `social/` | `/social/v1` |
 | Foto de perfil por capas | `looks/` | `/looks/v1` |
 | Tienda | `store/` | `/store/v1`, `/webhooks/stripe-connect`, `/webhooks/paypal` |
-| Transporte Telegram | `direct-transport-control.js`, `catalog-gateway-runtime.js`, `catalog-telegram-transport.js`, `drawer-operator.js`, `master-storage*.js` | — |
+| Transporte Telegram | `direct-transport-control.js`, `catalog-gateway-runtime.js`, `catalog-telegram-transport.js`, `drawer-*.js`, `master-storage*.js` | — |
 | Herramientas de operador | `operator/`, `scripts/` | — |
 
 ### Catálogo (`cloud-server/catalog/`)
 
 | Tema | Módulos |
 | --- | --- |
-| Base | `authority` (era/época, bloqueo de biblioteca, guardas), `contract`, `config`, `library-tx` (única forma de abrir una transacción), `queue`, `requests` (idempotencia sin tabla propia) |
-| Leer y editar | `queries`, `cursor`, `commands`, `metadata-rules`, `name-uniqueness`, `beat-projection`, `facets`, `folders`, `playback` |
-| Archivos | `operations` (subida y reemplazo), `direct`, `file-keys`, `media`, `drawers`, `prefix-packs` (MAIN), `purge`, `transport-gateway`, `worker`, `backup` |
+| Base | `authority` (era/época, bloqueo de biblioteca, guardas), `contract`, `config`, `library-tx` (única forma de abrir una transacción), `queue`, `requests` (`once`: repetir una orden sin efecto doble) |
+| Leer | `queries` (puerta de entrada), `list-request` (qué se pide), `list-sql`, `list-page` (paginación única), `beat-list`, `facet-list`, `query-sets`, `cursor` |
+| Editar | `commands` (puerta de entrada), `beat-edit`, `trash`, `selection`, `bulk-operations` y `bulk-step` (órdenes por lotes), `operation-log`, `metadata-rules`, `name-uniqueness`, `beat-projection`, `facets`, `folders`, `playback` |
+| Archivos | `operations` (puerta de entrada de subida y reemplazo) con `transfer-*` (preparar, enviar, instalar, cancelar), `jobs` (cola del worker), `direct` con `direct-session` y `direct-tickets`, `file-keys`, `media`, `drawers`, `prefix-packs` (MAIN), `purge` con `purge-catalog` y `purge-cleanup`, `transport-gateway`, `worker`, `backup` |
 | Acceso ajeno | `doors` (la única regla de quién escucha o descarga), `door-store`, `door-tokens`, `shared-media`, `share-store`, `share-public`, `share-limits`, `visitor-direct`, `saved-copies`, `inbox-send` |
 | Perfil público | `profiles`, `handle-rules`, `social-profiles`, `public-gallery`, `public-visibility` (el único predicado de «sale en público»), `public-routes`, `moderation` |
 | Historial y Cowork | `history*`, `cowork*` |
 | Publisher | `publisher-presets`, `publish-permits` |
-| HTTP | `routes`, `share-routes`, `public-routes`; contratos en `api-manifest.json` y `share-api-manifest.json` |
+| HTTP | `routes` monta las tablas de `routes-*` y `public-routes`; `http` lee cabeceras, responde y traduce errores; `share-routes`; contratos en `api-manifest.json` y `share-api-manifest.json` |
 
 `library-tx.js` fija la política por intención (`read`, `status`, `deriveWrite`, `mutate`, `continuePurge`, `round`): qué bloquea, qué rechaza en cuarentena o biblioteca congelada y con qué plazos.
 
