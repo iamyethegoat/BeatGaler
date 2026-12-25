@@ -1,6 +1,6 @@
 # Billing V1 — contrato técnico y comercial
 
-Consolidación **normativa** de reglas, catálogo, checkout, webhook, lifecycle, reconciliación y evidencias Polar. No es un plan de implementación ni autorización de cobros; comprobar código y pruebas en el SHA objetivo. Los nueve expedientes originales siguen consultables en [historial](https://github.com/magosouljah/BeatGaler/tree/748c1de6a309162d2727e4e272098e7d007f3f49/BLUEPRINT).
+Consolidación **normativa** de reglas, catálogo, checkout, webhook, lifecycle, reconciliación y evidencias Polar (planes; la tienda de beats se rige por [su contrato](../docs/plans/tienda/CONTRATO.md)). No es un plan de implementación ni autorización de cobros; comprobar código y pruebas en el SHA objetivo. Los nueve expedientes originales siguen consultables en [historial](https://github.com/magosouljah/BeatGaler/tree/748c1de6a309162d2727e4e272098e7d007f3f49/BLUEPRINT).
 
 ## Planes y acceso
 
@@ -14,12 +14,12 @@ Consolidación **normativa** de reglas, catálogo, checkout, webhook, lifecycle,
 - `free < paid_entry < highest_paid`. Acceso efectivo: **máximo** entre Free, cobertura pagada/gracia válida y grants vigentes no revocados, calculado por el servidor con reloj del servidor. No se suman cuotas.
 - Tras downgrade, cancelación, impago, refund o expiración **jamás borrar beats, PROJECT ni Trash**. Mantener contenido existente y bloquear nuevas identidades cuando se supera cuota; Free no puede cargar ni reemplazar PROJECT.
 - No existen límites **comerciales** V1 de dispositivos/sesiones; controles técnicos y antifraude son independientes. «Sin límite comercial» no significa capacidad técnica ilimitada.
-- Política histórica de YouTube: cuotas UTC diarias/mensuales Free 3/31, Entry 10/60, Highest sin límite comercial; Bulk Free none, Entry limited (cantidad pendiente), Highest full. **No se anuncia como función Web disponible si no está verificada.**
-- Ofertas servidor: `paid_entry_monthly_v1` (699 minor USD), `highest_paid_monthly_v1` (1199); Free no genera checkout. Venta anual deshabilitada hasta definir precio y condiciones; sin precio supuesto.
+- Publisher (YouTube): cuotas UTC diarias/mensuales Free 3/31, Entry 10/60, Highest sin límite comercial (tope contra abusos 30/300); el servidor las aplica con permisos de publicación (`cloud-server/plan-definitions.js`, `catalog/publish-permits.js`).
+- Ofertas servidor: `paid_entry_monthly_v1` (699 minor USD) y `highest_paid_monthly_v1` (1199), con precio fijo en código; `paid_entry_annual_v1` y `highest_paid_annual_v1` toman precio y descuento del producto de Polar y solo se venden donde está configurado ([pago anual](../docs/operations/polar-anual.md)). Free no genera checkout.
 
 ## Altas Free y grants anteriores
 
-**En `main` (PR #144/#145):** el registro, OAuth y verificación no emiten siete días nuevos de Paid Entry; cuentas nuevas en **Free**. Grants `source='welcome'` **ya emitidos** conservan fechas originales y expiración en el resolver y esquema: no eliminarlos, reiniciarlos, migrarlos ni revocarlos. El despliegue beta.2 sigue separado de `main`. Promociones futuras de 100% usan Polar cuando sus reglas de checkout/renovación estén validadas; **no** cupones propios ni concesión automática.
+El registro, OAuth y verificación no emiten siete días nuevos de Paid Entry; cuentas nuevas en **Free**. Grants `source='welcome'` **ya emitidos** conservan fechas originales y expiración en el resolver y esquema: no eliminarlos, reiniciarlos, migrarlos ni revocarlos. Los enlaces de beta testers y los meses por invitar son grants aparte ([beta testers](../docs/operations/beta-testers.md)). Promociones futuras de 100% usan Polar cuando sus reglas de checkout/renovación estén validadas; **no** cupones propios ni concesión automática.
 
 ## Autoridad financiera y reintentos
 

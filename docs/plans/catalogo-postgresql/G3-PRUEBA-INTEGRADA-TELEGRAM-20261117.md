@@ -15,7 +15,7 @@
 | Cuentas/billing sin pagos reales | E59/E60; LAB `probe-account-billing` |
 | Backup/restore a 500 beats (G4 parcial), rendimiento a 500 | E49, T20 |
 
-**Siguen fuera de lo demostrable con FAKE:** comportamiento real del proveedor (límites, latencias, reconciliación por búsqueda, revocación de credenciales = G2), navegador Edge/lector de pantalla/zoom/táctil (manual del propietario, [V09-PRUEBA-MANUAL](V09-PRUEBA-MANUAL-20261113.md)), `pg_dump` real y destino de backups (G4), dictámenes de Sol.
+**Siguen fuera de lo demostrable con FAKE:** comportamiento real del proveedor (límites, latencias, reconciliación por búsqueda, revocación de credenciales = G2), navegador Edge/lector de pantalla/zoom/táctil (manual del propietario, V09-PRUEBA-MANUAL, en el historial de git), `pg_dump` real y destino de backups (G4), dictámenes de Sol.
 
 ## 2. Requisitos de la prueba integrada
 

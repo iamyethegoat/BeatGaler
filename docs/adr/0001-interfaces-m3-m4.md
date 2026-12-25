@@ -11,4 +11,4 @@ Decisiones aprobadas el 21 de noviembre de 2026 para la limpieza V1.
 
 **D13 conservadas.** D13.3 mantiene Shuffle sin la guarda de congelación porque opera sobre la ronda. D13.4 mantiene accesibles los estados de transferencias, purgas y rondas bajo cuarentena para seguir operaciones en curso. D13.8 mantiene presupuestos distintos para MAIN, Gallery y el resto.
 
-[Mapa técnico](../plans/catalogo-postgresql/ARQUITECTURA.md)
+[Mapa técnico](../ARQUITECTURA.md)

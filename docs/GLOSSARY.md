@@ -1,6 +1,6 @@
 # Glosario de BeatGaler V1
 
-Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: [docs/adr/](adr/).
+Cada término indica dónde vive hoy en el código. Mapa: [ARQUITECTURA.md](ARQUITECTURA.md) · decisiones: [adr/](adr/).
 
 ## Catálogo y biblioteca
 
@@ -15,7 +15,7 @@ Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: 
 - **Trabajo / cola** — Unidad de ejecución diferida de `catalog_jobs`, reclamada por el worker con lease y generación de lease (`cloud-server/catalog/operations.js`, `cloud-server/catalog/worker.js`).
 - **Transacción de biblioteca** — Envoltorio SQL que aplica la política de la intención elegida: `read`, `status`, `deriveWrite`, `mutate`, `continuePurge` o `round` (`cloud-server/catalog/library-tx.js`).
 - **Lápida (catálogo)** — Fila de `catalog_tombstones` que se escribe en la misma transacción que pasa un beat a PURGED, para que la salida definitiva del catálogo quede registrada (`cloud-server/catalog/purge.js`).
-- **Lápida (cuenta)** — Registro de cuenta eliminada con retención configurable (`BEATGALER_ACCOUNT_TOMBSTONE_RETENTION_DAYS`) que vive en el estado local del host, no en PostgreSQL (`cloud-server/account-lifecycle.js`).
+- **Lápida (cuenta)** — Fila de `account_tombstones` en PostgreSQL que deja el borrado de una cuenta (`account_close`, migraciones `0043` y `0117`; `cloud-server/account-lifecycle.js`).
 - **Cuarentena de flush** — Fila histórica de `control_plane_flush_quarantine` que registra un conflicto de vault. Mientras esté abierta, sigue restringiendo las operaciones del catálogo según su intención. Desde la Ola 2 ningún CLI la resuelve (`rebind-chat` se retiró) (`cloud-server/catalog/authority.js`, `cloud-server/catalog/native-cli.js`).
 
 ## Cliente del catálogo
@@ -28,7 +28,6 @@ Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: 
 ## Transporte de medios (Telegram solo guarda bytes)
 
 - **Vault** — Ancla lógica de la biblioteca de un usuario (`vault_id`). Desde la Ola 2 no tiene chat propio: los bytes viven en cajones compartidos.
-- **Cajón** — Canal de Telegram compartido que guarda bytes cifrados (BGE1) de muchas bibliotecas; sus bots miembros los mantiene el monitor de membresía (`cloud-server/catalog/drawers.js`, `cloud-server/drawer-operator.js`, ADR 0005).
 - **Arriendo** — Bot de transporte prestado a una sesión web (`direct_session_leases`, `ds-…`): se reserva, se vincula con la clave temporal y se libera al cerrar; el ticket de envío lo nombra (`cloud-server/catalog/drawers.js`).
 - **Direct B** — Transporte de medios entre navegador y Telegram mediante una clave MTProto temporal del navegador vinculada por el Cloud (`src/features/library/catalog/catalogDirectPort.ts`, `cloud-server/catalog/direct.js`).
 - **Capacidad** — Autorización de duración limitada (por defecto 10 min) que el Cloud emite para una transferencia Direct; se guarda su hash, nunca el valor. Vive en la tabla `direct_capabilities`; las transacciones de identidad la revocan al cerrar sesión, cambiar la contraseña o borrar la cuenta (`cloud-server/identity-accounts.js`, `cloud-server/identity-account-auth.js`).
@@ -39,21 +38,21 @@ Cada término indica dónde vive hoy en el código. Decisiones de arquitectura: 
 
 ## Cajones, cifrado y puertas
 
-Decisión técnica en [ADR-0005](adr/0005-cajones-cifrado-puertas.md). Salvo `catalogFileCipher.ts` y `doors.js`, los módulos y las tablas citados aún no existen.
+Decisión técnica en [ADR-0005](adr/0005-cajones-cifrado-puertas.md). 
 
-- **Cajón** — Canal de Telegram compartido que guarda bytes cifrados de muchas bibliotecas; no separa usuarios (los separan PostgreSQL y el cifrado). Estados PROVISIONING, OPEN, SEALED y RETIRED; cada operación sube al cajón OPEN con menos objetos. Sustituye al vault privado por usuario (`transport_drawers`; `cloud-server/catalog/drawers.js`, `cloud-server/drawer-operator.js`) «(Ola 2, en construcción)».
-- **Familia de cajones** — Grupo de cajones con los mismos bots miembros. Un canal admite 50 administradores, así que una familia tiene como mucho MASTER y 49 bots (`transport_drawer_families`, `transport_drawer_members`; `cloud-server/catalog/drawers.js`) «(Ola 2, en construcción)».
-- **Arriendo de sesión** — Reserva de un bot de transporte para una sesión del navegador (`direct_session_leases`, id `ds-…`). Un arriendo nuevo toma el bot elegible menos ocupado y la renovación conserva ese bot mientras siga elegible. Si deja de serlo, hay relevo (`handover`) a otro bot sin cortar el audio (`cloud-server/catalog/drawers.js`, `cloud-server/catalog/direct.js`, `src/features/cloud/webTransport.worker.ts`) «(Ola 2, en construcción)».
-- **Clave de archivo** — Clave AES-256 aleatoria de cada versión de archivo, con su `keyId` (UUID), en formato BGE1. Se genera en el navegador y se persiste antes de cualquier envío (C7.8). El Cloud solo la guarda envuelta con su KEK y la entrega con el acceso (`src/features/library/catalog/catalogFileCipher.ts`; `catalog_operation_keys`, `catalog_file_keys`; `cloud-server/catalog/file-keys.js`) «(Ola 2, en construcción)».
+- **Cajón** — Canal de Telegram compartido que guarda bytes cifrados de muchas bibliotecas; no separa usuarios (los separan PostgreSQL y el cifrado). Estados PROVISIONING, OPEN, SEALED y RETIRED; cada operación sube al cajón OPEN con menos objetos. Sustituye al vault privado por usuario (`transport_drawers`; `cloud-server/catalog/drawers.js`, `cloud-server/drawer-operator.js`).
+- **Familia de cajones** — Grupo de cajones con los mismos bots miembros. Un canal admite 50 administradores, así que una familia tiene como mucho MASTER y 49 bots (`transport_drawer_families`, `transport_drawer_members`; `cloud-server/catalog/drawers.js`).
+- **Arriendo de sesión** — Reserva de un bot de transporte para una sesión del navegador (`direct_session_leases`, id `ds-…`). Un arriendo nuevo toma el bot elegible menos ocupado y la renovación conserva ese bot mientras siga elegible. Si deja de serlo, hay relevo (`handover`) a otro bot sin cortar el audio (`cloud-server/catalog/drawers.js`, `cloud-server/catalog/direct.js`, `src/features/cloud/webTransport.worker.ts`).
+- **Clave de archivo** — Clave AES-256 aleatoria de cada versión de archivo, con su `keyId` (UUID), en formato BGE1. Se genera en el navegador y se persiste antes de cualquier envío (C7.8). El Cloud solo la guarda envuelta con su KEK y la entrega con el acceso (`src/features/library/catalog/catalogFileCipher.ts`; `catalog_operation_keys`, `catalog_file_keys`; `cloud-server/catalog/file-keys.js`).
 
 **Decisión del propietario (2026-12-18).** Quien puede escuchar un beat también puede descargarlo: el MP3 con sus tags y su portada, y nada más. Stems y proyecto (PROJECT y FILES:n) solo para quien compró stems (PURCHASE) y para un colaborador (COWORK); el dueño, todo. La migración `0084` unifica el acceso sin cambiar la visibilidad ni la vigencia de las puertas.
 
-- **Puerta** — Vía por la que alguien que no es el dueño puede escuchar un beat y descargar su MP3 con tags y portada (PROFILE, LINK, PACK, INBOX, COWORK o PURCHASE). Cada tipo fija su alcance, si es solo restringido, si pide el token del enlace (LINK y PACK) y si abre todos los archivos (`grants_all_files`: solo PURCHASE y COWORK abren stems y proyecto, PROJECT y FILES:n). Una sola regla pura decide (`decideAccess` en `cloud-server/catalog/doors.js`; hechos SQL en `cloud-server/catalog/door-store.js`; acceso compartido en `cloud-server/catalog/shared-media.js`) «(Ola 2, en construcción)».
-- **Quick Pack** — Puerta PACK con título (`access_door_packs`) y beats en orden (`access_door_beats`); encendido = ACTIVE, apagado = PAUSED (el mismo enlace), borrado = REVOKED; caduca a 7 o 30 días o nunca. Sus límites salen del plan (`cloud-server/catalog/share-store.js`) «(Ola 3)».
-- **Enlace de un beat** — Puerta LINK de un solo beat, como mucho una por beat (`access_door_links`); permite escuchar y descargar el MP3 (`cloud-server/catalog/share-store.js`) «(Ola 3)».
-- **Token de puerta** — Secreto de 128 bits de la ruta `/p/<token>` o `/l/<token>`, derivado del anillo del servidor; se guarda solo su sha256 (`cloud-server/catalog/door-tokens.js`; ADR-0006) «(Ola 3)».
-- **Visitante** — Quien abre un enlace sin cuenta: un secreto por pestaña en el cuerpo de cada petición a `/share/v1`, sin cookie; arrienda un bot VISITOR (`cloud-server/catalog/share-public.js`, `cloud-server/catalog/visitor-direct.js`) «(Ola 3)».
-- **Bot visitante** — Bot miembro de los cajones sin derecho a publicar (administrador de solo lectura, rol `VISITOR`): puede leer pero no publicar, editar ni borrar. Su número sale del reparto de bots de la familia, pendiente del propietario (`transport_bots.role`, `transport_drawer_members.rights = 'READ_ONLY'`; `cloud-server/drawer-operator.js`) «(Ola 2, en construcción)».
+- **Puerta** — Vía por la que alguien que no es el dueño puede escuchar un beat y descargar su MP3 con tags y portada (PROFILE, LINK, PACK, INBOX, COWORK o PURCHASE). Cada tipo fija su alcance, si es solo restringido, si pide el token del enlace (LINK y PACK) y si abre todos los archivos (`grants_all_files`: solo PURCHASE y COWORK abren stems y proyecto, PROJECT y FILES:n). Una sola regla pura decide (`decideAccess` en `cloud-server/catalog/doors.js`; hechos SQL en `cloud-server/catalog/door-store.js`; acceso compartido en `cloud-server/catalog/shared-media.js`).
+- **Quick Pack** — Puerta PACK con título (`access_door_packs`) y beats en orden (`access_door_beats`); encendido = ACTIVE, apagado = PAUSED (el mismo enlace), borrado = REVOKED; caduca a 7 o 30 días o nunca. Sus límites salen del plan (`cloud-server/catalog/share-store.js`).
+- **Enlace de un beat** — Puerta LINK de un solo beat, como mucho una por beat (`access_door_links`); permite escuchar y descargar el MP3 (`cloud-server/catalog/share-store.js`).
+- **Token de puerta** — Secreto de 128 bits de la ruta `/p/<token>` o `/l/<token>`, derivado del anillo del servidor; se guarda solo su sha256 (`cloud-server/catalog/door-tokens.js`; ADR-0006).
+- **Visitante** — Quien abre un enlace sin cuenta: un secreto por pestaña en el cuerpo de cada petición a `/share/v1`, sin cookie; arrienda un bot VISITOR (`cloud-server/catalog/share-public.js`, `cloud-server/catalog/visitor-direct.js`).
+- **Bot visitante** — Bot miembro de los cajones sin derecho a publicar (administrador de solo lectura, rol `VISITOR`): puede leer pero no publicar, editar ni borrar. Su número sale del reparto de bots de la familia, pendiente del propietario (`transport_bots.role`, `transport_drawer_members.rights = 'READ_ONLY'`; `cloud-server/drawer-operator.js`).
 
 ## Amigos, Inbox y copias guardadas
 
@@ -95,3 +94,12 @@ Decisión técnica en [ADR-0008](adr/0008-amigos-inbox-copias-guardadas.md). Tod
 - **Estrellas personales** — Decisión del propietario 2026-12-19: cada persona puntúa un beat para sí misma y solo ella ve su puntuación. Las de mis beats son `catalog_beats.rating`; las de un colaborador sobre un beat compartido, `catalog_personal_ratings` (0094, `PATCH /cowork/:grantId/beats/:beatId/rating`). Nunca cambian la puntuación del dueño, la versión del beat, el historial ni la auditoría. Se borran al cerrarse el último permiso activo entre esas dos personas y con la purga del beat (`cloud-server/catalog/cowork-ratings.js`).
 - **Enlace para colaborar** — Permiso pendiente sin persona que el dueño copia como enlace (`/collab#<token>`). Dura siete días y sirve a la primera cuenta que lo acepta: en ese momento ambos quedan como amigos y el permiso pasa a activo. Uno abierto por destino; solo se guarda el hash del token.
 - **Actor** — Cuenta autenticada que realiza el cambio. En una operación delegada, el dueño conserva la biblioteca y el actor usa su propia sesión.
+
+## Tienda
+
+Contrato en [plans/tienda/CONTRATO.md](plans/tienda/CONTRATO.md).
+
+- **Licencia** — Una de cinco fijas (`BASIC`, `PREMIUM`, `TRACKOUT`, `UNLIMITED`, `EXCLUSIVE`); el pedido congela su precio, sus archivos y el texto del contrato (`cloud-server/store/licenses.js`).
+- **Vendedor** — Productor que cobra en su propia cuenta de Stripe o de PayPal, según su país (`cloud-server/store/store.js`).
+- **Pedido** — Compra de una licencia: `PENDING`, `PAID`, `DISPUTED`, `REFUNDED`, `REVOKED` o `EXPIRED`. Sin cuenta se abre con el enlace `/o/<token>` (`cloud-server/store/payments.js`, `delivery.js`).
+- **IVA de la plataforma** — En los países de la UE y Reino Unido que se abran, se suma al precio y lo cobra la plataforma (`cloud-server/store/vat.js`; [cómo](plans/tienda/COMPRA-CON-IMPUESTO.md)).
