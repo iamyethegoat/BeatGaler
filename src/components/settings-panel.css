@@ -119,7 +119,7 @@
 .bgst-plan[data-best] > .bgst-plan-note { color: rgba(var(--bg-page-rgb), .82); } /* over the light lilac at the foot of the card */
 .bgst-plan-actions { display: flex; gap: 8px; }
 .bgst-plan-actions > .bg-btn { flex: 1; }
-.bgst-plan[data-best] .bg-btn[data-variant="primary"]:not(:disabled) { box-shadow: 0 10px 40px -8px rgba(255, 255, 255, .55); }
+.bgst-plans .bgst-plan[data-best] .bg-btn[data-variant="primary"]:not(:disabled) { box-shadow: 0 10px 40px -8px rgba(255, 255, 255, .55); }
 @media (prefers-reduced-motion: reduce) { .bgst-plan-light > i { animation: none; } .bgst-plan:hover { transform: none; } }
 
 /* Narrow screens: the places become a strip over the pane. The box takes the screen and stays the same for every place.

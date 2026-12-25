@@ -10,6 +10,7 @@
  * `&store=` with `&return=1` is the way back from Stripe; `&store=remote` asks the page's own server instead of a double of its own (the whole
  * path of the store: scripts/prueba-manual/sonda-tienda-compra.mjs).
  */
+import "../../src/design-system/base";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
@@ -24,7 +25,6 @@ import { sellerOf, storeServer, type FakeStoreBeat } from "../helpers/storeFakeS
 import type { Sale, SellerState } from "../../src/features/store/seller/sellerApi";
 import type { LookAsset, LookLayer, LookPiece, LooksMe, LookSlot } from "../../src/features/looks/looksApi";
 import { setTagColor } from "../../src/lib/tagColors";
-import "../../src/design-system/base";
 
 // The catalog's double signs its cursors with Node's Buffer: the two calls it makes, for the browser.
 const b64 = { enc: (text: string) => btoa(unescape(encodeURIComponent(text))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), dec: (text: string) => decodeURIComponent(escape(atob(text.replace(/-/g, "+").replace(/_/g, "/")))) };

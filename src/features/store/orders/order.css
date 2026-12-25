@@ -12,7 +12,7 @@
 .bgb-order-what { margin: 0 8px; display: grid; justify-items: center; gap: 2px; text-align: center; font-size: 13px; color: var(--bg-text-3); }
 .bgb-order-what > b { font-size: 15px; font-weight: 600; color: var(--bg-text-1); overflow-wrap: anywhere; }
 .bgb-order-what a { color: inherit; }
-.bgb-order .bg-row { padding: 8px 8px 8px 16px; }
+.bgb-order.sm .bg-row { padding: 8px 8px 8px 16px; }
 .bgb-order-acts { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 .bgb-order-acts > .bg-btn { justify-content: center; }
 /* The invitation to keep it, and the warning of a browser that can't save: one line each, with its one button. */

@@ -21,17 +21,17 @@
 .bgo-by { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--bg-text-2); margin-top: 8px; }
 .bgo-by > img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
 .bgo-kicker { margin: 4px 60px 10px 0; font-size: 12px; color: var(--bg-text-3); }
-.bgo-name { display: flex; width: calc(100% - 60px); height: var(--bg-h-56); margin: 0 0 12px; }
-.bgo-beat[data-review] .bgo-name { width: 100%; }
-.bgo-name > input { font-size: 26px; font-weight: 600; letter-spacing: -.4px; }
+.bg-field.bgo-name { display: flex; width: calc(100% - 60px); height: var(--bg-h-56); margin: 0 0 12px; }
+.bgo-beat[data-review] .bg-field.bgo-name { width: 100%; }
+.bg-field.bgo-name > input { font-size: 26px; font-weight: 600; letter-spacing: -.4px; }
 .bgo-name[data-invalid], .bgo-fact-field[data-invalid] { box-shadow: var(--bg-sunk), inset 0 0 0 1.5px var(--bg-red); }
 .bgo-facts { display: flex; gap: 32px; margin: 22px 0 18px; }
 .bgo-facts > div > small, .bgo-facts > label > small { display: block; font-size: 12px; color: var(--bg-text-3); }
 .bgo-facts > div > b { font-size: 20px; font-weight: 600; }
 .bgo-facts[data-edit] { gap: 12px; }
 .bgo-facts[data-edit] > label { flex: 1; min-width: 0; display: grid; gap: 6px; align-content: start; }
-.bgo-fact-field { display: flex; }
-.bgo-fact-field > input { font-size: 20px; font-weight: 600; }
+.bg-field.bgo-fact-field { display: flex; }
+.bg-field.bgo-fact-field > input { font-size: 20px; font-weight: 600; }
 .bgo-hint { font-style: normal; font-size: 11px; line-height: 1.4; color: var(--bg-text-3); }
 .bgo-hint[data-tone="error"], .bgo-error { color: var(--bg-red); }
 .bgo-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 22px; }

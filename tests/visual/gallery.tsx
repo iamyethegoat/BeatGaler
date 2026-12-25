@@ -2,6 +2,7 @@
  * Renders GalleryChrome, catalog BeatCards and Player with isolated UI state.
  * No accounts, Cloud calls, user data or real audio are used by this fixture.
  */
+import "../../src/design-system/base";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import GalleryChrome from "../../src/features/design/GALLERY/GalleryChrome";
@@ -16,7 +17,6 @@ import type { SortKey } from "../../src/features/library/shell/GalleryTools";
 import type { Beat } from "../../src/types";
 import { createBuyerApi } from "../../src/features/store/buyerApi";
 import { purchases } from "../../src/features/store/orders/purchases";
-import "../../src/design-system/base";
 
 const names = ["Night Drive", "Amethyst", "Blue Hour", "Slow Motion", "Afterglow", "Velvet", "Orbit", "Dawn"];
 const tags = ["Ambient", "Dark", "Melodic", "Trap", "Textures", "Late Night", "Synth", "Cinematic"];

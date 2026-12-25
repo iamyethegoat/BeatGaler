@@ -13,7 +13,7 @@
 
 html, body, #root { min-height: 100%; }
 
-button, input, select, textarea { font: inherit; }
+:where(button, input, select, textarea) { font: inherit; } /* the weakest: any piece that sets its own letter wins */
 button { -webkit-tap-highlight-color: transparent; }
 
 :where(button, input, select, textarea, a[href], [tabindex]):focus { outline: none; }
