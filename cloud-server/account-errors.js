@@ -95,7 +95,6 @@ const SIGNUP_ERRORS = new Map([
   ['SIGNUP_RESEND_NOT_ALLOWED', [400, 'A verification email cannot be resent in the current signup state.']],
   ['SIGNUP_EXPIRED', [410, 'This signup expired. Start again.']],
   ['SIGNUP_NOT_ACTIVE', [400, 'This signup is no longer active.']],
-  ['INSTALLATION_REQUIRED', [400, 'A BeatGaler installation id is required to finish signup.']],
   ['INSTALLATION_INVALID', [400, 'installationId is invalid.']],
   ['INSTALLATION_CONFLICT', [409, 'This BeatGaler installation already belongs to another account.']],
   ['INSTALLATION_CLAIM_BUSY', [409, 'This BeatGaler installation is already being claimed. Try again.']],
@@ -103,10 +102,7 @@ const SIGNUP_ERRORS = new Map([
   ['SIGNUP_ACTIVATION_PENDING', [409, 'Account setup is still being completed.']],
 ]);
 // Answered with their status, but with the text and the code of an unavailable signup.
-const SIGNUP_STATUS_ONLY = new Map([
-  ['INSTALLATION_ID_INVALID', 400], ['SIGNUP_NOT_VERIFIED', 409],
-  ['EMAIL_CONFLICT_DURING_ACTIVATION', 409], ['AUTH_BRIDGE_EMAIL_CONFLICT', 409],
-]);
+const SIGNUP_STATUS_ONLY = new Map([['INSTALLATION_ID_INVALID', 400], ['SIGNUP_NOT_VERIFIED', 409]]);
 
 function sendSignupError(res, error) {
   const code = String(error?.code || '');
