@@ -226,7 +226,7 @@ it("la pausa de Gallery invalida una selección que todavía está cargando", as
   await h.playBeat(1);
   expect(h.scope.playback.status).toBe("loading");
   expect(h.scope.audio).toMatchObject({ playingId: h.target.id, isPlaying: true });
-  await act(async () => h.scope.transport.togglePause());
+  await act(async () => h.scope.playbar.onToggle());
   await h.deliverSource();
   expect(h.scope.playback).toMatchObject({ current: { beatId: h.target.id }, status: "paused" });
   expect(h.scope.audio).toMatchObject({ playingId: h.target.id, isPlaying: false });
@@ -239,7 +239,7 @@ it("Next: la Playbar muestra el siguiente beat en el acto, aunque su audio aún 
   await h.playBeat();
   expect(h.scope.currentBeat?.id).toBe(h.target.id);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); // el vecino ya se preguntó al empezar a sonar
-  await act(async () => { h.scope.transport.handleNext(); });
+  await act(async () => { h.scope.playbar.onNext(); });
   // el audio de g1 sigue retenido: suena el anterior, pero lo mostrado ya es el siguiente
   expect(h.scope.playback).toMatchObject({ status: "loading", pending: { beatId: "g1" }, current: { beatId: h.target.id } });
   expect(h.scope.audio).toMatchObject({ playingId: h.target.id, isPlaying: true });
@@ -290,8 +290,8 @@ it("repite una pista al terminar con el elemento de audio fuera del DOM", async 
   await h.playBeat();
   expect(h.audioElement.isConnected).toBe(false);
   expect(document.querySelector("audio")).toBeNull();
-  await act(async () => { h.scope.transport.cycleRepeat(); });
-  await act(async () => { h.scope.transport.cycleRepeat(); });
+  await act(async () => { h.scope.playbar.onCycleRepeat(); });
+  await act(async () => { h.scope.playbar.onCycleRepeat(); });
   expect(h.scope.playback.repeat).toBe("one");
   await h.endAudio();
   expect(h.audioElement.currentTime).toBe(0);
