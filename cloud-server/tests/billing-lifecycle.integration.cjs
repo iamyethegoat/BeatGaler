@@ -11,8 +11,8 @@ const { createDurableWebhookInbox, DurableWebhookBindingError } = require('../bi
 const {
   DEFAULT_GRACE_MS,
   createBillingLifecycle,
-  createBillingProviderActionWorker,
 } = require('../billing-lifecycle');
+const { createBillingProviderActionWorker } = require('../billing-provider-actions');
 
 const ADMIN_URL = process.env.BILLING_LIFECYCLE_TEST_ADMIN_URL || '';
 

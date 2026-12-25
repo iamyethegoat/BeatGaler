@@ -3,7 +3,8 @@
 const { createExternalWaitLock } = require('./postgres-external-wait');
 
 const { readUserAccess } = require('./access-runtime');
-const { BillingLifecycleError, createBillingLifecycle, resolveOffer, providerIds, currentOrderPeriod, orderProjection } = require('./billing-lifecycle');
+const { createBillingLifecycle } = require('./billing-lifecycle');
+const { BillingLifecycleError, resolveOffer, providerIds, currentOrderPeriod, orderProjection } = require('./billing-provider-records');
 const { optionalText, textRequirer, billingId, createBillingSafeLogger, safeErrorCode, sanitizeState, writeBillingAuditEvent } = require('./billing-safe-log');
 
 const DEFAULT_PENDING_LIMIT = 50;

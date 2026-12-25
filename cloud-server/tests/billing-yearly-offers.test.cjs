@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createCommercialCatalog } = require('../billing-commercial-catalog');
-const { resolveOffer } = require('../billing-lifecycle');
+const { resolveOffer } = require('../billing-provider-records');
 const { resolveBillingAccess } = require('../billing-access-resolver');
 
 const catalog = createCommercialCatalog({

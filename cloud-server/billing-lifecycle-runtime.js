@@ -1,7 +1,8 @@
 'use strict';
 
 const crypto = require('crypto');
-const { createBillingLifecycle, createBillingProviderActionWorker } = require('./billing-lifecycle');
+const { createBillingLifecycle } = require('./billing-lifecycle');
+const { createBillingProviderActionWorker } = require('./billing-provider-actions');
 const { createReferralRewardWorker } = require('./billing-referral-rewards');
 
 const DEFAULT_POLL_MS = 1_000;
