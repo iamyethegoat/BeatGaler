@@ -4,7 +4,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
-const { createModeration, createModerationDesk } = require('../../catalog/moderation.js');
+const { createModeration } = require('../../catalog/moderation.js');
+const { createModerationDesk } = require('../../catalog/moderation-desk.js');
 const { createModerationCli } = require('../../operator/moderation-cli.js');
 const { TEMPLATE_OF } = require('../../moderation-mail.js');
 const { renderAccountEmail } = require('../../account-email-ses.js');
