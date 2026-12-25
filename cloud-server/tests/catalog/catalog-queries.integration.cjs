@@ -11,6 +11,7 @@ const db = require('../helpers/catalog-test-db.cjs');
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const queries = require('../../catalog/queries.js');
+const listSql = require('../../catalog/list-sql.js');
 const codec = require('../../catalog/beat-projection.js');
 const { rebuildDerivedProjections } = require('../../catalog/facets.js');
 
@@ -489,7 +490,7 @@ test('100k sintéticos: EXPLAIN ANALYZE/BUFFERS de primera página, página prof
   const cols = 'b.beat_id, b.version, b.name_display, b.rating_display, b.manual_rank';
   const sel = `SELECT ${cols} FROM catalog_beats b`;
   for (const sort of ['manual', 'rating', 'name', 'bpm']) {
-    const tuple = queries.TUPLES[sort].join(', ');
+    const tuple = listSql.TUPLES[sort].join(', ');
     const first = await explain(`first-${sort}`, `${sel} WHERE ${base} ORDER BY ${tuple} LIMIT 241`, [lib.userId, lib.generationId]);
     assert.ok(first.text.includes(`catalog_beats_order_${sort}_idx`), `${sort}: primera página por el índice de orden`);
     assert.ok(!/"Node Type":"Sort"/.test(first.text), `${sort}: sin Sort global`);
@@ -498,21 +499,21 @@ test('100k sintéticos: EXPLAIN ANALYZE/BUFFERS de primera página, página prof
     const p1 = await q.listBeats({ userId: lib.userId, query: { sort, limit: '240' } });
     const deepPage = await q.listBeats({ userId: lib.userId, query: { sort, limit: '240', cursor: p1.nextCursor } });
     assert.deepEqual([deepPage.startOrdinal, deepPage.items.length], [240, 240]);
-    const boundaryRow = (await pool.query(`SELECT ${cols}, ${queries.TUPLES[sort].map((c, i) => `(${c})::text AS k${i}`).join(', ')} FROM (SELECT * FROM catalog_beats b WHERE ${base} ORDER BY ${tuple} OFFSET 50000 LIMIT 1) b`, [lib.userId, lib.generationId])).rows[0];
+    const boundaryRow = (await pool.query(`SELECT ${cols}, ${listSql.TUPLES[sort].map((c, i) => `(${c})::text AS k${i}`).join(', ')} FROM (SELECT * FROM catalog_beats b WHERE ${base} ORDER BY ${tuple} OFFSET 50000 LIMIT 1) b`, [lib.userId, lib.generationId])).rows[0];
     const casts = { manual: ['numeric', 'text'], rating: ['int', 'numeric', 'text'], name: ['text', 'numeric', 'text'], bpm: ['int', 'float8', 'numeric', 'text'] }[sort];
     const tupleVals = casts.map((_, i) => boundaryRow[`k${i}`]);
-    const refs = casts.map((c, i) => `$${3 + i}::${c}${c === 'text' && i === casts.length - 1 ? ' COLLATE "C"' : c === 'text' ? ` COLLATE ${queries.NAME_COLLATION}` : ''}`);
+    const refs = casts.map((c, i) => `$${3 + i}::${c}${c === 'text' && i === casts.length - 1 ? ' COLLATE "C"' : c === 'text' ? ` COLLATE ${listSql.NAME_COLLATION}` : ''}`);
     const deep = await explain(`deep-${sort}`, `${sel} WHERE ${base} AND ROW(${tuple}) > ROW(${refs.join(', ')}) ORDER BY ${tuple} LIMIT 241`, [lib.userId, lib.generationId, ...tupleVals]);
     assert.ok(deep.text.includes(`catalog_beats_order_${sort}_idx`) && !/"Node Type":"Sort"/.test(deep.text), `${sort}: página profunda por índice sin Sort`);
     assert.equal(deep.rows, 241);
     assert.ok(deep.ms < 1000, `${sort}: página profunda ${deep.ms} ms < statement_timeout`);
-    const last = await explain(`last-${sort}`, `${sel} WHERE ${base} ORDER BY ${queries.TUPLES[sort].map((c) => `${c} DESC`).join(', ')} LIMIT 240`, [lib.userId, lib.generationId]);
+    const last = await explain(`last-${sort}`, `${sel} WHERE ${base} ORDER BY ${listSql.TUPLES[sort].map((c) => `${c} DESC`).join(', ')} LIMIT 240`, [lib.userId, lib.generationId]);
     assert.ok(last.text.includes(`catalog_beats_order_${sort}_idx`) && /Backward/.test(last.text) && !/"Node Type":"Sort"/.test(last.text), `${sort}: edge=last por índice inverso`);
     report.explains[sort] = { first: first.ms, deep: deep.ms, last: last.ms };
   }
   const cnt = await explain('count-filtered', `SELECT count(*) FROM catalog_beats b WHERE ${base} AND (b.name_search COLLATE "C" LIKE $3 ESCAPE '\\' OR b.key_search COLLATE "C" LIKE $3 ESCAPE '\\' OR b.bpm_display COLLATE "C" LIKE $3 ESCAPE '\\'
     OR EXISTS (SELECT 1 FROM catalog_beat_tags t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id AND t.search_key COLLATE "C" LIKE $3 ESCAPE '\\'))`, [lib.userId, lib.generationId, '%name 99%']);
-  const legacy = await explain('legacy-offset-10000', `SELECT k.beat_id FROM catalog_beats k WHERE k.user_id = $1 AND k.generation_id = $2 AND k.state = 'ACTIVE' ORDER BY ${queries.TUPLES.rating.join(', ').replace(/\bb\./g, 'k.')} OFFSET 10000 LIMIT 241`, [lib.userId, lib.generationId]);
+  const legacy = await explain('legacy-offset-10000', `SELECT k.beat_id FROM catalog_beats k WHERE k.user_id = $1 AND k.generation_id = $2 AND k.state = 'ACTIVE' ORDER BY ${listSql.TUPLES.rating.join(', ').replace(/\bb\./g, 'k.')} OFFSET 10000 LIMIT 241`, [lib.userId, lib.generationId]);
   assert.ok(legacy.text.includes('catalog_beats_order_rating_idx') && !/"Node Type":"Sort"/.test(legacy.text), 'legacy 10.000: índice de orden, sin Sort');
   report.explains.countFiltered = cnt.ms; report.explains.legacy10000 = legacy.ms;
   // Resultados reales a través del módulo (API completa) y tiempos

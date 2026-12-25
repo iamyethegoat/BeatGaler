@@ -17,7 +17,8 @@ const crypto = require('crypto');
 const { canonicalJson } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
-const { TUPLES, SORTS, ORDERS } = require('./queries');
+const { TUPLES } = require('./list-sql');
+const { SORTS, ORDERS } = require('./list-request');
 
 const REBUILD_BATCH = 240;
 const REBUILD_MAX_LOOPS = 64;

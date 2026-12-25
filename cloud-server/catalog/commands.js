@@ -30,7 +30,8 @@ const {
 } = require('./beat-projection');
 const history = require('./history');
 const rules = require('./metadata-rules');
-const { TUPLES, SORTS } = require('./queries');
+const { TUPLES } = require('./list-sql');
+const { SORTS } = require('./list-request');
 const facets = require('./facets');
 const { nameKey, assertNameFree, findNameOwner } = require('./name-uniqueness');
 const { insertDoorInTx } = require('./door-store');

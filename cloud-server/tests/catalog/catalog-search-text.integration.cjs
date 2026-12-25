@@ -13,6 +13,7 @@ const db = require('../helpers/catalog-test-db.cjs');
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const queries = require('../../catalog/queries.js');
+const listSql = require('../../catalog/list-sql.js');
 const commands = require('../../catalog/commands.js');
 const codec = require('../../catalog/beat-projection.js');
 const { rebuildDerivedProjections } = require('../../catalog/facets.js');
@@ -189,7 +190,7 @@ test('0038: modo de búsqueda determinista por q y uso de índice (GRAMS/TRGM/SC
   const SEP = codec.SEARCH_TEXT_SEP;
   const modes = [['zq', 'GRAMS'], ['ñ', 'GRAMS'], ['😀', 'GRAMS'], ['%', 'GRAMS'], ['_', 'GRAMS'], ['\\', 'GRAMS'], ['😀😀', 'GRAMS'], ['abc', 'TRGM'], ['zqxjk', 'TRGM'],
     ['٣٢١', 'TRGM'], ['a b cde', 'TRGM'], ['---', 'SCAN'], ['a-b', 'SCAN'], ['ab cd', 'SCAN'], ['😀😀😀', 'SCAN'], ['%%%', 'SCAN'], [`a${SEP}b`, 'FIELDS'], [SEP, 'FIELDS']];
-  for (const [q, m] of modes) assert.equal(queries.searchMode(q), m, JSON.stringify(q));
+  for (const [q, m] of modes) assert.equal(listSql.searchMode(q), m, JSON.stringify(q));
   const lib = await nativeLibrary(pool);
   const rnd = mulberry32(778001);
   const rstr = (max) => Array.from({ length: 1 + Math.floor(rnd() * max) }, () => ALPHA[Math.floor(rnd() * ALPHA.length)]).join('');
@@ -200,7 +201,7 @@ test('0038: modo de búsqueda determinista por q y uso de índice (GRAMS/TRGM/SC
     for (const [q, m] of modes) {
       if (m === 'FIELDS') continue;
       const params = [lib.userId, lib.generationId, 'ACTIVE'];
-      const where = queries.filterSql({ q, includeMode: 'any', includeTags: [], excludeTags: [] }, params, m);
+      const where = listSql.filterSql({ q, includeMode: 'any', includeTags: [], excludeTags: [] }, params, m);
       const plan = (await c.query(`EXPLAIN SELECT b.beat_id FROM catalog_beats b WHERE b.user_id = $1 AND b.generation_id = $2 AND b.state = $3${where}`, params)).rows.map((r) => r['QUERY PLAN']).join('\n');
       const usesGrams = plan.includes('catalog_beats_search_grams_idx'); const usesTrgm = plan.includes('catalog_beats_search_trgm_idx');
       if (m === 'GRAMS') assert.ok(usesGrams && !usesTrgm, `${JSON.stringify(q)} GRAMS debe usar solo el GIN de gramas\n${plan}`);
@@ -272,7 +273,7 @@ test('0039: planSearch elige GIN (poco frecuente) o recorrido (frecuente) sin ca
   const beats = Array.from({ length: 150 }, (_, i) => ({ id: `p${String(i).padStart(3, '0')}`, name: i % 7 === 0 ? 'qz' + rstr(4) : rstr(7), bpm: String(60 + (i % 50)), key: 'Cm', rating: i % 6, tags: [rstr(4)] }));
   await seedBeats(pool, lib, beats);
   const c = await pool.connect();
-  const planOf = async (s, state = 'ACTIVE') => { try { await c.query('BEGIN READ ONLY'); return await queries.planSearch(c, lib.userId, lib.generationId, state, s); } finally { await c.query('ROLLBACK'); } };
+  const planOf = async (s, state = 'ACTIVE') => { try { await c.query('BEGIN READ ONLY'); return await listSql.planSearch(c, lib.userId, lib.generationId, state, s); } finally { await c.query('ROLLBACK'); } };
   try {
     assert.equal((await planOf('qz')).mode, 'GRAMS'); assert.equal((await planOf('qz')).n, beats.filter((b) => b.name.startsWith('qz')).length);
     assert.equal((await planOf('zzzz')).mode, 'TRGM'); assert.equal((await planOf('---')).mode, 'SCAN');
@@ -280,11 +281,11 @@ test('0039: planSearch elige GIN (poco frecuente) o recorrido (frecuente) sin ca
     // contador manipulado por encima del umbral: el camino cambia, el resultado NO
     const run = async (s, extra = {}) => { const r = await q.listBeats({ userId: lib.userId, query: { q: s, includeTotal: 'true', limit: '240', ...extra } }); return [r.totalMatched, r.items.map((x) => x.id)]; };
     const before = await run('qz'); const keyArgs = [lib.userId, lib.generationId];
-    await pool.query("UPDATE catalog_search_gram_counts SET beat_count = beat_count + $3 WHERE user_id = $1 AND generation_id = $2 AND state = 'ACTIVE' AND gram = 'qz'", [...keyArgs, queries.GRAM_GIN_MAX]);
+    await pool.query("UPDATE catalog_search_gram_counts SET beat_count = beat_count + $3 WHERE user_id = $1 AND generation_id = $2 AND state = 'ACTIVE' AND gram = 'qz'", [...keyArgs, listSql.GRAM_GIN_MAX]);
     assert.equal((await planOf('qz')).mode, 'SCAN');
     const viaScan = (await q.listBeats({ userId: lib.userId, query: { q: 'qz', limit: '240' } })).items.map((x) => x.id);
     assert.deepEqual(viaScan, before[1], 'camino SCAN == camino GIN');
-    await pool.query("UPDATE catalog_search_gram_counts SET beat_count = beat_count - $3 WHERE user_id = $1 AND generation_id = $2 AND state = 'ACTIVE' AND gram = 'qz'", [...keyArgs, queries.GRAM_GIN_MAX]);
+    await pool.query("UPDATE catalog_search_gram_counts SET beat_count = beat_count - $3 WHERE user_id = $1 AND generation_id = $2 AND state = 'ACTIVE' AND gram = 'qz'", [...keyArgs, listSql.GRAM_GIN_MAX]);
     // COUNT: contador exacto == COUNT real por el predicado antiguo
     for (const s of ['qz', 'a', 'é', '%', '_', 'm', 'mi', 'x_']) {
       const withCounter = (await run(s))[0];

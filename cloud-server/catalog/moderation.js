@@ -16,7 +16,7 @@ const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { sharedTx } = require('./library-tx');
 const { decideAccess } = require('./doors');
 const { requireUserId } = require('./contract');
-const { FOLDER_ID_RE } = require('./queries');
+const { FOLDER_ID_RE } = require('./list-request');
 const { statusForUser } = require('../email-verification-authority');
 
 const LIMITS = Object.freeze({ REPORTS_PER_DAY: 10, APPEAL_DAYS: 30, DETAILS_MAX: 2000, STATEMENT_MAX: 2000, NOTE_MAX: 1000, EVIDENCE_MAX: 5, EVIDENCE_NOTE_MAX: 200, URL_MAX: 2048, LIST_MAX: 200 });

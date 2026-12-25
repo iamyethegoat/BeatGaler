@@ -13,7 +13,7 @@
 
 const crypto = require('crypto');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
-const { FOLDER_ID_RE } = require('./queries');
+const { FOLDER_ID_RE } = require('./list-request');
 const { FORBIDDEN_TEXT } = require('./metadata-rules');
 const { mutateOnce } = require('./requests');
 const { insertDoorInTx } = require('./door-store');
