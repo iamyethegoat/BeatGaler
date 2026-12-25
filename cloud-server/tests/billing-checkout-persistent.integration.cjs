@@ -12,7 +12,7 @@ const {
   createPersistentCheckoutService,
 } = require('../billing-checkout-persistent');
 
-const { POLAR_SDK_ENTRY, PolarSandboxAdapterError } = require('../billing-polar-sandbox');
+const { POLAR_SDK_ENTRY, PolarAdapterError } = require('../billing-polar');
 const { createBetaLink, redeemBetaLink } = require('../beta-testers');
 
 const ADMIN_URL = process.env.BILLING_CHECKOUT_TEST_ADMIN_URL || '';
@@ -575,7 +575,7 @@ test('persistent checkout is cross-process idempotent and fail-closed in Postgre
     // Polar's own answers, as the pinned SDK and the adapter give them.
     const sdk = require('@polar-sh/sdk');
     const { errors } = require(POLAR_SDK_ENTRY);
-    const adapterError = cause => new PolarSandboxAdapterError('Polar sandbox request failed.', 'POLAR_SANDBOX_CHECKOUT_CREATE_FAILED', cause);
+    const adapterError = cause => new PolarAdapterError('Polar request failed.', 'POLAR_SANDBOX_CHECKOUT_CREATE_FAILED', cause);
     const validation = field => new errors.HTTPValidationError(422, { detail: [{ loc: ['body', field], msg: 'invalid', type: 'value_error' }] });
 
     await t.test('a refusal from Polar creates nothing and blocks nobody; an outage stays AMBIGUOUS', async () => {

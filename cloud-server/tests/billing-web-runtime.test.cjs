@@ -26,7 +26,7 @@ function yearlyEnv() {
 }
 
 // `yearly`: the yearly prices Polar has now, by offer (a missing one cannot be read). The real adapter's price cache is
-// tested in billing-polar-sandbox.test.cjs.
+// tested in billing-polar.test.cjs.
 function fakeAdapter({ catalog }, { mismatch = null, calls = [], yearly = {} } = {}) {
   const read = new Map();
   return {

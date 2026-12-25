@@ -2,7 +2,7 @@
 
 // Task 11 only. Never imported by the server or the normal commercial catalog.
 const { createCommercialCatalog } = require('../billing-commercial-catalog');
-const { validateProviderProductForOffer, createPinnedSandboxClient, POLAR_SDK_ENTRY } = require('../billing-polar-sandbox');
+const { validateProviderProductForOffer, createPinnedSandboxClient, POLAR_SDK_ENTRY } = require('../billing-polar');
 const { createPolarSandboxLifecycleAdapter } = require('../billing-polar-lifecycle-adapter');
 const MODE = 'daily_natural_sandbox';
 const ENTRY = 'e2e_daily_paid_entry_v1';

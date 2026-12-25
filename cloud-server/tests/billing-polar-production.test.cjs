@@ -7,7 +7,7 @@ const {
   createProductionCommercialCatalog,
   createPolarProductionAdapter,
   createPinnedPolarClient,
-} = require('../billing-polar-sandbox');
+} = require('../billing-polar');
 const { createPolarProductionLifecycleAdapter } = require('../billing-polar-lifecycle-adapter');
 const { createWebBillingRuntime } = require('../billing-web-runtime');
 

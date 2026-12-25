@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const {
   ENV,
   createPolarSandboxAdapter,
-} = require('../billing-polar-sandbox');
+} = require('../billing-polar');
 
 const REQUIRED_SMOKE_ENV = Object.freeze({
   userId: 'POLAR_SANDBOX_SMOKE_USER_ID',

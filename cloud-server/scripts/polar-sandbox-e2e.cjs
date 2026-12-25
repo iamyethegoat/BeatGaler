@@ -12,7 +12,7 @@ const { stdin: input, stdout: output } = require('node:process');
 const { Client, Pool } = require('pg');
 
 const { listMigrations, applyMigrations } = require('../postgres-migrations');
-const { readPolarSandboxConfig } = require('../billing-polar-sandbox');
+const { readPolarSandboxConfig } = require('../billing-polar');
 const { createPolarSandboxLifecycleAdapter } = require('../billing-polar-lifecycle-adapter');
 const { createPostgresPool } = require('../postgres-runtime-config');
 const { createPersistentCheckoutService } = require('../billing-checkout-persistent');

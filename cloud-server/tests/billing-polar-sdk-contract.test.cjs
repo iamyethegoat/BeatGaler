@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { POLAR_API_VERSION, POLAR_SDK_ENTRY, POLAR_SDK_VERSION } = require('../billing-polar-sandbox');
+const { POLAR_API_VERSION, POLAR_SDK_ENTRY, POLAR_SDK_VERSION } = require('../billing-polar');
 
 function signWebhook({ body, signingKey, webhookId, timestamp }) {
   const signedContent = `${webhookId}.${timestamp}.${body}`;

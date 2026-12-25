@@ -5,7 +5,7 @@ on:
     paths:
       - 'cloud-server/billing-checkout-persistent.js'
       - 'cloud-server/billing-commercial-catalog.js'
-      - 'cloud-server/billing-polar-sandbox.js'
+      - 'cloud-server/billing-polar.js'
       - 'cloud-server/migrations/**'
       - 'cloud-server/postgres-migrations.js'
       - 'cloud-server/tests/billing-checkout-persistent.integration.cjs'

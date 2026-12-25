@@ -13,7 +13,7 @@ const BILLING_INTERVALS = Object.freeze(['month', 'year']);
 
 // Monthly offers carry their amount here and Polar's price must equal it. Yearly offers (`priceFromProvider`) take their
 // amount from their Polar product's one active USD price, so the owner changes it in Polar alone (a discount today, another
-// price tomorrow). They are on sale where their Polar product is configured (billing-polar-sandbox.js).
+// price tomorrow). They are on sale where their Polar product is configured (billing-polar.js).
 const OFFER_DEFINITIONS = Object.freeze({
   paid_entry_monthly_v1: Object.freeze({
     id: 'paid_entry_monthly_v1',

@@ -7,7 +7,7 @@ on:
       - 'cloud-server/billing-safe-log.js'
       - 'cloud-server/billing-lifecycle.js'
       - 'cloud-server/billing-polar-lifecycle-adapter.js'
-      - 'cloud-server/billing-polar-sandbox.js'
+      - 'cloud-server/billing-polar.js'
       - 'cloud-server/billing-access-resolver.js'
       - 'cloud-server/billing-commercial-catalog.js'
       - 'cloud-server/migrations/**'
