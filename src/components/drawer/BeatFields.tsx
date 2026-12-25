@@ -65,13 +65,14 @@ function CopySource({ copy }: { copy: NonNullable<Beat["copy"]> }) {
   </div>;
 }
 
-export function ReadFields({ data }: { data: Beat }) {
+/** `copy` comes from the beat as it was given, not from `data`: the detail that says who the author is arrives with the window open. */
+export function ReadFields({ data, copy }: { data: Beat; copy: Beat["copy"] }) {
   const tagColors = useTagColors();
   return <>
     <h2 id="bgo-beat-title">{data.name}</h2>
     <Stars value={data.rating} />
-    {data.copy && <CopySource copy={data.copy} />}
-    {data.copy && <PurchasedLicense beatId={data.id} />}
+    {copy && <CopySource copy={copy} />}
+    {copy && <PurchasedLicense beatId={data.id} />}
     <div className="bgo-facts"><div><small>BPM</small><b>{data.bpm || "—"}</b></div><div><small>Key</small><b>{data.key || "—"}</b></div></div>
     <div className="bgo-chips">
       {data.tags.length ? data.tags.map((tag) => <Chip key={tag} color={tagColors[normalizeTag(tag)]}>{tag.toLowerCase()}</Chip>) : <small>No tags</small>}

@@ -121,7 +121,7 @@ function BeatObject({
               </p>}
               {isEdit
                 ? <EditFields edit={edit} tagSuggestions={tagSuggestions} price={editLayout ? owned && !copy && !sale : undefined} />
-                : <ReadFields data={data} />}
+                : <ReadFields data={data} copy={beat.copy} />}
               {notice}
               {reviewInfo
                 ? <ReviewFiles beatId={beat.id} fixed={!isEdit || copy} disabled={saving} onError={edit.setError} />

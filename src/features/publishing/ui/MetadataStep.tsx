@@ -4,7 +4,7 @@ import { Menu } from "./publisherParts";
 import { TagEditor, TokenEditor } from "./PublisherV3Controls";
 import type { PublishPlan } from "./usePublishPlan";
 
-export type VariableExamples = Parameters<typeof TokenEditor>[0]["examples"];
+type VariableExamples = Parameters<typeof TokenEditor>[0]["examples"];
 const EMPTY = "Empty preset";
 
 export function MetadataStep({ plan, presets, examples, onSavePreset, onRenamePreset, onApplyToAll, onExpandDescription }: {
