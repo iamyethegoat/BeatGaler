@@ -73,6 +73,25 @@ describe("Web edit Drawer", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("Enter on a button presses that button instead of saving", async () => {
+    const onWebSave = vi.fn();
+    await openEdit(onWebSave);
+    await press("Enter", button("Remove")!);
+    expect(onWebSave).not.toHaveBeenCalled();
+  });
+
+  it("while the cover is being cropped, Enter does not save and Escape closes only the crop", async () => {
+    const onWebSave = vi.fn();
+    const { onClose } = await openEdit(onWebSave);
+    await act(async () => button("Crop")!.click());
+    expect(button("Apply crop")).toBeDefined();
+    await press("Enter");
+    expect(onWebSave).not.toHaveBeenCalled();
+    await press("Escape");
+    expect(button("Apply crop")).toBeUndefined();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("hands Save changes to whoever owns the save, waits for it, and only then closes", async () => {
     const source = beat();
     let finish!: () => void;

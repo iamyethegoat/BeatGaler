@@ -353,7 +353,7 @@ export default function Drawer({
       if (e.key !== "Enter") return;
       const target = e.target as HTMLElement;
       if (target?.closest("[data-prevent-enter-save='true']")) return;
-      if ((e.target as HTMLElement).tagName === "TEXTAREA") return;
+      if (target?.closest("textarea, button, a[href]")) return; // Enter is that button's or that link's
       e.preventDefault();
       void handleSave();
     };
