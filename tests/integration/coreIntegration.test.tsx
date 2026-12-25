@@ -2,62 +2,14 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Beat } from "../../src/types";
 import { FakeAudio } from "../helpers/fakeAudio";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-function makeBeat(id = "beat-1", name = "Purple Beat"): Beat {
-  return {
-    id,
-    name,
-    folder_path: `C:/beats/${name}`,
-    mp3_path: `C:/beats/${name}/${name}.mp3`,
-    wav_path: null,
-    playback_path: `C:/beats/${name}/${name}.mp3`,
-    bpm: "140",
-    key: "F#m",
-    needs_resolution: false,
-    tags: ["dark", "trap"],
-    rating: 4,
-    image_base64: null,
-    image_preview_base64: null,
-    image_crop: null,
-    has_wav: false,
-    has_stems: false,
-    has_samples: false,
-    samples_path: null,
-    has_flp: false,
-    has_als: false,
-    stems_path: null,
-    flp_path: null,
-    als_path: null,
-    other_files: [],
-    color: "#111111",
-    color2: "#222222",
-    has_loop: false,
-    loop_path: null,
-    cloud_status: "SYNCED",
-    telegram_file_id: null,
-    telegram_message_id: null,
-    offline_available: false,
-  };
-}
 
 type AudioHook = ReturnType<(typeof import("../../src/hooks/useAudio"))["useAudio"]>;
 
 async function mountAudioHook() {
   vi.resetModules();
-  vi.doMock("../../src/platform", () => ({
-    platform: {
-      media: {
-        resolveUrl: (path: string) => `asset://${path.replace(/\\/g, "/")}`,
-        preparePlayback: async (beat: Beat) => ({ url: beat.playback_path, completed: Promise.resolve() }),
-        releasePlayback: () => undefined,
-      },
-    },
-  }));
-
   FakeAudio.instances = [];
   Object.defineProperty(globalThis, "Audio", { configurable: true, value: FakeAudio });
   const { useAudio } = await import("../../src/hooks/useAudio");
@@ -94,7 +46,7 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-describe("useAudio ↔ platform integration", () => {
+describe("useAudio", () => {
   it("updates progress and seeks when MSE changes duration from NaN/Infinity to finite", async () => {
     const mounted = await mountAudioHook();
     audioRoot = mounted.root;
@@ -128,34 +80,14 @@ describe("useAudio ↔ platform integration", () => {
     expect(mounted.hook.clock.get().progress).toBe(0.75);
   });
 
-  it("arms the shared audio element synchronously for delayed Safari cloud playback", async () => {
-    Object.defineProperty(URL, "createObjectURL", {
-      configurable: true,
-      value: vi.fn(() => "blob:beatgaler-silent-gesture"),
-    });
-    const mounted = await mountAudioHook();
-    audioRoot = mounted.root;
-
-    let armed = false;
-    await act(async () => {
-      armed = await mounted.hook.armPlaybackGesture();
-    });
-
-    expect(armed).toBe(true);
-    expect(mounted.audio.src).toBe("blob:beatgaler-silent-gesture");
-    expect(mounted.audio.play).toHaveBeenCalledTimes(1);
-    expect(mounted.audio.muted).toBe(false);
-    expect(mounted.audio.loop).toBe(false);
-  });
-
-  it("converts file paths and falls back to the next source after a browser audio error", async () => {
+  it("falls back to the next source after a browser audio error", async () => {
     const mounted = await mountAudioHook();
     audioRoot = mounted.root;
 
     await act(async () => {
-      mounted.hook.play("beat-1", ["C:\\beats\\master.wav", "C:\\beats\\master.mp3"]);
+      mounted.hook.play("beat-1", ["blob:master.wav", "blob:master.mp3"]);
     });
-    expect(mounted.audio.src).toBe("asset://C:/beats/master.wav");
+    expect(mounted.audio.src).toBe("blob:master.wav");
     expect(mounted.hook.state.playingId).toBe("beat-1");
 
     await act(async () => {
@@ -163,7 +95,7 @@ describe("useAudio ↔ platform integration", () => {
       await Promise.resolve();
     });
 
-    expect(mounted.audio.src).toBe("asset://C:/beats/master.mp3");
+    expect(mounted.audio.src).toBe("blob:master.mp3");
     expect(mounted.audio.play).toHaveBeenCalledTimes(2);
   });
 
@@ -172,12 +104,12 @@ describe("useAudio ↔ platform integration", () => {
     audioRoot = mounted.root;
 
     await act(async () => {
-      mounted.hook.play("beat-1", ["C:\\beats\\master.mp3"]);
+      mounted.hook.play("beat-1", ["blob:master.mp3"]);
     });
     expect(mounted.audio.paused).toBe(false);
 
     await act(async () => {
-      mounted.hook.play("beat-1", ["C:\\beats\\master.mp3"]);
+      mounted.hook.play("beat-1", ["blob:master.mp3"]);
     });
     expect(mounted.audio.paused).toBe(true);
     expect(mounted.hook.state.isPlaying).toBe(false);
@@ -188,7 +120,7 @@ describe("useAudio ↔ platform integration", () => {
     audioRoot = mounted.root;
 
     await act(async () => {
-      mounted.hook.play("beat-1", ["C:\\beats\\master.mp3"]);
+      mounted.hook.play("beat-1", ["blob:master.mp3"]);
     });
     expect(mounted.audio.src).not.toBe("");
 

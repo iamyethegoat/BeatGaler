@@ -510,7 +510,7 @@ async function mountCollaborator() {
   const onRestored = vi.fn();
   const renderHistory = ({ beat: b, dirty }: { beat: Beat; dirty: boolean }) => <BeatHistory beat={b} dirty={dirty} shared api={historyApi} media={{ acquireGranted, grantedFile }} viewerId="u-me" nameOf={async (id) => names[id] ?? null} onRestored={onRestored} />;
   const onClose = vi.fn();
-  mount(<Drawer beat={beat} mode="edit" owned={false} onClose={onClose} onReleaseAudio={() => {}} mutationAllowed onWebSave={edit.onWebSave} conflict={edit.conflict} expectedVersion={edit.expectedVersion} renderHistory={renderHistory} />);
+  mount(<Drawer beat={beat} mode="edit" owned={false} onClose={onClose} mutationAllowed onWebSave={edit.onWebSave} conflict={edit.conflict} expectedVersion={edit.expectedVersion} renderHistory={renderHistory} />);
   await flush();
   /** The owner saves first: Haze's name changes and its version moves on. */
   const ownerSaves = () => { const b = server.state.ownerBeats[0]; b.metadata.name = "Haze (owner)"; b.version++; };

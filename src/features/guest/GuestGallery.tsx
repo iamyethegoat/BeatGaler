@@ -221,11 +221,11 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
           void platform.importer.hearing(beat.id)?.then((heard) => show((now) => withHeard(now, heard)));
         }} />}
       {review && (
-        <Drawer beat={review} mode="edit" tagSuggestions={[...tagFrequency.keys()]} reviewInfo={{ current: 1, total: 1 }} closeAfterSave={false}
-          onClose={cancelReview} onSkipCurrent={cancelReview} onSkipAll={cancelReview} isReviewNameTaken={() => false} maxNameChars={BEAT_NAME_MAX} onWebSave={save} onReleaseAudio={noop} />
+        <Drawer beat={review} mode="edit" tagSuggestions={[...tagFrequency.keys()]} reviewInfo={{ current: 1, total: 1 }}
+          onClose={cancelReview} onSkipCurrent={cancelReview} onSkipAll={cancelReview} maxNameChars={BEAT_NAME_MAX} onWebSave={save} />
       )}
       {opened && drawer && (
-        <Drawer beat={opened} mode={drawer.mode} tagSuggestions={[...tagFrequency.keys()]} onClose={() => setDrawer(null)} maxNameChars={BEAT_NAME_MAX} onWebSave={save} onReleaseAudio={noop}
+        <Drawer beat={opened} mode={drawer.mode} tagSuggestions={[...tagFrequency.keys()]} onClose={() => setDrawer(null)} maxNameChars={BEAT_NAME_MAX} onWebSave={save}
           playing={audio.state.playingId === opened.id && audio.state.isPlaying} onPlay={play} onDownload={download} />
       )}
       {current && (

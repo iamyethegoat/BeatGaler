@@ -36,15 +36,15 @@ function catalogBeat(over: Partial<Beat> = {}): Beat {
 }
 type CatalogSave = (input: { original: Beat; updated: Beat; files: Partial<Record<"MASTER" | "WAV" | "PROJECT", File>>; artworkRemoved: boolean }) => Promise<void>;
 async function mountDrawer(beat: Beat, { catalogSave }: { catalogSave: CatalogSave }) {
-  const onSaved = vi.fn(); const onClose = vi.fn();
+  const onClose = vi.fn();
   const host = document.createElement("div"); document.body.appendChild(host); const root = createRoot(host);
   cleanup = async () => act(async () => root.unmount());
   // mismas props que pasa CatalogAppShell
-  await act(async () => { root.render(<Drawer beat={beat} mode="edit" onClose={onClose} onSaved={onSaved} onReleaseAudio={() => {}} mutationAllowed
+  await act(async () => { root.render(<Drawer beat={beat} mode="edit" onClose={onClose} mutationAllowed
     onWebSave={(request) => { if (request.kind === "edit") return catalogSave(request); }} />); });
   const button = (text: string) => Array.from(host.querySelectorAll("button")).filter((b) => b.textContent?.trim() === text);
   const save = async () => { await act(async () => { Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim().startsWith("Save changes"))!.click(); }); await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
-  return { host, onSaved, onClose, button, save };
+  return { host, onClose, button, save };
 }
 
 describe("§6.1-1 Drawer: reemplazo de MASTER / WAV / PROJECT", () => {
@@ -69,7 +69,7 @@ describe("§6.1-1 Drawer: reemplazo de MASTER / WAV / PROJECT", () => {
     const d = await mountDrawer(catalogBeat(), { catalogSave });
     await act(async () => { d.button("Add").find((b) => b.parentElement?.textContent?.startsWith("WAV"))!.click(); });
     await d.save();
-    expect(d.onClose).not.toHaveBeenCalled(); expect(d.onSaved).not.toHaveBeenCalled();
+    expect(d.onClose).not.toHaveBeenCalled();
     expect(d.host.textContent).toContain("Pending: hq.wav"); expect(d.host.textContent).toContain("La subida no se pudo confirmar");
   });
 });

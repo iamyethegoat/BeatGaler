@@ -28,5 +28,5 @@ if (view === "menu") {
     copy: { source: view === "deleted" ? null : { userId: "u-sol", handle: "sol.wav" } },
   } as Beat;
   const host = document.body.appendChild(document.createElement("div"));
-  createRoot(host).render(<Drawer beat={haze} mode="detail" onClose={noop} onReleaseAudio={noop} onPlay={noop} onDownload={noop} onPublish={noop} />);
+  createRoot(host).render(<Drawer beat={haze} mode="detail" onClose={noop} onPlay={noop} onDownload={noop} onPublish={noop} />);
 }

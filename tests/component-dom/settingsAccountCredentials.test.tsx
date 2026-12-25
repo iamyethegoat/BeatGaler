@@ -17,10 +17,8 @@ const csrf = "fake-current-csrf";
 const rotatedCsrf = "fake-rotated-csrf";
 const reauth = "fake-reauth-token";
 const props = {
-  currentFolder: null,
-  customCursorEnabled: true, onCustomCursorChanged() {}, telegramConnected: false,
-  networkOnline: true, telegramUsername: null, async onDisconnectTelegram() {},
-  onClose() {}, onFolderChanged() {},
+  networkOnline: true, async onLogOut() {},
+  onClose() {},
   trashSource: {
     async listBeats() { return []; },
     async restoreBeat() { throw new Error("Unexpected restore"); },

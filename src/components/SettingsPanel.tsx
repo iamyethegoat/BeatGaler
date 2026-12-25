@@ -4,15 +4,14 @@ import type { Beat } from "../types";
 import "../design-system/tokens.css";
 import "../design-system/system.css";
 import "./settings-panel.css";
-import { Button, GlassObject, Icon, List, Overlay, Row, Segmented, Switch } from "../design-system/components";
+import { Button, GlassObject, Icon, List, Overlay, Row, Segmented } from "../design-system/components";
 import { PushPage } from "../design-system/PushPage";
 import { usePhone } from "../lib/phone";
 import { ProfileLook } from "../features/looks/ProfileLook";
 import { socialView } from "../features/social/socialView";
 import { canUpgrade } from "../features/billing/billingPresentation";
 import type { IconName } from "../design-system/components";
-import { platform } from "../platform";
-import type { PlatformTrashItem as TrashItem } from "../platform/contracts";
+import type { CatalogTrashSource, TrashItem } from "../features/library/catalog/catalogTrashSource";
 import type { CatalogLocalCaches } from "../features/library/catalog/catalogLocalCaches";
 import type { PlansEntry } from "../features/billing/checkout";
 import PlansView from "../features/billing/PlansView";
@@ -23,21 +22,12 @@ import { AccountPane, ProfileButton, useAccountSettings, type SettingsProfile } 
 import { FormStatus, Pane } from "./settingsParts";
 
 interface Props {
-  currentFolder: string | null;
-  customCursorEnabled: boolean;
-  onCustomCursorChanged: (enabled: boolean) => void;
-  telegramConnected: boolean;
   networkOnline: boolean;
-  telegramUsername: string | null;
-  onDisconnectTelegram: () => Promise<void>;
+  onLogOut: () => Promise<void>;
   onClose: () => void;
-  onFolderChanged: (folder: string) => void;
   onBeatRestored?: (beat: Beat) => void;
-  /** Papelera propia de la composición (catálogo PostgreSQL). Sin ella se usa `platform.trash` (flujo anterior). */
-  /** Oculta el ajuste «Custom cursor» (la Gallery PostgreSQL usa el cursor normal del navegador). */
-  hideCustomCursor?: boolean;
-  trashSource?: { listBeats(): Promise<import("../platform/contracts").PlatformTrashItem[]>; restoreBeat(id: string): Promise<Beat>; purgeBeats(): Promise<number> };
-  /** Catálogo PostgreSQL (E80): copias locales de este dispositivo (metadatos de arranque, inicios de audio, portadas); Settings las vacía todas a la vez. */
+  trashSource: CatalogTrashSource;
+  /** Copias locales de este dispositivo (metadatos de arranque, inicios de audio, portadas); Settings las vacía todas a la vez. */
   localCaches?: CatalogLocalCaches;
   /** Plan de la cuenta y catálogo de planes: una sola copia, la de quien abre Settings. */
   plans: Plans;
@@ -69,14 +59,13 @@ function deletedWhen(trashedAt: number): string {
 }
 
 export default function SettingsPanel(props: Props) {
-  const { customCursorEnabled, onCustomCursorChanged, onDisconnectTelegram, onClose, onBeatRestored, plans } = props;
+  const { onClose, onBeatRestored, plans, trashSource } = props;
   const plansEntry = props.plansEntry ?? SETTINGS_PLANS_ENTRY;
   const phone = usePhone();
   // Computer: the open place. Phone: the page pushed over the profile (null = the profile itself).
   const [active, setActive] = useState<Section | null>(props.plansEntry ? "plan" : props.selling?.first ? "selling" : phone ? null : "account");
   const [theme, setTheme] = useAppTheme();
   const account = useAccountSettings();
-  const [preferenceBusy, setPreferenceBusy] = useState(false);
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
   const [loadingTrash, setLoadingTrash] = useState(true);
   const [restoringIds, setRestoringIds] = useState<Set<string>>(() => new Set());
@@ -90,17 +79,10 @@ export default function SettingsPanel(props: Props) {
     void plans.refreshCurrent();
     void plans.refreshCatalog();
     void plans.refreshPortal();
-    (props.trashSource ?? platform.trash).listBeats().then(items => { if (mounted) setTrashItems(items); })
+    trashSource.listBeats().then(items => { if (mounted) setTrashItems(items); })
       .catch(console.error).finally(() => { if (mounted) setLoadingTrash(false); });
     return () => { mounted = false; };
   }, []);
-
-  const toggleCursor = async () => {
-    if (preferenceBusy) return;
-    const next = !customCursorEnabled; setPreferenceBusy(true);
-    try { await platform.preferences.setCustomCursor(next); onCustomCursorChanged(next); }
-    finally { setPreferenceBusy(false); }
-  };
 
   // Copias locales del catálogo: limpiar solo libera espacio en este dispositivo (nunca toca PostgreSQL ni Telegram).
   const clearCache = async () => {
@@ -114,7 +96,7 @@ export default function SettingsPanel(props: Props) {
     if (restoringIds.has(item.id)) return;
     setRestoringIds(current => new Set(current).add(item.id));
     setTrashError(null);
-    void (props.trashSource ?? platform.trash).restoreBeat(item.id)
+    void trashSource.restoreBeat(item.id)
       .then(beat => {
         setTrashItems(items => items.filter(x => x.id !== item.id));
         onBeatRestored?.(beat);
@@ -133,33 +115,28 @@ export default function SettingsPanel(props: Props) {
     }
     if (!trashItems.length) return;
     const requested = trashItems.length;
-    const cloudPurge = trashItems.some(item => item.is_cloud);
-
-    // Cloud Trash remains visible until the server verifies every asset delete.
-    if (!cloudPurge) setTrashItems([]);
+    // The Trash stays on screen until the server says the beats are gone.
     setPurging(true);
     setTrashError(null);
     setTrashMessage(`Deleting ${requested} beat${requested === 1 ? "" : "s"} in background…`);
 
     void (async () => {
       try {
-        const purged = await (props.trashSource ?? platform.trash).purgeBeats();
-        const remaining = await (props.trashSource ?? platform.trash).listBeats();
+        const purged = await trashSource.purgeBeats();
+        const remaining = await trashSource.listBeats();
         setTrashItems(remaining);
         if (remaining.length > 0) {
           setTrashError(`${remaining.length} item(s) remain in Trash. The deletion can be retried.`);
           setTrashMessage(null);
         } else {
-          setTrashMessage(`${purged || requested} beat${(purged || requested) === 1 ? "" : "s"} ${cloudPurge ? "permanently deleted" : "queued for permanent deletion"}.`);
+          setTrashMessage(`${purged || requested} beat${(purged || requested) === 1 ? "" : "s"} permanently deleted.`);
           window.setTimeout(() => setTrashMessage(null), 3500);
           props.onTrashEmptied?.();
         }
       } catch (e: any) {
-        // If the request never reached/committed at the backend, restore the real
-        // local Trash instead of pretending deletion succeeded.
         setTrashError(String(e?.message || e));
         setTrashMessage(null);
-        try { setTrashItems(await (props.trashSource ?? platform.trash).listBeats()); } catch {}
+        try { setTrashItems(await trashSource.listBeats()); } catch {}
       } finally {
         setPurging(false);
       }
@@ -178,15 +155,13 @@ export default function SettingsPanel(props: Props) {
     {plansEntry.source === "beat_limit" && <FormStatus error={trashError} />}
   </div>} />;
 
-  const logOut = () => void onDisconnectTelegram();
+  const logOut = () => void props.onLogOut();
   // Phone: the profile's link and «Log out» are on the profile page itself.
   const accountPane = <AccountPane model={account} plans={plans} onViewPlans={() => setActive("plan")} {...(phone ? null : { profile: props.profile, onLogOut: logOut })} />;
 
   const preferencesPane = <Pane title={phone ? "Appearance & cache" : "Preferences"}>
     <List>
       <Row hover={false} title="Appearance" end={<Segmented size={36} label="Appearance" options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} value={theme} onChange={setTheme} />} />
-      {!props.hideCustomCursor && <Row hover={false} title="Custom cursor"
-        end={<Switch label="Custom cursor" checked={customCursorEnabled} onChange={() => void toggleCursor()} />} />}
       {props.localCaches && <Row hover={false} title="Cache"
         note={cache === "cleared" ? <span role="status">Cleared. Your beats are not deleted.</span> : undefined}
         end={<Button size={36} disabled={cache === "clearing"} onClick={() => void clearCache()}>Clear cache</Button>} />}

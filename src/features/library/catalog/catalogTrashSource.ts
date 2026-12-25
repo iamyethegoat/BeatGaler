@@ -1,13 +1,12 @@
-// Papelera NATIVA del catálogo para el panel de Ajustes → Trash. Sin esto el panel usaba `platform.trash` (transporte web LEGACY del INDEX):
-// no listaba la papelera PostgreSQL y «Empty trash» llamaba a la ruta legacy. Aquí: listar = beats en estado TRASH; restaurar = restoreBeats con
-// la versión esperada; vaciar = purga durable (operación del servidor, con sondeo acotado).
+// La papelera de Ajustes → Trash: listar = beats en estado TRASH; restaurar = restoreBeats con la versión esperada; vaciar = purga durable
+// (operación del servidor, con sondeo acotado).
 import type { Beat } from "../../../types";
-import type { PlatformTrashItem } from "../../../platform/contracts";
 import { DEFAULT_FILTERS, type CatalogApi, type CatalogBeatDto } from "./catalogApi";
 import { beatFromCatalogDetail, type CatalogMutations } from "./catalogMutations";
 import { sleep as wait } from "../../../lib/async";
 
-export interface CatalogTrashSource { listBeats(): Promise<PlatformTrashItem[]>; restoreBeat(id: string): Promise<Beat>; purgeBeats(): Promise<number> }
+export interface TrashItem { id: string; beat_name: string; trashed_at: number }
+export interface CatalogTrashSource { listBeats(): Promise<TrashItem[]>; restoreBeat(id: string): Promise<Beat>; purgeBeats(): Promise<number> }
 
 export function createCatalogTrashSource({ api, mutations, sleep = wait, pollMs = 800, pollMax = 25 }: {
   api: Pick<CatalogApi, "listBeats">; mutations: Pick<CatalogMutations, "restoreBeats" | "purgeTrash" | "purgeState">; sleep?: (ms: number) => Promise<void>; pollMs?: number; pollMax?: number;
@@ -25,7 +24,7 @@ export function createCatalogTrashSource({ api, mutations, sleep = wait, pollMs 
   return {
     async listBeats() {
       const items = await list(); known.clear(); for (const d of items) known.set(d.id, d);
-      return items.map((d) => ({ id: d.id, beat_name: d.name, trashed_at: Date.parse((d as { trash?: { trashedAt?: string } }).trash?.trashedAt ?? "") || Date.now(), is_cloud: true }));
+      return items.map((d) => ({ id: d.id, beat_name: d.name, trashed_at: Date.parse((d as { trash?: { trashedAt?: string } }).trash?.trashedAt ?? "") || Date.now() }));
     },
     async restoreBeat(id) {
       const dto = known.get(id); if (!dto) throw new Error("This beat is no longer in the trash; reload the list.");

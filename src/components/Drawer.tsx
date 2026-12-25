@@ -44,26 +44,17 @@ interface Props {
   mode: "detail" | "edit";
   tagSuggestions?: string[];
   onClose: () => void;
-  onSaved?: (updated: Beat, onProgress?: SaveProgress) => Promise<void> | void;
-  onReleaseAudio: () => void;
   selectedBeats?: Beat[];
   /** Tamaño de la selección global (puede superar a los beats residentes de selectedBeats). */
   selectedCount?: number;
-  onBulkSaved?: (updates: Partial<Beat>, options?: { tagsMode?: "add" | "replace" | "remove" }) => void;
+  /** The review of an import: whoever opened it closes it once the beat is on its way (every other save closes this window). */
   reviewInfo?: { current: number; total: number | null };
-  closeAfterSave?: boolean;
   onSkipCurrent?: () => void;
   onSkipAll?: () => void;
-  onSaveAll?: (currentUpdated: Beat) => Promise<void> | void;
-  isReviewNameTaken?: (name: string, beatId: string) => boolean;
   mutationAllowed?: boolean;
   /** Límite de caracteres Unicode del nombre (catálogo PostgreSQL: 50). Nunca se recorta: se rechaza el guardado. */
   maxNameChars?: number;
-  onCloudMutationCommit?: (
-    updated: Beat,
-    options: { syncMetadata: boolean; reason: string },
-  ) => Promise<void>;
-  onWebSave?: WebDrawerSave;
+  onWebSave: WebDrawerSave;
   bulkVisibility?: boolean;
   /** Detail mode (a saved copy): the object's own actions. Each one is switched off while its handler is not given. */
   playing?: boolean;
@@ -113,7 +104,10 @@ function StarsInput({ value, onChange }: { value: number; onChange: (value: numb
   );
 }
 
-export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClose, onSaved, selectedBeats, selectedCount, onBulkSaved, reviewInfo, closeAfterSave = true, onSkipCurrent, onSkipAll, onSaveAll, isReviewNameTaken, mutationAllowed = true, onCloudMutationCommit, onWebSave, bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, expectedVersion, conflict, renderHistory, renderSale, owned = true }: Props) {
+export default function Drawer({
+  beat, notice, mode, tagSuggestions = [], onClose, selectedBeats, selectedCount, reviewInfo, onSkipCurrent, onSkipAll, mutationAllowed = true, onWebSave,
+  bulkVisibility, maxNameChars, playing = false, onPlay, onDownload, expectedVersion, conflict, renderHistory, renderSale, owned = true,
+}: Props) {
   const [data, setData] = useState<Beat>({ ...beat });
   const [tagText, setTagText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -123,7 +117,6 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     return Object.fromEntries(Object.entries(slots).map(([kind, file]) => [kind, file?.name]));
   });
   const [error, setError] = useState<string | null>(null);
-  const [duplicateNameError, setDuplicateNameError] = useState(false);
   const [bulkTagsMode, setBulkTagsMode] = useState<TagsMode>("add");
   const [bulkPrivacy, setBulkPrivacy] = useState<BeatPrivacy | "KEEP">("KEEP");
   const [bulkRating, setBulkRating] = useState<number | null>(null); // null: keep each beat's own rating
@@ -189,7 +182,6 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     setData({ ...beat });
     setTagText("");
     setPendingWebEdit({});
-    setDuplicateNameError(false);
   }, [beat, isBulk]);
 
   const handleReviewSlotPick = useCallback(async (kind: PlatformImportSlotKind) => {
@@ -215,12 +207,11 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
 
   // One beat's edit: what was opened (or read again after a conflict) → what Edit holds, with the files waiting on this device.
   const submitEdit = useCallback(async (from: Beat, updated: Beat, version: string | undefined) => {
-    await onWebSave!({ kind: "edit", original: from, updated, files: pendingWebEdit, artworkRemoved: Boolean(from.image_base64) && !updated.image_base64, onProgress: setSaveProgress,
+    await onWebSave({ kind: "edit", original: from, updated, files: pendingWebEdit, artworkRemoved: Boolean(from.image_base64) && !updated.image_base64, onProgress: setSaveProgress,
       ...(version !== undefined && { expectedVersion: version }) });
     setPendingWebEdit({});
-    await onSaved?.(updated);
-    if (closeAfterSave) onClose();
-  }, [onWebSave, pendingWebEdit, onSaved, closeAfterSave, onClose]);
+    onClose();
+  }, [onWebSave, pendingWebEdit, onClose]);
 
   /** Conflict B: someone else saved first. Edit keeps everything; the window asks what to do and names who saved, once it's known. */
   const openClash = useCallback((cause: unknown, updated: Beat): boolean => {
@@ -249,7 +240,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
 
   // «Save mine»: read the beat as it is now and send my changes on top of it, matching its version. Asked once; never retried by itself.
   const saveMine = async () => {
-    if (!conflict || !clash || !onWebSave) return;
+    if (!conflict || !clash) return;
     setClash({ ...clash, busy: true });
     setSaving(true);
     setError(null);
@@ -266,7 +257,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     }
   };
 
-  const handleSave = useCallback(async (reviewAction: "next" | "all" = "next") => {
+  const handleSave = useCallback(async () => {
     if (!mutationAllowed) {
       setError("Connect to the internet before saving changes. Offline mode is read-only.");
       return;
@@ -284,7 +275,6 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     const cleanedTags = cleanTags(tags);
 
     if (isBulk) {
-      if (!onWebSave && !onBulkSaved) return;
       const tagsInput = Array.from(new Set(cleanedTags.tags.map(t => t.trim().toLowerCase()).filter(Boolean)));
       // "Replace" with no tags written leaves the selected beats without tags: it is asked first.
       const clearsTags = bulkTagsMode === "replace" && tagsInput.length === 0;
@@ -301,8 +291,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
       setSaving(true);
       setError(null);
       try {
-        if (onWebSave) await onWebSave({ kind: "bulk", updates, options });
-        else onBulkSaved?.(updates, options);
+        await onWebSave({ kind: "bulk", updates, options });
         onClose();
       } catch (e: any) {
         setError(String(e));
@@ -315,11 +304,6 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     const requestedName = data.name.trim();
     if (maxNameChars !== undefined && Array.from(requestedName).length > maxNameChars) {
       setError(`Maximum ${maxNameChars} characters in the name (this one has ${Array.from(requestedName).length}).`);
-      return;
-    }
-    if (reviewInfo && isReviewNameTaken?.(requestedName, beat.id)) {
-      setDuplicateNameError(true);
-      setError(`A beat named "${requestedName}" already exists. Change the name to continue.`);
       return;
     }
 
@@ -345,54 +329,18 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
     setSaveProgress(null);
     setError(null);
     try {
-      if (reviewInfo) {
-        const updated = { ...validatedData, cloud_status: "PENDING_UPLOAD" };
-        if (reviewAction === "all" && onSaveAll) await onSaveAll(updated);
-        else {
-          if (onWebSave) await onWebSave({ kind: "review", updated, onProgress: setSaveProgress });
-          else await onSaved?.(updated, setSaveProgress);
-          if (closeAfterSave) onClose();
-        }
-        return;
-      }
-      if (onWebSave && !reviewInfo) {
+      if (reviewInfo) await onWebSave({ kind: "review", updated: { ...validatedData, cloud_status: "PENDING_UPLOAD" }, onProgress: setSaveProgress });
+      else {
         try { await submitEdit(original, validatedData, baseVersion); }
         catch (cause) { if (!openClash(cause, validatedData)) throw cause; }
-        return;
       }
-      if (!reviewInfo && !onCloudMutationCommit) {
-        const committed = await platform.editor.commit(
-          beat,
-          validatedData,
-          pendingWebEdit,
-          progress => setSaveProgress(progress),
-        );
-        setPendingWebEdit({});
-        await onSaved?.(committed);
-        if (closeAfterSave) onClose();
-        return;
-      }
-
-      const finalUpdated = { ...validatedData, playback_path: validatedData.mp3_path || validatedData.playback_path, other_files: [] };
-      const metadataChanged =
-        finalUpdated.name !== beat.name ||
-        finalUpdated.bpm !== beat.bpm ||
-        finalUpdated.key !== beat.key ||
-        finalUpdated.rating !== beat.rating ||
-        finalUpdated.image_base64 !== beat.image_base64 ||
-        JSON.stringify(finalUpdated.tags) !== JSON.stringify(beat.tags);
-      if (metadataChanged && finalUpdated.telegram_file_id && onCloudMutationCommit) {
-        await onCloudMutationCommit(finalUpdated, { syncMetadata: true, reason: "drawer-metadata-save" });
-      }
-      await onSaved?.(finalUpdated);
-      if (closeAfterSave) onClose();
     } catch (e: any) {
       setError(String(e));
     } finally {
       setSaving(false);
       setSaveProgress(null);
     }
-  }, [beat, original, baseVersion, data, tagText, pendingWebEdit, isBulk, bulkCount, bulkTagsMode, bulkRating, bulkPrivacyChange, onBulkSaved, onSaved, onClose, closeAfterSave, reviewInfo, onSaveAll, isReviewNameTaken, mutationAllowed, maxNameChars, onCloudMutationCommit, onWebSave, submitEdit, openClash]);
+  }, [original, baseVersion, data, tagText, isBulk, bulkCount, bulkTagsMode, bulkRating, bulkPrivacyChange, onClose, reviewInfo, mutationAllowed, maxNameChars, onWebSave, submitEdit, openClash]);
 
   useEffect(() => {
     if (!isEdit && !isBulk) return;
@@ -402,7 +350,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
       if (target?.closest("[data-prevent-enter-save='true']")) return;
       if ((e.target as HTMLElement).tagName === "TEXTAREA") return;
       e.preventDefault();
-      void handleSave("next");
+      void handleSave();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
@@ -441,7 +389,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
   const footer = getReviewFooterState({
     mutationAllowed, saving, isBulk, bulkFieldCount: (tagsCount > 0 || bulkTagsMode === "replace" ? 1 : 0) + (bulkRating !== null ? 1 : 0) + (bulkPrivacyChange ? 1 : 0),
     bpmValid: bpmValidation.valid, keyValid: keyValidation.valid,
-    reviewCurrent: reviewInfo?.current, reviewTotal: reviewInfo?.total, hasOnSaveAll: !!onSaveAll,
+    reviewCurrent: reviewInfo?.current, reviewTotal: reviewInfo?.total,
     pendingFileCount: Object.keys(pendingWebEdit).length,
   });
   const saveLabel = saving && saveProgress ? `Saving ${Math.round((saveProgress.uploadedBytes / Math.max(1, saveProgress.totalBytes)) * 100)}%…` : footer.label;
@@ -469,7 +417,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
               </div>
             </List>
             {errorLine}
-            <Button className="bgo-wide" variant="primary" size={48} disabled={footer.disabled} onClick={() => void handleSave("next")}>{saveLabel}</Button>
+            <Button className="bgo-wide" variant="primary" size={48} disabled={footer.disabled} onClick={() => void handleSave()}>{saveLabel}</Button>
           </div>
         </GlassObject>
       </ObjectLayer>
@@ -529,8 +477,8 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
             <div className="bgo-beat-right">
               {reviewInfo && <p className="bgo-kicker">{reviewHeaderLabel({ reviewCurrent: reviewInfo.current, reviewTotal: reviewInfo.total, isBulk, selectedBeatsCount: bulkCount, isEdit })}</p>}
               {isEdit ? <>
-                <label className="bg-field bgo-name" data-invalid={duplicateNameError ? "" : undefined}>
-                  <input id="bgo-beat-title" value={data.name} aria-label="Beat name" aria-invalid={duplicateNameError} onChange={e => { setData(d => ({ ...d, name: e.target.value })); if (duplicateNameError) { setDuplicateNameError(false); setError(null); } }} />
+                <label className="bg-field bgo-name">
+                  <input id="bgo-beat-title" value={data.name} aria-label="Beat name" onChange={e => setData(d => ({ ...d, name: e.target.value }))} />
                 </label>
                 <StarsInput value={data.rating} onChange={v => { editedRef.current.add("rating"); setData(d => ({ ...d, rating: v })); }} />
                 {/* Without the price (a beat shared with me) BPM and Key take the whole line: the grid's edges stay where they are. */}
@@ -607,8 +555,7 @@ export default function Drawer({ beat, notice, mode, tagSuggestions = [], onClos
                     <Button variant="bare" title="Cancel the remaining import" onClick={onSkipAll ?? onClose}>Cancel import</Button>
                     <i />
                   </>}
-                  {footer.canSaveAll && <Button size={48} disabled={footer.disabled} onClick={() => void handleSave("all")}>Save all</Button>}
-                  <Button variant="primary" size={48} disabled={footer.disabled} onClick={() => void handleSave("next")}>{saveLabel}</Button>
+                  <Button variant="primary" size={48} disabled={footer.disabled} onClick={() => void handleSave()}>{saveLabel}</Button>
                 </div>
               )}
             </div>

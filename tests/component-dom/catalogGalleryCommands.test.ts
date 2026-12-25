@@ -47,13 +47,6 @@ describe("comandos de edición de Gallery", () => {
     return { editor, mutations, downloadFile, ...effects };
   }
 
-  it("confirma el PATCH manual y refresca una vez", async () => {
-    const { editor, mutations, refreshAfterMutation } = setup();
-    await editor.commitDrawerCloudMutation({ ...beat, bpm: "140" });
-    expect(mutations.patchBeat).toHaveBeenCalledExactlyOnceWith({ beatId: dto.id, expectedVersion: dto.version, patch: { bpm: "140" } });
-    expect(refreshAfterMutation).toHaveBeenCalledOnce();
-  });
-
   it("olvida portada y refresca antes de devolver el error parcial del Drawer", async () => {
     const { editor, forgetArtworkOf, refreshAfterMutation } = setup();
     const wav = new File(["wav"], "new.wav", { type: "audio/wav" });

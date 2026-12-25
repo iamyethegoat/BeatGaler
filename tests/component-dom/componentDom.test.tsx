@@ -359,7 +359,7 @@ describe("Review Beat / Drawer real DOM", () => {
     const onSkipAll = vi.fn();
     const onClose = vi.fn();
     await render(<Drawer beat={makeBeat()} mode="edit" reviewInfo={{ current: 1, total: 2 }}
-      mutationAllowed onClose={onClose} onSaved={() => undefined} onReleaseAudio={() => undefined}
+      mutationAllowed onClose={onClose} onWebSave={async () => undefined}
       onSkipCurrent={onSkipCurrent} onSkipAll={onSkipAll} />);
 
     const button = (label: string) => Array.from(host.querySelectorAll("button"))
@@ -380,11 +380,9 @@ describe("Review Beat / Drawer real DOM", () => {
         beat={beat}
         mode="edit"
         reviewInfo={{ current: 1, total: 2 }}
-        closeAfterSave={false}
         mutationAllowed
         onClose={() => undefined}
-        onSaved={() => undefined}
-        onReleaseAudio={() => undefined}
+        onWebSave={async () => undefined}
       />
     );
 
@@ -414,8 +412,7 @@ describe("Review Beat / Drawer real DOM", () => {
         reviewInfo={{ current: 1, total: 1 }}
         mutationAllowed={false}
         onClose={() => undefined}
-        onSaved={() => undefined}
-        onReleaseAudio={() => undefined}
+        onWebSave={async () => undefined}
       />
     );
 
@@ -424,36 +421,4 @@ describe("Review Beat / Drawer real DOM", () => {
     expect(save).toBeDefined();
     expect(save?.disabled).toBe(true);
   });
-
-  it("commits cloud metadata through the authoritative INDEX before reporting Drawer save", async () => {
-    const beat = makeBeat({ telegram_file_id: "cloud-master", telegram_message_id: 42 });
-    const onCloudMutationCommit = vi.fn(async () => undefined);
-    const onSaved = vi.fn();
-    await render(
-      <Drawer
-        beat={beat}
-        mode="edit"
-        mutationAllowed
-        onClose={() => undefined}
-        onSaved={onSaved}
-        onReleaseAudio={() => undefined}
-        onCloudMutationCommit={onCloudMutationCommit}
-      />
-    );
-
-    const bpmInput = document.querySelector('input[inputmode="decimal"]') as HTMLInputElement;
-    await setInputValue(bpmInput, "121");
-    const save = Array.from(document.querySelectorAll("button"))
-      .find(button => button.textContent?.trim() === "Save changes") as HTMLButtonElement;
-    await click(save);
-
-    expect(onCloudMutationCommit).toHaveBeenCalledTimes(1);
-    expect(onCloudMutationCommit.mock.calls[0][0].bpm).toBe("121");
-    expect(onCloudMutationCommit.mock.calls[0][1]).toEqual({
-      syncMetadata: true,
-      reason: "drawer-metadata-save",
-    });
-    expect(onSaved).toHaveBeenCalledTimes(1);
-  });
 });
-

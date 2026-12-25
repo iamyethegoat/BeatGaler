@@ -62,7 +62,7 @@ const beat = (id: string, tags: string[]): Beat => ({ id, name: id, folder_path:
 describe("Edit N beats", () => {
   const open = (onWebSave = vi.fn(async () => {})) => {
     const onClose = vi.fn(); const selected = [beat("a", ["shared", "one"]), beat("b", ["shared", "two"])];
-    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} onClose={onClose} onReleaseAudio={() => {}} onWebSave={onWebSave} />);
+    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} onClose={onClose} onWebSave={onWebSave} />);
     return { onWebSave, onClose };
   };
 
@@ -78,7 +78,7 @@ describe("Edit N beats", () => {
 
   it("with the visibility capability, the bulk row offers Keep and sends the privacy with the save", async () => {
     const onWebSave = vi.fn(async () => {}); const selected = [beat("a", []), beat("b", [])];
-    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} bulkVisibility onClose={() => {}} onReleaseAudio={() => {}} onWebSave={onWebSave} />);
+    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} bulkVisibility onClose={() => {}} onWebSave={onWebSave} />);
     const group = host.querySelector('[role="group"][aria-label="Visibility"]')!;
     expect(group.closest("[inert]")).toBeNull();
     expect(button("Save").disabled).toBe(true);

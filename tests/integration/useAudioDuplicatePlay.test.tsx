@@ -62,15 +62,6 @@ afterEach(async () => {
 describe("useAudio duplicate Play protection", () => {
   it("does not reload the same MediaSource when Play is clicked again before current data exists", async () => {
     vi.resetModules();
-    vi.doMock("../../src/platform", () => ({
-      platform: {
-        media: {
-          resolveUrl: (path: string) => path,
-          releasePlayback: vi.fn(),
-        },
-      },
-    }));
-
     LoadingAudio.instances = [];
     Object.defineProperty(globalThis, "Audio", { configurable: true, value: LoadingAudio });
     const { useAudio } = await import("../../src/hooks/useAudio");

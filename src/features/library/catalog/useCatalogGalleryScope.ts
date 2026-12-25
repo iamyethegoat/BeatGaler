@@ -105,7 +105,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   // ---- Drawer, edición, papelera, lote ----
   const [drawer, setDrawer] = useState<{ beat: Beat; mode: "detail" | "edit" } | null>(null);
   const [publishing, setPublishing] = useState<Beat[] | null>(null);
-  const { commitDrawerCloudMutation, saveDrawerToCatalog, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop, openBeat, saveCopy, rateBeat } =
+  const { saveDrawerToCatalog, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop, openBeat, saveCopy, rateBeat } =
     useMemo(() => createGalleryBeatEditor({
       mutations, media, knownDto, errorMessage: importFailureMessage, setDrawer,
       refreshAfterMutation, setNotice, confirm: appConfirm, setBusy: setBeatCloudUpdateBusy,
@@ -129,7 +129,6 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
 
   // ---- sesión ----
   const connectionState: "online" | "offline" | "poor" = snapshot.status === "offline" ? "offline" : "online";
-  const cloudSessionVerified = !["idle", "resolving", "loading", "unauthenticated", "unavailable"].includes(snapshot.status);
   const loading = snapshot.status === "loading" || snapshot.status === "resolving";
   const rejectOfflineMutation = (_action: string) => { if (connectionState !== "online") { setNotice(errorNotice("Reconnect to verify your Galer Cloud library.")); return true; } return false; };
   // ---- «Download» de una BeatCard: MP3 / WAV / PROJECT / todo, por el cliente de medios del catálogo (verifica tamaño y hash) ----
@@ -146,7 +145,7 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     onToggleSelect: (beat: Beat, e: { shiftKey: boolean }) => toggleSelection(beat, e.shiftKey), onRate: (beat: Beat, stars: number) => (rejectOfflineMutation("Rating") ? Promise.reject(new Error("offline")) : rateBeat(beat, stars)),
     onUpload: CAPABILITIES.publish ? (beat: Beat) => { setDrawer(null); publish([beat]); } : undefined, onBulkUpload: CAPABILITIES.publish ? () => publish(selectedBeats.filter((beat) => !beat.copy)) : undefined,
     handleTagClick, clearTagFilters, openTagRename: interactionStore.openRename, setSearch, openFolder: querySession.openFolder, openSharedFolder: querySession.openSharedFolder, refreshAfterMutation, refreshShared: querySession.refreshShared, setSortBy: querySession.setSort, finishSelection, toggleSelection, setShowSettings,
-    handleDisconnectTelegramAccount: async () => { releaseFile(); await services.teardown(); await logoutBeatGalerAccount(); },
+    logOut: async () => { releaseFile(); await services.teardown(); await logoutBeatGalerAccount(); },
     openUpgrade: () => openPlans("upgrade_button"), togglePause, toggleQueue: () => setShowQueue((v) => !v),
     rejectOfflineMutation, onBeatRestored: () => { void reloadLibrary(); }, dismissNotice: () => { setNotice(null); interactionStore.dismissNotice(); }, notify: setNotice,
   });
@@ -162,16 +161,32 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
   }) as WebDrawerSave;
   return {
     snapshot, interaction, playback, audio, toBeat, noteOrdinal, onMountCard, onUnmountCard, isSelected, currentBeat, actions,
-    filters: { query, search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters, allTags: facets.tags, tagFrequency: facets.freq as ReadonlyMap<string, number>, tagSuggestions: facets.tags, tagColors, /** The tags of this revision came back (the header's row is complete). */ tagsKnown: facets.revision !== "", /** Ola 4: the open folder, the one of the cards on show (head, piles and cards change together). */ folderId: snapshot.shownFilters.folder ?? null, /** Ola 6: the fixed «Shared» tag. */ sharedFacet: facets.shared ?? null, sharedOnly: snapshot.filters.shared === "only" && !snapshot.filters.grant, setSharedOnly: querySession.setSharedOnly, /** Ola 6: the open shared folder (its grant). */ sharedFolderGrant: (snapshot.shownFilters.shared && snapshot.shownFilters.grant) || null, /** Another query is loading behind the cards on show: the open folder is on its way out. */ changing: snapshot.previous, },
-    transport: { handlePlay, addToQueue, handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, releaseFile, clock, },
+    filters: {
+      search, setSearch, sortBy, sortOrder: snapshot.order, setSortBy: querySession.setSort, includedTags, excludedTags, handleTagClick, clearTagFilters,
+      allTags: facets.tags, tagColors,
+      /** The tags of this revision came back (the header's row is complete). */
+      tagsKnown: facets.revision !== "",
+      /** The open folder, the one of the cards on show (head, piles and cards change together). */
+      folderId: snapshot.shownFilters.folder ?? null,
+      /** The fixed «Shared» tag. */
+      sharedFacet: facets.shared ?? null,
+      sharedOnly: snapshot.filters.shared === "only" && !snapshot.filters.grant, setSharedOnly: querySession.setSharedOnly,
+      /** The open shared folder (its grant). */
+      sharedFolderGrant: (snapshot.shownFilters.shared && snapshot.shownFilters.grant) || null,
+      /** Another query is loading behind the cards on show: the open folder is on its way out. */
+      changing: snapshot.previous,
+    },
+    transport: {
+      handleNext, handlePrev, toggleShuffle, cycleRepeat, shuffleEnabled: playback.shuffle, repeatMode: playback.repeat, togglePause, seek, setVolume, clock,
+    },
     queue: { showQueue, toggleQueue: actions.toggleQueue, playQueueIndex, queuedBeats },
-    selection: { selectMode, selectedCount, selectedBeats, toggleSelection, finishSelection, handleRemoveBulk, applyBulkUpdate },
+    selection: { selectMode, selectedCount, selectedBeats },
     rename: renameView(interactionStore, interaction.rename, confirmTagRename),
-    downloads: { cloudFiles, busyId: downloadBusy, downloaded, open: downloads.openDownloads, close: downloads.closeDownloads, download: downloads.downloadKind },
-    imports: { showAdd, setShowAdd, addBeatsAndReview, review, cancelReview, cancelImport, saveReview, uploads, pendingCards, folder },
-    editor: { drawer, setDrawer, publishing, setPublishing, saveWebDrawer, saveDrawerToCatalog, commitDrawerCloudMutation, deleteBeat, replaceAudioByDrop, replaceArtworkByDrop },
+    downloads: { cloudFiles, busyId: downloadBusy, downloaded, close: downloads.closeDownloads, download: downloads.downloadKind },
+    imports: { showAdd, setShowAdd, addBeatsAndReview, review, cancelReview, cancelImport, uploads, pendingCards, folder },
+    editor: { drawer, setDrawer, publishing, setPublishing, saveWebDrawer, replaceAudioByDrop, replaceArtworkByDrop },
     settings: { entry: settingsEntry, setShowSettings, openPlans, plans, onCapacityChanged },
-    connectionState, cloudSessionVerified, loading, notice: notice ?? uploadNotice ?? interaction.selection.notice ?? null,
+    connectionState, loading, notice: notice ?? uploadNotice ?? interaction.selection.notice ?? null,
   };
 }
 export type CatalogGalleryScope = ReturnType<typeof useCatalogGalleryScope>;

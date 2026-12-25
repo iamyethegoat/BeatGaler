@@ -59,7 +59,7 @@ interface AudioEditOptions {
   onProgress?: (text: string) => void;
 }
 export interface BeatEditor {
-  saveDrawer(input: DrawerSaveInput | { mode: "manual"; updated: Beat }): Promise<EditResult>;
+  saveDrawer(input: DrawerSaveInput): Promise<EditResult>;
   replaceAudio(beatId: string, file: File, options: AudioEditOptions): Promise<EditResult>;
   replaceArtwork(beatId: string, sources: ArtworkDropSource[] | Promise<ArtworkDropSource[]>): Promise<EditResult>;
   trash(items: CatalogVersionedItem[]): Promise<EditResult>;
@@ -222,15 +222,12 @@ const drawerConflict = "This beat changed on another device. Your changes are st
 const artworkChanged = (shown: Beat, updated: Beat) =>
   Boolean(updated.image_base64) && updated.image_base64 !== shown.image_base64 && String(updated.image_base64).startsWith("data:");
 
-function readDrawer(outcome: TransferOutcome | PatchOutcome, errorMessage: DrawerSaveDeps["errorMessage"], name: string, manual = false): EditSuccess | EditFailure {
+function readDrawer(outcome: TransferOutcome | PatchOutcome, errorMessage: DrawerSaveDeps["errorMessage"], name: string): EditSuccess | EditFailure {
   const result = readOutcome(outcome);
   if (result.reading === "success") return { ...result, artworkRemoved: false };
-  if (result.reading === "pending") return editFailure(result, manual
-    ? isNameTaken(result.error) ? errorMessage(result.error) : `The operation ended as ${result.why}; the server keeps the result.`
-    : pendingTransferNotice(name));
+  if (result.reading === "pending") return editFailure(result, pendingTransferNotice(name));
   if (result.status === "conflict") return editFailure(result, drawerConflict);
-  if (result.status === "error" || (manual && result.why === "name-taken")) return editFailure(result, errorMessage(result.error));
-  if (manual) return editFailure(result, `The operation ended as ${result.status}; the server keeps the result.`);
+  if (result.status === "error") return editFailure(result, errorMessage(result.error));
   return editFailure(result, `Not saved: ${result.error ? errorMessage(result.error) : `the operation ended as ${result.status}`}. Your changes are still here.`);
 }
 
@@ -251,20 +248,13 @@ async function saveFiles(deps: DrawerSaveDeps, detail: Detail, { original: shown
   return readDrawer(outcome, deps.errorMessage, updated.name);
 }
 
-async function editDrawer(deps: DrawerSaveDeps, input: DrawerSaveInput | { mode: "manual"; updated: Beat }): Promise<EditSuccess | EditFailure> {
+async function editDrawer(deps: DrawerSaveDeps, input: DrawerSaveInput): Promise<EditSuccess | EditFailure> {
   const { updated } = input;
   try {
     const known = deps.knownDto(updated.id);
-    if ("mode" in input) {
-      if (!known) return thrownFailure(new Error("This beat is no longer loaded; open it again."));
-      const { original, ...target } = versionedDetail(known);
-      const outcome = artworkChanged(original, updated)
-        ? await deps.mutations.replaceBeat({ ...target, original, updated, files: { artwork: dataUrlToFile(String(updated.image_base64), updated.name) } })
-        : await deps.mutations.patchBeat({ ...target, patch: metadataPatch(original, updated) });
-      return readDrawer(outcome, deps.errorMessage, updated.name, true);
-    }
-
-    const detail = input.expectedVersion !== undefined ? { ...await deps.mutations.getBeat(updated.id), version: input.expectedVersion } : known ?? await deps.mutations.getBeat(updated.id);
+    const detail = input.expectedVersion !== undefined
+      ? { ...await deps.mutations.getBeat(updated.id), version: input.expectedVersion }
+      : known ?? await deps.mutations.getBeat(updated.id);
     if (!input.artworkRemoved) return await saveFiles(deps, detail, input);
 
     // Portada y metadatos viajan en el mismo PATCH. Los archivos usan la versión ya confirmada.
@@ -284,11 +274,10 @@ async function editDrawer(deps: DrawerSaveDeps, input: DrawerSaveInput | { mode:
   } catch (e) { return thrownFailure(e, errorText(e), true); }
 }
 
-export function drawerEditError(result: Exclude<EditResult, { reading: "success" }>, manual = false): unknown {
+export function drawerEditError(result: Exclude<EditResult, { reading: "success" }>): unknown {
   if (result.reading === "not-started") return new Error(result.why);
   if (result.reading === "rejected" && result.originalError) return result.originalError.value;
   const error = new Error(result.message);
-  if (manual) return error;
   if (result.partial) return Object.assign(error, { partial: true, pending: result.reading === "pending" || undefined });
   if (result.reading === "pending") return Object.assign(error, { pending: true });
   return result.why === "conflict" ? markEditConflict(error) : error;
@@ -333,12 +322,6 @@ const editEffects = {
   drawer: {
     success: { refresh: true, forgetArtwork: true },
     pending: { refresh: true, throw: true },
-    rejected: { throw: true },
-    "not-started": { throw: true },
-  },
-  manual: {
-    success: { refresh: true },
-    pending: { throw: true },
     rejected: { throw: true },
     "not-started": { throw: true },
   },
@@ -388,13 +371,6 @@ export function createGalleryBeatEditor({
       return new File([blob], project.filename || "project.zip", { type: "application/zip" });
     },
   });
-
-  async function commitDrawerCloudMutation(updated: Beat) {
-    const result = await editor.saveDrawer({ mode: "manual", updated });
-    const effects = effectsFor("manual", result);
-    if (effects.throw && result.reading !== "success") throw drawerEditError(result, true);
-    if (effects.refresh) refreshAfterMutation();
-  }
 
   function deleteBeat(beat: Beat) {
     const dto = knownDto(beat.id);
@@ -472,7 +448,7 @@ export function createGalleryBeatEditor({
     finally { if (effects.finishBusy) setBusy(beatId, false, effects.complete === true); }
   }
 
-  return { commitDrawerCloudMutation, deleteBeat, saveDrawerToCatalog, replaceAudioByDrop, replaceArtworkByDrop, rateBeat,
+  return { deleteBeat, saveDrawerToCatalog, replaceAudioByDrop, replaceArtworkByDrop, rateBeat,
     ...createGalleryCopies({ mutations, knownDto, setDrawer, setNotice, refresh: refreshAfterMutation }) };
 }
 

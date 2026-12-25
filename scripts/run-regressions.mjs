@@ -43,10 +43,8 @@ try {
   if (beatCard.includes("onDropArtwork")) fail("BeatCard reintroduced its own artwork drop pipeline.");
   if (!beatCard.includes('if (!interactive) return;') || !beatCard.includes('if (interactive && selectMode)')) fail("Cached presentation can mutate before authority verification.");
   const settingsPanel = readFileSync(path.join(root, "src", "components", "SettingsPanel.tsx"), "utf8");
-  if (!settingsPanel.includes("setTrashItems([]);")) fail("Settings Trash must disappear immediately after permanent-delete confirmation.");
   if (!settingsPanel.includes("Deleting ${requested} beat")) fail("Settings Trash lost its non-blocking background-delete status.");
-  // E58 (be37174): la papelera de Ajustes usa la del catálogo cuando la composición la aporta (trashSource) y, si no, platform.trash.
-  if (!settingsPanel.includes("const remaining = await (props.trashSource ?? platform.trash).listBeats();")) fail("Settings Trash must recover real rows through the platform boundary if background deletion could not be queued.");
+  if (!settingsPanel.includes("const remaining = await trashSource.listBeats();")) fail("Settings Trash must read the real rows again if background deletion could not be queued.");
   if (!settingsPanel.includes('Connect to the internet before permanently emptying beat Trash.')) fail("Beat Trash can be permanently emptied offline again.");
   const emptyTrashBlock = settingsPanel.match(/const emptyTrash = \(\) => \{[\s\S]*?\n  \};/);
   if (!emptyTrashBlock) fail("Could not locate Settings emptyTrash implementation.");

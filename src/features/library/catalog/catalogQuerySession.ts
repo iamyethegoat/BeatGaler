@@ -17,7 +17,6 @@ interface FilterDraft {
 interface QueryFacets {
   revision: string;
   tags: string[];
-  freq: Map<string, number>;
   /** Ola 6: the fixed «Shared» tag (only with Cowork): how many shared beats I see. */
   shared?: { count: number } | null;
 }
@@ -139,7 +138,7 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
     let cancelled = false;
     void interaction.loadFacets({ scope: "ACTIVE", q: "", revision, limit: 240 }).then((page) => {
       if (cancelled) return;
-      receive({ revision, tags: page.items.map((f) => f.label || f.key), freq: new Map(page.items.map((f) => [f.label || f.key, f.count])), shared: page.sharedFacet ? { count: page.sharedFacet.count } : null });
+      receive({ revision, tags: page.items.map((f) => f.label || f.key), shared: page.sharedFacet ? { count: page.sharedFacet.count } : null });
     }).catch(() => {});
     return () => { cancelled = true; };
   }
@@ -174,7 +173,7 @@ export function createGalleryQuerySession(initialFilters: CatalogQueryFilters, {
   const history = createHistoryWriter();
   const listeners = new Set<() => void>();
   let draft = toDraft(initialFilters);
-  let facets: QueryFacets = { revision: "", tags: [], freq: new Map() };
+  let facets: QueryFacets = { revision: "", tags: [] };
   let started = false;
   let lastQueryKey: string | null = null;
   let cancelFilters: (() => void) | undefined;

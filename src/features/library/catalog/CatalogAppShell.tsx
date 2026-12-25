@@ -218,7 +218,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
   // The account's corner of every header (Gallery, People, a pack page): «Upgrade» while a higher plan exists, the picture and its menu.
   const accountMenu = useMemo(() => <AccountMenu onUpgrade={upgradable ? actions.openUpgrade : undefined} notices={Boolean(moderation.inboxNotices)}
     moderationUnread={moderation.unread} onProfile={profile.open} look={accountLook} onOpen={phone ? () => actions.setShowSettings(true) : undefined}
-    onAction={(action) => { if (action === "settings") actions.setShowSettings(true); else void actions.handleDisconnectTelegramAccount(); }} />,
+    onAction={(action) => { if (action === "settings") actions.setShowSettings(true); else void actions.logOut(); }} />,
   [upgradable, actions, moderation.inboxNotices, moderation.unread, profile.open, accountLook, phone]);
   // Ola 6: «Invite to collaborate» on my own folders (only folders are shared), with the server's cowork capability.
   const invite = useCoworkInvite({ api: services.cowork ?? null, notify: actions.notify });
@@ -348,21 +348,19 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {(!scope.settings.entry || scope.imports.folder.uploading) && <BulkWindow bulk={scope.imports.folder.bulk} state={scope.imports.folder.state} limits={scope.imports.folder.limits} lifted={Boolean(currentBeat)}
         onChooseFolder={() => void scope.imports.folder.chooseFolder?.()} onUpgrade={upgradable ? () => scope.settings.openPlans("folder_limit") : null} />}
       {scope.imports.review && !drawer && (
-        <Drawer beat={scope.imports.review.beat} mode="edit" tagSuggestions={scope.filters.tagSuggestions} reviewInfo={{ current: 1, total: 1 }} closeAfterSave={false}
-          onClose={scope.imports.cancelReview} onSkipCurrent={scope.imports.cancelReview} onSkipAll={scope.imports.cancelImport} isReviewNameTaken={() => false}
-          mutationAllowed={scope.connectionState === "online"} maxNameChars={BEAT_NAME_MAX} onWebSave={scope.editor.saveWebDrawer} onReleaseAudio={() => {}} />
+        <Drawer beat={scope.imports.review.beat} mode="edit" tagSuggestions={scope.filters.allTags} reviewInfo={{ current: 1, total: 1 }}
+          onClose={scope.imports.cancelReview} onSkipCurrent={scope.imports.cancelReview} onSkipAll={scope.imports.cancelImport}
+          mutationAllowed={scope.connectionState === "online"} maxNameChars={BEAT_NAME_MAX} onWebSave={scope.editor.saveWebDrawer} />
       )}
       {scope.settings.entry && (
-        <SettingsPanel key={scope.settings.entry.plans?.source ?? "settings"} plans={scope.settings.plans} plansEntry={scope.settings.entry.plans} onTrashEmptied={scope.settings.onCapacityChanged} currentFolder={null} customCursorEnabled onCustomCursorChanged={() => {}}
-          telegramConnected={false} networkOnline={scope.connectionState === "online"} telegramUsername={null} onDisconnectTelegram={actions.handleDisconnectTelegramAccount}
-          onClose={() => scope.settings.setShowSettings(false)} onFolderChanged={() => {}} hideCustomCursor trashSource={trashSource} localCaches={services.localCaches} onBeatRestored={actions.onBeatRestored}
+        <SettingsPanel key={scope.settings.entry.plans?.source ?? "settings"} plans={scope.settings.plans} plansEntry={scope.settings.entry.plans} onTrashEmptied={scope.settings.onCapacityChanged}
+          networkOnline={scope.connectionState === "online"} onLogOut={actions.logOut} onClose={() => scope.settings.setShowSettings(false)} trashSource={trashSource} localCaches={services.localCaches} onBeatRestored={actions.onBeatRestored}
           selling={selling.place} me={phone ? { look: accountLook, beats: snapshot.totalLibrary } : undefined}
           profile={profile.handle && profile.open ? { handle: profile.handle, layers: looks.me?.layers, needsProfile: looks.needsProfile, onOpen: () => { scope.settings.setShowSettings(false); (looks.needsProfile ? looks.openCreate : profile.open!)(); } } : undefined} />
       )}
       {drawer && (
-        <Drawer beat={drawer.beat} mode={drawer.mode} notice={moderation.beatNotice} tagSuggestions={scope.filters.tagSuggestions}
+        <Drawer beat={drawer.beat} mode={drawer.mode} notice={moderation.beatNotice} tagSuggestions={scope.filters.allTags}
           onClose={() => { if (!moderation.layerOpen) setDrawer(null); }}
-          onReleaseAudio={() => { if (audio.playingId === drawer.beat.id) scope.transport.releaseFile(); }}
           selectedBeats={scope.selection.selectedCount > 1 ? scope.selection.selectedBeats : undefined}
           selectedCount={scope.selection.selectedCount > 1 ? scope.selection.selectedCount : undefined}
           mutationAllowed={scope.connectionState === "online"} onWebSave={scope.editor.saveWebDrawer}

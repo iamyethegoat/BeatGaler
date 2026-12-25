@@ -13,7 +13,7 @@ vi.mock("../../src/platform", () => ({
   },
 }));
 
-import Drawer from "../../src/components/Drawer";
+import Drawer, { type WebDrawerSave } from "../../src/components/Drawer";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,7 +59,7 @@ it("what is read from the file later fills the review, except the fields the per
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   cleanup = async () => act(async () => root.unmount());
-  const show = (over: Partial<Beat>) => act(async () => root.render(<Drawer beat={{ ...beat(), ...over }} mode="edit" reviewInfo={{ current: 1, total: 1 }} onClose={() => undefined} onReleaseAudio={() => undefined} />));
+  const show = (over: Partial<Beat>) => act(async () => root.render(<Drawer beat={{ ...beat(), ...over }} mode="edit" reviewInfo={{ current: 1, total: 1 }} onClose={() => undefined} onWebSave={async () => {}} />));
   const field = (label: string) => [...host.querySelectorAll("label")].find((l) => l.querySelector("small")?.textContent === label)!.querySelector("input")!;
   await show({ bpm: "150", key: "" }); // the file's name
   await show({ bpm: "140", key: "" }); // its tags
@@ -73,8 +73,8 @@ describe("Review Beat Web Save progress", () => {
   it("keeps Review saving until the durable commit resolves and renders byte progress", async () => {
     let finish!: () => void;
     const pending = new Promise<void>(resolve => { finish = resolve; });
-    const onSaved = vi.fn((_beat: Beat, onProgress?: (progress: any) => void) => {
-      onProgress?.({ stage: "master", uploadedBytes: 5, totalBytes: 10 });
+    const onWebSave = vi.fn((request: Parameters<WebDrawerSave>[0]) => {
+      if (request.kind === "review") request.onProgress?.({ stage: "master", uploadedBytes: 5, totalBytes: 10 });
       return pending;
     });
     const host = document.createElement("div");
@@ -87,18 +87,16 @@ describe("Review Beat Web Save progress", () => {
         beat={beat()}
         mode="edit"
         reviewInfo={{ current: 1, total: 1 }}
-        closeAfterSave={false}
         mutationAllowed
         onClose={() => undefined}
-        onSaved={onSaved}
-        onReleaseAudio={() => undefined}
+        onWebSave={onWebSave}
       />);
     });
     const save = Array.from(host.querySelectorAll("button"))
       .find(button => button.textContent?.trim() === "Save and finish") as HTMLButtonElement;
 
     await act(async () => save.click());
-    expect(onSaved).toHaveBeenCalledOnce();
+    expect(onWebSave).toHaveBeenCalledOnce();
     expect(host.textContent).toContain("Saving 50%…");
     expect(save.disabled).toBe(true);
 
