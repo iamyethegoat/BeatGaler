@@ -54,7 +54,10 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
       // La lectura de la operación siempre dice si es delegada, también con Cowork apagado (solo cambia esa sentencia, OP_SQL).
       // IMPORT añade una sola sentencia con el dueño: desde 0113 SELECT look_reach_due($1), todas las metas que ya cumple (antes
       // look_reach($1, 'FIRST_BEAT'), huella 97a6429f…; sin ella, 8ccca083…).
-      assert.equal(createHash('sha256').update(JSON.stringify([trace, response])).digest('hex'), golden);
+      // La instalación va dentro de un SAVEPOINT (un rechazo definitivo la deshace y termina la operación): se comprueba aparte de la huella.
+      assert.deepEqual(trace.filter(([sql]) => /SAVEPOINT/.test(sql)), [['SAVEPOINT install', []]]);
+      const installed = trace.filter(([sql]) => sql !== 'SAVEPOINT install');
+      assert.equal(createHash('sha256').update(JSON.stringify([installed, response])).digest('hex'), golden);
     });
   }
 });

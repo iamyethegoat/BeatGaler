@@ -185,8 +185,8 @@ function createCatalogWorker({
       if (r.cancelled) await finishCancelled(job);
       return { verified: true, ready: r.ready };
     },
-    // Commit idempotente: 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible. Una reserva vencida no lo
-    // impide (el commit vuelve a comprobar la cuota); nada se reenvía: solo se instala lo ya verificado.
+    // Commit idempotente: 202 → pendiente (reintento con backoff), 200 → DONE; rechazo definitivo → BLOCKED al primer intento. Una reserva
+    // vencida no lo impide (el commit vuelve a comprobar la cuota); nada se reenvía: solo se instala lo ya verificado.
     async TRANSFER_COMMIT(job) {
       const h = await libraryHeaders(job.userId);
       // La operación de un colaborador se instala con el actor y el permiso persistidos al crearla; operations vuelve a comprobar
@@ -206,12 +206,8 @@ function createCatalogWorker({
           ? await operations.cowork.commitOperation({ ...h, userId: guest.actor_id, grantId: guest.grant_id, operationId: job.operationId })
           : await operations.commitOperation({ ...h, operationId: job.operationId });
       } catch (error) {
-        if (
-          error &&
-          ['VERSION_CONFLICT', 'RESERVATION_INVALID', 'QUOTA_EXCEEDED', 'OPERATION_TRANSITION_INVALID', 'CATALOG_EPOCH_STALE'].includes(
-            error.code,
-          )
-        )
+        // `commit`: el rechazo terminó la operación (transfer-install.js). OPERATION_TRANSITION_INVALID: ya había terminado. Repetir no cambia nada.
+        if (error?.commit === true || ['VERSION_CONFLICT', 'OPERATION_TRANSITION_INVALID'].includes(error?.code))
           throw new WorkerJobError(error.code, error.message, { transient: false });
         throw error;
       }

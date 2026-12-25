@@ -285,6 +285,16 @@ test('un commit con la base caída insiste cerca de un día; un rechazo definiti
   error = Object.assign(new Error('v'), { code: 'VERSION_CONFLICT' });
   await w.runOnce();
   assert.equal(f.jobs[0].state, 'BLOCKED');
+  // `commit`: la operación quedó terminada al rechazarla, sea cual sea el código.
+  Object.assign(f.jobs[0], { state: 'QUEUED', attempts: 0 });
+  error = Object.assign(new Error('taken'), { code: 'NAME_TAKEN', status: 409, commit: true });
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'BLOCKED');
+  // La época que el worker leyó cambió antes del commit: con la nueva se decide de verdad.
+  Object.assign(f.jobs[0], { state: 'QUEUED', attempts: 0 });
+  error = Object.assign(new Error('stale'), { code: 'CATALOG_EPOCH_STALE', status: 409 });
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'QUEUED');
 });
 
 test('subida masiva: mientras avanza no espera la pausa entera, y nunca pasa de globalConcurrency llamadas al proveedor por pollMs', async () => {

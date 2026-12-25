@@ -7,13 +7,13 @@ const { requireMatch } = require('./inputs');
 const queue = require('./queue');
 const { CANCEL_AFTER_DISPATCH, isCancelling, PART_MAY_HAVE_SENT_SQL, fileIdPrefix, OP_SQL, opDto, sentParts } = require('./transfer-rows');
 
-// Fin sin instalar nada: CANCELED, la plaza vuelve a la cuota y las versiones STAGED se retiran.
-async function endCanceled(client, uid, o, { lastError = null, reservationState = 'RELEASED' } = {}) {
+// Fin sin instalar nada (CANCELED o FAILED): la plaza vuelve a la cuota y las versiones STAGED se retiran. Las partes conservan su evidencia.
+async function endWithoutInstalling(client, uid, o, { status = 'CANCELED', lastError = null, reservationState = 'RELEASED' } = {}) {
   await client.query(
     `UPDATE catalog_transfer_operations
-      SET status = 'CANCELED', last_error = coalesce($3, last_error), completed_at = now()
+      SET status = $4, last_error = coalesce($3, last_error), completed_at = now()
       WHERE user_id = $1 AND operation_id = $2`,
-    [uid, o.operation_id, lastError],
+    [uid, o.operation_id, lastError, status],
   );
   const r = await client.query(
     `UPDATE catalog_reservations SET state = $3, resolved_at = now()
@@ -66,7 +66,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
       return opDto(client, uid, operationId, { changed: true });
     }
     if (uncertain.length) return opDto(client, uid, operationId, { changed: false });
-    await endCanceled(client, uid, o);
+    await endWithoutInstalling(client, uid, o);
     return opDto(client, uid, operationId, { changed: true });
   }
   // Lo cancelado que ya se verificó, o cuyo envío es incierto y el proveedor no permite buscar (esperar más no lo aclara), termina CANCELED y
@@ -86,7 +86,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
       if (['CANCELED', 'FAILED'].includes(o.status)) return true;
       if (!isCancelling(o)) return false;
       await allowWorker(client, o, lease);
-      await endCanceled(client, uid, o);
+      await endWithoutInstalling(client, uid, o);
       return true;
     });
   }
@@ -135,7 +135,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
               )
             ).rows.length > 0;
           if (!held || (await sentParts(client, uid, row.operation_id)).length) return false; // renovada o con un envío nuevo entre medias
-          await endCanceled(client, uid, o, { lastError: 'RESERVATION_EXPIRED', reservationState: 'EXPIRED' });
+          await endWithoutInstalling(client, uid, o, { lastError: 'RESERVATION_EXPIRED', reservationState: 'EXPIRED' });
           return true;
         });
         out[done ? 'expired' : 'skipped']++;
@@ -149,4 +149,4 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
   return { cancelOperation, cancel, finishCancelled, expireAbandonedImports };
 }
 
-module.exports = { createTransferCancel };
+module.exports = { endWithoutInstalling, createTransferCancel };

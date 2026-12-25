@@ -328,6 +328,25 @@ test('cancelar lo ya enviado termina: sin búsqueda en el proveedor el worker ci
   assert.equal((await ops.cancelOperation(conflict)).status, 'CANCELED');
 }));
 
+test('un commit rechazado para siempre se para al primer intento: sin un día de reintentos y sin quedar como atascado', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool); const { ops } = modules(pool, 10);
+  const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
+  const worker = createCatalogWorker({ pool, operations: ops, transport: fakeGateway({ messages: new Map([[1, { messageId: 1, size: 1000 }], [2, { messageId: 2, size: 1000 }]]) }), owner: 'w', options: { renewEveryMs: 10_000 } });
+  const upload = async (messageId) => {
+    const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [master()], metadata: { name: 'igual' } } });
+    await ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: 'm0' });
+    await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId, size: 1000 } });
+    return op.operationId;
+  };
+  const ids = [await upload(1), await upload(2)];
+  for (let i = 0; i < 6; i++) await worker.runOnce();
+  const ended = await Promise.all(ids.map((operationId) => ops.getOperation({ userId: lib.userId, operationId })));
+  assert.deepEqual(ended.map((o) => [o.status, o.lastError]).sort(), [['COMMITTED', null], ['FAILED', 'NAME_TAKEN']]);
+  const jobs = (await pool.query("SELECT state, attempts FROM catalog_jobs WHERE kind = 'TRANSFER_COMMIT' ORDER BY state", [])).rows;
+  assert.deepEqual(jobs, [{ state: 'BLOCKED', attempts: 1 }, { state: 'DONE', attempts: 1 }]);
+  assert.deepEqual((await require('../../stuck-work').stuckWork(pool)).jobs, []);
+}));
+
 test('conjuntos y bulk reanudan tras "reinicio" del worker sin recalcular miembros: jobs encadenados, checkpoint por frontera, health con backlog y BLOCKED', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const { ops, q, cmd } = modules(pool, null);
   await seedBeats(pool, lib, 700);
