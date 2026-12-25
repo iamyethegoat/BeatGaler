@@ -1,6 +1,7 @@
 'use strict';
 
-// What an offer costs in Polar: the product and price of an offer checked against BeatGaler's, and what a discount takes off.
+// What an offer costs in Polar: its product and price checked against BeatGaler's, what a discount takes off, and the prices last
+// read (`createOfferPrices`), which are what the plans screen shows and the only amounts a checkout may charge.
 
 const { PolarConfigError } = require('./billing-polar-config');
 
@@ -142,4 +143,91 @@ function providerPrice(prices, offer) {
   return active[0] || null;
 }
 
-module.exports = { validateProviderProductForOffer, discountSaving, discountCovers, activeDiscount };
+/** The prices of the offers, as last read from Polar. `getProduct(productId)` reads one product. */
+function createOfferPrices({ catalog, config, client, getProduct, now = Date.now }) {
+  // Each provider-priced (yearly) offer. An entry: `listMinor` (the product's full price), `amountMinor` (what is charged, after
+  // the automatic discount), `discountId`, `firstYearOnly`, `priceId`, `checkedAt`. It is read at startup, again when it is old
+  // (billing-web-runtime.js), and whenever a checkout finds it changed.
+  const known = new Map();
+  // What Polar itself charged for a price and discount when its rounding differed from ours: Polar's figure wins from then on.
+  const polarNet = new Map();
+  // Beta testers (beta-testers.js): the Polar discount named in POLAR_BETA_DISCOUNT_ID, read with the prices. It gives a second
+  // price to the offers whose product Polar limits it to (every offer when it has no such list), shown and charged only to a
+  // beta tester inside the discount window (the checkout service decides who and when). `betaNet`: Polar's own figure for an
+  // offer when its rounding differed from ours.
+  let betaDiscount = null;
+  const betaNet = new Map();
+
+  // Discounts are read with the products. Without them (a token without `discounts:read`, Polar down) the full price is
+  // shown and charged: never a discount that the payment would not apply.
+  const discountsList = typeof client?.discounts?.list === 'function' ? client.discounts.list.bind(client.discounts) : null;
+  async function readDiscounts() {
+    if (!discountsList) return [];
+    try {
+      const page = await discountsList({ organization_id: config.organizationId || undefined, page: 1, limit: 100 });
+      return Array.isArray(page?.items) ? page.items : Array.isArray(page?.result?.items) ? page.result.items : [];
+    } catch { return []; }
+  }
+
+  /** Reads the offer's product in Polar, checks it and keeps its price. Throws when it cannot be sold as it is. */
+  async function validate(offer) {
+    const product = await getProduct(offer.providerMapping.productId);
+    const verified = validateProviderProductForOffer({ product, offer, organizationId: config.organizationId });
+    if (!offer.priceFromProvider) return verified;
+    const listMinor = verified.amountMinor;
+    // The beta discount is for beta testers alone, never the automatic one of an offer.
+    const discount = activeDiscount((await readDiscounts()).filter(item => String(item?.id) !== config.betaDiscountId),
+      { productId: offer.providerMapping.productId, currency: offer.currency, listMinor, at: now() });
+    const net = discount ? polarNet.get(`${verified.priceId}:${discount.id}`) ?? listMinor - discount.saveMinor : listMinor;
+    const entry = Object.freeze({ priceId: verified.priceId, listMinor, amountMinor: net, discountId: discount?.id ?? null,
+      firstYearOnly: Boolean(discount?.firstYearOnly), checkedAt: now() });
+    known.set(offer.id, entry);
+    return Object.freeze({ ...verified, amountMinor: net, listMinor, discountId: entry.discountId });
+  }
+
+  function betaPrice(offerId) {
+    const offer = catalog.offers[offerId];
+    if (!betaDiscount || !offer?.checkoutReady) return null;
+    if (betaDiscount.products?.length && !discountCovers(betaDiscount, offer.providerMapping.productId)) return null;
+    const read = offer.priceFromProvider ? known.get(offer.id) : null;
+    const [listMinor, currentMinor] = offer.priceFromProvider ? [read?.listMinor, read?.amountMinor] : [offer.amountMinor, offer.amountMinor];
+    if (!Number.isSafeInteger(listMinor)) return null;
+    const saveMinor = discountSaving(betaDiscount, { currency: offer.currency, listMinor, at: now() });
+    if (saveMinor === null) return null;
+    const amountMinor = betaNet.get(offer.id) ?? listMinor - saveMinor;
+    // Never a beta price above the price everyone gets (a larger automatic discount on the same offer).
+    return amountMinor < currentMinor ? Object.freeze({ amountMinor, listMinor }) : null;
+  }
+
+  return {
+    validate,
+    betaPrice,
+    current: offerId => known.get(offerId) || null,
+
+    /** The offer with the amount a checkout charges now. */
+    priced(offer) {
+      if (!offer.priceFromProvider) return offer;
+      const current = known.get(offer.id);
+      if (!current) throw new PolarConfigError(`Polar price for ${offer.id} is not known yet.`, 'BILLING_OFFER_PRICE_UNKNOWN');
+      return Object.freeze({ ...offer, amountMinor: current.amountMinor, discountId: current.discountId });
+    },
+
+    async refresh() {
+      betaDiscount = config.betaDiscountId
+        ? (await readDiscounts()).find(item => String(item?.id) === config.betaDiscountId) || null : null;
+      for (const offer of Object.values(catalog.offers)) {
+        if (!offer.priceFromProvider || !offer.checkoutReady) continue;
+        try { await validate(offer); } catch { known.delete(offer.id); }
+      }
+    },
+
+    /** Polar charges another amount than ours for this price and discount: from now on, Polar's is the one shown and charged. */
+    async learn(offer, { priceId, discountId }, netAmount) {
+      polarNet.set(`${priceId}:${discountId}`, netAmount);
+      await validate(offer).catch(() => known.delete(offer.id));
+    },
+    learnBeta: (offerId, netAmount) => { betaNet.set(offerId, netAmount); },
+  };
+}
+
+module.exports = { activeDiscount, createOfferPrices };
