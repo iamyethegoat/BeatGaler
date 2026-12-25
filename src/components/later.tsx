@@ -25,12 +25,14 @@ export function later<P extends object>(load: () => Promise<ComponentType<P>>, {
     const [failure, setFailure] = useState<{ error: unknown; closed?: boolean } | null>(null);
     const [attempt, setAttempt] = useState(1);
     const [, arrived] = useState(false);
+    const here = Piece !== null;
     useEffect(() => {
-      if (Piece) return undefined;
+      // Asked of what was drawn, not of what is here by now: a piece that arrives in between still has to be drawn.
+      if (here) return undefined;
       let live = true;
       bring().then(() => { if (live) arrived(true); }, (error: unknown) => { if (live) setFailure({ error }); });
       return () => { live = false; };
-    }, [attempt]);
+    }, [attempt, here]);
 
     if (Piece) return <Piece {...props} />;
     if (!failure) return <>{waiting}</>;
