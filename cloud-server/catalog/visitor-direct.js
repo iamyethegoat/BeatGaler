@@ -9,32 +9,58 @@
 //    El quórum vive en memoria: un solo proceso Cloud (ADR-0004).
 const { tempAuthExpiresAt, buildBootstrap, prewarmBots } = require('./direct-session');
 const { inputInvalid } = require('./cursor');
+const { HASH_RE, requireMatch } = require('./inputs');
 
-const HASH_RE = /^[0-9a-f]{64}$/;
 const FLOOD_MIN_MS = 5000;
 const FLOOD_QUORUM_MS = 60_000;
 const VISITOR_PREWARM_BOTS = 4;
 
 const visitorOwner = (visitorHash) => {
-  if (typeof visitorHash !== 'string' || !HASH_RE.test(visitorHash)) throw inputInvalid('VISITOR');
+  requireMatch(visitorHash, HASH_RE, 'VISITOR');
   return { userId: `vs-${visitorHash.slice(0, 32)}`, webSessionHash: visitorHash };
 };
 
 // drawers: createDrawers({ principal: 'VISITOR' }). Con otro papel daría bots TRANSPORT a un anónimo: el constructor lo rechaza.
-function createVisitorDirect({ drawers = null, sessionSource = null, bindBuilder = null, sessionTtlCapS = 900, now = () => new Date(), log = () => {} } = {}) {
+function createVisitorDirect({
+  drawers = null,
+  sessionSource = null,
+  bindBuilder = null,
+  sessionTtlCapS = 900,
+  now = () => new Date(),
+  log = () => {},
+} = {}) {
   if (!drawers || drawers.principal !== 'VISITOR') throw new Error('createVisitorDirect requires VISITOR drawers');
-  if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function') throw new Error('createVisitorDirect requires sessionSource and bindBuilder');
+  if (typeof sessionSource !== 'function' || typeof bindBuilder !== 'function')
+    throw new Error('createVisitorDirect requires sessionSource and bindBuilder');
   const warm = new Set();
   // botId → { originHash, at } del último informe de flood sin quórum.
   const floodReports = new Map();
 
   // Sin sessionId reserva (puerta y origen); con sessionId renueva o releva; con tempAuthMetadata vincula la clave temporal.
-  async function session({ visitorHash, sessionId = null, tempAuthMetadata = null, rebind = false, doorId = null, originHash = null } = {}) {
+  async function session({
+    visitorHash,
+    sessionId = null,
+    tempAuthMetadata = null,
+    rebind = false,
+    doorId = null,
+    originHash = null,
+  } = {}) {
     const owner = visitorOwner(visitorHash);
     if (sessionId === null && tempAuthMetadata !== null) throw inputInvalid('SESSION_ID');
     const expiresAt = tempAuthExpiresAt(tempAuthMetadata, now(), sessionTtlCapS);
     const reserve = () => drawers.reserveLease({ ...owner, warmBotIds: [...warm], doorId, originHash });
-    const r = await buildBootstrap({ drawers, owner, sessionId, expiresAt, tempAuthMetadata, rebind, reserve, sessionSource, bindBuilder, requireWritable: false });
+    const r = await buildBootstrap({
+      drawers,
+      owner,
+      sessionId,
+      expiresAt,
+      tempAuthMetadata,
+      rebind,
+      reserve,
+      sessionSource,
+      bindBuilder,
+      requireWritable: false,
+    });
     warm.add(r.lease.botId);
     if (r.ms >= 2000) log(`[visitor-direct] slow session authorization ms=${r.ms} bind=${tempAuthMetadata !== null}`);
     return r.body;
@@ -49,11 +75,13 @@ function createVisitorDirect({ drawers = null, sessionSource = null, bindBuilder
 
   async function reportFlood({ visitorHash, sessionId, retryAfterMs, originHash } = {}) {
     const owner = visitorOwner(visitorHash);
-    if (typeof originHash !== 'string' || !HASH_RE.test(originHash)) throw inputInvalid('ORIGIN');
+    requireMatch(originHash, HASH_RE, 'ORIGIN');
     if (!Number.isFinite(retryAfterMs)) throw inputInvalid('RETRY_AFTER');
     if (retryAfterMs <= FLOOD_MIN_MS) return { accepted: false };
     let lease;
-    try { lease = await drawers.liveLease({ ...owner, sessionId }); } catch (error) {
+    try {
+      lease = await drawers.liveLease({ ...owner, sessionId });
+    } catch (error) {
       if (error && error.code === 'SESSION_LEASE_INVALID') return { accepted: false };
       throw error;
     }

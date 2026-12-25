@@ -39,6 +39,8 @@ class CatalogAuthorityError extends Error {
     this.detail = detail;
   }
 }
+// La biblioteca de otro no se puede leer (sin aprovisionar, a reiniciar, en cuarentena): para quien viene de fuera no se distingue de «no existe».
+const ownerUnavailable = (error) => error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409);
 const unavailable = (reason, extra = {}) => new CatalogAuthorityError('CATALOG_UNAVAILABLE', 503, `catalog is unavailable (${reason})`, { reason, ...extra });
 const resetRequired = (reasons) => new CatalogAuthorityError('LIBRARY_RESET_REQUIRED', 409, 'vault is not eligible for a native library', { reasons });
 
@@ -259,6 +261,6 @@ function createCatalogAuthority({ pool = null, randomUUID = () => crypto.randomU
 
 module.exports = {
   DIRECT_CREDENTIAL_KEYS, SQLSTATE,
-  CatalogAuthorityError, createCatalogAuthority, evaluateNativePredicate, canonicalJson, sha256Hex, assertNotQuarantined,
+  CatalogAuthorityError, ownerUnavailable, createCatalogAuthority, evaluateNativePredicate, canonicalJson, sha256Hex, assertNotQuarantined,
   stripDirectCredentials, stripDirectPublicJson, containsDirectCredentials,
 };

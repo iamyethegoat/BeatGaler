@@ -4,6 +4,7 @@
 const { canonicalJson, sha256Hex } = require('./authority');
 const { ID_RE, BATCH_MAX } = require('./contract');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { VERSION_RE, requireMatch } = require('./inputs');
 const rules = require('./metadata-rules');
 const { idempotency } = require('./operation-log');
 const { sharingOf } = require('./beat-edit');
@@ -136,7 +137,7 @@ function createBulkOperations({ libraryTx, lookGate, recordOperation }) {
       if (!t.valid) throw inputInvalid('RENAME_TO', { reason: t.reason });
       renameSpec = { from: rules.normalizeTag(rename.from), to: t.normalized };
     } else {
-      if (typeof selectionId !== 'string' || !ID_RE.test(selectionId)) throw inputInvalid('SELECTION_ID');
+      requireMatch(selectionId, ID_RE, 'SELECTION_ID');
       if (!/^[0-9]{1,18}$/.test(String(selectionVersion ?? ''))) throw inputInvalid('SELECTION_VERSION');
     }
     const payload = {
@@ -211,7 +212,7 @@ function createBulkOperations({ libraryTx, lookGate, recordOperation }) {
   }
 
   async function getOperation({ userId, operationId, detailsAfter = null } = {}) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    requireMatch(operationId, ID_RE, 'OPERATION_ID');
     return libraryTx.status(userId, async ({ client, uid }) => {
       const o = (await client.query(OP_SQL, [uid, operationId])).rows[0];
       if (!o) throw notFound('operation');
@@ -261,7 +262,7 @@ function createBulkOperations({ libraryTx, lookGate, recordOperation }) {
     });
   }
   async function cancelOperation({ userId, era, epoch, operationId } = {}) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    requireMatch(operationId, ID_RE, 'OPERATION_ID');
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
       const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
       if (!o) throw notFound('operation');
@@ -292,9 +293,9 @@ function createBulkOperations({ libraryTx, lookGate, recordOperation }) {
   }
   // CONFLICT → RUNNING solo con una revisión explícita igual a la actual (reanudar no es retry ciego).
   async function resumeOperation({ userId, era, epoch, operationId, revision } = {}) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    requireMatch(operationId, ID_RE, 'OPERATION_ID');
     const requestedRevision = String(revision ?? '');
-    if (!/^[1-9][0-9]{0,17}$/.test(requestedRevision)) throw inputInvalid('REVISION');
+    if (!VERSION_RE.test(requestedRevision)) throw inputInvalid('REVISION');
     const jobId = `job-op-${operationId}-resume-${requestedRevision}`;
     if (!ID_RE.test(jobId)) throw inputInvalid('OPERATION_ID');
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, enqueue }) => {

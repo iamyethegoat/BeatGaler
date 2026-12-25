@@ -20,20 +20,20 @@
 
 const crypto = require('crypto');
 const { CatalogQueryError, inputInvalid } = require('./cursor');
+const { HASH_RE, requireMatch } = require('./inputs');
 const { createLibraryTx } = require('./library-tx');
 const { SESSION_PROTOCOL, createDirectSessions } = require('./direct-session');
 const { TICKET_TTL_MS, createDirectTickets } = require('./direct-tickets');
 
-const HASH_RE = /^[0-9a-f]{64}$/;
 const SESSION_RE = /^ds-[0-9a-f-]{36}$/;
 
 function checkSession({ webSessionHash, sessionId }, { required }) {
-  if (typeof webSessionHash !== 'string' || !HASH_RE.test(webSessionHash)) throw inputInvalid('WEB_SESSION');
+  requireMatch(webSessionHash, HASH_RE, 'WEB_SESSION');
   if (sessionId === null || sessionId === undefined) {
     if (required) throw inputInvalid('SESSION_ID');
     return null;
   }
-  if (typeof sessionId !== 'string' || !SESSION_RE.test(sessionId)) throw inputInvalid('SESSION_ID');
+  requireMatch(sessionId, SESSION_RE, 'SESSION_ID');
   return sessionId;
 }
 

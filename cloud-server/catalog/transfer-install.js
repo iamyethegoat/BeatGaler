@@ -3,7 +3,8 @@
 
 const { ID_RE } = require('./contract');
 const { canonicalJson } = require('./authority');
-const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { CatalogQueryError, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const {
   applyPatchToDoc,
   nativeBeatDocument,
@@ -20,7 +21,7 @@ const { fileIdOf, prependRank, legacyPathOf, USAGE_SQL, quotaExtra, OP_SQL, PART
 function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requireDrawers, closeStranded }) {
   // ---------- POST /operations/:id/commit (idempotente; 202 | 200 | 409) ----------
   async function commitOperation({ userId, era, epoch, operationId } = {}) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    requireMatch(operationId, ID_RE, 'OPERATION_ID');
     return libraryTx.mutate(userId, { era, epoch }, (tx) => install(tx, operationId));
   }
   // `actorId` y `operation` solo llegan de asCollaborator: el colaborador autor de la versión y su operación ya bloqueada.

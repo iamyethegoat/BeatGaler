@@ -2,7 +2,8 @@
 // Cowork: los pasos de un colaborador sobre una operación del dueño, y qué pasa con ella cuando pierde el permiso.
 
 const { ID_RE, requireUserId, partJobId } = require('./contract');
-const { inputInvalid, notFound } = require('./cursor');
+const { notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { ownerOf, requirePlan, requireCoworkEditInTx } = require('./cowork-access');
 const { OP_SQL, sentParts } = require('./transfer-rows');
 
@@ -18,7 +19,7 @@ function createTransferDelegation({ pool, catalogConfig, cowork, coworkOn, resol
   // Todo paso del colaborador sobre su operación: actor, permiso y versión del permiso son los persistidos al crearla. `before(ownerId)` corre
   // fuera de la transacción (límites externos). Un permiso retirado o cambiado cierra la operación; `apply` recibe la operación bloqueada.
   async function asCollaborator({ userId, grantId, operationId, era, epoch } = {}, apply, before = null) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    requireMatch(operationId, ID_RE, 'OPERATION_ID');
     const actorId = requireUserId(userId);
     const owner = await ownerOf(pool, catalogConfig, actorId, grantId, 'received');
     let bound;

@@ -1,11 +1,11 @@
 'use strict';
 // CLI de moderación (modera el propietario y nada se oculta sin su decisión) sobre
-// catalog/moderation.js (createModerationDesk). Simulación por defecto, como drawers-cli: sin --apply no escribe nada; con --apply enseña el
+// catalog/moderation-desk.js. Simulación por defecto, como drawers-cli: sin --apply no escribe nada; con --apply enseña el
 // plan y pide escribir el id del objeto. Proceso aparte: nunca corre dentro del servicio Cloud. Solo PostgreSQL (los avisos quedan en
 // moderation_mail_outbox y los envía el Cloud), salvo store-close, que además lee la orden en PayPal.
 const { OperatorError, usage, stop, parseArgs } = require('./cli-args');
 const { CatalogQueryError } = require('../catalog/cursor');
-const { createModerationDesk } = require('../catalog/moderation');
+const { createModerationDesk } = require('../catalog/moderation-desk');
 const { salesByCountry, storeIssues } = require('../store/operator-reports');
 const { taxByQuarter, unfinishedTaxes } = require('../store/tax-report');
 const { closePaypalOrder } = require('../store/paypal-close');

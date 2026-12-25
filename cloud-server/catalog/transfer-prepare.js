@@ -4,6 +4,7 @@
 const { requireUserId } = require('./contract');
 const { canonicalJson, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { VERSION_RE, requireMatch } = require('./inputs');
 const { COWORK, expectedVersion: requireVersion } = require('./history-contract');
 const { ownerOf, requirePlan, requireCoworkEditInTx } = require('./cowork-access');
 const { coworkOnceInTx } = require('./cowork');
@@ -256,7 +257,7 @@ function createTransferPrepare({
   const COWORK_INTENT = Object.freeze(['kind', 'parts', 'keys', 'metadata', 'beatId', 'expectedVersion']);
   async function createCoworkOperation({ userId, grantId, grantVersion, era, epoch, idempotencyKey, ifMatch, intent } = {}) {
     const actorId = requireUserId(userId);
-    if (typeof grantVersion !== 'string' || !/^[1-9][0-9]{0,17}$/.test(grantVersion)) throw inputInvalid('GRANT_VERSION');
+    requireMatch(grantVersion, VERSION_RE, 'GRANT_VERSION');
     requireIdempotencyKey(idempotencyKey);
     // Lo mismo que su PATCH: solo REPLACE, campos editables y retirar la portada; audio, WAV, PROJECT o portada.
     if (

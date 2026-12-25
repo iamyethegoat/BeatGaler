@@ -17,8 +17,9 @@
 //     → [{ beatId, slotKey, access: AccessDto | null }]   (en el mismo orden)
 // Sin red ni Telegram.
 
-const { CatalogAuthorityError } = require('./authority');
+const { ownerUnavailable } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { sharedTx } = require('./library-tx');
 const { BEAT_TAGS } = require('./beat-projection');
 const { FOLDER_ID_RE } = require('./list-request');
@@ -28,7 +29,8 @@ const { normalizeHandle, isReserved } = require('./handle-rules');
 const { resolveHandle } = require('./profiles');
 const { publicBeatSql, publicFolderSql, visibleProfileSql } = require('./public-visibility');
 
-const LIMITS = Object.freeze({ PAGE: 60, PAGE_MAX: 120, ACCESS_MAX: 48, MASTER_MAX: 2, TAGS: 30, COVERS: 12 }); // COVERS: candidatas; el cliente elige 3 al azar
+// COVERS: candidatas; el cliente elige 3 al azar
+const LIMITS = Object.freeze({ PAGE: 60, PAGE_MAX: 120, ACCESS_MAX: 48, MASTER_MAX: 2, TAGS: 30, COVERS: 12 });
 const ACCESS_SLOTS = new Set(['ARTWORK', 'MASTER']);
 const BEAT_ID_MAX = 256;
 const KEY_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
@@ -39,10 +41,15 @@ const cursorInvalid = (reason) => new CatalogQueryError('CURSOR_INVALID', 400, '
 
 // $1 = dueño, $2 = profile_id resuelto. Vacío si el perfil dejó de verse entre la resolución y la instantánea.
 const PROFILE_SQL = `SELECT p.profile_id, p.handle, p.line, p.colors,
-    (u.username_source = 'x' AND lower(u.username) = p.handle) AS x_verified,
-    (SELECT count(*) FROM catalog_beat_sharing s JOIN catalog_beats b ON ${publicBeatSql('b', 's')} WHERE s.owner_user_id = p.user_id)::int AS public_beats,
-    (SELECT count(*) FROM catalog_folders f WHERE f.user_id = p.user_id AND ${publicFolderSql('f')})::int AS public_folders
-  FROM catalog_public_profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = $1 AND p.profile_id = $2 AND ${visibleProfileSql('p')}`;
+  (u.username_source = 'x' AND lower(u.username) = p.handle) AS x_verified,
+  (SELECT count(*) FROM catalog_beat_sharing s
+    JOIN catalog_beats b ON ${publicBeatSql('b', 's')}
+    WHERE s.owner_user_id = p.user_id)::int AS public_beats,
+  (SELECT count(*) FROM catalog_folders f
+    WHERE f.user_id = p.user_id AND ${publicFolderSql('f')})::int AS public_folders
+  FROM catalog_public_profiles p
+  JOIN users u ON u.id = p.user_id
+  WHERE p.user_id = $1 AND p.profile_id = $2 AND ${visibleProfileSql('p')}`;
 
 // Beats que salen del dueño $1. El llamador añade condiciones con sus parámetros.
 const BEATS_FROM = `FROM catalog_beat_sharing s JOIN catalog_beats b ON ${publicBeatSql('b', 's')} WHERE s.owner_user_id = $1`;
@@ -55,25 +62,39 @@ const BEAT_ORDER = 'ORDER BY s.published_at DESC, s.beat_id COLLATE "C" DESC';
 
 // Carpetas que salen del dueño $1, con su recuento y hasta 3 portadas, solo de beats que salen.
 const FOLDER_SQL = `SELECT f.folder_id, f.name,
-    (SELECT count(*) ${BEATS_FROM.replace('$1', 'f.user_id')} AND s.folder_id = f.folder_id)::int AS beat_count,
-    ARRAY(SELECT s.beat_id ${BEATS_FROM.replace('$1', 'f.user_id')} AND s.folder_id = f.folder_id ${BEAT_ORDER} LIMIT ${LIMITS.COVERS}) AS cover_beat_ids
-  FROM catalog_folders f WHERE f.user_id = $1 AND ${publicFolderSql('f')}`;
+  (SELECT count(*) ${BEATS_FROM.replace('$1', 'f.user_id')} AND s.folder_id = f.folder_id)::int AS beat_count,
+  ARRAY(SELECT s.beat_id ${BEATS_FROM.replace('$1', 'f.user_id')} AND s.folder_id = f.folder_id ${BEAT_ORDER}
+    LIMIT ${LIMITS.COVERS}) AS cover_beat_ids
+  FROM catalog_folders f
+  WHERE f.user_id = $1 AND ${publicFolderSql('f')}`;
 
 const profileDto = (r) => ({
-  handle: r.handle, line: r.line, colors: r.colors ? r.colors.split(',') : [],
-  xVerified: r.x_verified === true, publicBeats: r.public_beats, publicFolders: r.public_folders,
+  handle: r.handle,
+  line: r.line,
+  colors: r.colors ? r.colors.split(',') : [],
+  xVerified: r.x_verified === true,
+  publicBeats: r.public_beats,
+  publicFolders: r.public_folders,
 });
 // Sin estrellas: son personales (decisión del propietario, 2026-12-19); ninguna vista pública las ve.
 const beatDto = (r, handle) => ({
-  beatId: r.beat_id, name: r.name, bpm: r.bpm, key: r.key, tags: r.tags || [], color: r.color, color2: r.color2,
-  artwork: r.artwork_revision ? { revision: r.artwork_revision } : null, publishedOn: r.published_key.slice(0, 10), price: null, // el precio llega aparte, de la tienda
+  beatId: r.beat_id,
+  name: r.name,
+  bpm: r.bpm,
+  key: r.key,
+  tags: r.tags || [],
+  color: r.color,
+  color2: r.color2,
+  artwork: r.artwork_revision ? { revision: r.artwork_revision } : null,
+  publishedOn: r.published_key.slice(0, 10),
+  price: null, // el precio llega aparte, de la tienda
   owner: { handle },
 });
 const folderDto = (r) => ({ folderId: r.folder_id, name: r.name, beatCount: r.beat_count, coverBeatIds: r.cover_beat_ids || [] });
 
 function limitOf(raw) {
   if (raw === undefined || raw === null || raw === '') return LIMITS.PAGE;
-  const n = typeof raw === 'number' ? raw : (/^[0-9]{1,4}$/.test(String(raw)) ? Number(raw) : NaN);
+  const n = typeof raw === 'number' ? raw : /^[0-9]{1,4}$/.test(String(raw)) ? Number(raw) : NaN;
   if (!Number.isSafeInteger(n) || n < 1 || n > LIMITS.PAGE_MAX) throw inputInvalid('LIMIT', { max: LIMITS.PAGE_MAX });
   return n;
 }
@@ -98,10 +119,6 @@ function beatIdOf(raw) {
   if (!isBeatId(raw)) throw inputInvalid('BEAT_ID');
   return raw;
 }
-function folderIdOf(raw) {
-  if (typeof raw !== 'string' || !FOLDER_ID_RE.test(raw)) throw inputInvalid('FOLDER');
-  return raw;
-}
 function accessItemsOf(raw) {
   const bad = () => inputInvalid('ITEMS', { max: LIMITS.ACCESS_MAX, masterMax: LIMITS.MASTER_MAX, slots: [...ACCESS_SLOTS] });
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > LIMITS.ACCESS_MAX) throw bad();
@@ -122,8 +139,10 @@ function accessItemsOf(raw) {
 function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks = null, planTagOf = null, store = false } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('createPublicGallery requires the pool');
   if (!libraryTx || typeof libraryTx.read !== 'function') throw new Error('createPublicGallery requires the library transaction');
-  if (!sharedMedia || typeof sharedMedia.issueSharedAccessMany !== 'function') throw new Error('createPublicGallery requires sharedMedia.issueSharedAccessMany');
-  if (!cursorSigner || typeof cursorSigner.sign !== 'function' || typeof cursorSigner.verify !== 'function') throw new Error('createPublicGallery requires the cursor signer');
+  if (!sharedMedia || typeof sharedMedia.issueSharedAccessMany !== 'function')
+    throw new Error('createPublicGallery requires sharedMedia.issueSharedAccessMany');
+  if (!cursorSigner || typeof cursorSigner.sign !== 'function' || typeof cursorSigner.verify !== 'function')
+    throw new Error('createPublicGallery requires the cursor signer');
 
   // Perfil visible por su @ → fn({ client, uid, profile }) en la instantánea del dueño. Toda negativa → el mismo 404.
   async function open(handle, fn) {
@@ -139,8 +158,7 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
         return { value: await fn({ client, uid, profile }) };
       });
     } catch (error) {
-      // Lo que diga de la biblioteca del dueño (sin aprovisionar, a reiniciar, en cuarentena) tampoco se distingue de «no existe».
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409)) throw hidden();
+      if (ownerUnavailable(error)) throw hidden();
       throw error;
     }
     if (!out) throw hidden();
@@ -153,18 +171,32 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
     if (token === undefined || token === null || token === '') return null;
     const { payload } = cursorSigner.verify(token);
     if (payload.kind !== kind) throw cursorInvalid('KIND');
-    if (!Array.isArray(payload.b) || payload.b.length !== 2 || typeof payload.b[0] !== 'string' || !KEY_RE.test(payload.b[0]) || !isBeatId(payload.b[1])) throw cursorInvalid('BOUNDARY');
+    if (
+      !Array.isArray(payload.b) ||
+      payload.b.length !== 2 ||
+      typeof payload.b[0] !== 'string' ||
+      !KEY_RE.test(payload.b[0]) ||
+      !isBeatId(payload.b[1])
+    )
+      throw cursorInvalid('BOUNDARY');
     return payload;
   }
   function checkCursor(payload, request) {
     if (!payload) return null;
-    for (const k of ['p', 'f', 't', 'q', 'limit']) if ((payload[k] ?? null) !== (request[k] ?? null)) throw cursorInvalid('REQUEST_MISMATCH');
+    for (const k of ['p', 'f', 't', 'q', 'limit'])
+      if ((payload[k] ?? null) !== (request[k] ?? null)) throw cursorInvalid('REQUEST_MISMATCH');
     return payload.b;
   }
-  const signNext = (kind, request, last) => cursorSigner.sign({
-    kind, p: request.p, limit: request.limit, b: [last.published_key, last.beat_id],
-    ...(request.f ? { f: request.f } : {}), ...(request.t ? { t: request.t } : {}), ...(request.q ? { q: request.q } : {}),
-  });
+  const signNext = (kind, request, last) =>
+    cursorSigner.sign({
+      kind,
+      p: request.p,
+      limit: request.limit,
+      b: [last.published_key, last.beat_id],
+      ...(request.f ? { f: request.f } : {}),
+      ...(request.t ? { t: request.t } : {}),
+      ...(request.q ? { q: request.q } : {}),
+    });
 
   // Página de beats que salen: `where` con sus parámetros desde $2; el keyset va detrás.
   async function page(client, uid, { kind, request, where, params, boundary, handle }) {
@@ -175,9 +207,18 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
       const k = p.length - 1;
       keyset = ` AND (s.published_at < $${k}::timestamptz OR (s.published_at = $${k}::timestamptz AND s.beat_id COLLATE "C" < $${k + 1}::text COLLATE "C"))`;
     }
-    const rows = (await client.query(`SELECT ${BEAT_COLUMNS} ${BEATS_FROM} ${where}${keyset} ${BEAT_ORDER} LIMIT ${request.limit + 1}`, p)).rows;
+    const rows = (
+      await client.query(
+        `SELECT ${BEAT_COLUMNS} ${BEATS_FROM} ${where}${keyset} ${BEAT_ORDER}
+          LIMIT ${request.limit + 1}`,
+        p,
+      )
+    ).rows;
     const items = rows.slice(0, request.limit);
-    return { items: items.map((r) => beatDto(r, handle)), nextCursor: rows.length > request.limit ? signNext(kind, request, items[items.length - 1]) : null };
+    return {
+      items: items.map((r) => beatDto(r, handle)),
+      nextCursor: rows.length > request.limit ? signNext(kind, request, items[items.length - 1]) : null,
+    };
   }
 
   // ---------- GET /public/profiles/:handle ----------
@@ -204,15 +245,24 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
     return open(handle, async ({ client, uid, profile: r }) => {
       const request = { p: r.profile_id, t, q: query, limit: lim };
       const boundary = checkCursor(payload, request);
-      const parts = []; const params = [];
+      const parts = [];
+      const params = [];
       if (t !== null) {
         params.push(t);
-        parts.push(`AND EXISTS (SELECT 1 FROM catalog_beat_tags t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id AND t.norm_key = $${params.length + 1})`);
+        parts.push(
+          `AND EXISTS (SELECT 1 FROM catalog_beat_tags t
+            WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id
+              AND t.norm_key = $${params.length + 1})`,
+        );
       }
       if (query !== null) {
-        params.push(likePattern(query)); const n = `$${params.length + 1}`;
-        parts.push(`AND (b.name_search COLLATE "C" LIKE ${n} ESCAPE '\\' OR b.key_search COLLATE "C" LIKE ${n} ESCAPE '\\' OR b.bpm_display COLLATE "C" LIKE ${n} ESCAPE '\\'
-          OR EXISTS (SELECT 1 FROM catalog_beat_tags t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id AND t.search_key COLLATE "C" LIKE ${n} ESCAPE '\\'))`);
+        params.push(likePattern(query));
+        const n = `$${params.length + 1}`;
+        parts.push(`AND (b.name_search COLLATE "C" LIKE ${n} ESCAPE '\\' OR b.key_search COLLATE "C" LIKE ${n} ESCAPE '\\'
+          OR b.bpm_display COLLATE "C" LIKE ${n} ESCAPE '\\'
+          OR EXISTS (SELECT 1 FROM catalog_beat_tags t
+            WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id
+              AND t.search_key COLLATE "C" LIKE ${n} ESCAPE '\\'))`);
       }
       const where = parts.length ? parts.join(' ') : 'AND s.folder_id IS NULL';
       return page(client, uid, { kind: 'pub-beats', request, where, params, boundary, handle: r.handle });
@@ -233,10 +283,15 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
   // Los 30 tags más usados entre los beats que salen (también los de carpetas), con su recuento. label: una etiqueta estable del grupo.
   async function tags({ handle } = {}) {
     return open(handle, async ({ client, uid }) => {
-      const rows = (await client.query(`SELECT min(t.label COLLATE "C") AS label, count(DISTINCT t.beat_id)::int AS count
-        FROM catalog_beat_tags t JOIN (SELECT b.user_id, b.generation_id, b.beat_id ${BEATS_FROM}) pub
-          ON t.user_id = pub.user_id AND t.generation_id = pub.generation_id AND t.beat_id = pub.beat_id
-        GROUP BY t.norm_key ORDER BY count(DISTINCT t.beat_id) DESC, t.norm_key COLLATE "C" LIMIT ${LIMITS.TAGS}`, [uid])).rows;
+      const rows = (
+        await client.query(
+          `SELECT min(t.label COLLATE "C") AS label, count(DISTINCT t.beat_id)::int AS count
+            FROM catalog_beat_tags t JOIN (SELECT b.user_id, b.generation_id, b.beat_id ${BEATS_FROM}) pub
+              ON t.user_id = pub.user_id AND t.generation_id = pub.generation_id AND t.beat_id = pub.beat_id
+            GROUP BY t.norm_key ORDER BY count(DISTINCT t.beat_id) DESC, t.norm_key COLLATE "C" LIMIT ${LIMITS.TAGS}`,
+          [uid],
+        )
+      ).rows;
       return { tags: rows.map((x) => ({ label: x.label, count: x.count })) };
     });
   }
@@ -252,7 +307,7 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
 
   // ---------- GET /public/profiles/:handle/folders/:folderId ----------
   async function folder({ handle, folderId } = {}) {
-    const id = folderIdOf(folderId);
+    const id = requireMatch(folderId, FOLDER_ID_RE, 'FOLDER');
     return open(handle, async ({ client, uid }) => {
       const row = (await client.query(`${FOLDER_SQL} AND f.folder_id = $2`, [uid, id])).rows[0];
       if (!row) throw hidden();
@@ -262,15 +317,29 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
 
   // ---------- GET /public/profiles/:handle/folders/:folderId/beats?cursor&limit ----------
   async function folderBeats({ handle, folderId, cursor, limit } = {}) {
-    const id = folderIdOf(folderId);
+    const id = requireMatch(folderId, FOLDER_ID_RE, 'FOLDER');
     const lim = limitOf(limit);
     const payload = readCursor(cursor, 'pub-folder-beats');
     return open(handle, async ({ client, uid, profile: r }) => {
       const request = { p: r.profile_id, f: id, limit: lim };
       const boundary = checkCursor(payload, request);
-      const visible = (await client.query(`SELECT 1 FROM catalog_folders f WHERE f.user_id = $1 AND f.folder_id = $2 AND ${publicFolderSql('f')}`, [uid, id])).rows.length;
+      const visible = (
+        await client.query(
+          `SELECT 1
+            FROM catalog_folders f
+            WHERE f.user_id = $1 AND f.folder_id = $2 AND ${publicFolderSql('f')}`,
+          [uid, id],
+        )
+      ).rows.length;
       if (!visible) throw hidden();
-      return page(client, uid, { kind: 'pub-folder-beats', request, where: 'AND s.folder_id = $2', params: [id], boundary, handle: r.handle });
+      return page(client, uid, {
+        kind: 'pub-folder-beats',
+        request,
+        where: 'AND s.folder_id = $2',
+        params: [id],
+        boundary,
+        handle: r.handle,
+      });
     });
   }
 
@@ -287,16 +356,21 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
     const granted = wanted.filter((it) => allowed.has(it.beatId));
     const issued = granted.length ? await sharedMedia.issueSharedAccessMany({ viewerId, ownerId, items: granted, doorToken: null }) : [];
     const byKey = new Map(issued.map((x) => [`${x.slotKey}\u0000${x.beatId}`, x.access ?? null]));
-    return { items: wanted.map((it) => ({ beatId: it.beatId, slotKey: it.slotKey, access: byKey.get(`${it.slotKey}\u0000${it.beatId}`) ?? null })) };
+    return {
+      items: wanted.map((it) => ({ beatId: it.beatId, slotKey: it.slotKey, access: byKey.get(`${it.slotKey}\u0000${it.beatId}`) ?? null })),
+    };
   }
 
   function visitorDoor({ handle, viewerId }) {
     return open(handle, async ({ client, uid, profile }) => {
       if (uid === viewerId || profile.public_beats === 0) throw hidden();
-      const { rows } = await client.query(`SELECT d.door_id FROM catalog_public_profiles p
-        JOIN access_doors d ON d.owner_user_id = p.user_id AND d.door_id = p.profile_door_id
-        WHERE p.user_id = $1 AND p.profile_id = $2 AND d.kind = 'PROFILE' AND d.state = 'ACTIVE'
-          AND (d.starts_at IS NULL OR d.starts_at <= now()) AND (d.expires_at IS NULL OR d.expires_at > now())`, [uid, profile.profile_id]);
+      const { rows } = await client.query(
+        `SELECT d.door_id FROM catalog_public_profiles p
+          JOIN access_doors d ON d.owner_user_id = p.user_id AND d.door_id = p.profile_door_id
+          WHERE p.user_id = $1 AND p.profile_id = $2 AND d.kind = 'PROFILE' AND d.state = 'ACTIVE'
+            AND (d.starts_at IS NULL OR d.starts_at <= now()) AND (d.expires_at IS NULL OR d.expires_at > now())`,
+        [uid, profile.profile_id],
+      );
       if (!rows.length) throw hidden();
       return rows[0].door_id;
     });

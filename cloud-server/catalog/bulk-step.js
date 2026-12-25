@@ -3,6 +3,7 @@
 
 const { ID_RE, BATCH_MAX } = require('./contract');
 const { inputInvalid, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { applyPatchToDoc, tagsEqual, writeBeatDoc } = require('./beat-projection');
 const history = require('./history');
 const rules = require('./metadata-rules');
@@ -45,7 +46,7 @@ function renameTagsInDoc(doc, fromKey, to) {
 function createBulkStep({ libraryTx, archive, lookGate, trashOne, restoreOne }) {
   // Un lote ≤50: miembros seleccionados desde next_slot (o beats con el tag desde frontier). Journal + checkpoint + revisión en la misma transacción.
   async function stepOperation({ userId, era, epoch, operationId, batch = BATCH_MAX } = {}) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    requireMatch(operationId, ID_RE, 'OPERATION_ID');
     if (!Number.isInteger(batch) || batch < 1 || batch > BATCH_MAX) throw inputInvalid('BATCH', { max: BATCH_MAX });
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid, publish }) => {
       const gen = ctx.generation_id;

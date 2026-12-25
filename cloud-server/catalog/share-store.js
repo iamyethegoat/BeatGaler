@@ -15,7 +15,8 @@
 
 const crypto = require('crypto');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
-const { DOOR_BEATS_MAX, DOOR_ID_RE, versionOf, assertActiveBeats } = require('./door-store');
+const { isText, iso, versionOf } = require('./inputs');
+const { DOOR_BEATS_MAX, DOOR_ID_RE, assertActiveBeats } = require('./door-store');
 const { sharePath } = require('./door-tokens');
 
 const EXPIRES_DAYS = Object.freeze({ '7d': 7, '30d': 30, never: null });
@@ -25,8 +26,6 @@ const PACK_BEATS_MIN = 2;
 const tooSmall = (count) => new CatalogQueryError('PACK_TOO_SMALL', 409, 'a Quick Pack needs at least two beats', { min: PACK_BEATS_MIN, count });
 const TITLE_MAX = 80;
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/; // eslint-disable-line no-control-regex
-const isBeatId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 256;
-const iso = (v) => (v === null || v === undefined ? null : new Date(v).toISOString());
 
 // Beat visible en la galería: ACTIVE en la generación activa del dueño. `alias` es una fila con owner_user_id y beat_id.
 const inGallery = (alias) => `EXISTS (SELECT 1 FROM catalog_libraries l JOIN catalog_beats b ON b.user_id = l.user_id AND b.generation_id = l.active_generation_id
@@ -58,7 +57,7 @@ function titleOf(value) {
 }
 // Lista de beats de una orden: 1..500 ids; las repeticiones se ignoran (el primero manda el orden).
 function beatListOf(value, reason = 'BEAT_IDS') {
-  if (!Array.isArray(value) || !value.length || value.length > DOOR_BEATS_MAX || !value.every(isBeatId)) throw inputInvalid(reason, { max: DOOR_BEATS_MAX });
+  if (!Array.isArray(value) || !value.length || value.length > DOOR_BEATS_MAX || !value.every((v) => isText(v))) throw inputInvalid(reason, { max: DOOR_BEATS_MAX });
   return [...new Set(value)];
 }
 function flagOf(value, reason) {
@@ -274,7 +273,7 @@ function createShareStore({ libraryTx, doorCommands, tokens, resolveAccess, sele
   }
 
   async function linkForBeat({ userId, era, epoch, idempotencyKey, beatId } = {}) {
-    if (!isBeatId(beatId)) throw inputInvalid('BEAT_ID');
+    if (!isText(beatId)) throw inputInvalid('BEAT_ID');
     return linkCommand('linkForBeat', { userId, era, epoch, idempotencyKey }, { beatId }, async (client, uid) => {
       const door = (await client.query(`SELECT d.door_id, d.state FROM access_door_links k JOIN access_doors d ON d.owner_user_id = k.owner_user_id AND d.door_id = k.door_id
         WHERE k.owner_user_id = $1 AND k.beat_id = $2 FOR UPDATE OF d`, [uid, beatId])).rows[0];

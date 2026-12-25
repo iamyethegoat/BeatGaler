@@ -11,6 +11,7 @@
 // Solo SQL + desenvolver la clave.
 
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { createLibraryTx } = require('./library-tx');
 const { loadFileKey, cipherSizeOf, keyMissing, noKeyring } = require('./file-keys');
 
@@ -128,7 +129,7 @@ function createCatalogMedia({ pool = null, authority = null, fileKeys = null, ac
 
   // ---------- POST /files/:fileId/access ----------
   async function issueAccess({ userId, fileId, epoch = null } = {}) {
-    if (typeof fileId !== 'string' || !FILE_ID_RE.test(fileId)) throw inputInvalid('FILE_ID');
+    requireMatch(fileId, FILE_ID_RE, 'FILE_ID');
     if (!fileKeys) throw noKeyring();
     const { row, lib, uid } = await libraryTx.read(userId, async ({ client, ctx, uid: owner }) => {
       if (epoch !== null && String(epoch) !== ctx.authority_epoch) throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'client epoch differs from the library epoch', { current_epoch: ctx.authority_epoch });
@@ -149,7 +150,7 @@ function createCatalogMedia({ pool = null, authority = null, fileKeys = null, ac
   // la ubicación sube a nivel BYTES (atestiguado por el lector; el servidor no leyó los bytes). Una discrepancia no cambia
   // ningún estado: se devuelve 409 BYTES_MISMATCH para que el cliente avise y no reproduzca/exporte como íntegro.
   async function confirmBytes({ userId, fileId, partIndex, sha256, size } = {}) {
-    if (typeof fileId !== 'string' || !FILE_ID_RE.test(fileId)) throw inputInvalid('FILE_ID');
+    requireMatch(fileId, FILE_ID_RE, 'FILE_ID');
     if (!Number.isSafeInteger(partIndex) || partIndex < 0) throw inputInvalid('PART_INDEX');
     if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) throw inputInvalid('SHA256');
     if (!Number.isSafeInteger(size) || size <= 0) throw inputInvalid('SIZE');

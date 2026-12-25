@@ -11,8 +11,9 @@
 //  - Las respuestas no llevan id de usuario ni de puerta; la cacheKey del público no lleva el dueño (shared-media).
 
 const crypto = require('crypto');
-const { CatalogAuthorityError, sha256Hex } = require('./authority');
+const { CatalogAuthorityError, ownerUnavailable, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { isText, iso } = require('./inputs');
 const { SHARE_LIMITS, createShareLimits } = require('./share-limits');
 const { TOKEN_RE, tokenHashOf } = require('./door-tokens');
 const { shareOwnerRef } = require('./door-store');
@@ -27,10 +28,8 @@ const PREFETCH_ARTWORK = 12;
 const BEATS_MAX = 500;
 const SESSION_RETRY_MS = 5000;
 
-const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 const hidden = () => notFound('shared link');
 const rateLimited = (retryAfterMs) => new CatalogQueryError('RATE_LIMITED', 429, 'too many requests', { retryAfterMs });
-const iso = (v) => (v === null || v === undefined ? null : new Date(v).toISOString());
 
 // La puerta viva del token (no PAUSED ni REVOKED, dentro de su ventana y de un tipo con token), con lo que necesita la página.
 const DOOR_SQL = `SELECT d.kind, d.expires_at, p.title
@@ -121,7 +120,7 @@ function createSharePublic({ doorStore, pool, sharedMedia, libraryTx, visitorDir
     try {
       return await libraryTx[intent](ownerId, fn);
     } catch (error) {
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409) && error.code !== 'CATALOG_NATIVE_RULE') throw hidden();
+      if (ownerUnavailable(error) && error.code !== 'CATALOG_NATIVE_RULE') throw hidden();
       throw error;
     }
   }

@@ -4,6 +4,7 @@
 const { canonicalJson, sha256Hex } = require('./authority');
 const { BATCH_MAX, BODY_BATCH_BYTES } = require('./contract');
 const { CatalogQueryError, inputInvalid } = require('./cursor');
+const { VERSION_RE } = require('./inputs');
 const facets = require('./facets');
 const { assertNameFree } = require('./name-uniqueness');
 const { idempotency } = require('./operation-log');
@@ -23,7 +24,7 @@ function parseBatch(items) {
   for (const it of items) {
     if (!it || typeof it.beatId !== 'string' || !it.beatId) throw inputInvalid('BATCH_ITEM');
     const ev = String(it.expectedVersion ?? '');
-    if (!/^[1-9][0-9]{0,17}$/.test(ev)) throw inputInvalid('EXPECTED_VERSION', { beatId: it.beatId });
+    if (!VERSION_RE.test(ev)) throw inputInvalid('EXPECTED_VERSION', { beatId: it.beatId });
     if (seen.has(it.beatId)) throw inputInvalid('BATCH_DUPLICATE', { beatId: it.beatId });
     seen.add(it.beatId);
     out.push({ beatId: it.beatId, expectedVersion: ev });

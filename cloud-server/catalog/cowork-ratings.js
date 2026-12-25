@@ -9,7 +9,7 @@
 //  - Una transacción breve en la biblioteca del dueño (deriveWrite: cuarentena y contexto sin su cerrojo). La fila del permiso se toma
 //    FOR SHARE antes de escribir: su cierre (que borra las estrellas de esa persona, 0094) y esta escritura no se cruzan.
 
-const { CatalogAuthorityError } = require('./authority');
+const { ownerUnavailable } = require('./authority');
 const { inputInvalid, notFound } = require('./cursor');
 const { enabled, ownerOf, scopeSql } = require('./cowork-access');
 
@@ -45,7 +45,7 @@ function createCoworkRatings({ pool, libraryTx, catalogConfig, resolveAccess }) 
         return { beatId, ownerId: uid, rating };
       });
     } catch (error) {
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409)) throw notFound('cowork');
+      if (ownerUnavailable(error)) throw notFound('cowork');
       throw error;
     }
   }
