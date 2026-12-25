@@ -10,13 +10,11 @@ const crypto = require('crypto');
 const express = require('express');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { PaymentError } = require('./payment-error');
-const { MAX_BODY_BYTES } = require('./webhooks');
+const { NOTICE_PATHS, NOTICE_MAX_BYTES } = require('./providers');
 const { recordError } = require('../error-log');
 
 const STORE_PREFIX = '/store/v1';
 const PUBLIC_PREFIX = `${STORE_PREFIX}/public`;
-const WEBHOOK_PATH = '/webhooks/stripe-connect';
-const PAYPAL_WEBHOOK_PATH = '/webhooks/paypal';
 const BODY_LIMIT_BYTES = 16 * 1024;
 const NOT_FOUND = Object.freeze({ error: 'Not found', code: 'NOT_FOUND', detail: {} });
 
@@ -39,10 +37,10 @@ function sameHost(origin, host) {
 function createStorePublicRouter({ services = null, isAllowedOrigin = () => false } = {}) {
   const router = express.Router();
   if (!services) {
-    router.use([PUBLIC_PREFIX, WEBHOOK_PATH, PAYPAL_WEBHOOK_PATH], (_req, res) => res.status(404).json(NOT_FOUND));
+    router.use([PUBLIC_PREFIX, ...Object.values(NOTICE_PATHS)], (_req, res) => res.status(404).json(NOT_FOUND));
     return router;
   }
-  const { store, delivery, webhooks, paypal, taxes, sessions } = services;
+  const { store, delivery, webhooks, taxes, nudge, sessions } = services;
   // El origen de una petición sin cuenta, para sus cupos: un HMAC de la IP con una clave que solo vive en este proceso.
   const originSecret = crypto.randomBytes(32);
   const originKeyOf = (req) => crypto.createHmac('sha256', originSecret).update(String(req.ip ?? '')).digest('hex');
@@ -62,11 +60,12 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
       return res.status(500).json({ error: 'webhook failed', code: 'STORE_INTERNAL_ERROR', detail: {} });
     }
   };
-  const raw = express.raw({ type: () => true, limit: MAX_BODY_BYTES });
-  router.post(WEBHOOK_PATH, raw, hook((req) => webhooks.receive({ rawBody: req.body, signatureHeader: req.get('stripe-signature') })));
-  if (paypal) router.post(PAYPAL_WEBHOOK_PATH, raw, hook((req) => webhooks.receivePaypal({ rawBody: req.body, headers: req.headers, originKey: originKeyOf(req) })));
-  else router.use(PAYPAL_WEBHOOK_PATH, (_req, res) => res.status(404).json(NOT_FOUND));
-  router.use([WEBHOOK_PATH, PAYPAL_WEBHOOK_PATH], (error, _req, res, _next) => res.status(error && error.type === 'entity.too.large' ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} }));
+  const raw = express.raw({ type: () => true, limit: NOTICE_MAX_BYTES });
+  for (const [provider, path] of Object.entries(NOTICE_PATHS)) {
+    if (webhooks.accepts(provider)) router.post(path, raw, hook((req) => webhooks.receive(provider, { rawBody: req.body, headers: req.headers, originKey: originKeyOf(req) })));
+    else router.use(path, (_req, res) => res.status(404).json(NOT_FOUND)); // apagado
+  }
+  router.use(Object.values(NOTICE_PATHS), (error, _req, res, _next) => res.status(error && error.type === 'entity.too.large' ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} }));
 
   router.use(PUBLIC_PREFIX, (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -103,7 +102,7 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
     checkout: (b, key, req) => store.checkout({ ...checkoutInput(b), email: b.email, ip: req.ip, ua: req.get('user-agent'), limitKey: key }),
     'orders/open': async (b, key) => {
       const opened = await delivery.open({ token: b.token, originKey: key });
-      if (paypal && opened.order.status === 'PENDING') paypal.nudge(opened.order.orderId); // vuelve de PayPal: se cobra ahora
+      if (opened.order.status === 'PENDING') nudge(opened.order.orderId); // vuelve de pagar: con PayPal se cobra ahora
       return opened;
     },
     'orders/pay': paying('pay', (orderId, b) => taxes.pay({ orderId, cardId: b.cardId })),

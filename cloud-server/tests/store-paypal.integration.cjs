@@ -244,13 +244,13 @@ test('vuelve a la página del pedido (HTTP): la primera consulta cobra; el aviso
     const asked = () => s.pp.countOf('verify-webhook-signature');
     const before = asked();
     const junk = [{}, { ...good.headers, 'paypal-cert-url': 'https://paypal.com.evil.invalid/c' }, { ...good.headers, 'paypal-transmission-time': 'now' }];
-    for (let i = 0; i < 330; i++) await rejects(s.webhooks.receivePaypal({ rawBody: good.rawBody, headers: junk[i % 3], originKey: 'flood' }), 'SIGNATURE_INVALID');
+    for (let i = 0; i < 330; i++) await rejects(s.webhooks.receive('PAYPAL', { rawBody: good.rawBody, headers: junk[i % 3], originKey: 'flood' }), 'SIGNATURE_INVALID');
     assert.deepEqual([asked() - before, await send(good)], [0, 200]);
     // Con forma pero falsos: su origen se queda sin cupo y los demás siguen.
     let last; let n = 0;
     do last = await send(s.pp.notice('PAYMENT.CAPTURE.REFUNDED', s.pp.refundResource(id), { sig: 'sig-forged' })); while (last === 400 && ++n < 200);
     assert.deepEqual([last, n < 101], [429, true]);
-    assert.equal((await s.webhooks.receivePaypal({ ...good, originKey: 'paypal' })).duplicate, true);
+    assert.equal((await s.webhooks.receive('PAYPAL', { ...good, originKey: 'paypal' })).duplicate, true);
   } finally { server.closeAllConnections(); await new Promise((r) => server.close(r)); }
   const off = express();
   off.use(createStorePublicRouter({ services: shop() }));

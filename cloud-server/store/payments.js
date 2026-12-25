@@ -26,10 +26,11 @@ function mismatchOf(o, facts) {
 }
 
 function createPayments({ store, delivery }) {
-  const { pool, payments, tax } = store.parts;
+  const { pool, providers, tax } = store.parts;
 
-  // Un pedido con impuesto y Stripe solo se paga por sus dos cobros (tax-payment.js): ninguna página de pago hecha en la cuenta del productor vale.
-  const paidWithoutTax = async (client, o, facts) => o.provider === 'STRIPE'
+  // Un pedido cuyo impuesto se paga en su propia página (taxOnOrderPage) solo se paga por sus dos cobros (tax-payment.js): ninguna página de
+  // pago hecha en la cuenta del productor vale.
+  const paidWithoutTax = async (client, o, facts) => providers.of(o.provider).taxOnOrderPage
     && (await client.query("SELECT 1 FROM store_order_taxes WHERE order_id = $1 AND (state <> 'COLLECTED' OR license_payment_id IS DISTINCT FROM $2)", [o.order_id, facts.payment])).rowCount > 0;
 
   // Pago confirmado. → 'PROCESSED' | 'IGNORED' | 'MISMATCH'
@@ -90,8 +91,8 @@ function createPayments({ store, delivery }) {
     const o = await delivery.orderById(pool, orderId);
     if (!o) return;
     if (o.refund_state === 'PENDING') {
-      if (o.provider === 'PAYPAL') return; // PayPal no deja devolver un cobro ajeno: lo devuelve el productor (askRefund) y queda en store-issues
-      await payments('STRIPE').refundPayment({ account: o.seller_account_id, paymentIntent: o.provider_payment_id, orderId });
+      if (!providers.of(o.provider).refund) return; // lo devuelve el productor (askRefund) y queda en store-issues
+      await providers.need(o.provider).refund(o);
       await sharedTx(pool, 'store', async (client) => {
         await client.query("UPDATE store_orders SET refund_state = 'DONE' WHERE order_id = $1", [orderId]);
         await recordEvent(client, orderId, 'AUTO_REFUNDED', {});

@@ -61,7 +61,7 @@ async function closeInTx(client, orderId, status, detail) {
 function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {}) {
   if (!store || !store.parts) throw new Error('createDelivery requires the store');
   if (!fileKeys || typeof fileKeys.rewrapForHolder !== 'function') throw new Error('createDelivery requires the file keys');
-  const { pool, libraryTx, tokens, lim, take, webOrigin, publishableKey, now, randomUUID } = store.parts;
+  const { pool, libraryTx, tokens, lim, take, providers, webOrigin, now, randomUUID } = store.parts;
 
   const orderById = async (queryable, orderId, lock = '') => (await queryable.query(`SELECT ${ORDER_COLUMNS} FROM store_orders WHERE order_id = $1 ${lock}`, [orderId])).rows[0] || null;
   // El pedido de un enlace. Token mal formado o desconocido → null (el llamador responde 404 y cuenta el fallo del origen).
@@ -224,13 +224,14 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
   // Lo que el pedido dice de su impuesto y de por qué se cerró. `pay`: falta pagarlo en su propia página, con esta clave de Stripe.
   async function extrasOf(order) {
     const t = (await pool.query('SELECT provider, state, problem, tax_name, country, rate_bps, tax_minor FROM store_order_taxes WHERE order_id = $1', [order.order_id])).rows[0];
-    const paying = t && t.provider === 'STRIPE' && order.status === 'PENDING' && ['CARD', 'FORWARD', 'BACK'].includes(t.state);
+    const paying = t && providers.of(t.provider).taxOnOrderPage && order.status === 'PENDING' && ['CARD', 'FORWARD', 'BACK'].includes(t.state);
+    const payKey = paying && providers.of(t.provider).orderPageKey;
     const closed = ['EXPIRED', 'REVOKED'].includes(order.status) && !order.delivered_at;
     const mismatch = closed && (await pool.query("SELECT 1 FROM store_order_events WHERE order_id = $1 AND kind = 'COUNTRY_MISMATCH' LIMIT 1", [order.order_id])).rowCount > 0;
     // El dinero de una venta que no pudo ser. BACK: vuelve; SELLER: lo devuelve el productor en su PayPal; DONE: ya volvió; UNKNOWN: su cuenta no
     // nos deja comprobarlo.
-    const refund = order.refund_state === 'DONE' ? 'DONE' : order.refund_state ? (order.provider === 'PAYPAL' ? 'SELLER' : 'BACK') : t?.problem === 'LICENSE_UNREACHABLE' ? 'UNKNOWN' : null;
-    return { ...(refund && { refund }), ...(t && { tax: { name: t.tax_name, country: t.country, rateBps: t.rate_bps, taxMinor: t.tax_minor } }), ...(paying && publishableKey && { pay: { publishableKey } }), ...(mismatch && { countryMismatch: true }) };
+    const refund = order.refund_state === 'DONE' ? 'DONE' : order.refund_state ? (providers.of(order.provider).refund ? 'BACK' : 'SELLER') : t?.problem === 'LICENSE_UNREACHABLE' ? 'UNKNOWN' : null;
+    return { ...(refund && { refund }), ...(t && { tax: { name: t.tax_name, country: t.country, rateBps: t.rate_bps, taxMinor: t.tax_minor } }), ...(paying && payKey && { pay: { publishableKey: payKey } }), ...(mismatch && { countryMismatch: true }) };
   }
   function orderDto(order, files, live) {
     const l = license(order);
@@ -358,10 +359,10 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     await retireCopyFiles(orderId);
     return closed;
   }
-  // Una venta de PayPal que no pudo ser: el dinero lo tiene que devolver el productor (a nosotros PayPal no nos deja). Se le dice en su Inbox, en
-  // la transacción que lo anota.
+  // Una venta que no pudo ser y cuyo dinero solo puede devolver el productor (providers.js, `refund` null). Se le dice en su Inbox, en la
+  // transacción que lo anota.
   async function askRefund(client, order) {
-    if (!inbox || order.provider !== 'PAYPAL' || !(await client.query('SELECT 1 FROM users WHERE id = $1', [order.seller_user_id])).rowCount) return;
+    if (!inbox || providers.of(order.provider).refund || !(await client.query('SELECT 1 FROM users WHERE id = $1', [order.seller_user_id])).rowCount) return;
     await inbox.notify(client, { userId: order.seller_user_id, kind: 'SALE', refId: order.order_id,
       subject: { orderId: order.order_id, beatId: order.beat_id, name: order.beat_name, tier: order.tier, amountMinor: order.amount_minor, buyerName: order.buyer_legal_name, refund: true } });
   }
