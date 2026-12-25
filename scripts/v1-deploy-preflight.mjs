@@ -48,8 +48,6 @@ export function assessProductionEnv(env = process.env, expectedSourceSha = null)
   };
   equal('NODE_ENV', 'production');
   equal('BEATGALER_DEPLOYMENT_ENV', 'production');
-  equal('BEATGALER_POSTGRES_ENABLED', 'true');
-  equal('BEATGALER_CONTROL_PLANE_AUTHORITY', 'postgres');
   equal('BEATGALER_POSTGRES_SSL_MODE', 'require');
   equal('BEATGALER_SECRET_ENVELOPE_PROVIDER', 'aws-secrets-manager');
   equal('BEATGALER_DIRECT_TRANSPORT', 'true');
@@ -112,8 +110,8 @@ export function assessStatic(sourceRoot = root) {
     webShaMarker: /source-sha\.txt/.test(read('deploy/web/install-web-production.sh')),
     cloudRuntime: /BEATGALER_DEPLOYMENT_ENV/.test(read('cloud-server/runtime-operability.js')) &&
       /\/readyz/.test(read('cloud-server/runtime-operability.js')),
-    // E6 (X80-C): PostgreSQL is the only account authority; json is refused before anything listens.
-    cloudAccountAuthority: /ACCOUNT_AUTHORITY_JSON_RETIRED/.test(read('cloud-server/cloud-authority-boot.js')) &&
+    // PostgreSQL is the only account authority; without it nothing listens.
+    cloudAccountAuthority: /ACCOUNT_AUTHORITY_POSTGRES_REQUIRED/.test(read('cloud-server/cloud-authority-boot.js')) &&
       /assertAccountAuthorityConfig/.test(read('cloud-server/server.js')) &&
       /resolveSecretEnvelopeKeyring/.test(read('cloud-server/server.js')),
     productionPolar: /POLAR_PRODUCTION_/.test(read('cloud-server/billing-polar-sandbox.js')),

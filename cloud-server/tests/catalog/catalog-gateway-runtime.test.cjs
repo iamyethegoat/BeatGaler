@@ -85,8 +85,8 @@ test('owner-risk exception is explicit and never equals G2 approval', () => {
     BEATGALER_CATALOG_G2_APPROVED: 'false',
     BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED: 'true',
   };
-  assert.throws(() => rt.assertGatewayAllowed(base), /STOP-GATE/);
-  assert.equal(rt.assertGatewayAllowed({ ...base, BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }), true);
+  assert.throws(() => rt.assertGatewayAllowed({ ...base, BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED: 'false' }), /STOP-GATE/);
+  assert.equal(rt.assertGatewayAllowed(base), true);
   assert.equal(rt.G2_FLAG, 'BEATGALER_CATALOG_G2_APPROVED');
   assert.equal(rt.OWNER_EXCEPTION_FLAG, 'BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED');
 });

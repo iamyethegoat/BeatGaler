@@ -5,13 +5,9 @@
 //   exclusion → single-Cloud lock + epoch → schema check and P7 preflight (only while 0047 is pending)
 //   → migrate (0047 included) → exact schema, tombstones and preflight → compose → listen.
 //
-// `json` and PostgreSQL unavailable fail before anything listens. Every step is injected so the order is testable; the
+// No DATABASE_URL or PostgreSQL unavailable fail before anything listens. Every step is injected so the order is testable; the
 // defaults are the product modules. Nothing here retries or reconnects: losing the lock closes the authority and exits.
 
-// The declared account authority (the only read of BEATGALER_CONTROL_PLANE_AUTHORITY at boot).
-function controlPlaneAuthorityName(env) {
-  return String(env?.BEATGALER_CONTROL_PLANE_AUTHORITY || 'json').trim().toLowerCase();
-}
 const { listMigrations, applyMigrations, assertKnownMigrations } = require('./postgres-migrations');
 const { analyzeAccountPreflight } = require('./identity-account-preflight');
 const { readAccountPreflightSnapshot } = require('./account-preflight-reader');
@@ -24,18 +20,11 @@ function stop(kind, message, code) {
   return error;
 }
 
-// Exclusion: before any connection. Only `postgres` with PostgreSQL enabled may serve accounts; `json` is retired.
+// Exclusion: before any connection. Accounts live only in PostgreSQL.
 function assertAccountAuthorityConfig(env) {
-  const authority = controlPlaneAuthorityName(env);
-  const postgresEnabled = String(env?.BEATGALER_POSTGRES_ENABLED || '').trim().toLowerCase() === 'true';
-  if (authority === 'json') {
-    throw stop('STOP-ENV', 'ACCOUNT_AUTHORITY_JSON_RETIRED: PostgreSQL is the only account authority.', 'ACCOUNT_AUTHORITY_JSON_RETIRED');
+  if (!String(env?.DATABASE_URL || '').trim()) {
+    throw stop('STOP-ENV', 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED: DATABASE_URL is required.', 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED');
   }
-  if (authority !== 'postgres' || !postgresEnabled) {
-    throw stop('STOP-ENV', 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED: BEATGALER_CONTROL_PLANE_AUTHORITY=postgres and '
-      + 'BEATGALER_POSTGRES_ENABLED=true are required.', 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED');
-  }
-  return Object.freeze({ authority: 'postgres' });
 }
 
 // Versions applied, without changing anything. A missing ledger is a fresh database.

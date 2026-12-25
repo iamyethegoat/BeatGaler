@@ -94,8 +94,10 @@ test('drawers recibe la base, MASTER y la versión, con el Cloud y el worker en 
   const drawers = spawnSync(bashPath, ['-c', wrapper, 'test', script, 'drawers', '--apply', '--confirm', 'all'],
     { encoding: 'utf8', env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir } });
   assert.equal(drawers.status, 0, drawers.stderr);
-  assert.deepEqual(drawers.stdout.trim().split(/\r?\n/), [
-    'postgresql://fixture.invalid/db', 'fake-master', 'fake-sha', 'cloud-server/operator/drawers-cli.js',
+  const lines = drawers.stdout.trim().split(/\r?\n/);
+  assert.match(lines.splice(3, 1)[0], /^cloud-server\/operator\/drawers-cli\.js$/);
+  assert.deepEqual(lines, [
+    'postgresql://fixture.invalid/db', 'fake-master', 'fake-sha',
     '--database-url-env', 'DATABASE_URL', '--apply', '--confirm', 'all',
   ]);
 });

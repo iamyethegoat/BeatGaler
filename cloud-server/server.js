@@ -40,7 +40,7 @@ installSecurityHeaders(guardContext);
 
 async function start(boot) {
   const env = getRuntimeEnv();
-  // E5 · P10: PostgreSQL is the ONLY account authority. `json` (or PostgreSQL disabled) stops here, before any pool,
+  // E5 · P10: PostgreSQL is the ONLY account authority. Without DATABASE_URL it stops here, before any pool,
   // migration or listener exists.
   authorityBoot.assertAccountAuthorityConfig(env);
   assertProductionStateDir(env);
@@ -136,7 +136,7 @@ async function start(boot) {
 
   const catalogContext = Object.freeze({ pool, config: readCatalogConfig(env), postgres: pgConfig });
   const { stopMembershipMonitor, stopInboxSweep, ...catalogServices } = await assembleServerCatalog({
-    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring, ownerNameOf: identity.publicName, sendMail: typeof mailNotifier === 'function' ? mailNotifier : null,
+    ctx: catalogContext, env, keyring, ownerNameOf: identity.publicName, sendMail: typeof mailNotifier === 'function' ? mailNotifier : null,
     onGatewayConfigured: (gateway) => { catalogGatewayRuntime = gateway; },
   });
   // The drawer membership monitor and the hourly Inbox sweep stop before PostgreSQL closes (beforeClose).

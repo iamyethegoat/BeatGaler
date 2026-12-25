@@ -17,8 +17,7 @@ function assertGatewayConfigAllowed(config) {
   if (!config.gatewayEnabled) return false;
   // Owner-accepted rollout with reused, unrotated bots. This NEVER marks G2 PASS.
   // The Cloud bootstrap also verifies the SQL activation row records this mode.
-  const exception = config.reusedBotRiskAccepted && config.nativeEnabled;
-  if (config.production && !config.g2Approved && !exception) {
+  if (config.production && !config.g2Approved && !config.reusedBotRiskAccepted) {
     throw new Error(`STOP-GATE: ${GATEWAY_FLAG}=true in production requires proven G2 or explicitly accepted reused-bot risk; refusing to start.`);
   }
   return true;

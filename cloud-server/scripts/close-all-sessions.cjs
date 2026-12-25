@@ -83,8 +83,8 @@ async function main(argv = process.argv.slice(2), env = process.env) {
   if (argv.includes('--execute') && argv.includes('--dry-run')) throw fail('Use either --execute or --dry-run.');
   const dataDir = String(env.BEATGALER_STATE_DIR || '').trim();
   checkStateDir(dataDir);
-  const { postgresConfig, createPostgresPool } = require('../postgres-runtime-config');
-  if (!postgresConfig(env).enabled) throw fail('PostgreSQL is not configured in this environment.');
+  const { createPostgresPool } = require('../postgres-runtime-config');
+  if (!String(env.DATABASE_URL || '').trim()) throw fail('PostgreSQL is not configured in this environment.');
   const { Pool } = require('pg');
   const pool = createPostgresPool(Pool, env, { max: 1 });
   try {

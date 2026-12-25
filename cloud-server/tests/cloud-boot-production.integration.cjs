@@ -5,7 +5,6 @@
 // sin el aviso de contexto ausente y monta exactamente la misma pila Express que el mismo arranque fuera de producción.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const path = require('node:path');
 const { bootCloud } = require('./helpers/boot-gates.cjs');
 
@@ -18,10 +17,8 @@ assert.ok(DATABASE_URL && PG_ALLOW, 'Requiere la base efímera del runner (DATAB
 assert.ok(['127.0.0.1', 'localhost', '::1', '[::1]'].includes(new URL(DATABASE_URL).hostname), 'Solo PostgreSQL efímero en loopback.');
 
 const PG_ENV = {
-  BEATGALER_POSTGRES_ENABLED: 'true',
   DATABASE_URL,
   BEATGALER_POSTGRES_SSL_MODE: 'disable',
-  BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres',
   // E5: la autoridad de cuentas exige la pimienta del alta (valor de prueba inventado, 32+ bytes).
   BEATGALER_SIGNUP_PEPPER: 'test-only-signup-pepper-0123456789abcdef',
   BEATGALER_SECRET_ENVELOPE_KEY_B64: Buffer.alloc(32, 7).toString('base64'),

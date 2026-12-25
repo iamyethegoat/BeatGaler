@@ -2,37 +2,20 @@
 // T16 — Unidad: compatibilidad de schema_migrations, bootstrap y montaje del router. Sin DB ni Telegram.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const http = require('http');
 const express = require(path.join(__dirname, '..', '..', 'node_modules', 'express'));
 const mig = require('../../postgres-migrations.js');
-const { startPostgresControlPlane } = require('../../postgres-bootstrap.js');
 const { createCatalogRouter } = require('../../catalog/routes.js');
 
-test('guarda hacia delante: versiones conocidas → ok; una versión desconocida en schema_migrations → CATALOG_SCHEMA_AHEAD; el bootstrap la invoca tras aplicar y cierra el pool al fallar', async () => {
+test('guarda hacia delante: versiones conocidas → ok; una versión desconocida en schema_migrations → CATALOG_SCHEMA_AHEAD', async () => {
   const known = mig.listMigrations();
   const okPool = { async query() { return { rows: known.map((m) => ({ version: m.version })) }; } };
   assert.deepEqual(await mig.assertKnownMigrations(okPool), { known: known.length, applied: known.length, unknown: [] });
   const aheadPool = { async query() { return { rows: [...known.map((m) => ({ version: m.version })), { version: '0099' }] }; } };
   await assert.rejects(mig.assertKnownMigrations(aheadPool), (e) => e.code === 'CATALOG_SCHEMA_AHEAD' && e.unknown[0] === '0099');
-  // bootstrap con pool falso: apply → guard (rechaza) → onMigrationError + pool.end
-  let ended = 0; let errors = 0;
-  class FakePool extends EventEmitter {
-    async query() { return { rows: [{ version: '0099' }] }; }
-    async end() { ended++; }
-  }
-  const env = { BEATGALER_POSTGRES_ENABLED: 'true', DATABASE_URL: 'postgres://u:p@127.0.0.1:1/db' };
-  await assert.rejects(startPostgresControlPlane({ env, PoolCtor: FakePool, apply: async () => ({ applied: [], skipped: [] }), onMigrationError: () => { errors++; } }), (e) => e.code === 'CATALOG_SCHEMA_AHEAD');
-  assert.deepEqual([ended, errors], [2, 1]);
-  class KnownPool extends EventEmitter {
-    async query() { return { rows: [] }; }
-    async end() {}
-  }
-  const okStart = await startPostgresControlPlane({ env, PoolCtor: KnownPool, apply: async () => ({ applied: ['0001'], skipped: [] }) });
-  assert.deepEqual(okStart.migrations, { applied: ['0001'], skipped: [] });
 });
 
 // ---------- router con todos los módulos (T06–T15) montados ----------

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { assertAccountAuthorityConfig, assertPreflight, assertTombstones, bootAccountAuthority } = require('../cloud-authority-boot');
 
-const ENV = { BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres', BEATGALER_POSTGRES_ENABLED: 'true' };
+const ENV = { DATABASE_URL: 'postgres://example.invalid/test' };
 const EPOCH = 'c'.repeat(32);
 const MIGRATIONS = ['0001', '0046', '0047'].map(version => ({ version }));
 const READY = { status: 'READY', counts: { users: 0 }, blockers: [] };
@@ -59,21 +59,13 @@ test('base vacía o con 0047 ya aplicada: no hay preflight, el resto del orden s
   }
 });
 
-test('json y PostgreSQL ausente se rechazan antes de abrir ninguna conexión', async () => {
-  for (const env of [
-    { BEATGALER_CONTROL_PLANE_AUTHORITY: 'json' },
-    { BEATGALER_CONTROL_PLANE_AUTHORITY: 'json', BEATGALER_POSTGRES_ENABLED: 'true' },
-    {},
-    { BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres' },
-    { BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres', BEATGALER_POSTGRES_ENABLED: 'false' },
-  ]) {
+test('sin DATABASE_URL se rechaza antes de abrir ninguna conexión', async () => {
+  for (const env of [{}, { DATABASE_URL: ' ' }]) {
     const { calls, options } = harness();
-    await assert.rejects(bootAccountAuthority({ ...options, env }), /STOP-ENV ACCOUNT_AUTHORITY_(JSON_RETIRED|POSTGRES_REQUIRED)/);
+    await assert.rejects(bootAccountAuthority({ ...options, env }), { code: 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED' });
     assert.deepEqual(calls, [], JSON.stringify(env));
   }
-  assert.throws(() => assertAccountAuthorityConfig({ BEATGALER_CONTROL_PLANE_AUTHORITY: 'json' }),
-    { code: 'ACCOUNT_AUTHORITY_JSON_RETIRED' });
-  assert.deepEqual(assertAccountAuthorityConfig(ENV), { authority: 'postgres' });
+  assert.doesNotThrow(() => assertAccountAuthorityConfig(ENV));
 });
 
 test('PostgreSQL no disponible o cerrojo ocupado: se detiene sin leer esquema, migrar ni componer', async () => {

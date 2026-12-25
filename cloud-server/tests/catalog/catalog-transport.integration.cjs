@@ -43,7 +43,7 @@ async function withDb(fn) {
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 const resolvePeer = async (chatId) => ({ peer: peerOf(chatId), channel: true });
 function modules(pool, { projectAccess = async () => ({ maxBytes: 1_000_000 }) } = {}) {
-  const server = createFakeTelegramServer(); const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const server = createFakeTelegramServer(); const a = authority.createCatalogAuthority({ pool });
   // Cloud: gateway real de SOLO metadatos. Se envuelve para contar cualquier intento de mover bytes (no debe existir ninguno).
   const cloudGateway = g.createTelegramGateway({ client: server.session({ selfId: '20' }), sdk, senderId: '20', botId: 'Bot20', resolvePeer });
   const cloud = { verifyMessage: 0, byteCalls: [] };
@@ -63,7 +63,7 @@ async function nativeLibrary(pool) {
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
   await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id) VALUES ($1, $2, $3, 'Bot20')", [`v-${id}`, id, `-100${seq}`]);
   await pool.query('UPDATE vaults SET index_bootstrap_pending = true WHERE id = $1', [`v-${id}`]);
-  const ctx = (await authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' }).provisionLibrary({ userId: id })).context;
+  const ctx = (await authority.createCatalogAuthority({ pool }).provisionLibrary({ userId: id })).context;
   return { userId: id, era: ctx.authority_era, epoch: ctx.authority_epoch, chatId: `-100${seq}` };
 }
 const hdrOf = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch });

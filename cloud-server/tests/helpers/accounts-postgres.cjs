@@ -83,9 +83,8 @@ async function withAccountsPostgres(exercise, { characterizeMultipleClouds = fal
       .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
     Object.assign(env, {
       NODE_ENV: 'development', DATABASE_URL: url, BEATGALER_TEST_PG_ALLOW: allow, CATALOG_NET_POLICY: 'loopback',
-      BEATGALER_POSTGRES_ENABLED: 'true', BEATGALER_POSTGRES_SSL_MODE: 'disable', BEATGALER_POSTGRES_POOL_MAX: String(poolMax),
+      BEATGALER_POSTGRES_SSL_MODE: 'disable', BEATGALER_POSTGRES_POOL_MAX: String(poolMax),
       BEATGALER_SHUTDOWN_GRACE_MS: '1000',
-      BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres',
       BEATGALER_SECRET_ENVELOPE_KEY_B64: Buffer.alloc(32, 7).toString('base64'),
       BEATGALER_SIGNUP_PEPPER: 'accounts-postgres-test-pepper-0123456789abcdef',
       BEATGALER_STATE_DIR: stateDir, BEATGALER_DIRECT_TRANSPORT: 'false',
@@ -97,9 +96,6 @@ async function withAccountsPostgres(exercise, { characterizeMultipleClouds = fal
       BEATGALER_OAUTH_PUBLIC_BASE: oauthBase, ...extraEnv,
     });
     const preloads = ['catalog-net-guard.cjs', 'no-dotenv.cjs', 'pg-port-guard.cjs'];
-    if (catalogWorker) Object.assign(env, {
-      BEATGALER_CATALOG_WORKER_ENABLED: 'true', BEATGALER_CATALOG_NATIVE_ENABLED: 'true',
-    });
     const entry = catalogWorker ? '../../catalog-worker.js' : worker;
     // argv[2] es siempre la configuración JSON del arnés; los workers derivados leen sus banderas del resto.
     const child = fork(path.join(__dirname, entry), catalogWorker ? [] : [JSON.stringify({ characterizeMultipleClouds, retryMs }), ...args], {

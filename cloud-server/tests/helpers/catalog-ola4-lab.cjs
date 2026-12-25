@@ -11,7 +11,6 @@ const codec = require('../../catalog/beat-projection.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const H = crypto.createHash('sha256').update('x').digest('hex');
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -32,7 +31,7 @@ async function activateLab(pool) {
     VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
 }
 let seq = 0;
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
@@ -68,4 +67,4 @@ const ids = (page) => page.items.map((i) => i.id);
 const rawSharing = (pool, lib, beatId, privacy, folderId = null) => pool.query(`INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, folder_id) VALUES ($1, $2, $3, $4)
   ON CONFLICT (owner_user_id, beat_id) DO UPDATE SET privacy = EXCLUDED.privacy, folder_id = EXCLUDED.folder_id, version = catalog_beat_sharing.version + 1`, [lib.userId, beatId, privacy, folderId]);
 
-module.exports = { db, mig, Pool, ENV_ON, KEYS, H, sha, uuid, withDb, activateLab, auth, nativeLibrary, seedBeats, hdr, rejects, sharingOf, revisionOf, lastEvent, ids, rawSharing };
+module.exports = { db, mig, Pool, KEYS, H, sha, uuid, withDb, activateLab, auth, nativeLibrary, seedBeats, hdr, rejects, sharingOf, revisionOf, lastEvent, ids, rawSharing };

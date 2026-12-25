@@ -1851,7 +1851,7 @@
     "Q5_reanchor": "Por defecto stale (409 CURSOR_STALE → recarga del primer bloque conservando filtros). No se reancla por ID en T06: exigiría COUNT/posición por revisión nueva cuyo coste solo T20 puede justificar con EXPLAIN; si T20 lo demuestra, se añade `anchorBeatId` como extensión compatible, sin endpoint nuevo."
   },
   "writeHeaders": "Idempotency-Key (1–128 [A-Za-z0-9_.:-]), X-Catalog-Era, X-Catalog-Epoch obligatorias en escrituras → 428 PRECONDITION_REQUIRED si faltan; era/época distintas → 409 CATALOG_ERA_MISMATCH / CATALOG_EPOCH_STALE; misma clave con otro contenido → 409 IDEMPOTENCY_MISMATCH; misma clave y contenido → resultado persistido (replay:true).",
-  "worker": "T10: `cloud-server/catalog-worker.js` (apagado salvo BEATGALER_CATALOG_WORKER_ENABLED=true + postgres + flag nativo + activación). Jobs encolados en la misma transacción que su causa: QUERY_SET_BUILD (createQuerySet), OPERATION_STEP (bulk create/resume), TRANSFER_VERIFY (recibo), TRANSFER_COMMIT (commit 202 o READY), TRANSFER_RECONCILE (cancel tras despacho). Claim ≤10 SKIP LOCKED, lease 60 s/generación, 2 global / 1 por biblioteca, backoff ≤15 min, 8 transitorios → BLOCKED; dispatch incierto → RECONCILE sin reenvío; health {backlog, oldestAgeMs, blocked, leased, running}.",
+  "worker": "T10: `cloud-server/catalog-worker.js` (exige PostgreSQL, un Cloud vivo y la activación). Jobs encolados en la misma transacción que su causa: QUERY_SET_BUILD (createQuerySet), OPERATION_STEP (bulk create/resume), TRANSFER_VERIFY (recibo), TRANSFER_COMMIT (commit 202 o READY), TRANSFER_RECONCILE (cancel tras despacho). Claim ≤10 SKIP LOCKED, lease 60 s/generación, 2 global / 1 por biblioteca, backoff ≤15 min, 8 transitorios → BLOCKED; dispatch incierto → RECONCILE sin reenvío; health {backlog, oldestAgeMs, blocked, leased, running}.",
   "transfer": {
     "task": "T12",
     "evidenceLevels": {
@@ -1881,8 +1881,7 @@
   },
   "session": {
     "task": "T16",
-    "layer2": "con BEATGALER_CATALOG_NATIVE_ENABLED=true, POST /transport/session/start de un dueño con fila de catálogo exige body.protocol = \"catalog-v1\" (410 LEGACY_CLIENT_UNSUPPORTED antes de Direct/Telegram); la respuesta catalog-v1 lleva catalog{protocol, authority_era, authority_epoch} y nunca bot_token/api_id/api_hash",
-    "flagOff": "interruptor no destructivo: la capa 2 no actúa, la capa 1 (410 en entradas C10) y la capa 0 (triggers 0027) siguen",
+    "layer2": "POST /transport/session/start de un dueño con fila de catálogo exige body.protocol = \"catalog-v1\" (410 LEGACY_CLIENT_UNSUPPORTED antes de Direct/Telegram); la respuesta catalog-v1 lleva catalog{protocol, authority_era, authority_epoch} y nunca bot_token/api_id/api_hash",
     "forwardGuard": "el arranque se niega con CATALOG_SCHEMA_AHEAD si schema_migrations tiene versiones desconocidas (NATIVO §11)",
     "mounted": "routes /catalog/v1 con operations, transport, playback, media y purge; sin BEATGALER_CATALOG_GATEWAY_ENABLED → 503 TRANSFER_UNAVAILABLE y jobs en reintento (fail-closed); con el flag, enrutador por chat→bot (catalog-gateway-runtime.js, sesiones perezosas) y, en producción, STOP-GATE salvo BEATGALER_CATALOG_G2_APPROVED=true (G2 NOT_PROVEN)"
   },

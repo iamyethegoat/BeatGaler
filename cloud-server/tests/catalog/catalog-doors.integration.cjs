@@ -45,7 +45,6 @@ const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegr
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 db.validateAdminTarget();
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const H = sha('x');
 let seq = 0; let keyN = 0;
@@ -70,7 +69,7 @@ async function withDb(fn) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 function modules(pool) {
   const a = auth(pool);

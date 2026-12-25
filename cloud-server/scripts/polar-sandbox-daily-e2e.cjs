@@ -221,7 +221,7 @@ async function main(argv = process.argv.slice(2), env = process.env) {
     pool = phase === 'start' ? await initializeDatabase(adminUrl,state) : new Pool({ connectionString:dbUrl(adminUrl,state.databaseName),max:6 });
     await verifyMarker(pool,state);
     const connectionString = dbUrl(adminUrl,state.databaseName);
-    externalWaitPool = createPostgresPool(Pool, { ...env, DATABASE_URL: connectionString, BEATGALER_POSTGRES_ENABLED: 'true' }, { externalWait: true, ssl: undefined });
+    externalWaitPool = createPostgresPool(Pool, { ...env, DATABASE_URL: connectionString }, { externalWait: true, ssl: undefined });
     run = createSandboxRunGuard(connectionString, 'DAILY_RUN_LOCK_LOST');
     const { lock, signal } = run;
     await lock.connect();

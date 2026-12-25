@@ -26,7 +26,7 @@ function fakePool({ lib = null, onQuery = null } = {}) {
 }
 const LIB = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '1', revision: '5', active_generation_id: 'native-g',
   active_count: '3', trash_count: '0', purging_count: '0', pending_count: '0', cleanup_enabled: false, restore_hold: true, generation_origin: 'NATIVE', generation_status: 'ACTIVE' };
-const make = (pool, options = {}) => commands.createCatalogCommands({ pool, authority: authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' }), ...options });
+const make = (pool, options = {}) => commands.createCatalogCommands({ pool, authority: authority.createCatalogAuthority({ pool }), ...options });
 const H = { era: 'era-1', epoch: '1', idempotencyKey: 'k-1' };
 
 test('PATCH Cowork sin cambios persiste el resultado por actor y comprueba acceso antes de repetir', async () => {
@@ -47,7 +47,7 @@ test('PATCH Cowork sin cambios persiste el resultado por actor y comprueba acces
     }
     if (/^(INSERT|UPDATE|DELETE)/.test(sql)) assert.fail('el no-op solo guarda su resultado');
   } });
-  const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const a = authority.createCatalogAuthority({ pool });
   const { createLibraryTx } = require('../../catalog/library-tx');
   let active = true;
   const edits = createCoworkEdits({
@@ -79,7 +79,7 @@ test('PATCH Cowork a un nombre ocupado: NAME_TAKEN sin el beat del dueño que lo
     if (sql.startsWith('SELECT beat_id FROM catalog_beats')) return { rows: [{ beat_id: 'owner-secret' }] };
     if (/^(INSERT|UPDATE|DELETE)/.test(sql)) assert.fail('un nombre ocupado no escribe');
   } });
-  const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const a = authority.createCatalogAuthority({ pool });
   const { createLibraryTx } = require('../../catalog/library-tx');
   const edits = createCoworkEdits({
     pool, libraryTx: createLibraryTx({ pool, authority: a, variant: 'cowork-edits' }),

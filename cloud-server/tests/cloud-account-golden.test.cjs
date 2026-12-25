@@ -159,19 +159,19 @@ test('golden §2.5 on the real server.js with the injected memory port', { timeo
   });
 });
 
-test('server.js refuses the json authority before anything listens', () => {
+test('server.js refuses to start without PostgreSQL before anything listens', () => {
   const cloudDir = path.resolve(__dirname, '..');
   const result = spawnSync(process.execPath, ['-e', [
     "require('express').application.listen = () => { console.log('LISTENED'); process.exit(3); };",
     "require('./server');",
   ].join('\n')], {
     cwd: cloudDir, encoding: 'utf8', timeout: 60_000,
-    env: { ...process.env, NODE_ENV: 'development', BEATGALER_CONTROL_PLANE_AUTHORITY: 'json',
-      BEATGALER_POSTGRES_ENABLED: 'false', BEATGALER_STATE_DIR: path.join(require('node:os').tmpdir(), 'bg-u1-json-refused') },
+    env: { ...process.env, NODE_ENV: 'development', DATABASE_URL: '',
+      BEATGALER_STATE_DIR: path.join(require('node:os').tmpdir(), 'bg-u1-postgres-required') },
   });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.doesNotMatch(result.stdout, /LISTENED/);
-  assert.match(result.stderr, /ACCOUNT_AUTHORITY_JSON_RETIRED/);
+  assert.match(result.stderr, /ACCOUNT_AUTHORITY_POSTGRES_REQUIRED/);
 });
 
 test('the memory authority cannot be injected in production', () => {

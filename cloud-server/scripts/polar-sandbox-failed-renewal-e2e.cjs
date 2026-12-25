@@ -80,7 +80,7 @@ async function main(argv, env = process.env) {
     check(require('util').isDeepStrictEqual(marker,identity), 'FAILURE_RUN_MARKER_MISMATCH');
     check((await pool.query('SELECT current_database() AS name')).rows[0].name === state.databaseName, 'FAILURE_CONNECTED_DB_MISMATCH');
     const connectionString = adminUrl.toString();
-    externalWaitPool = createPostgresPool(Pool, { ...env, DATABASE_URL: connectionString, BEATGALER_POSTGRES_ENABLED: 'true' }, { externalWait: true, ssl: undefined });
+    externalWaitPool = createPostgresPool(Pool, { ...env, DATABASE_URL: connectionString }, { externalWait: true, ssl: undefined });
     run = createSandboxRunGuard(connectionString, 'FAILURE_RUN_LOCK_LOST');
     const { lock, signal } = run;
     await lock.connect();

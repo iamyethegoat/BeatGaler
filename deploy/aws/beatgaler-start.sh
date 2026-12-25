@@ -105,8 +105,6 @@ fi
 export AWS_REGION="us-east-2"
 export BEATGALER_AWS_SECRET_ENVELOPE_ID="beatgaler/prod/control-plane-envelope"
 export BEATGALER_SECRET_ENVELOPE_PROVIDER="aws-secrets-manager"
-export BEATGALER_POSTGRES_ENABLED="true"
-export BEATGALER_CONTROL_PLANE_AUTHORITY="postgres"
 export BEATGALER_POSTGRES_SSL_MODE="require"
 export NODE_EXTRA_CA_CERTS="/home/ec2-user/rds-global-bundle.pem"
 
@@ -123,10 +121,8 @@ case "$ROLE" in
 esac
 
 # Catálogo nativo PostgreSQL (mismos flags funcionales que LOCAL; ver docs/operations/DEPLOY-AWS.md).
-export BEATGALER_CATALOG_NATIVE_ENABLED=true
 export BEATGALER_CATALOG_GATEWAY_ENABLED=true
 export BEATGALER_CATALOG_DIRECT_ENABLED=true
-export BEATGALER_CATALOG_PREFIX_PACKS_ENABLED=true
 # Bots reutilizados sin rotar: excepción aceptada por el propietario (NO es G2 PASS); el arranque la verifica contra SQL.
 export BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED=true
 # Un login permanente de bot al arrancar evita el primer Direct frío (~4-5 s); acotado a 1 para no insistir contra Telegram.
@@ -136,10 +132,7 @@ export BEATGALER_CATALOG_DIRECT_PREWARM_BOTS=1
 cd "$RELEASE"
 case "$ROLE" in
   cloud)  exec node cloud-server/server.js ;;
-  worker)
-    export BEATGALER_CATALOG_WORKER_ENABLED=true
-    export BEATGALER_CATALOG_WORKER_POLL_MS=1000
-    exec node cloud-server/catalog-worker.js ;;
+  worker) exec node cloud-server/catalog-worker.js ;;
   close-sessions) exec node cloud-server/scripts/close-all-sessions.cjs "${@:2}" ;;
   drawers) OPERATOR=cloud-server/operator/drawers-cli.js ;;
   native) OPERATOR=cloud-server/operator/catalog-cli.js ;;

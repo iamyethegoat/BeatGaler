@@ -22,8 +22,6 @@ Comandos:
 
 Salida: JSON en stdout. Códigos: 0 ok, 2 uso, 3 rechazo, 4 error inesperado.`;
 
-// El catálogo nativo es la autoridad; el operador no pasa por el control-plane del Cloud.
-const NATIVE = Object.freeze({ nativeEnabled: true, accountDeletionRequested: false });
 // Un lote de enumeración son ≤50 beats; este tope solo corta un bucle que no avanzara.
 const ENUMERATE_STEPS_MAX = 1000;
 
@@ -50,7 +48,7 @@ function createTrashCli({ pool, confirm, randomUUID = () => crypto.randomUUID() 
     if (!(given === undefined ? await confirm({ target: userId, plan }) : given === userId)) throw stop('STOP-APPROVAL', 'NOT_CONFIRMED', `nothing was deleted: the operator did not confirm "${userId}"`);
     const lib = (await pool.query('SELECT authority_era::text AS era, authority_epoch::text AS epoch FROM catalog_libraries WHERE user_id = $1', [userId])).rows[0];
     if (!lib) throw stop('STOP-DATA', 'LIBRARY_NOT_FOUND', 'this user has no catalog library', { userId });
-    const purger = createCatalogPurge({ pool, authority: createCatalogAuthority({ pool, catalogConfig: NATIVE, controlPlaneAuthority: 'postgres' }) });
+    const purger = createCatalogPurge({ pool, authority: createCatalogAuthority({ pool }) });
     const requested = await purger.requestPurge({ userId, era: lib.era, epoch: lib.epoch, idempotencyKey: `operator-trash:${randomUUID()}`, scope: 'ALL_TRASH' });
     // La fase de catálogo aquí mismo, para que el resultado sea el final; el worker solo hace lo físico (o nada, si ya estaba hecho).
     let step = { done: requested.status !== 'ENUMERATING' };

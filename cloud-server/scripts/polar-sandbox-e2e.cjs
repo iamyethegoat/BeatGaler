@@ -408,7 +408,7 @@ async function main() {
   try {
     await createDatabase(adminUrl, dbName);
     pool = new Pool({ connectionString: dbUrl, max: 6 });
-    externalWaitPool = createPostgresPool(Pool, { ...process.env, DATABASE_URL: dbUrl, BEATGALER_POSTGRES_ENABLED: 'true' }, { externalWait: true, ssl: undefined });
+    externalWaitPool = createPostgresPool(Pool, { ...process.env, DATABASE_URL: dbUrl }, { externalWait: true, ssl: undefined });
     const migrations = listMigrations();
     evidence.migrationsApplied = migrations.map(migration => migration.name);
     await applyMigrations(pool, migrations);

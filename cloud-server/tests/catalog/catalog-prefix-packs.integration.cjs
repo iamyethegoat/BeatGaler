@@ -46,7 +46,7 @@ async function withDb(fn) {
 }
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 const resolvePeer = async (chatId) => ({ peer: peerOf(chatId), channel: true });
-const authOf = (pool) => authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+const authOf = (pool) => authority.createCatalogAuthority({ pool });
 function modules(pool) {
   const server = createFakeTelegramServer(); const a = authOf(pool);
   const serverClient = server.session({ selfId: '20' }); const browserClient = server.session({ selfId: '20' });

@@ -28,7 +28,6 @@ const { createInbox } = require('../../social/inbox.js');
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
@@ -39,7 +38,7 @@ async function prepareLab(pool) {
   await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [sha('x')]);
   await seedDrawer(pool);
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 function modules(pool, { maxCopies = null } = {}) {
   const a = auth(pool);

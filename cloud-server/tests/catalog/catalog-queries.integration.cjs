@@ -18,7 +18,6 @@ const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'))
 db.validateAdminTarget();
 const FIX = path.join(__dirname, '..', 'fixtures', 'catalog');
 const fixture = (id) => JSON.parse(fs.readFileSync(path.join(FIX, `${id}.json`), 'utf8'));
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const H = crypto.createHash('sha256').update('x').digest('hex');
 const EXPLAIN_DIR = path.join(process.cwd(), 'tmp', 'catalog-check', 'T06-explain');
@@ -34,7 +33,7 @@ async function activate(pool) {
     VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
 }
 let seq = 0;
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const mk = (pool) => queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: KEYS });
 // Biblioteca nativa provisionada por la autoridad T05 (§3.4); devuelve {userId, generationId}.
 async function nativeLibrary(pool) {

@@ -32,7 +32,7 @@ function fakePool({ lib = LIB, rows = [], count = '3', onQuery = null } = {}) {
   return { statements, client, connect: async () => client, query: client.query };
 }
 function make(pool, opts = {}) {
-  const auth = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const auth = authority.createCatalogAuthority({ pool });
   return queries.createCatalogQueries({ pool, authority: auth, cursorKeys: KEYS, ...opts });
 }
 
@@ -247,11 +247,9 @@ test('sin biblioteca POSTGRES delega en resolveContext (404/409), error SQL → 
   const quarantined = fakePool({ onQuery: (sql) => (/FROM control_plane_flush_quarantine/.test(sql) ? { rows: [{ '?column?': 1 }] } : null) });
   await assert.rejects(make(quarantined).listBeats({ userId: 'u1' }), (e) => e.code === 'VAULT_QUARANTINED' && e.status === 409);
   await assert.rejects(make(fakePool()).listBeats({ userId: '' }), /CATALOG_TENANT_REQUIRED/);
-  // flag apagado → 503 antes de tocar la DB
-  const off = fakePool();
-  const auth = authority.createCatalogAuthority({ pool: off, env: {}, controlPlaneAuthority: 'postgres' });
-  await assert.rejects(queries.createCatalogQueries({ pool: off, authority: auth, cursorKeys: KEYS }).listBeats({ userId: 'u1' }), (e) => e.code === 'CATALOG_UNAVAILABLE' && e.detail.reason === 'NATIVE_FLAG_DISABLED');
-  assert.equal(off.statements.length, 0);
+  // sin pool → 503
+  await assert.rejects(queries.createCatalogQueries({ authority: authority.createCatalogAuthority(), cursorKeys: KEYS }).listBeats({ userId: 'u1' }),
+    (e) => e.code === 'CATALOG_UNAVAILABLE' && e.detail.reason === 'POSTGRES_UNAVAILABLE');
 });
 
 test('filtros globales en SQL: q por proyección search-js-v1 (name/tags/key/bpm, LIKE escapado COLLATE "C"), tags exactos ANY/ALL y exclusión; COUNT exacto solo con includeTotal', async () => {

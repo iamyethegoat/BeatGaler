@@ -103,12 +103,10 @@ function injectMemoryAuthority({ accountOverrides, sessionOverrides, quotaStore 
   return { ...memory, quotas, boots };
 }
 
-// The environment of a composed test Cloud: postgres authority (the only one server.js accepts), a DATABASE_URL that
+// The environment of a composed test Cloud: the DATABASE_URL server.js requires, that
 // nothing ever opens (the injected boot replaces the pools; pg-port-guard refuses any connection anyway).
 function memoryCloudEnv(extra = {}) {
   return {
-    BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres',
-    BEATGALER_POSTGRES_ENABLED: 'true',
     DATABASE_URL: 'postgres://injected@127.0.0.1:1/never',
     BEATGALER_POSTGRES_SSL_MODE: 'disable',
     BEATGALER_SIGNUP_PEPPER: 'memory-test-pepper-memory-test-pepper',
