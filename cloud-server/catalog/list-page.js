@@ -46,6 +46,45 @@ function cursorBase(lib, uid, req) {
   };
 }
 
+// ---------- una página ----------
+// Por dónde se lee: `direction` y los ordinales van en la secuencia mostrada; `order=desc` solo invierte el ORDER BY (`desc`) y el
+// operador que compara con la frontera del cursor (`operator`, null sin frontera; `after`: hacia tuplas mayores).
+function readingOf(req, cur) {
+  const direction = req.edge === 'last' ? 'last' : cur ? cur.direction : 'first';
+  const mirrored = req.order === 'desc';
+  const reversed = direction === 'last' || direction === 'backward';
+  const bounded = Boolean(cur) && cur.direction !== 'first';
+  const after = bounded && (cur.direction === 'forward') !== mirrored;
+  return {
+    direction,
+    desc: reversed !== mirrored,
+    after,
+    operator: bounded ? `${after ? '>' : '<'}${cur.boundary.inclusive ? '=' : ''}` : null,
+    startOrdinal: bounded ? cur.startOrdinal : null,
+  };
+}
+// Las filas leídas (hasta limit + 1, en el orden de la lectura) → la página mostrada, su primer ordinal y sus cursores por firmar.
+// `base` es el contexto del cursor con su total; `keyOf(fila)`, la tupla que la coloca. Sin `startOrdinal`: 0, o contado desde el final.
+function pageOf({ rows, limit, direction, startOrdinal: start = null, base, keyOf }) {
+  const page = rows.slice(0, limit);
+  if (direction === 'last' || direction === 'backward') page.reverse();
+  const startOrdinal = start ?? (direction === 'last' ? Math.max(0, base.totalMatched - page.length) : 0);
+  const top = { ...base, direction: 'first', boundary: null, startOrdinal: 0 };
+  if (!page.length) return { page, startOrdinal, cursors: { next: null, previous: null, resume: top } };
+  const at = (row, to, inclusive, ordinal) => ({ ...base, direction: to, boundary: { tuple: keyOf(row), inclusive }, startOrdinal: ordinal });
+  const hasNext = direction === 'backward' || (direction !== 'last' && rows.length > limit);
+  const beforeOf = () => (startOrdinal < limit ? top : at(page[0], 'backward', false, startOrdinal - limit));
+  return {
+    page,
+    startOrdinal,
+    cursors: {
+      next: hasNext ? at(page.at(-1), 'forward', false, startOrdinal + page.length) : null,
+      previous: startOrdinal > 0 ? beforeOf() : null, // ordinal 0 → previousCursor null (C12 §4.3)
+      resume: at(page[0], 'forward', true, startOrdinal),
+    },
+  };
+}
+
 function createListPages({ signer }) {
   function verifyCursor(token, lib, uid, req, kind = 'beats') {
     const { payload } = signer.verify(token);
@@ -124,4 +163,4 @@ function createListPages({ signer }) {
   return { verifyCursor, finishPage };
 }
 
-module.exports = { contextDto, cursorBase, createListPages };
+module.exports = { contextDto, cursorBase, readingOf, pageOf, createListPages };

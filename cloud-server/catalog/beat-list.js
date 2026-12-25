@@ -22,7 +22,7 @@ const {
   ownOperator,
   sharedSearchMode,
 } = require('./list-sql');
-const { contextDto, cursorBase } = require('./list-page');
+const { contextDto, cursorBase, readingOf, pageOf } = require('./list-page');
 
 const { LEGACY_BLOCK, LEGACY_OFFSET_MAX } = LIMITS;
 
@@ -41,9 +41,8 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
           !(await client.query('SELECT 1 FROM catalog_folders WHERE user_id = $1 AND folder_id = $2', [uid, req.folder])).rows.length
         )
           throw notFound('folder');
-        let cur = null;
-        if (req.cursor) cur = verifyCursor(req.cursor, lib, uid, req);
-        const direction = req.edge === 'last' ? 'last' : cur ? cur.direction : 'first';
+        const cur = req.cursor ? verifyCursor(req.cursor, lib, uid, req) : null;
+        const reading = readingOf(req, cur);
         const params = [uid, lib.active_generation_id, req.state];
         const plan = req.q ? await planSearch(client, uid, lib.active_generation_id, req.state, req.q) : { mode: null, n: null };
         const where = `b.user_id = $1 AND b.generation_id = $2 AND b.state = $3${filterSql(req, params, plan.mode)}`;
@@ -52,72 +51,29 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
         let total = null;
         if (!hasFilters) total = Number(req.state === 'ACTIVE' ? lib.active_count : lib.trash_count);
         else if (
-          (req.includeTotal || direction === 'last') &&
+          (req.includeTotal || reading.direction === 'last') &&
           plan.n !== null &&
           req.includeTags.length === 0 &&
           req.excludeTags.length === 0
         )
           total = plan.n; // 0039: contador exacto de q de 1-2 caracteres
-        else if (req.includeTotal || direction === 'last')
+        else if (req.includeTotal || reading.direction === 'last')
           total = Number((await client.query(`SELECT count(*)::text AS n FROM catalog_beats b WHERE ${where}`, params)).rows[0].n);
         else if (cur && cur.totalMatched !== null) total = cur.totalMatched;
 
-        // La paginación lógica (first/forward/backward/last, ordinales) va en la secuencia mostrada; `order=desc` solo invierte
-        // el operador del keyset y la dirección del ORDER BY.
-        const mirrored = req.order === 'desc';
-        let keyset = '';
-        if (cur && cur.direction !== 'first') {
-          const after = (cur.direction === 'forward') !== mirrored; // tupla mayor que la frontera
-          const op = `${after ? '>' : '<'}${cur.boundary.inclusive ? '=' : ''}`;
-          keyset = ` AND ${tupleRow(req.sort)} ${op} ${boundaryRow(req.sort, params, cur.boundary.tuple)}`;
-        }
-        const reversed = direction === 'last' || Boolean(cur && cur.direction === 'backward'); // se lee al revés de lo mostrado
+        const keyset = reading.operator ? ` AND ${tupleRow(req.sort)} ${reading.operator} ${boundaryRow(req.sort, params, cur.boundary.tuple)}` : '';
         const sql = `SELECT ${QUERY_BEAT_COLUMNS}, ${tupleSelect(req.sort)} FROM catalog_beats b
-          WHERE ${where}${keyset} ORDER BY ${orderBy(req.sort, reversed !== mirrored)} LIMIT ${req.limit + 1}`;
+          WHERE ${where}${keyset} ORDER BY ${orderBy(req.sort, reading.desc)} LIMIT ${req.limit + 1}`;
         const rows = (await client.query(sql, params)).rows;
-        const extra = rows.length > req.limit;
-        let page = rows.slice(0, req.limit);
-        if (reversed) page = page.reverse();
-
-        let startOrdinal;
-        if (direction === 'first') startOrdinal = 0;
-        else if (direction === 'last') startOrdinal = Math.max(0, total - page.length);
-        else startOrdinal = cur.startOrdinal;
-        const hasNext = direction === 'last' ? false : cur && cur.direction === 'backward' ? true : extra;
-        const hasPrev = startOrdinal > 0; // ordinal 0 → previousCursor null (C12 §4.3)
-
         const base = { ...cursorBase(lib, uid, req), totalMatched: total };
-        const items = page.map(itemDto);
-        const firstTuple = page.length ? tupleOf(page[0], req.sort) : null;
-        const lastTuple = page.length ? tupleOf(page[page.length - 1], req.sort) : null;
-        const nextCursor =
-          hasNext && lastTuple
-            ? { ...base, direction: 'forward', boundary: { tuple: lastTuple, inclusive: false }, startOrdinal: startOrdinal + page.length }
-            : null;
-        let previousCursor = null;
-        if (hasPrev && firstTuple) {
-          previousCursor =
-            startOrdinal < req.limit
-              ? { ...base, direction: 'first', boundary: null, startOrdinal: 0 }
-              : {
-                  ...base,
-                  direction: 'backward',
-                  boundary: { tuple: firstTuple, inclusive: false },
-                  startOrdinal: startOrdinal - req.limit,
-                };
-        }
-        const resumeCursor = firstTuple
-          ? { ...base, direction: 'forward', boundary: { tuple: firstTuple, inclusive: true }, startOrdinal }
-          : { ...base, direction: 'first', boundary: null, startOrdinal: 0 };
+        const { page, startOrdinal, cursors } = pageOf({ ...reading, rows, limit: req.limit, base, keyOf: (row) => tupleOf(row, req.sort) });
         return {
-          items,
+          items: page.map(itemDto),
           startOrdinal,
           totalMatched: total,
           totalLibrary: Number(req.state === 'ACTIVE' ? lib.active_count : lib.trash_count),
           context: contextDto(lib),
-          cursors: { next: nextCursor, previous: previousCursor, resume: resumeCursor },
-          hasNext,
-          hasPrev,
+          cursors,
         };
       })
       .then((r) => finishPage(r));
@@ -135,7 +91,8 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
         const theirs = owners.length > 0;
         const filtered = Boolean(req.q) || req.includeTags.length > 0 || req.excludeTags.length > 0;
         const cur = req.cursor ? verifyCursor(req.cursor, lib, uid, req) : null;
-        const direction = req.edge === 'last' ? 'last' : cur ? cur.direction : 'first';
+        const reading = readingOf(req, cur);
+        const { desc } = reading;
         const plan = mine && req.q ? await planSearch(client, uid, gen, req.state, req.q) : { mode: null, n: null };
         // Cada sentencia lleva solo los parámetros que nombra. Mis beats: $1 yo, $2 generación, $3 estado. Lo compartido: $1 yo y los dueños.
         const ownWhere = (params) => `b.user_id = $1 AND b.generation_id = $2 AND b.state = $3${filterSql(req, params, plan.mode)}`;
@@ -146,26 +103,22 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
           return gallery.sharedSetSql(ownersRef, req.grant ? `$${params.length}` : null);
         };
 
-        const mirrored = req.order === 'desc';
-        const reversed = direction === 'last' || Boolean(cur && cur.direction === 'backward');
-        const desc = reversed !== mirrored;
         const n = req.limit + 1;
         const params = mine ? [uid, gen, req.state] : [uid];
         let ownKeyset = '';
         let sharedKeyset = '';
-        if (cur && cur.direction !== 'first') {
-          const after = (cur.direction === 'forward') !== mirrored;
+        if (reading.operator) {
           const tuple = cur.boundary.tuple;
           if (!Array.isArray(tuple) || tuple.length < 2 || typeof tuple.at(-1) !== 'string')
             throw new CatalogQueryError('CURSOR_INVALID', 400, 'cursor is invalid', { reason: 'BOUNDARY_SHAPE' });
           const refs = boundaryRefs(req.sort, params, tuple.slice(0, -1));
           const owner = tuple.at(-1);
           if (mine)
-            ownKeyset = ` AND ${tupleRow(req.sort)} ${ownOperator(after, cur.boundary.inclusive, uid, owner)} ROW(${refs.join(', ')})`;
+            ownKeyset = ` AND ${tupleRow(req.sort)} ${ownOperator(reading.after, cur.boundary.inclusive, uid, owner)} ROW(${refs.join(', ')})`;
           if (theirs) {
             params.push(owner);
             sharedKeyset = ` AND ROW(${TUPLES[req.sort].join(', ')}, b.user_id ${OWNER_KEY})
-              ${after ? '>' : '<'}${cur.boundary.inclusive ? '=' : ''} ROW(${refs.join(', ')}, $${params.length}::text ${OWNER_KEY})`;
+              ${reading.operator} ROW(${refs.join(', ')}, $${params.length}::text ${OWNER_KEY})`;
           }
         }
         let rows = [];
@@ -218,7 +171,7 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
         }
         let total = null;
         if (!filtered) total = (mine ? Number(lib.active_count) : 0) + totalShared;
-        else if (req.includeTotal || direction === 'last') {
+        else if (req.includeTotal || reading.direction === 'last') {
           const count = async (p, build) => {
             const sql = build(p);
             return Number((await client.query(sql, p)).rows[0].n);
@@ -238,51 +191,17 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
           total = own + theirsMatched;
         } else if (cur && cur.totalMatched !== null) total = cur.totalMatched;
 
-        const extra = rows.length > req.limit;
-        let page = rows.slice(0, req.limit);
-        if (reversed) page = page.reverse();
-
-        let startOrdinal;
-        if (direction === 'first') startOrdinal = 0;
-        else if (direction === 'last') startOrdinal = Math.max(0, total - page.length);
-        else startOrdinal = cur.startOrdinal;
-        const hasNext = direction === 'last' ? false : cur && cur.direction === 'backward' ? true : extra;
-        const hasPrev = startOrdinal > 0;
-
         const base = { ...cursorBase(lib, uid, req), totalMatched: total };
-        const items = page.map((row) => gallery.decorate(itemDto(row), row));
         const keyOf = (row) => [...tupleOf(row, req.sort), row.ko];
-        const firstTuple = page.length ? keyOf(page[0]) : null;
-        const lastTuple = page.length ? keyOf(page[page.length - 1]) : null;
-        const nextCursor =
-          hasNext && lastTuple
-            ? { ...base, direction: 'forward', boundary: { tuple: lastTuple, inclusive: false }, startOrdinal: startOrdinal + page.length }
-            : null;
-        let previousCursor = null;
-        if (hasPrev && firstTuple) {
-          previousCursor =
-            startOrdinal < req.limit
-              ? { ...base, direction: 'first', boundary: null, startOrdinal: 0 }
-              : {
-                  ...base,
-                  direction: 'backward',
-                  boundary: { tuple: firstTuple, inclusive: false },
-                  startOrdinal: startOrdinal - req.limit,
-                };
-        }
-        const resumeCursor = firstTuple
-          ? { ...base, direction: 'forward', boundary: { tuple: firstTuple, inclusive: true }, startOrdinal }
-          : { ...base, direction: 'first', boundary: null, startOrdinal: 0 };
+        const { page, startOrdinal, cursors } = pageOf({ ...reading, rows, limit: req.limit, base, keyOf });
         return {
-          items,
+          items: page.map((row) => gallery.decorate(itemDto(row), row)),
           startOrdinal,
           totalMatched: total,
           totalLibrary: Number(lib.active_count),
           totalShared,
           context: contextDto(lib),
-          cursors: { next: nextCursor, previous: previousCursor, resume: resumeCursor },
-          hasNext,
-          hasPrev,
+          cursors,
         };
       })
       .then((r) => finishPage(r));
@@ -333,24 +252,24 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
         requestedOffset: offset,
       });
       if (total === 0) return empty('empty', 0); // vacío SQL certificado, no fallback
-      let page;
+      let rows;
       let startOrdinal;
       let resolution;
       if (offset >= total) {
         const lastStart = Math.floor((total - 1) / LEGACY_BLOCK) * LEGACY_BLOCK;
         const n = total - lastStart; // 1…240, por índice inverso
-        page = (
+        rows = (
           await client.query(
             `SELECT ${QUERY_BEAT_COLUMNS}, ${tupleSelect(sort)} FROM catalog_beats b
               WHERE ${where} ORDER BY ${orderBy(sort, true)} LIMIT ${n}`,
             params,
           )
-        ).rows.reverse();
+        ).rows;
         startOrdinal = lastStart;
         resolution = 'last';
       } else if (offset <= LEGACY_OFFSET_MAX) {
         // Único OFFSET autorizado: claves por índice de orden, DTO solo de las 241 filas devueltas.
-        page = (
+        rows = (
           await client.query(
             `SELECT ${QUERY_BEAT_COLUMNS}, ${tupleSelect(sort)} FROM catalog_beats b
               JOIN (SELECT k.beat_id FROM catalog_beats k
@@ -371,25 +290,8 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
           { max_offset: LEGACY_OFFSET_MAX, total, action: 'go-to-start' },
         );
       }
-      const extra = page.length > LEGACY_BLOCK;
-      page = page.slice(0, LEGACY_BLOCK);
-      const firstTuple = page.length ? tupleOf(page[0], sort) : null;
-      const lastTuple = page.length ? tupleOf(page[page.length - 1], sort) : null;
-      const hasNext = resolution === 'last' ? false : extra;
-      const next = hasNext
-        ? { ...base, direction: 'forward', boundary: { tuple: lastTuple, inclusive: false }, startOrdinal: startOrdinal + page.length }
-        : null;
-      const prev =
-        startOrdinal === 0
-          ? null
-          : startOrdinal < LEGACY_BLOCK
-            ? { ...base, direction: 'first', boundary: null, startOrdinal: 0 }
-            : {
-                ...base,
-                direction: 'backward',
-                boundary: { tuple: firstTuple, inclusive: false },
-                startOrdinal: startOrdinal - LEGACY_BLOCK,
-              };
+      const direction = resolution === 'last' ? 'last' : 'forward';
+      const { page, cursors } = pageOf({ direction, startOrdinal, rows, limit: LEGACY_BLOCK, base, keyOf: (row) => tupleOf(row, sort) });
       return {
         items: page.map(itemDto),
         startOrdinal,
@@ -399,11 +301,7 @@ function createBeatLists({ libraryTx, mixOn, loadOwners, verifyCursor, finishPag
         resolution,
         resolvedOffset: startOrdinal,
         requestedOffset: offset,
-        cursors: {
-          next,
-          previous: prev,
-          resume: { ...base, direction: 'forward', boundary: { tuple: firstTuple, inclusive: true }, startOrdinal },
-        },
+        cursors,
       };
     });
     return finishPage(r);
