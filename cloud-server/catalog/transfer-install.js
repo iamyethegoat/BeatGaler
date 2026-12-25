@@ -16,7 +16,7 @@ const {
 const history = require('./history');
 const { assertNameFree } = require('./name-uniqueness');
 const fileKeysMod = require('./file-keys');
-const { fileIdOf, prependRank, legacyPathOf, USAGE_SQL, quotaExtra, OP_SQL, PARTS_SQL, opDto } = require('./transfer-rows');
+const { fileIdOf, prependRank, legacyPathOf, USAGE_SQL, quotaExtra, OP_SQL, PARTS_SQL, opDto, isCancelling } = require('./transfer-rows');
 
 function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requireDrawers, closeStranded }) {
   // ---------- POST /operations/:id/commit (idempotente; 202 | 200 | 409) ----------
@@ -36,7 +36,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
       });
     }
     if (o.status === 'COMMITTED') return { status: 200, operation: await opDto(client, uid, operationId, { replay: true }) };
-    if (['CANCELED', 'FAILED', 'CONFLICT', 'BLOCKED'].includes(o.status))
+    if (isCancelling(o) || ['CANCELED', 'FAILED', 'CONFLICT', 'BLOCKED'].includes(o.status))
       throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
     const parts = (await client.query(PARTS_SQL, [uid, operationId])).rows;
     if (parts.some((p) => p.dispatch_state !== 'VERIFIED')) {

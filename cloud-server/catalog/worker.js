@@ -125,10 +125,14 @@ function createCatalogWorker({
     await enqueueOnce({ userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason }, jobId });
     await operations.wakeJob({ jobId });
   }
+  // → ¿la operación estaba cancelada y ya terminó?
+  const finishCancelled = async (job) => operations.finishCancelled({ ...(await libraryHeaders(job.userId)), operationId: job.operationId,
+    lease: { jobId: job.jobId, owner, generation: job.lease.generation } });
   // La parte se verificó en un intento que no llegó a terminar. Si era la última, su commit pudo quedarse sin encolar: con la página cerrada
-  // nadie más lo pediría y la subida quedaría a medias.
+  // nadie más lo pediría y la subida quedaría a medias. Si estaba cancelada, falta cerrarla.
   async function alreadyVerified(job, part) {
     if (part.operation_status === 'READY') await commitNow(job, 'READY');
+    if (part.operation_status === 'RECONCILE') await finishCancelled(job);
     return { skipped: 'ALREADY_VERIFIED' };
   }
   // Un paso largo sigue en un job nuevo `${root}-cN` (acotado a 64); QUERY_SET_BUILD no lleva operación.
@@ -178,6 +182,7 @@ function createCatalogWorker({
         lease: { jobId: job.jobId, owner, generation: job.lease.generation },
       });
       if (r.ready) await commitNow(job, 'READY');
+      if (r.cancelled) await finishCancelled(job);
       return { verified: true, ready: r.ready };
     },
     // Commit idempotente: 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible. Una reserva vencida no lo
@@ -213,7 +218,7 @@ function createCatalogWorker({
       if (r.status === 202) throw new WorkerJobError('NOT_READY', 'verification pending', { transient: true, retryAfterMs: 5000 });
       return { committed: true, beatId: r.operation.beatId };
     },
-    // Reconciliación: buscar evidencia por identidad persistida; 0 → sigue RECONCILE (no se reenvía); 1 → adopta recibo y verifica; >1 → BLOCKED.
+    // Reconciliación: buscar evidencia por identidad persistida; 0 → sigue RECONCILE (no se reenvía); 1 → adopta recibo y verifica (lo cancelado se cierra sin instalarse); >1 → BLOCKED.
     async TRANSFER_RECONCILE(job) {
       if (!transport || typeof transport.searchByRandomId !== 'function')
         throw new WorkerJobError('TRANSPORT_UNAVAILABLE', 'no transport gateway configured', { transient: true, retryAfterMs: 30_000 });
@@ -225,9 +230,7 @@ function createCatalogWorker({
         found = await remote(job.userId, () => transport.searchByRandomId({ chatId: part.chat_id, senderId: part.sender_id, randomId: part.random_id,
           declaredSize: Number(part.declared_size), declaredSha256: part.declared_sha256, operationId: job.operationId, partKey }));
       } catch (error) {
-        const lease = { jobId: job.jobId, owner, generation: job.lease.generation };
-        if (error?.code !== 'SEARCH_UNSUPPORTED'
-          || !(await operations.finishCancelled({ ...(await libraryHeaders(job.userId)), operationId: job.operationId, lease }))) throw error;
+        if (error?.code !== 'SEARCH_UNSUPPORTED' || !(await finishCancelled(job))) throw error;
         return { cancelled: true };
       }
       const matches = Array.isArray(found) ? found : [];
@@ -287,6 +290,7 @@ function createCatalogWorker({
         lease: { jobId: job.jobId, owner, generation: job.lease.generation },
       });
       if (r.ready) await commitNow(job, 'RECONCILED');
+      if (r.cancelled) await finishCancelled(job);
       return { reconciled: true, ready: r.ready };
     },
     // Construcción de conjuntos: hasta stepsPerClaim lotes por claim; BUILDING restante → re-encolar; READY/STALE → DONE.

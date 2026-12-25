@@ -371,10 +371,11 @@ test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; c
     WHERE operation_id = $1`, [op.operationId])).rows, [
     { job_id: `job-reconcile-${op.operationId}-m0`, user_id: lib.userId, kind: 'TRANSFER_RECONCILE', payload: { partKey: 'm0' } },
   ]);
-  // la reconciliación adopta el recibo y verifica → READY → commit
+  // un recibo posterior se anota y se verifica, pero lo cancelado no se instala
   await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 42, size: 1000 } });
   await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, documentId: '42' } });
-  assert.equal((await ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
+  await assert.rejects(ops.commitOperation({ ...hdr, operationId: op.operationId }), (e) => e.code === 'OPERATION_TRANSITION_INVALID');
+  assert.equal((await libRow(pool, lib.userId)).active, 0);
   // jobs: claim con lease, renew, callback viejo fenced, complete, fail con backoff y BLOCKED al octavo transitorio
   const j1 = await ops.enqueueJob({ userId: lib.userId, kind: 'TRANSFER_VERIFY', operationId: op.operationId, payload: { partKey: 'm0' } });
   await ops.enqueueJob({ userId: lib.userId, kind: 'TRANSFER_VERIFY', operationId: op.operationId, payload: { partKey: 'x' }, jobId: 'job-x' });

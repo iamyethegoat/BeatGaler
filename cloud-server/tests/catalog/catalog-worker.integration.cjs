@@ -215,7 +215,7 @@ test('reparto por turnos: un lote de 500 no hace esperar a otra biblioteca; dos 
   }
 }));
 
-test('caídas en cada frontera: antes/después de claim, tras despacho sin recibo (cancel → RECONCILE → 0 coincidencias = incierto, 1 = adopta), tras recibo, tras commit (replay) — recuperación determinista sin reenvío', () => withDb(async (pool) => {
+test('caídas en cada frontera: antes/después de claim, tras despacho sin recibo (cancel → RECONCILE → 0 coincidencias = incierto, 1 = se anota sin instalar), tras recibo, tras commit (replay) — recuperación determinista sin reenvío', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const { ops } = modules(pool, 10);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
   const gw = fakeGateway();
@@ -232,7 +232,7 @@ test('caídas en cada frontera: antes/después de claim, tras despacho sin recib
   await pool.query("UPDATE catalog_jobs SET lease_until = now() - interval '1 second' WHERE job_id = $1", [abandoned[0].jobId]);
   const r2 = await mk('alive').runOnce();
   assert.deepEqual([r2[0].outcome, (await jobsOf(pool, lib.userId))[0].g], ['done', '2']);
-  // (3) muerte tras despacho, antes del recibo: cancel → RECONCILE; sin evidencia → incierto (retry, nunca reenvío); con evidencia única → adopta y commit
+  // (3) muerte tras despacho, antes del recibo: cancel → RECONCILE; sin evidencia → incierto (retry, nunca reenvío); con evidencia única → se anota y lo cancelado termina sin instalarse
   const op3 = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [master()], metadata: { name: 'c3' } } });
   const d = await ops.markDispatched({ ...hdr, operationId: op3.operationId, partKey: 'm0' });
   const rc = await ops.cancelOperation({ ...hdr, operationId: op3.operationId });
@@ -248,14 +248,12 @@ test('caídas en cada frontera: antes/después de claim, tras despacho sin recib
   const second = await w3.runOnce();
   assert.equal(second.find((x) => x.jobId === rj.job_id).outcome, 'done');
   const after3 = await ops.getOperation({ userId: lib.userId, operationId: op3.operationId });
-  assert.deepEqual([after3.status, after3.parts[0].dispatchState], ['READY', 'VERIFIED'], 'recibo adoptado por identidad y verificado');
-  await w3.runOnce(); // commit encolado por la reconciliación
-  assert.equal((await ops.getOperation({ userId: lib.userId, operationId: op3.operationId })).status, 'COMMITTED');
+  assert.deepEqual([after3.status, after3.parts[0].dispatchState, after3.reservation.state], ['CANCELED', 'VERIFIED', 'RELEASED'], 'recibo anotado por identidad y verificado; nada se instala');
   // (4) muerte tras commit, antes de la respuesta: el job de commit repetido es replay idempotente
-  const again = await ops.commitOperation({ ...hdr, operationId: op3.operationId });
+  const again = await ops.commitOperation({ ...hdr, operationId: op1.operationId });
   assert.deepEqual([again.status, again.operation.replay], [200, true]);
   const counts = (await pool.query('SELECT active_count::int AS a, pending_count::int AS p FROM catalog_libraries WHERE user_id = $1', [lib.userId])).rows[0];
-  assert.deepEqual(counts, { a: 2, p: 0 }, 'contadores exactos tras ambas recuperaciones');
+  assert.deepEqual(counts, { a: 1, p: 0 }, 'contadores exactos tras ambas recuperaciones');
   assert.equal(gw.calls.search, 2);
 }));
 
@@ -297,7 +295,25 @@ test('cancelar lo ya enviado termina: sin búsqueda en el proveedor el worker ci
   await ops.recordVerification({ ...verified, partKey: 'm0', evidence: { size: 1000, documentId: '6' } });
   assert.equal((await ops.cancelOperation(verified)).status, 'CANCELED');
   assert.deepEqual(await seen(verified), ['CANCELED', 'RELEASED', 'VERIFIED', 0]);
-  // (4) CONFLICT: la regla SQL no admite CONFLICT → RECONCILE y antes respondía 503
+  // (4) recibo sin verificar: la verificación puede ganar a la reconciliación, y aun así lo cancelado no se instala
+  const received = await start('con-recibo');
+  await ops.putReceipt({ ...received, partKey: 'm0', receipt: { messageId: 9, size: 1000 } });
+  assert.equal((await ops.commitOperation(received)).status, 202, 'el cliente ya había pedido el commit');
+  assert.equal((await ops.cancelOperation(received)).status, 'RECONCILE');
+  await worker.runOnce({ kinds: ['TRANSFER_VERIFY'] });
+  assert.deepEqual(await seen(received), ['CANCELED', 'RELEASED', 'VERIFIED', 0]);
+  await worker.runOnce(); await worker.runOnce();
+  assert.deepEqual(await seen(received), ['CANCELED', 'RELEASED', 'VERIFIED', 0]);
+  // …ni si el proceso cayó entre anotar la verificación y cerrar la operación, ni si el recibo llega después de cancelar
+  const fallen = await start('caido');
+  assert.equal((await ops.cancelOperation(fallen)).status, 'RECONCILE');
+  assert.equal((await ops.putReceipt({ ...fallen, partKey: 'm0', receipt: { messageId: 10, size: 1000 } })).status, 'RECONCILE');
+  const verdict = await ops.recordVerification({ ...fallen, partKey: 'm0', evidence: { size: 1000, documentId: '10' } });
+  assert.deepEqual([verdict.verified, verdict.ready], [true, false]);
+  await assert.rejects(ops.commitOperation(fallen), { code: 'OPERATION_TRANSITION_INVALID' });
+  await worker.runOnce();
+  assert.deepEqual(await seen(fallen), ['CANCELED', 'RELEASED', 'VERIFIED', 0]);
+  // (5) CONFLICT: la regla SQL no admite CONFLICT → RECONCILE y antes respondía 503
   const beat = await start('beat');
   await ops.putReceipt({ ...beat, partKey: 'm0', receipt: { messageId: 7, size: 1000 } });
   await ops.recordVerification({ ...beat, partKey: 'm0', evidence: { size: 1000, documentId: '7' } });

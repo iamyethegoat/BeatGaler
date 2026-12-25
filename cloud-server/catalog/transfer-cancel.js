@@ -5,7 +5,7 @@ const { ID_RE, partJobId } = require('./contract');
 const { CatalogQueryError, notFound } = require('./cursor');
 const { requireMatch } = require('./inputs');
 const queue = require('./queue');
-const { CANCEL_AFTER_DISPATCH, PART_MAY_HAVE_SENT_SQL, fileIdPrefix, OP_SQL, opDto, sentParts } = require('./transfer-rows');
+const { CANCEL_AFTER_DISPATCH, isCancelling, PART_MAY_HAVE_SENT_SQL, fileIdPrefix, OP_SQL, opDto, sentParts } = require('./transfer-rows');
 
 // Fin sin instalar nada: CANCELED, la plaza vuelve a la cuota y las versiones STAGED se retiran.
 async function endCanceled(client, uid, o, { lastError = null, reservationState = 'RELEASED' } = {}) {
@@ -50,7 +50,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
     if (['CANCELED', 'FAILED'].includes(o.status)) return opDto(client, uid, operationId, { changed: false });
     // Lo verificado ya no es dudoso: cancelar solo deja de instalarlo (la parte conserva su evidencia).
     const uncertain = (await sentParts(client, uid, operationId)).filter((p) => p.dispatch_state !== 'VERIFIED');
-    if (uncertain.length && !(o.status === 'RECONCILE' && o.last_error === CANCEL_AFTER_DISPATCH)) {
+    if (uncertain.length && !isCancelling(o)) {
       // Pudo haber envío: RECONCILE con objetos retenidos; la reserva sigue HELD hasta resolver (nada se borra).
       await client.query(
         "UPDATE catalog_transfer_operations SET status = 'RECONCILE', last_error = $3 WHERE user_id = $1 AND operation_id = $2",
@@ -69,7 +69,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
     await endCanceled(client, uid, o);
     return opDto(client, uid, operationId, { changed: true });
   }
-  // El proveedor no permite buscar si un envío incierto llegó, así que esperar más no lo aclara: lo que el usuario canceló termina CANCELED y
+  // Lo cancelado que ya se verificó, o cuyo envío es incierto y el proveedor no permite buscar (esperar más no lo aclara), termina CANCELED y
   // devuelve su plaza. Las partes conservan la identidad y el recibo del envío; no se reenvía ni se borra nada. → ¿la operación ya terminó?
   async function finishCancelled({ userId, era, epoch, operationId, lease } = {}) {
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
@@ -84,7 +84,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
       const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
       if (!o) throw notFound('operation');
       if (['CANCELED', 'FAILED'].includes(o.status)) return true;
-      if (o.status !== 'RECONCILE' || o.last_error !== CANCEL_AFTER_DISPATCH) return false;
+      if (!isCancelling(o)) return false;
       await allowWorker(client, o, lease);
       await endCanceled(client, uid, o);
       return true;

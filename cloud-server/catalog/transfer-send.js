@@ -14,6 +14,7 @@ const {
   randomInt64String,
   OP_SQL,
   opDto,
+  isCancelling,
 } = require('./transfer-rows');
 
 function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWorker }) {
@@ -167,7 +168,7 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
           WHERE user_id = $1 AND operation_id = $2 AND part_key = $3`,
         [uid, operationId, partKey, canonical, hash, messageId, documentId],
       );
-      if (!late && o.status !== 'VERIFYING')
+      if (!late && !isCancelling(o) && o.status !== 'VERIFYING')
         await client.query(`UPDATE catalog_transfer_operations SET status = 'VERIFYING' WHERE user_id = $1 AND operation_id = $2`, [
           uid,
           operationId,
@@ -254,14 +255,16 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
             [uid, operationId],
           )
         ).rows[0].n;
-        if (pending === 0 && ['VERIFYING', 'TRANSFERRING', 'PREPARED', 'RECONCILE'].includes(o.status))
+        const cancelled = isCancelling(o);
+        if (pending === 0 && !cancelled && ['VERIFYING', 'TRANSFERRING', 'PREPARED', 'RECONCILE'].includes(o.status))
           await client.query(`UPDATE catalog_transfer_operations SET status = 'READY' WHERE user_id = $1 AND operation_id = $2`, [
             uid,
             operationId,
           ]);
         await client.query('COMMIT');
-        // Una operación ya cerrada conserva lo verificado sin instalarlo: nadie programa su commit.
-        return { operationId, partKey, verified: true, replay: false, ready: pending === 0 && !['CANCELED', 'FAILED'].includes(o.status) };
+        // Una operación cerrada o cancelada conserva lo verificado sin instalarlo: nadie programa su commit.
+        const ready = pending === 0 && !cancelled && !['CANCELED', 'FAILED'].includes(o.status);
+        return { operationId, partKey, verified: true, replay: false, ready, cancelled };
       } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         throw error;
