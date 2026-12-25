@@ -1,4 +1,4 @@
-// Ola 3 · W5: capturas de la página del visitante (pack y enlace de un beat) con Chrome emulando un teléfono (390×844) y en un ordenador
+// Capturas de la página del visitante (pack y enlace de un beat) con Chrome emulando un teléfono (390×844) y en un ordenador
 // (1440×1000), todo local y con dobles: ningún Cloud, ninguna cuenta y ningún proveedor de almacenamiento.
 //  - La entrada real (`share.html`, `/p/<token>`, `/l/<token>`) contra un doble de `/share/v1`: el esqueleto (la respuesta no llega) y el enlace
 //    que no está (404 uniforme).

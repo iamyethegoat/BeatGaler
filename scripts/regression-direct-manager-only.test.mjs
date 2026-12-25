@@ -41,7 +41,7 @@ const mutations = [
     "'SELECT pg_advisory_lock(' + hash + ')'", "'SELECT pg_advisory_xact_lock(' + hash + ')'", /without an open SQL transaction/],
   ['session lock is never released', 'cloud-server/postgres-external-wait.js',
     "'SELECT pg_advisory_unlock(' + hash + ')'", "'SELECT 1'", /release its session advisory lock/],
-  // Ola 2: the per-vault invite/promote path (MASTER membership in the Direct control module) must not come back.
+  // The per-vault invite/promote path (MASTER membership in the Direct control module) must not come back.
   ['per-vault promotion returns to the Direct control module', 'cloud-server/direct-transport-control.js',
     "'use strict';", "'use strict';\nconst promote = (Api, master, channel, bot) => master.invoke(new Api.channels.EditAdmin({ channel, userId: bot }));",
     /Per-vault MASTER membership/],
@@ -49,7 +49,7 @@ const mutations = [
     '    bot_token: _botToken,', '    // bot_token: _botToken,', /must strip bot_token/],
   ['catalog handle skips authenticate', 'cloud-server/catalog/routes.js',
     'const user = authenticate(req, res);', "const user = { id: 'untrusted' };", /call authenticate/],
-  // Corte U1: account storage composed in cloud-storage-composition.js. Ola 2: it loads no MASTER or Telegram module.
+  // Account storage is composed in cloud-storage-composition.js: it loads no MASTER or Telegram module.
   ['storage composition not started by server.js', 'cloud-server/server.js',
     'const storage = createCloudStorage({ vaults: identity.port.vaults });', 'const storage = null;',
     /Expected exactly one call createCloudStorage/],

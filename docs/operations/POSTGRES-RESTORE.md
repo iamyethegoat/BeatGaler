@@ -48,4 +48,4 @@ La base original no se toca: devolver el `host` o el nombre de base anterior y r
 
 ## 8. Simulacro de laboratorio
 
-`node scripts/drill/predeploy-drill.cjs` ensaya despliegue fallido, respaldo y restauración con PostgreSQL efímero y Telegram falso (`scripts/drill/`). No prueba S3, KMS, roles, Telegram ni tiempos de producción.
+`scripts/backup/pg-drill.sh` ensaya respaldo cifrado, restauración y fallos esperados con un PostgreSQL desechable ([copias](../../deploy/backup/README.md)). No prueba S3, KMS, roles, Telegram ni tiempos de producción.

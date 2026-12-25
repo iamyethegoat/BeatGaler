@@ -1,5 +1,5 @@
 'use strict';
-// T11 fase B — dependencias REALES del runner (gramjs 2.26.x + Bot API HTTPS). Solo lo carga `catalog-transport-sandbox.cjs main()`
+// Dependencias REALES del runner (gramjs 2.26.x + Bot API HTTPS). Solo lo carga `catalog-transport-sandbox.cjs main()`
 // tras validar descriptor + aprobación + --execute. Credenciales: archivos locales ignorados de cloud-server (pool de transporte,
 // .env.telegram-test, master-session.txt); viven solo en memoria y se exponen a `secrets()` para que el informe se escanee.
 const fs = require('fs');

@@ -1,5 +1,5 @@
 // share-bundle-budget.mjs [dist]
-// Presupuesto de la página de un enlace (Ola 3, §4.1): lo que `dist/share.html` carga al abrir —su script, los trozos que precarga y su
+// Presupuesto de la página de un enlace: lo que `dist/share.html` carga al abrir —su script, los trozos que precarga y su
 // CSS— medido en gzip. El Worker de datos no cuenta: lo pide la página aparte, en paralelo. Sale con 1 si se pasa o falta share.html.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';

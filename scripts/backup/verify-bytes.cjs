@@ -1,6 +1,6 @@
 'use strict';
-// E77 — Herramienta LOCAL de operador: verifica por SHA-256 los bytes de cada parte PRIMARY conocida leyéndolos de Telegram con la sesión del
-// bot miembro de cada cajón (Ola 2). Es independiente del Cloud: el servidor y el worker nunca descargan archivos. Solo lectura (no borra ni
+// Herramienta LOCAL de operador: verifica por SHA-256 los bytes de cada parte PRIMARY conocida leyéndolos de Telegram con la sesión del
+// bot miembro de cada cajón. Es independiente del Cloud: el servidor y el worker nunca descargan archivos. Solo lectura (no borra ni
 // envía). Los bytes de los cajones están cifrados: el hash se compara con el de los bytes guardados, que es el que registra PostgreSQL.
 //   DATABASE_URL_VERIFY=postgres://… TELEGRAM_API_ID=… TELEGRAM_API_HASH=… node scripts/backup/verify-bytes.cjs [--restore-id ID] [--user USER_ID]
 // Con --restore-id los hallazgos (BYTES_MISSING / BYTES_MISMATCH) quedan registrados en esa corrida de restore. Requiere el pool de bots del
