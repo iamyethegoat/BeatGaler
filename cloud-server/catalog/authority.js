@@ -42,6 +42,8 @@ class CatalogAuthorityError extends Error {
 // La biblioteca de otro no se puede leer (sin aprovisionar, a reiniciar, en cuarentena): para quien viene de fuera no se distingue de «no existe».
 const ownerUnavailable = (error) => error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409);
 const unavailable = (reason, extra = {}) => new CatalogAuthorityError('CATALOG_UNAVAILABLE', 503, `catalog is unavailable (${reason})`, { reason, ...extra });
+// El fallo de la base va como causa: el registro de errores la escribe; la respuesta solo lleva su código.
+const sqlFailure = (error) => Object.defineProperty(unavailable('SQL_ERROR', { sqlstate: error?.code || null }), 'cause', { value: error });
 const resetRequired = (reasons) => new CatalogAuthorityError('LIBRARY_RESET_REQUIRED', 409, 'vault is not eligible for a native library', { reasons });
 
 function sha256Hex(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
@@ -165,7 +167,7 @@ function createCatalogAuthority({ pool = null, randomUUID = () => crypto.randomU
     let activation;
     try { activation = await readActivation(client); } catch (error) {
       if (error instanceof CatalogAuthorityError) throw error;
-      throw unavailable('SQL_ERROR', { sqlstate: error?.code || null });
+      throw sqlFailure(error);
     }
     if (!activation) throw unavailable('NOT_ACTIVATED');
     return activation;
@@ -193,7 +195,7 @@ function createCatalogAuthority({ pool = null, randomUUID = () => crypto.randomU
       }
     } catch (error) {
       if (error instanceof CatalogAuthorityError) throw error;
-      throw unavailable('SQL_ERROR', { sqlstate: error?.code || null });
+      throw sqlFailure(error);
     } finally { client.release(); }
   }
 
@@ -240,7 +242,7 @@ function createCatalogAuthority({ pool = null, randomUUID = () => crypto.randomU
       if (error instanceof CatalogAuthorityError) throw error;
       // Respaldo de la PK/índice único si alguien se saltó el lock: releer una sola vez.
       if (error?.code === '23505' && attempt === 0) retryAfterUniqueRace = true;
-      else throw unavailable('SQL_ERROR', { sqlstate: error?.code || null });
+      else throw sqlFailure(error);
     } finally { client.release(); }
     return provisionLibrary({ userId: uid }, { attempt: 1 });
   }
