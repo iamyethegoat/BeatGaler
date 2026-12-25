@@ -20,7 +20,8 @@
 
 const crypto = require('crypto');
 const { ID_RE } = require('./contract');
-const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { CatalogQueryError, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { createLibraryTx } = require('./library-tx');
 const { enabled: coworkEnabled } = require('./cowork-access');
 const { PARTS_MAX } = require('./transfer-intent');
@@ -88,7 +89,7 @@ function createCatalogOperations({
 
   // ---------- reservas: renovar (15 min, máximo 24 h); vencida, el commit vuelve a comprobar la cuota (no hay readmisión aparte) ----------
   async function renewReservation({ userId, era, epoch, operationId } = {}) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    requireMatch(operationId, ID_RE, 'OPERATION_ID');
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
       const res = (
         await client.query(
@@ -115,7 +116,7 @@ function createCatalogOperations({
   // `discardable`: cancelarla ahora la termina CANCELED sin efecto en el proveedor (ninguna parte pudo enviarse); el cliente la descarta al
   // volver a añadir el beat. Solo se consulta en los estados donde puede ser cierto (no en el sondeo de VERIFYING/READY del commit).
   async function getOperation({ userId, operationId } = {}) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    requireMatch(operationId, ID_RE, 'OPERATION_ID');
     return libraryTx.status(userId, async ({ client, uid }) => {
       const dto = await opDto(client, uid, operationId);
       return { ...dto, discardable: DISCARDABLE_STATUSES.includes(dto.status) && !(await sentParts(client, uid, operationId)).length };

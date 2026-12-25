@@ -13,6 +13,7 @@
 
 const crypto = require('crypto');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { requireMatch, versionOf } = require('./inputs');
 const { FOLDER_ID_RE } = require('./list-request');
 const { FORBIDDEN_TEXT } = require('./metadata-rules');
 const { mutateOnce } = require('./requests');
@@ -20,7 +21,6 @@ const { insertDoorInTx } = require('./door-store');
 const { ensureProfileInTx } = require('./profiles');
 
 const LIMITS = Object.freeze({ FOLDERS_MAX: 200, FOLDER_BATCH_MAX: 500, NAME_MAX: 60 });
-const VERSION_RE = /^[1-9][0-9]{0,17}$/;
 const VISIBILITIES = Object.freeze(['PRIVATE', 'PUBLIC']);
 
 // Candidatas para el montón: el cliente elige 3 al azar en cada carga de la página (src/design-system/pileCovers.ts).
@@ -62,10 +62,6 @@ function nameOf(raw) {
   if (length < 1 || length > LIMITS.NAME_MAX || FORBIDDEN_TEXT.test(name)) throw inputInvalid('FOLDER_NAME', { max: LIMITS.NAME_MAX });
   return name;
 }
-function folderIdOf(raw) {
-  if (typeof raw !== 'string' || !FOLDER_ID_RE.test(raw)) throw inputInvalid('FOLDER');
-  return raw;
-}
 function beatIdsOf(raw, { min = 1 } = {}) {
   if (!Array.isArray(raw) || raw.length < min || raw.length > LIMITS.FOLDER_BATCH_MAX)
     throw inputInvalid('BEAT_IDS', { max: LIMITS.FOLDER_BATCH_MAX });
@@ -73,13 +69,6 @@ function beatIdsOf(raw, { min = 1 } = {}) {
     if (typeof id !== 'string' || !id || Buffer.byteLength(id, 'utf8') > 256)
       throw inputInvalid('BEAT_IDS', { max: LIMITS.FOLDER_BATCH_MAX });
   return [...new Set(raw)].sort();
-}
-function versionOf(expectedVersion) {
-  if (expectedVersion === null || expectedVersion === undefined)
-    throw new CatalogQueryError('PRECONDITION_REQUIRED', 428, 'expectedVersion (or If-Match) is required', {});
-  const v = String(expectedVersion);
-  if (!VERSION_RE.test(v)) throw inputInvalid('EXPECTED_VERSION');
-  return v;
 }
 
 // lookGate (looks/public-gate.js): con la foto de perfil encendida, hacer pública una carpeta o meter beats en una pública exige
@@ -188,7 +177,7 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID(), look
   // ---------- PATCH /folders/:id (If-Match) ----------
   // visibility cambia la de todos sus beats en la misma sentencia (cascada de 0071). Sin cambios: ni versión ni revisión.
   async function update({ userId, era, epoch, idempotencyKey, folderId, expectedVersion, name, visibility } = {}) {
-    const id = folderIdOf(folderId);
+    const id = requireMatch(folderId, FOLDER_ID_RE, 'FOLDER');
     const expected = versionOf(expectedVersion);
     if (name === undefined && visibility === undefined) throw inputInvalid('FOLDER_PATCH');
     const clean = name === undefined ? undefined : nameOf(name);
@@ -223,7 +212,7 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID(), look
   // ---------- POST /folders/:id/delete (If-Match) ----------
   // Los beats salen de la carpeta (SET NULL de 0071) y pasan a PRIVATE.
   async function remove({ userId, era, epoch, idempotencyKey, folderId, expectedVersion } = {}) {
-    const id = folderIdOf(folderId);
+    const id = requireMatch(folderId, FOLDER_ID_RE, 'FOLDER');
     const expected = versionOf(expectedVersion);
     return command(
       'remove',
@@ -246,7 +235,7 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID(), look
 
   // ---------- POST /folders/:id/items ----------
   async function addItems({ userId, era, epoch, idempotencyKey, folderId, beatIds } = {}) {
-    const id = folderIdOf(folderId);
+    const id = requireMatch(folderId, FOLDER_ID_RE, 'FOLDER');
     const ids = beatIdsOf(beatIds);
     return command(
       'addItems',
@@ -264,7 +253,7 @@ function createFolders({ libraryTx, randomUUID = () => crypto.randomUUID(), look
   // ---------- POST /folders/:id/items/remove ----------
   // Los que no están en la carpeta se saltan.
   async function removeItems({ userId, era, epoch, idempotencyKey, folderId, beatIds } = {}) {
-    const id = folderIdOf(folderId);
+    const id = requireMatch(folderId, FOLDER_ID_RE, 'FOLDER');
     const ids = beatIdsOf(beatIds);
     return command(
       'removeItems',

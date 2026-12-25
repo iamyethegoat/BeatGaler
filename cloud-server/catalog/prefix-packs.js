@@ -15,6 +15,7 @@
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
 const { CatalogQueryError } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { createLibraryTx } = require('./library-tx');
 const { packCaptionFor } = require('./transport-gateway');
 const fileKeysMod = require('./file-keys');
@@ -122,7 +123,7 @@ function createPrefixPacks({ pool = null, authority = null, gateway = null, draw
   // Ticket: identidad del envío y clave envuelta persistidas ANTES del efecto: cajón de writeDrawerFor y bot del arriendo de la sesión.
   // Rechaza una base obsoleta (otro dispositivo ya publicó) y una construcción en curso. Cada construcción lleva su propia clave.
   async function beginMain({ userId, webSessionHash, sessionId, era, epoch, packId, baseVersion, plainSize, sizeBytes, sha256, keyId, key, entries } = {}) {
-    if (typeof packId !== 'string' || !PACK_ID_RE.test(packId)) throw inputInvalid('PACK_ID');
+    requireMatch(packId, PACK_ID_RE, 'PACK_ID');
     if (!/^[0-9]{1,18}$/.test(String(baseVersion))) throw inputInvalid('BASE_VERSION');
     if (!Number.isSafeInteger(plainSize) || plainSize <= 0) throw inputInvalid('PLAIN_SIZE');
     if (!Number.isSafeInteger(sizeBytes) || !SHA_RE.test(String(sha256))) throw inputInvalid('DOCUMENT');
@@ -180,7 +181,7 @@ function createPrefixPacks({ pool = null, authority = null, gateway = null, draw
   // Comprobación en el proveedor (solo metadatos, fuera de SQL) y publicación atómica con compare-and-swap sobre la base del constructor.
   async function publishMain({ userId, era, epoch, packId, receipt } = {}) {
     const uid = requireUserId(userId);
-    if (typeof packId !== 'string' || !PACK_ID_RE.test(packId)) throw inputInvalid('PACK_ID');
+    requireMatch(packId, PACK_ID_RE, 'PACK_ID');
     const messageId = Number(receipt && receipt.messageId);
     if (!Number.isSafeInteger(messageId) || messageId <= 0) throw inputInvalid('RECEIPT');
     const pack = await loadPack(uid, packId);
@@ -221,7 +222,7 @@ function createPrefixPacks({ pool = null, authority = null, gateway = null, draw
   // ---------- POST /catalog/v1/prefix-packs/main/:packId/cancel ----------
   // El constructor informa de que NO hubo efecto (fallo antes de enviar o rechazo explícito): libera la construcción en curso. Idempotente.
   async function cancelMain({ userId, era, epoch, packId, code = null } = {}) {
-    if (typeof packId !== 'string' || !PACK_ID_RE.test(packId)) throw inputInvalid('PACK_ID');
+    requireMatch(packId, PACK_ID_RE, 'PACK_ID');
     const r = await libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => (await client.query("UPDATE catalog_prefix_packs SET status = 'FAILED', last_error = $3 WHERE user_id = $1 AND pack_id = $2 AND status = 'STAGED' RETURNING pack_id",
       [uid, packId, `CANCELLED:${String(code || 'CLIENT').replace(/[^A-Za-z0-9_:-]/g, '_').slice(0, 80)}`])).rows.length);
     if (r) metrics.cancelled++;

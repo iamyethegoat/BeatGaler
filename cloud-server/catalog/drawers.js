@@ -12,6 +12,7 @@
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
 const { CatalogQueryError, inputInvalid } = require('./cursor');
+const { HASH_RE, requireMatch } = require('./inputs');
 const { sharedTx } = require('./library-tx');
 
 const LEASE_LOCK_KEY = 0x42474458;
@@ -31,7 +32,6 @@ const TURNS_MAX = 600;
 const BUSY_RETRY_MS = 5000;
 // Espera de flood de un bot VISITOR como mucho (el quórum de informes vive en visitor-direct.js).
 const VISITOR_FLOOD_MAX_MS = 300_000;
-const HASH_RE = /^[0-9a-f]{64}$/;
 const SESSION_RE = /^ds-[0-9a-f-]{36}$/;
 const DOOR_RE = /^door-[0-9a-f-]{36}$/;
 const BOT_ID_MAX = 128;
@@ -130,12 +130,12 @@ function createDrawers({ pool = null, principal = 'USER', now = () => new Date()
 
   function checkOwner({ userId, webSessionHash }) {
     const uid = requireUserId(userId);
-    if (typeof webSessionHash !== 'string' || !HASH_RE.test(webSessionHash)) throw inputInvalid('WEB_SESSION');
+    requireMatch(webSessionHash, HASH_RE, 'WEB_SESSION');
     return uid;
   }
   function checkSession(sessionId) {
     if (sessionId === null || sessionId === undefined) throw leaseInvalid('NO_SESSION');
-    if (typeof sessionId !== 'string' || !SESSION_RE.test(sessionId)) throw inputInvalid('SESSION_ID');
+    requireMatch(sessionId, SESSION_RE, 'SESSION_ID');
     return sessionId;
   }
   // El arriendo de esta sesión, bloqueado, con su vida y la elegibilidad de su bot en `at`. Ajeno o desconocido → el mismo 409.

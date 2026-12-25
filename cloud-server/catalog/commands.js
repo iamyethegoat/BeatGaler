@@ -19,6 +19,7 @@ const crypto = require('crypto');
 const { canonicalJson, sha256Hex } = require('./authority');
 const { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES } = require('./contract');
 const { CatalogQueryError, inputInvalid } = require('./cursor');
+const { VERSION_RE } = require('./inputs');
 const { createLibraryTx } = require('./library-tx');
 const { PATCH_BEAT_COLUMNS, patchBeatDto } = require('./beat-projection');
 const rules = require('./metadata-rules');
@@ -53,7 +54,7 @@ const beatDto = async (client, uid, gen, beatId, { withSharing = false } = {}) =
 function parseVersion(expectedVersion, ifMatch) {
   const fromHeader = ifMatch == null ? null : (/^W\/"[0-9]+-([0-9]+)"$/.exec(String(ifMatch)) || [])[1] || null;
   const fromBody = expectedVersion == null ? null : String(expectedVersion);
-  if (fromBody !== null && !/^[1-9][0-9]{0,17}$/.test(fromBody)) throw inputInvalid('EXPECTED_VERSION');
+  if (fromBody !== null && !VERSION_RE.test(fromBody)) throw inputInvalid('EXPECTED_VERSION');
   if (fromHeader !== null && fromBody !== null && fromHeader !== fromBody) throw inputInvalid('IF_MATCH_MISMATCH');
   const v = fromBody ?? fromHeader;
   if (v === null) throw new CatalogQueryError('PRECONDITION_REQUIRED', 428, 'expectedVersion (or If-Match) is required', {});

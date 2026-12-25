@@ -26,7 +26,8 @@
 
 const crypto = require('crypto');
 const { ID_RE, requireUserId } = require('./contract');
-const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { CatalogQueryError, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { createLibraryTx, PurgeStepError } = require('./library-tx');
 const { crossUserLiveRefs } = require('./purge-rules');
 const { OBJECT_MAX_ATTEMPTS, PURGE_SQL, purgeDto, libFlags, finishPurgeRow } = require('./purge-rows');
@@ -78,7 +79,7 @@ function createCatalogPurge({
 
   // ---------- un paso del job PURGE (worker): catálogo y después limpieza; devuelve si queda trabajo ----------
   async function step({ userId, purgeId } = {}) {
-    if (typeof purgeId !== 'string' || !ID_RE.test(purgeId)) throw inputInvalid('PURGE_ID');
+    requireMatch(purgeId, ID_RE, 'PURGE_ID');
     const st = (
       await pool.query('SELECT status FROM catalog_purges WHERE user_id = $1 AND purge_id = $2', [userId, purgeId]).catch((e) => {
         throw sqlError(e);
@@ -93,13 +94,13 @@ function createCatalogPurge({
     return { ...r, status: r.status || st.status, more: !r.none };
   }
   async function getPurge({ userId, purgeId } = {}) {
-    if (typeof purgeId !== 'string' || !ID_RE.test(purgeId)) throw inputInvalid('PURGE_ID');
+    requireMatch(purgeId, ID_RE, 'PURGE_ID');
     return libraryTx.status(userId, ({ client, uid }) => purgeDto(client, uid, purgeId));
   }
   // cancel: solo detiene la fase de catálogo (lo no enumerado sigue en la papelera). Lo ya eliminado de la biblioteca es definitivo y su
   // limpieza física continúa.
   async function cancelPurge({ userId, era, epoch, purgeId } = {}) {
-    if (typeof purgeId !== 'string' || !ID_RE.test(purgeId)) throw inputInvalid('PURGE_ID');
+    requireMatch(purgeId, ID_RE, 'PURGE_ID');
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const p = (await client.query(`${PURGE_SQL} FOR UPDATE`, [uid, purgeId])).rows[0];
       if (!p) throw notFound('purge');

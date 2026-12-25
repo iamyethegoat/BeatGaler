@@ -17,8 +17,9 @@
 //     → [{ beatId, slotKey, access: AccessDto | null }]   (en el mismo orden)
 // Sin red ni Telegram.
 
-const { CatalogAuthorityError } = require('./authority');
+const { ownerUnavailable } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { sharedTx } = require('./library-tx');
 const { BEAT_TAGS } = require('./beat-projection');
 const { FOLDER_ID_RE } = require('./list-request');
@@ -118,10 +119,6 @@ function beatIdOf(raw) {
   if (!isBeatId(raw)) throw inputInvalid('BEAT_ID');
   return raw;
 }
-function folderIdOf(raw) {
-  if (typeof raw !== 'string' || !FOLDER_ID_RE.test(raw)) throw inputInvalid('FOLDER');
-  return raw;
-}
 function accessItemsOf(raw) {
   const bad = () => inputInvalid('ITEMS', { max: LIMITS.ACCESS_MAX, masterMax: LIMITS.MASTER_MAX, slots: [...ACCESS_SLOTS] });
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > LIMITS.ACCESS_MAX) throw bad();
@@ -161,8 +158,7 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
         return { value: await fn({ client, uid, profile }) };
       });
     } catch (error) {
-      // Lo que diga de la biblioteca del dueño (sin aprovisionar, a reiniciar, en cuarentena) tampoco se distingue de «no existe».
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409)) throw hidden();
+      if (ownerUnavailable(error)) throw hidden();
       throw error;
     }
     if (!out) throw hidden();
@@ -311,7 +307,7 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
 
   // ---------- GET /public/profiles/:handle/folders/:folderId ----------
   async function folder({ handle, folderId } = {}) {
-    const id = folderIdOf(folderId);
+    const id = requireMatch(folderId, FOLDER_ID_RE, 'FOLDER');
     return open(handle, async ({ client, uid }) => {
       const row = (await client.query(`${FOLDER_SQL} AND f.folder_id = $2`, [uid, id])).rows[0];
       if (!row) throw hidden();
@@ -321,7 +317,7 @@ function createPublicGallery({ pool, libraryTx, sharedMedia, cursorSigner, looks
 
   // ---------- GET /public/profiles/:handle/folders/:folderId/beats?cursor&limit ----------
   async function folderBeats({ handle, folderId, cursor, limit } = {}) {
-    const id = folderIdOf(folderId);
+    const id = requireMatch(folderId, FOLDER_ID_RE, 'FOLDER');
     const lim = limitOf(limit);
     const payload = readCursor(cursor, 'pub-folder-beats');
     return open(handle, async ({ client, uid, profile: r }) => {

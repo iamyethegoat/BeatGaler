@@ -9,10 +9,11 @@
 
 const { canonicalJson, sha256Hex } = require('./authority');
 const { CLIENT_KEY_RE } = require('./contract');
-const { CatalogQueryError, inputInvalid } = require('./cursor');
+const { CatalogQueryError } = require('./cursor');
+const { requireMatch } = require('./inputs');
 
 function requireIdempotencyKey(key) {
-  if (typeof key !== 'string' || !CLIENT_KEY_RE.test(key)) throw inputInvalid('IDEMPOTENCY_KEY');
+  requireMatch(key, CLIENT_KEY_RE, 'IDEMPOTENCY_KEY');
 }
 
 // Validación previa a abrir la transacción → hash de la petición.

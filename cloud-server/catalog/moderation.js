@@ -11,8 +11,9 @@
 // Tablas de toda la instalación, fuera de una biblioteca: transacciones cortas con sharedTx; la biblioteca del dueño solo se lee (con su
 // cuarentena) para comprobar que el objetivo es visible y tomar la instantánea. Idempotencia con catalog_requests (0070). Sin red.
 const crypto = require('crypto');
-const { CatalogAuthorityError, sha256Hex } = require('./authority');
+const { ownerUnavailable, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { isText, isDoorToken, iso, requireMatch } = require('./inputs');
 const { accountRequest, once, priorResult, requestHash, requireIdempotencyKey } = require('./requests');
 const { sharedTx } = require('./library-tx');
 const { decideAccess } = require('./doors');
@@ -38,12 +39,8 @@ const REPORT_ID_RE = /^rp-[0-9a-f-]{36}$/;
 const HOLD_ID_RE = /^mh-[0-9a-f-]{36}$/;
 const APPEAL_ID_RE = /^ma-[0-9a-f-]{36}$/;
 const MODERATOR_RE = /^[A-Za-z0-9._-]{1,100}$/;
-const DOOR_TOKEN_MIN = 16;
-const DOOR_TOKEN_MAX = 512;
 const SNAPSHOT_TAGS_MAX = 30;
-const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 const hidden = () => notFound('report target');
-const iso = (v) => (v === null || v === undefined ? null : new Date(v).toISOString());
 
 // ---------- entrada ----------
 function textOf(raw, reason, { min = 0, max }) {
@@ -78,26 +75,17 @@ function targetOf(raw) {
   const byToken = raw.doorToken !== undefined && raw.doorToken !== null;
   if (byHandle === byToken) throw inputInvalid('TARGET_VIA');
   if (byHandle && !isText(raw.handle, 64)) throw inputInvalid('TARGET_HANDLE');
-  if (
-    byToken &&
-    (kind !== 'BEAT' || typeof raw.doorToken !== 'string' || raw.doorToken.length < DOOR_TOKEN_MIN || raw.doorToken.length > DOOR_TOKEN_MAX)
-  )
-    throw inputInvalid('TARGET_DOOR_TOKEN');
+  if (byToken && (kind !== 'BEAT' || !isDoorToken(raw.doorToken))) throw inputInvalid('TARGET_DOOR_TOKEN');
   const target = { kind, ...(byHandle ? { handle: raw.handle } : { doorToken: raw.doorToken }) };
   if (kind === 'BEAT') {
     if (!isText(raw.beatId)) throw inputInvalid('TARGET_BEAT');
     target.beatId = raw.beatId;
   }
   if (kind === 'FOLDER') {
-    if (typeof raw.folderId !== 'string' || !FOLDER_ID_RE.test(raw.folderId)) throw inputInvalid('TARGET_FOLDER');
-    target.folderId = raw.folderId;
+    target.folderId = requireMatch(raw.folderId, FOLDER_ID_RE, 'TARGET_FOLDER');
   }
   return target;
 }
-const idOf = (v, re, reason) => {
-  if (typeof v !== 'string' || !re.test(v)) throw inputInvalid(reason);
-  return v;
-};
 
 // ---------- SQL común ----------
 const ACTIVE_HOLD_SQL = (owner, kind, id) =>
@@ -200,8 +188,7 @@ function createModeration({
         return p ? { ownerId: uid, targetId: profileId, snapshot: { handle, profileId, line: p.line } } : null;
       });
     } catch (error) {
-      // Lo que diga de la biblioteca del dueño (sin aprovisionar, a reiniciar, en cuarentena) tampoco se distingue de «no existe».
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409)) return null;
+      if (ownerUnavailable(error)) return null;
       throw error;
     }
   }
@@ -311,7 +298,7 @@ function createModeration({
   async function appeal({ userId, idempotencyKey, reportId, statement, evidence: rawEvidence } = {}) {
     const uid = requireUserId(userId);
     requireIdempotencyKey(idempotencyKey);
-    idOf(reportId, REPORT_ID_RE, 'REPORT_ID');
+    requireMatch(reportId, REPORT_ID_RE, 'REPORT_ID');
     const text = textOf(statement, 'STATEMENT', { min: 1, max: LIMITS.STATEMENT_MAX });
     const evidence = evidenceOf(rawEvidence);
     const hash = requestHash('moderation.appeal', idempotencyKey, { reportId, statement: text, evidence });
@@ -353,10 +340,7 @@ function createModeration({
 // ---------- operador (operator/moderation-cli.js) ----------
 // Cada orden comprueba y describe su efecto (plan) en la misma transacción en la que, sin dryRun, lo aplica; con dryRun no escribe nada.
 const conflict = (what, state) => new CatalogQueryError(`${what}_STATE_CONFLICT`, 409, `${what.toLowerCase()} is ${state}`, { state });
-const actorOf = (moderator) => {
-  if (typeof moderator !== 'string' || !MODERATOR_RE.test(moderator)) throw inputInvalid('MODERATOR');
-  return `MODERATOR:${moderator}`;
-};
+const actorOf = (moderator) => `MODERATOR:${requireMatch(moderator, MODERATOR_RE, 'MODERATOR')}`;
 const noteOf = (note, reason) => textOf(note, reason, { min: 1, max: LIMITS.NOTE_MAX });
 const reportDto = (r) => ({
   reportId: r.report_id,
@@ -385,8 +369,11 @@ function createModerationDesk({ pool, randomUUID = () => crypto.randomUUID() } =
       return dryRun ? { dryRun: true, plan } : { dryRun: false, plan, result: await apply(client, plan) };
     });
   const lockReport = async (client, reportId) =>
-    (await client.query('SELECT * FROM moderation_reports WHERE report_id = $1 FOR UPDATE', [idOf(reportId, REPORT_ID_RE, 'REPORT_ID')]))
-      .rows[0] || null;
+    (
+      await client.query('SELECT * FROM moderation_reports WHERE report_id = $1 FOR UPDATE', [
+        requireMatch(reportId, REPORT_ID_RE, 'REPORT_ID'),
+      ])
+    ).rows[0] || null;
   const activeHold = async (client, r) =>
     (
       await client.query(
@@ -427,7 +414,7 @@ function createModerationDesk({ pool, randomUUID = () => crypto.randomUUID() } =
   }
 
   async function show({ reportId } = {}) {
-    idOf(reportId, REPORT_ID_RE, 'REPORT_ID');
+    requireMatch(reportId, REPORT_ID_RE, 'REPORT_ID');
     return tx(async (client) => {
       const r = (await client.query('SELECT * FROM moderation_reports WHERE report_id = $1', [reportId])).rows[0];
       if (!r) throw notFound('report');
@@ -557,7 +544,7 @@ function createModerationDesk({ pool, randomUUID = () => crypto.randomUUID() } =
   async function lift({ holdId, moderator, reason, dryRun } = {}) {
     const actor = actorOf(moderator);
     const text = textOf(reason, 'REASON', { min: 1, max: 500 });
-    idOf(holdId, HOLD_ID_RE, 'HOLD_ID');
+    requireMatch(holdId, HOLD_ID_RE, 'HOLD_ID');
     return step(
       { dryRun },
       async (client) => {
@@ -588,7 +575,7 @@ function createModerationDesk({ pool, randomUUID = () => crypto.randomUUID() } =
   // descargas de lo ya comprado mientras la retirada siga activa (store/delivery.js lo consulta). Queda en la auditoría de la retirada.
   async function pausePurchases({ holdId, pause, moderator, dryRun } = {}) {
     const actor = actorOf(moderator);
-    idOf(holdId, HOLD_ID_RE, 'HOLD_ID');
+    requireMatch(holdId, HOLD_ID_RE, 'HOLD_ID');
     if (typeof pause !== 'boolean') throw inputInvalid('PAUSE');
     return step(
       { dryRun },
@@ -623,7 +610,7 @@ function createModerationDesk({ pool, randomUUID = () => crypto.randomUUID() } =
   async function decideAppeal({ appealId, decision, moderator, note, dryRun } = {}) {
     const actor = actorOf(moderator);
     const text = noteOf(note, 'NOTE');
-    idOf(appealId, APPEAL_ID_RE, 'APPEAL_ID');
+    requireMatch(appealId, APPEAL_ID_RE, 'APPEAL_ID');
     if (decision !== 'upheld' && decision !== 'rejected') throw inputInvalid('DECISION');
     const upheld = decision === 'upheld';
     return step(

@@ -24,20 +24,18 @@
 const crypto = require('crypto');
 const { sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { HASH_RE, isText, iso, requireMatch, versionOf } = require('./inputs');
 const { once, requestHash } = require('./requests');
 const { publicBeatSql, heldSql } = require('./public-visibility');
 const cowork = require('./cowork-access');
 
 const DOOR_ID_RE = /^door-[0-9a-f-]{36}$/;
-const HASH_RE = /^[0-9a-f]{64}$/;
 const KIND_RE = /^[A-Z][A-Z_]{0,31}$/;
-const VERSION_RE = /^[1-9][0-9]{0,17}$/;
 const MODES = new Set(['OPEN', 'RESTRICTED']);
 const DOOR_BEATS_MAX = 500;
 const FACTS_MANY_MAX = 48;
 // PURCHASE: una compra no es una puerta que el dueño abra a mano; la entrega la tienda (store/delivery.js) con archivos congelados.
 const MANAGED_KINDS = new Set(['PACK', 'LINK', 'COWORK', 'PURCHASE']);
-const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 
 const KINDS_SQL = `SELECT kind, priority, scope, restricted_only, needs_token, requires_friend, grants_all_files
   FROM access_door_kinds`;
@@ -94,7 +92,6 @@ async function loadDoorKinds(queryable) {
   );
 }
 
-const iso = (v) => (v === null || v === undefined ? null : new Date(v).toISOString());
 const doorDto = (r) => ({
   doorId: r.door_id,
   kind: r.kind,
@@ -114,14 +111,6 @@ function instantOf(value, reason) {
   if (!d || !Number.isFinite(d.getTime())) throw inputInvalid(reason);
   return d.toISOString();
 }
-function versionOf(expectedVersion) {
-  if (expectedVersion === null || expectedVersion === undefined)
-    throw new CatalogQueryError('PRECONDITION_REQUIRED', 428, 'expectedVersion (or If-Match) is required', {});
-  const v = String(expectedVersion);
-  if (!VERSION_RE.test(v)) throw inputInvalid('EXPECTED_VERSION');
-  return v;
-}
-
 // Los beats (distintos) están ACTIVE en la generación activa del dueño; si falta alguno, 404 sin decir cuál.
 async function assertActiveBeats(client, uid, beatIds) {
   const found = (
@@ -326,7 +315,7 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
     startsAt = null,
     expiresAt = null,
   } = {}) {
-    if (typeof kind !== 'string' || !KIND_RE.test(kind)) throw inputInvalid('KIND');
+    requireMatch(kind, KIND_RE, 'KIND');
     if (MANAGED_KINDS.has(kind)) throw inputInvalid('KIND_MANAGED');
     if (!MODES.has(mode)) throw inputInvalid('MODE');
     if (
@@ -379,7 +368,7 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
   // Da acceso a una cuenta (solo por id de usuario). Repetir sobre un miembro activo no cambia nada; uno revocado vuelve a estar activo.
   // Una puerta revocada no admite miembros nuevos (404): revocar es definitivo.
   async function addMember({ userId, era, epoch, idempotencyKey, doorId, memberUserId, expectedVersion } = {}) {
-    if (typeof doorId !== 'string' || !DOOR_ID_RE.test(doorId)) throw inputInvalid('DOOR_ID');
+    requireMatch(doorId, DOOR_ID_RE, 'DOOR_ID');
     if (!isText(memberUserId)) throw inputInvalid('MEMBER_USER_ID');
     if (memberUserId === userId) throw inputInvalid('MEMBER_IS_OWNER');
     const expected = versionOf(expectedVersion);
@@ -419,7 +408,7 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
   // ---------- POST /doors/:doorId/members/:memberUserId/revoke ----------
   // Quita el acceso de una cuenta. Ya revocado: sin cambios. Nunca fue miembro: 404.
   async function revokeMember({ userId, era, epoch, idempotencyKey, doorId, memberUserId, expectedVersion } = {}) {
-    if (typeof doorId !== 'string' || !DOOR_ID_RE.test(doorId)) throw inputInvalid('DOOR_ID');
+    requireMatch(doorId, DOOR_ID_RE, 'DOOR_ID');
     if (!isText(memberUserId)) throw inputInvalid('MEMBER_USER_ID');
     const expected = versionOf(expectedVersion);
     return command(
@@ -452,7 +441,7 @@ function createDoorStore({ libraryTx, catalogConfig, tokens = null, now = () => 
   // ---------- POST /doors/:doorId/revoke ----------
   // Cierra la puerta para todos, de forma definitiva. Ya revocada: sin cambios.
   async function revokeDoor({ userId, era, epoch, idempotencyKey, doorId, expectedVersion } = {}) {
-    if (typeof doorId !== 'string' || !DOOR_ID_RE.test(doorId)) throw inputInvalid('DOOR_ID');
+    requireMatch(doorId, DOOR_ID_RE, 'DOOR_ID');
     const expected = versionOf(expectedVersion);
     return command('revokeDoor', { userId, era, epoch, idempotencyKey }, { doorId, expectedVersion: expected }, async (client, uid) => {
       const door = await lockDoor(client, uid, doorId, expected);
@@ -473,7 +462,6 @@ module.exports = {
   FACTS_MANY_MAX,
   MANAGED_KINDS,
   DOOR_ID_RE,
-  versionOf,
   assertActiveBeats,
   loadDoorKinds,
   insertDoorInTx,

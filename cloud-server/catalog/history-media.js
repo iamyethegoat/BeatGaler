@@ -1,6 +1,6 @@
 'use strict';
 
-const { CatalogAuthorityError } = require('./authority');
+const { ownerUnavailable } = require('./authority');
 const { CatalogQueryError, notFound, inputInvalid } = require('./cursor');
 const { HISTORY_PAGE } = require('./history-contract');
 const { noKeyring } = require('./file-keys');
@@ -53,9 +53,8 @@ function createHistoryMedia({ libraryTx, catalogConfig, cursorSigner, fileKeys, 
     });
     if (!guest) return snapshot();
     try { return await snapshot(); } catch (error) {
-      // Para el colaborador, lo que diga la biblioteca del dueño (sin aprovisionar, a reiniciar) o un estado o beat ausente es «no existe».
-      if ((error instanceof CatalogAuthorityError || error instanceof CatalogQueryError) && error.status === 404) throw notFound('cowork');
-      if (error instanceof CatalogAuthorityError && error.status === 409) throw notFound('cowork');
+      // Para el colaborador, también un estado o beat ausente es «no existe».
+      if (ownerUnavailable(error)) throw notFound('cowork');
       throw error;
     }
   }

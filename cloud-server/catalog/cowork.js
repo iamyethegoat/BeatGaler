@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { once, requestHash } = require('./requests');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { isText } = require('./inputs');
 const { COWORK, HISTORY_PAGE, expectedVersion } = require('./history-contract');
 const { insertDoorInTx } = require('./door-store');
 const { TOKEN_RE, tokenHashOf } = require('./door-tokens');
@@ -11,7 +12,6 @@ const { publicProfileSql } = require('./public-visibility');
 
 const CONFLICT = 'cowork request conflict';
 const conflict = (code) => new CatalogQueryError(code, 409, CONFLICT, {});
-const valid = (id) => typeof id === 'string' && id.length > 0 && id.length <= 256;
 const result = 'grant_id AS "grantId", state, version::text AS version';
 const notice = 'COWORK_INVITE';
 // The Web page that opens an invite link. The token stays in the fragment, away from server logs.
@@ -109,14 +109,14 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
   // Decisión del propietario (2026-12-19): solo se colabora en carpetas. Una invitación o un enlace nuevo de un beat suelto se rechaza
   // (400 SCOPE_FOLDER_ONLY); los permisos de beat que ya existieran se siguen leyendo, respondiendo y cerrando como siempre.
   const targetOf = ({ beatId = null, folderId = null }) => {
-    if ((beatId === null) === (folderId === null) || !valid(beatId ?? folderId)) throw inputInvalid('COWORK_TARGET');
+    if ((beatId === null) === (folderId === null) || !isText(beatId ?? folderId)) throw inputInvalid('COWORK_TARGET');
     if (beatId !== null) throw inputInvalid('SCOPE_FOLDER_ONLY');
     return { beatId, folderId };
   };
 
   async function invite(h) {
     const { userId, friendId } = h;
-    if (!valid(friendId) || friendId === userId) throw inputInvalid('COWORK_TARGET');
+    if (!isText(friendId) || friendId === userId) throw inputInvalid('COWORK_TARGET');
     const { beatId, folderId } = targetOf(h);
     await requirePlan(resolveAccess, userId);
     return command('invite', userId, h, { friendId, beatId, folderId }, async ({ client, uid, ctx }) => {
@@ -202,7 +202,7 @@ function createCowork({ pool, libraryTx, catalogConfig, resolveAccess, inbox, si
   // cancelled, the owner's own, a block either way, an unavailable target or owner. Once accepted, it keeps describing the grant to its guest.
   async function linkOf(userId, token) {
     const link =
-      typeof token === 'string' && TOKEN_RE.test(token) && valid(userId)
+      typeof token === 'string' && TOKEN_RE.test(token) && isText(userId)
         ? (
             await pool.query(
               `SELECT c.grant_id AS "grantId", c.state, c.user_id AS "ownerId", l.authority_era::text AS era,

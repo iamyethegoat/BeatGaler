@@ -4,6 +4,7 @@
 const { canonicalJson, sha256Hex } = require('./authority');
 const { ID_RE, CLIENT_KEY_RE, BATCH_MAX } = require('./contract');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { SORTS } = require('./list-request');
 const { TUPLES } = require('./list-sql');
 const { requireIdempotencyKey } = require('./requests');
@@ -54,7 +55,7 @@ const MEMBERS_FROM = `FROM catalog_query_members m
 // otra revisión de la biblioteca → 409 SELECTION_CONFLICT (o 404), como al congelarla para una operación. Devuelve como mucho max + 1 ids,
 // así el llamador sabe que la selección pasa de `max` sin leerla entera.
 async function selectedBeatIdsInTx(client, uid, { selectionId, selectionVersion, max } = {}) {
-  if (typeof selectionId !== 'string' || !ID_RE.test(selectionId)) throw inputInvalid('SELECTION_ID');
+  requireMatch(selectionId, ID_RE, 'SELECTION_ID');
   if (!/^[0-9]{1,18}$/.test(String(selectionVersion ?? ''))) throw inputInvalid('SELECTION_VERSION');
   if (!Number.isSafeInteger(max) || max < 1) throw new TypeError('selectedBeatIdsInTx requires a positive max');
   const s = (await client.query(SELECTION_SQL, [uid, selectionId])).rows[0];
@@ -86,10 +87,10 @@ async function countSelected(client, uid, selectionId, sort) {
 
 function createSelections({ libraryTx, randomUUID }) {
   async function createSelection({ userId, era, epoch, setId, sort = 'rating', defaultSelected = false, consumerId } = {}) {
-    if (typeof setId !== 'string' || !ID_RE.test(setId)) throw inputInvalid('SET_ID');
+    requireMatch(setId, ID_RE, 'SET_ID');
     if (!SORTS.includes(sort)) throw inputInvalid('ENUM', { param: 'sort' });
     if (typeof defaultSelected !== 'boolean') throw inputInvalid('DEFAULT_SELECTED');
-    if (typeof consumerId !== 'string' || !CLIENT_KEY_RE.test(consumerId)) throw inputInvalid('CONSUMER');
+    requireMatch(consumerId, CLIENT_KEY_RE, 'CONSUMER');
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const set = (
         await client.query(
@@ -118,7 +119,7 @@ function createSelections({ libraryTx, randomUUID }) {
     });
   }
   async function applySelectionOp({ userId, era, epoch, selectionId, selectionVersion, idempotencyKey, op } = {}) {
-    if (typeof selectionId !== 'string' || !ID_RE.test(selectionId)) throw inputInvalid('SELECTION_ID');
+    requireMatch(selectionId, ID_RE, 'SELECTION_ID');
     if (!/^[0-9]{1,18}$/.test(String(selectionVersion ?? ''))) throw inputInvalid('SELECTION_VERSION');
     if (!op || !['INCLUDE_IDS', 'EXCLUDE_IDS', 'INCLUDE_RANGE', 'EXCLUDE_RANGE', 'CLEAR'].includes(op.kind))
       throw inputInvalid('SELECTION_OP');
@@ -234,7 +235,7 @@ function createSelections({ libraryTx, randomUUID }) {
     });
   }
   async function getSelection({ userId, selectionId, beatIds = [] } = {}) {
-    if (typeof selectionId !== 'string' || !ID_RE.test(selectionId)) throw inputInvalid('SELECTION_ID');
+    requireMatch(selectionId, ID_RE, 'SELECTION_ID');
     if (!Array.isArray(beatIds) || beatIds.length > 240 || beatIds.some((x) => typeof x !== 'string'))
       throw inputInvalid('FLAGS_IDS', { max: 240 });
     return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
@@ -256,7 +257,7 @@ function createSelections({ libraryTx, randomUUID }) {
     });
   }
   async function releaseSelection({ userId, era, epoch, selectionId } = {}) {
-    if (typeof selectionId !== 'string' || !ID_RE.test(selectionId)) throw inputInvalid('SELECTION_ID');
+    requireMatch(selectionId, ID_RE, 'SELECTION_ID');
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
       const s = (await client.query(`${SELECTION_SQL} FOR UPDATE OF s`, [uid, selectionId])).rows[0];
       if (!s) throw notFound('selection');

@@ -21,8 +21,9 @@
 // La puerta INBOX «solo entre amigos» la impone doors.decideAccess (requires_friend): aquí llega con los hechos de door-store.
 
 const crypto = require('crypto');
-const { CatalogAuthorityError, sha256Hex } = require('./authority');
+const { ownerUnavailable, sha256Hex } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { isText, isDoorToken } = require('./inputs');
 const { once, priorResult, requestHash, requireIdempotencyKey } = require('./requests');
 const { createLibraryTx } = require('./library-tx');
 const doors = require('./doors');
@@ -35,10 +36,7 @@ const { findNameOwner } = require('./name-uniqueness');
 const { NAME_MAX_CHARS } = require('./metadata-rules');
 const { legacyPathOf, prependRank } = require('./transfer-rows');
 
-const DOOR_TOKEN_MIN = 16;
-const DOOR_TOKEN_MAX = 512;
 const NAME_SUFFIX_MAX = 99;
-const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
 const hidden = () => notFound('shared beat');
 const conflict = (code, message, detail = {}) => new CatalogQueryError(code, 409, message, detail);
 const sourceChanged = () => conflict('SOURCE_CHANGED', 'the shared beat changed while saving; try again');
@@ -221,8 +219,7 @@ function createSavedCopies({
         return { facts: f, beat, rows, parts };
       });
     } catch (error) {
-      // Lo que diga de la biblioteca del dueño (sin aprovisionar, a reiniciar, en cuarentena) tampoco se distingue de «no existe».
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409)) return null;
+      if (ownerUnavailable(error)) return null;
       throw error;
     }
     if (!read) return null;
@@ -259,8 +256,7 @@ function createSavedCopies({
     requireIdempotencyKey(idempotencyKey);
     if (!isText(ownerId)) throw inputInvalid('OWNER_ID');
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
-    if (doorToken !== null && !(typeof doorToken === 'string' && doorToken.length >= DOOR_TOKEN_MIN && doorToken.length <= DOOR_TOKEN_MAX))
-      throw inputInvalid('DOOR_TOKEN');
+    if (doorToken !== null && !isDoorToken(doorToken)) throw inputInvalid('DOOR_TOKEN');
     if (
       grantId !== null &&
       (!catalogConfig?.historyEnabled ||

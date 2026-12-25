@@ -2,7 +2,8 @@
 // Terminar una transferencia sin instalarla: cancelar, cerrar lo cancelado sin respuesta y barrer importaciones abandonadas.
 
 const { ID_RE, partJobId } = require('./contract');
-const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { CatalogQueryError, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const queue = require('./queue');
 const { CANCEL_AFTER_DISPATCH, PART_MAY_HAVE_SENT_SQL, fileIdPrefix, OP_SQL, opDto, sentParts } = require('./transfer-rows');
 
@@ -33,7 +34,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
 
   // ---------- POST /operations/:id/cancel ----------
   async function cancelOperation({ userId, era, epoch, operationId } = {}) {
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
+    requireMatch(operationId, ID_RE, 'OPERATION_ID');
     return libraryTx.mutate(userId, { era, epoch }, (tx) => cancel(tx, operationId));
   }
   async function cancel(tx, operationId) {

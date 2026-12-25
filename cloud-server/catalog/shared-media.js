@@ -19,8 +19,9 @@
 // todos los beats salen de una sola llamada (door-store.loadFactsMany). El tope de MASTER por petición lo pone el llamador.
 
 const crypto = require('crypto');
-const { CatalogAuthorityError, sha256Hex } = require('./authority');
+const { ownerUnavailable, sha256Hex } = require('./authority');
 const { inputInvalid, notFound } = require('./cursor');
+const { isText, isDoorToken } = require('./inputs');
 const { createLibraryTx } = require('./library-tx');
 const { decideAccess, slotGranted } = require('./doors');
 const { createDoorStore, doorCommands, resolveToken } = require('./door-store');
@@ -31,11 +32,7 @@ const { selectedBeatIdsInTx } = require('./selection');
 const mediaModule = require('./media');
 const { noKeyring, keyMissing } = require('./file-keys');
 
-const DOOR_TOKEN_MIN = 16;
-const DOOR_TOKEN_MAX = 512;
 const MANY_MAX = 48;
-const isText = (v, max = 256) => typeof v === 'string' && v.length > 0 && v.length <= max;
-const isToken = (v) => typeof v === 'string' && v.length >= DOOR_TOKEN_MIN && v.length <= DOOR_TOKEN_MAX;
 const hidden = () => notFound('shared file');
 // La puerta del token, viva en `now` (no PAUSED ni REVOKED y dentro de su ventana). El tipo exige token: así una puerta sin token no se alcanza.
 const TOKEN_DOOR_SQL = `SELECT d.door_id FROM access_doors d JOIN access_door_kinds k ON k.kind = d.kind AND k.needs_token
@@ -69,8 +66,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
     if (!isText(ownerId)) throw inputInvalid('OWNER_ID');
     if (!isText(beatId)) throw inputInvalid('BEAT_ID');
     if (!validSlot(slotKey)) throw inputInvalid('SLOT_KEY');
-    if (doorToken !== null && !(typeof doorToken === 'string' && doorToken.length >= DOOR_TOKEN_MIN && doorToken.length <= DOOR_TOKEN_MAX))
-      throw inputInvalid('DOOR_TOKEN');
+    if (doorToken !== null && !isDoorToken(doorToken)) throw inputInvalid('DOOR_TOKEN');
     if (viewerId === ownerId) throw deny('OWNER_PATH'); // el dueño tiene su propio acceso
     if (!fileKeys) throw noKeyring();
     const doorTokenHash = doorToken === null ? null : sha256Hex(doorToken);
@@ -103,7 +99,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
   async function issueSharedAccessMany({ viewerId = null, ownerId, doorToken = null, items } = {}) {
     if (viewerId !== null && !isText(viewerId)) throw inputInvalid('VIEWER_ID');
     if (!isText(ownerId)) throw inputInvalid('OWNER_ID');
-    if (doorToken !== null && !isToken(doorToken)) throw inputInvalid('DOOR_TOKEN');
+    if (doorToken !== null && !isDoorToken(doorToken)) throw inputInvalid('DOOR_TOKEN');
     if (!Array.isArray(items) || items.length > MANY_MAX || !items.every((i) => i && isText(i.beatId) && validSlot(i.slotKey)))
       throw inputInvalid('ITEMS', { max: MANY_MAX });
     if (viewerId === ownerId) throw deny('OWNER_PATH');
@@ -138,7 +134,7 @@ function createSharedMedia({ libraryTx, doorStore, fileKeys = null, media = medi
     try {
       return await libraryTx.read(ownerId, ({ client, uid }) => fn(client, uid));
     } catch (error) {
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409)) throw deny('OWNER_UNAVAILABLE');
+      if (ownerUnavailable(error)) throw deny('OWNER_UNAVAILABLE');
       throw error;
     }
   }

@@ -9,14 +9,14 @@
 //    El quórum vive en memoria: un solo proceso Cloud (ADR-0004).
 const { tempAuthExpiresAt, buildBootstrap, prewarmBots } = require('./direct-session');
 const { inputInvalid } = require('./cursor');
+const { HASH_RE, requireMatch } = require('./inputs');
 
-const HASH_RE = /^[0-9a-f]{64}$/;
 const FLOOD_MIN_MS = 5000;
 const FLOOD_QUORUM_MS = 60_000;
 const VISITOR_PREWARM_BOTS = 4;
 
 const visitorOwner = (visitorHash) => {
-  if (typeof visitorHash !== 'string' || !HASH_RE.test(visitorHash)) throw inputInvalid('VISITOR');
+  requireMatch(visitorHash, HASH_RE, 'VISITOR');
   return { userId: `vs-${visitorHash.slice(0, 32)}`, webSessionHash: visitorHash };
 };
 
@@ -75,7 +75,7 @@ function createVisitorDirect({
 
   async function reportFlood({ visitorHash, sessionId, retryAfterMs, originHash } = {}) {
     const owner = visitorOwner(visitorHash);
-    if (typeof originHash !== 'string' || !HASH_RE.test(originHash)) throw inputInvalid('ORIGIN');
+    requireMatch(originHash, HASH_RE, 'ORIGIN');
     if (!Number.isFinite(retryAfterMs)) throw inputInvalid('RETRY_AFTER');
     if (retryAfterMs <= FLOOD_MIN_MS) return { accepted: false };
     let lease;

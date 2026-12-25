@@ -2,6 +2,7 @@
 // Validación de la intención de una transferencia (IMPORT o REPLACE): partes, claves y metadatos. Reglas puras, sin SQL.
 
 const { CatalogQueryError, inputInvalid } = require('./cursor');
+const { VERSION_RE } = require('./inputs');
 const rules = require('./metadata-rules');
 const fileKeysMod = require('./file-keys');
 const { SHA_RE } = require('./transfer-rows');
@@ -106,7 +107,7 @@ function validateIntent(input, { artworkRemoval = false } = {}) {
   if (kind === 'REPLACE') {
     if (typeof input.beatId !== 'string' || !input.beatId) throw inputInvalid('BEAT_ID');
     beatId = input.beatId;
-    if (!/^[1-9][0-9]{0,17}$/.test(String(input.expectedVersion ?? ''))) throw inputInvalid('EXPECTED_VERSION');
+    if (!VERSION_RE.test(String(input.expectedVersion ?? ''))) throw inputInvalid('EXPECTED_VERSION');
     expectedVersion = String(input.expectedVersion);
   }
   // T5 (límite + 1): el beat que un invitado trae al crear su cuenta entra aunque la biblioteca esté llena, hasta un beat por encima del límite y
