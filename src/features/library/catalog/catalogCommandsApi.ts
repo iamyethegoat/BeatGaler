@@ -114,7 +114,9 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
   // Política: toda escritura lleva CSRF, era/época del contexto y Content-Type; idempotencia e If-Match cuando el comando los aporta.
   const request = <T>(method: "GET" | "POST" | "PATCH" | "PUT", path: string, { body, signal, idempotencyKey, ifMatch }: {
     body?: unknown; signal?: AbortSignal; idempotencyKey?: string; ifMatch?: string | null;
-  } = {}) => http.json<T>(method, path, { body, signal, library: options.headers, headers: { "Idempotency-Key": idempotencyKey, "If-Match": ifMatch } });
+  } = {}) => http.json<T>(method, path, {
+    body, signal, library: options.headers, headers: { "Idempotency-Key": idempotencyKey, "If-Match": ifMatch },
+  }).then((reply) => reply.body);
   const enc = encodeURIComponent;
 
   return Object.freeze({
