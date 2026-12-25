@@ -15,6 +15,7 @@ import backwardFillPng from "../../assets/player-icons/backward.fill.png";
 import forwardFillPng from "../../assets/player-icons/forward.fill.png";
 import { PhoneMenuSheet } from "./PhoneMenuSheet";
 import "./phone-player.css";
+import { mmss } from "../../lib/words";
 
 /** A sideways swipe changes the beat past this distance (px) or this speed (px/ms). */
 const SWIPE_PX = 64, SWIPE_SPEED = .4;
@@ -75,11 +76,10 @@ function BeatSwipe({ beatId, step, onTap, pull = false, lead, end, children, ...
   return <div ref={ref} data-sheet-pull={pull ? "" : undefined} {...div}>{lead}<div data-track=""><div key={beatId} data-slide="" onAnimationEnd={() => { delete ref.current?.dataset.dir; }}>{children}</div></div>{end}</div>;
 }
 
-const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 /** Played and left, under the seek bar: with it, the only part that follows the song. */
 function Times({ clock }: { clock: AudioClock }) {
   const { progress, duration } = useSyncExternalStore(clock.subscribe, clock.get);
-  return <div className="bgp-times"><span>{minutes(progress * duration)}</span><span>-{minutes(duration * (1 - progress))}</span></div>;
+  return <div className="bgp-times"><span>{mmss(progress * duration)}</span><span>-{mmss(duration * (1 - progress))}</span></div>;
 }
 
 const setAction = (session: MediaSession, action: MediaSessionAction, run: (() => void) | null) => {

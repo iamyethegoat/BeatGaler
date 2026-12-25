@@ -8,8 +8,8 @@ import { anyOn, sellable, type Prices } from "./prices";
 import type { SaleBeat } from "./selectedBeats";
 import type { SaleOptions, SellerStep } from "./sellerApi";
 import "./selling.css";
+import { beatsOf } from "../../../lib/words";
 
-const beatsWord = (n: number) => `${n} beat${n === 1 ? "" : "s"}`;
 /** Only while nobody can buy yet: what is left and how to get there. */
 export type Pending = SellerStep & { run: () => void };
 const samplesRow = (on: boolean, onChange: (on: boolean) => void, busy: boolean) =>
@@ -68,14 +68,14 @@ export function SellMany({ initial, beats, copies, connect, progress, error, onS
   const noWav = chosen.filter((beat) => !beat.hasWav).length, noStems = chosen.filter((beat) => !beat.hasStems).length;
   const has: FileClass[] = ["MP3", ...(noWav ? [] : ["WAV"] as const), ...(noStems ? [] : ["STEMS"] as const)];
   const blocked = LICENSES.filter((license) => missingFiles(license, has).length);
-  const need = [noWav && `${beatsWord(noWav)} without WAV`, noStems && `${noWav ? noStems : beatsWord(noStems)} without stems`].filter(Boolean).join(", ");
-  return <SellWindow title={beats ? `Sell ${beatsWord(beats.length)}` : "Sell"} prices={prices} onChange={setPrices} has={has} connect={connect} error={error} busy={busy} ready={going > 0} onClose={onClose}
+  const need = [noWav && `${beatsOf(noWav)} without WAV`, noStems && `${noWav ? noStems : beatsOf(noStems)} without stems`].filter(Boolean).join(", ");
+  return <SellWindow title={beats ? `Sell ${beatsOf(beats.length)}` : "Sell"} prices={prices} onChange={setPrices} has={has} connect={connect} error={error} busy={busy} ready={going > 0} onClose={onClose}
     rows={[
-      hidden > 0 && <Row key="public" hover={false} title={`Make ${beatsWord(hidden)} public`} note="Only public beats are sold"
+      hidden > 0 && <Row key="public" hover={false} title={`Make ${beatsOf(hidden)} public`} note="Only public beats are sold"
         end={<Switch label="Make the private beats public" checked={makePublic} disabled={busy} onChange={setMakePublic} />} />,
       need && <Row key="files" hover={false} wrap title={need} note={blocked.length === 1 ? `${blocked[0].name} stays off without them` : "Some licenses stay off without them"} />,
       samplesRow(sampled, setSampled, busy),
     ]}
-    action={busy ? `${progress} of ${going} on sale…` : !beats ? "Reading your selection…" : going ? `Put ${beatsWord(going)} on sale` : "No public beats to sell"} onSell={(sold) => onSell(sold, { makePublic, ...(sampled && { samples: true }) })}
+    action={busy ? `${progress} of ${going} on sale…` : !beats ? "Reading your selection…" : going ? `Put ${beatsOf(going)} on sale` : "No public beats to sell"} onSell={(sold) => onSell(sold, { makePublic, ...(sampled && { samples: true }) })}
     fine={`I made these beats or have the rights to sell them, except any samples declared here.${copies ? ` ${copies === 1 ? "1 saved copy is" : `${copies} saved copies are`} left out.` : ""}`} />;
 }

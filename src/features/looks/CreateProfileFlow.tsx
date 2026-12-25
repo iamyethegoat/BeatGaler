@@ -22,10 +22,10 @@ import "../../design-system/tokens.css";
 import "../../design-system/system.css";
 import "../../components/objects.css";
 import "./looks.css";
+import { reducedMotion } from "../../lib/reducedMotion";
 
 export type FlowStep = "wall" | "roll" | "reveal" | "pieces" | "line" | "editor";
 const LINE_MAX = 80;
-const reducedMotion = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Seeded random, so a wall or a wheel is the same while it is on screen. */
 function random(seed: number) {

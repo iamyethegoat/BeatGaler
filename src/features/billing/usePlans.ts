@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, type BeatGalerBillingInterval, type BeatGalerPlanDefinition, type BeatGalerPlanId } from "../auth/webSession";
 import { failureReason, track } from "../analytics/analytics";
 import { usePageReturn } from "../../lib/pageReturn";
+import { codeOf } from "../../lib/errorCode";
 import { claimPendingBeta, type BetaClaim } from "./betaLink";
 import { beatGalerPortalAvailable, openBeatGalerPortal } from "./billingPortal";
 import { betaCatalog, planOffer, type CurrentPlan } from "./billingPresentation";
@@ -85,7 +86,7 @@ export function usePlans(accountId: string) {
       paid.current = (next) => next.effective_plan_id === plan.id;
       await confirmPayment();
     } catch (e) {
-      const code = (e as { code?: unknown } | null)?.code;
+      const code = codeOf(e);
       track("checkout_ended", { plan: plan.id, interval, outcome: "failed", reason: failureReason(e) });
       // The yearly price changed in Polar since the screen loaded: nothing was charged; show the new one.
       if (code === "BILLING_OFFER_PRICE_CHANGED") void refreshCatalog();

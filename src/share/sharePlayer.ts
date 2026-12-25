@@ -11,6 +11,7 @@ import type { RepeatMode } from "../features/library/catalog/catalogPlaybackSess
 import { PREFIX_BYTES, createMseSink, feedStream, mp3MediaSource, type MediaSourceCtor, type StreamSink } from "../features/library/catalog/catalogStreamSource";
 import { PLAIN_CHUNK_BYTES } from "../features/library/catalog/catalogFileCipher";
 import { createMp3DurationProbe } from "../features/audio/mp3PlayablePrefix";
+import { codeOf } from "../lib/errorCode";
 
 /** Tramo inicial sin MSE: 8 trozos en claro (≈512 KiB), en límite de trozo para no pedir dos veces ningún byte cifrado. */
 export const STAGED_HEAD_BYTES = 8 * PLAIN_CHUNK_BYTES;
@@ -64,7 +65,6 @@ interface Current { index: number; controller: AbortController; mode: ShareAudio
 const HEADS_MAX = 3;
 const nullSink: StreamSink = { append: async () => {}, end: async () => {}, fail: () => {} };
 const isMp3 = (a: ShareAudioAccess) => /^audio\/(mpeg|mp3)$/i.test(a.mime ?? "") || /\.mp3$/i.test(a.filename ?? "");
-const errorCode = (e: unknown) => String((e as { code?: unknown } | null)?.code ?? "MEDIA_UNAVAILABLE");
 const isAbort = (e: unknown) => (e as { name?: string } | null)?.name === "AbortError";
 
 function defaultMediaSession(): MediaSessionPort | null {
@@ -150,7 +150,7 @@ export function createSharePlayer<A extends ShareAudioAccess>(o: SharePlayerOpti
     } catch (error) {
       if (cur !== c || isAbort(error)) return;
       if (!c.sink) { audio.pause(); audio.removeAttribute("src"); } // tramos: el MSE ya lo detiene su sumidero
-      set({ error: errorCode(error), waiting: false });
+      set({ error: codeOf(error) ?? "MEDIA_UNAVAILABLE", waiting: false });
     }
   }
 

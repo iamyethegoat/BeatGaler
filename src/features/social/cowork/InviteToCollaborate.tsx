@@ -14,7 +14,8 @@ import type { CatalogCoworkApi, CoworkGrant, CoworkScope } from "../../library/c
 import { actionKeys, socialApi, type SocialApi, type UserCard } from "../socialApi";
 import { loadFriends } from "../send/sendToFriend";
 import { userAvatar } from "../userAvatar";
-import { COWORK_CAN, COWORK_FOLDER_LATER, COWORK_OWNER_ONLY, codeOf, coworkErrorText, type CoworkTargetKind } from "./coworkText";
+import { codeOf } from "../../../lib/errorCode";
+import { COWORK_CAN, COWORK_FOLDER_LATER, COWORK_OWNER_ONLY, coworkErrorText, type CoworkTargetKind } from "./coworkText";
 
 /** What is shared: one of my folders, as the object's first row shows it (only folders are shared). */
 export interface InviteSubject { kind: Extract<CoworkTargetKind, "FOLDER">; id: string; name: string; image: string | null; note: string }

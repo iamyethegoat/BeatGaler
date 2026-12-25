@@ -4,6 +4,7 @@ import type { Beat } from "../../../types";
 import { DEFAULT_FILTERS, type CatalogApi, type CatalogBeatDto } from "./catalogApi";
 import { beatFromCatalogDetail, type CatalogMutations } from "./catalogMutations";
 import { sleep as wait } from "../../../lib/async";
+import { codeOf } from "../../../lib/errorCode";
 
 export interface TrashItem { id: string; beat_name: string; trashed_at: number }
 export interface CatalogTrashSource { listBeats(): Promise<TrashItem[]>; restoreBeat(id: string): Promise<Beat>; purgeBeats(): Promise<number> }
@@ -30,7 +31,7 @@ export function createCatalogTrashSource({ api, mutations, sleep = wait, pollMs 
       const dto = known.get(id); if (!dto) throw new Error("This beat is no longer in the trash; reload the list.");
       const r = await mutations.restoreBeats([{ beatId: id, expectedVersion: dto.version }]);
       if (r.status !== "COMPLETED") {
-        const code = (r.conflict?.error as { code?: string } | undefined)?.code;
+        const code = codeOf(r.conflict?.error);
         throw new Error(code === "NAME_TAKEN" ? `Can't restore "${dto.name}": an active beat already has that name. Rename one of them first.` : r.status === "CONFLICT" ? "The beat changed on another device; reload the trash." : "Couldn't restore the beat.");
       }
       known.delete(id); return beatFromCatalogDetail(dto, null);

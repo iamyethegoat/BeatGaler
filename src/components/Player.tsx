@@ -17,12 +17,14 @@ import speaker2FillPng from "../assets/player-icons/speaker.2.fill.png";
 import speaker3FillPng from "../assets/player-icons/speaker.3.fill.png";
 import { playerMetaLabel, playerToggleTitle } from "../features/components/componentLogic";
 import { Menu, type MenuItem } from "../design-system/components";
+import { useOnlyMenu } from "../design-system/useDismiss";
 import PlaybarMaterial from "../features/playback/playbar/PlaybarMaterial";
 import type { AudioClock } from "../hooks/useAudio";
 
 import "../design-system/tokens.css";
 import "../design-system/system.css";
 import "./player.css";
+import { reducedMotion } from "../lib/reducedMotion";
 
 // The playbar: the approved capsule of Studio's Gallery 2 (glass that refracts the covers behind it) on the real
 // playback wiring. It exists only while a beat is loaded; every colour and size lives in player.css.
@@ -67,24 +69,7 @@ function ContextMenu({ anchor, actions, onClose }: {
   actions: readonly PlaybarAction[];
   onClose: () => void;
 }) {
-  React.useEffect(() => {
-    const onAnyClick = () => onClose();
-    const onAnyContext = () => onClose();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("beatcard:close-menus", onClose);
-    const listen = window.setTimeout(() => window.addEventListener("click", onAnyClick), 10); // not the click that opened it
-    window.addEventListener("contextmenu", onAnyContext, true);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.clearTimeout(listen);
-      window.removeEventListener("beatcard:close-menus", onClose);
-      window.removeEventListener("click", onAnyClick);
-      window.removeEventListener("contextmenu", onAnyContext, true);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, []);
+  useOnlyMenu(onClose);
 
   // The system's menu: 240px wide, 44px rows, 8px padding. It opens upwards from the button, inside the window.
   const height = 16 + 44 * actions.length;
@@ -329,7 +314,7 @@ export default function Player({
     const from = seekFromRef.current;
     seekFromRef.current = null;
     const seek = scrubberRef.current;
-    if (!seek || !from || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!seek || !from || reducedMotion()) return;
     const to = seek.getBoundingClientRect();
     if (!to.width || !from.width) return;
     const dx = from.left - to.left;

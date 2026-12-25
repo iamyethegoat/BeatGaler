@@ -9,6 +9,7 @@ import type { Beat } from "../../../types";
 import type { WebDrawerSave } from "../../../components/Drawer";
 import type { EditConflictPort } from "../../../components/EditConflict";
 import { isEditConflict, markEditConflict } from "../../../lib/editConflict";
+import { messageOf } from "../../../lib/errorCode";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { CatalogApiError } from "./catalogHttp";
 import { coworkTarget, type CatalogCoworkApi, type CoworkBeat, type CoworkBeatRead, type CoworkPatch, type CoworkTarget } from "./catalogCoworkApi";
@@ -119,7 +120,7 @@ export function createCoworkBeatEdit({ cowork, read, historyKept = false, files 
       // Refused when created (If-Match of the beat, or the grant's version): the same conflict window as a PATCH.
       const error = thrown instanceof CatalogApiError && thrown.code === "VERSION_CONFLICT" ? markEditConflict(thrown) : thrown;
       if (!artworkRemoved || isEditConflict(error)) throw error;
-      throw Object.assign(new Error(`The cover was removed and the details were saved, but the files were not: ${error instanceof Error ? error.message : String(error)}`), { partial: true });
+      throw Object.assign(new Error(`The cover was removed and the details were saved, but the files were not: ${messageOf(error)}`), { partial: true });
     }
     if (project) hasProject = true;
     await rate();

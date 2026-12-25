@@ -3,6 +3,7 @@ import { CatalogApiError } from "../../library/catalog/catalogHttp";
 import type { CatalogMutations } from "../../library/catalog/catalogMutations";
 import type { SaleBeat } from "./selectedBeats";
 import type { ListingTiers, SaleOptions, SellerApi } from "./sellerApi";
+import { beatsOf } from "../../../lib/words";
 
 const AT_ONCE = 4;
 export interface BulkResult { sold: number; /** Kept private by their folder. */ inFolder: number; failed: number }
@@ -34,8 +35,7 @@ export async function sellBeats({ beats, tiers, options, api, mutations, onProgr
   return result;
 }
 
-const beatsWord = (n: number) => `${n} beat${n === 1 ? "" : "s"}`;
 export function bulkText({ sold, inFolder, failed }: BulkResult): string {
-  const left = [inFolder ? `${beatsWord(inFolder)} in a private folder` : "", failed ? `${beatsWord(failed)} failed: try again` : ""].filter(Boolean).join(", ");
-  return `${sold ? `${beatsWord(sold)} on sale` : "Nothing was put on sale"}${left ? `. Not on sale: ${left}` : ""}`;
+  const left = [inFolder ? `${beatsOf(inFolder)} in a private folder` : "", failed ? `${beatsOf(failed)} failed: try again` : ""].filter(Boolean).join(", ");
+  return `${sold ? `${beatsOf(sold)} on sale` : "Nothing was put on sale"}${left ? `. Not on sale: ${left}` : ""}`;
 }

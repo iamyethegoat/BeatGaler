@@ -1,5 +1,5 @@
 // Ola 6 · Cowork — the words of the invite window, the Inbox rows and the /collab page, and of a refusal.
-import { CatalogApiError } from "../../library/catalog/catalogHttp";
+import { codeOf } from "../../../lib/errorCode";
 import { socialErrorText } from "../socialApi";
 
 export type CoworkTargetKind = "BEAT" | "FOLDER";
@@ -16,8 +16,6 @@ export const COWORK_OWNER_ONLY = "Only you rate, see the history, restore, invit
 
 /** The Inbox row's note under an invitation. */
 export const coworkInviteNote = (target: CoworkTargetKind) => `Collaborate on this ${target === "FOLDER" ? "folder" : "beat"} · edit and download`;
-
-export const codeOf = (error: unknown) => (error instanceof CatalogApiError ? error.code : null);
 
 export function coworkErrorText(error: unknown, name?: string): string {
   switch (codeOf(error)) {

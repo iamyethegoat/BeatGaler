@@ -1,5 +1,6 @@
 import { readBlobAsArrayBuffer } from "../audio/mp3Metadata";
 import { sleep } from "../../lib/async";
+import { messageOf } from "../../lib/errorCode";
 import { UnconvertibleWavError } from "./unconvertibleWavError";
 
 /** The same file fails again: decoding refused it, or its audio cannot be encoded. An abort or a lack of memory may pass. */
@@ -43,7 +44,7 @@ export async function encodeWebWavMaster(wav: File, signal?: AbortSignal): Promi
     if (!master.size) throw new UnconvertibleWavError("The MP3 encoder returned no audio.");
     return master;
   } catch (cause) {
-    const message = `Could not convert WAV to MASTER MP3 at 320 kbps. ${cause instanceof Error ? cause.message : String(cause)}`;
+    const message = `Could not convert WAV to MASTER MP3 at 320 kbps. ${messageOf(cause)}`;
     throw unconvertible(cause) ? new UnconvertibleWavError(message) : new Error(message);
   }
 }

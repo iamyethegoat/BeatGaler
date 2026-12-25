@@ -13,6 +13,8 @@ import { bindLease, bindLeaseRenewal, checkLeaseRenewal, type LeaseBindOptions, 
 import type { WebTransportFlood } from "../features/cloud/webTransportWorkerClient";
 import type { WebTransportCatalogReadInput, WebTransportCatalogReadResult } from "../features/cloud/webTransportWorkerProtocol";
 import { ShareApiError, type ShareApi, type ShareOpen } from "./shareApi";
+import { abortError, sleep } from "../lib/async";
+import { codeOf } from "../lib/errorCode";
 
 /** Lo que el transporte usa del Worker de datos (WebTransportWorkerClient con `visitor: true`; las pruebas inyectan un doble). */
 export interface ShareTransportRuntime extends WebTransportRuntime {
@@ -57,19 +59,6 @@ const EXPIRY_GUARD_MS = 15_000;
 const DEFAULT_RENEW_MARGIN_S = 120;
 /** Entre dos partes de una descarga no hay lecturas: se espera esto antes de dar por terminado lo que bajaba con la pestaña oculta. */
 const REST_AFTER_READ_MS = 2_000;
-
-const codeOf = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? "");
-const abortError = () => new DOMException("The operation was aborted.", "AbortError");
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(abortError()); return; }
-    const done = () => { signal?.removeEventListener("abort", stop); resolve(); };
-    const timer = setTimeout(done, ms);
-    const stop = () => { clearTimeout(timer); reject(abortError()); };
-    signal?.addEventListener("abort", stop, { once: true });
-  });
-}
 
 function defaultActive(): boolean {
   return typeof document === "undefined" || document.visibilityState === "visible";
@@ -201,7 +190,7 @@ export function createShareTransport({
         return await runtime.catalogRead(input, requestId);
       } catch (error) {
         if (signal?.aborted) throw abortError();
-        const code = codeOf(error);
+        const code = codeOf(error) ?? "";
         if (PERMANENT_READ_CODES.has(code) || attempt >= (code === "PEER_NOT_RESOLVED" ? PEER_READ_ATTEMPTS : READ_ATTEMPTS)) throw error;
         // El Worker ya no tiene la sesión (se reinició o la cerró): se abre otra.
         if (code === "SESSION_INVALID" && controller) retire(controller);

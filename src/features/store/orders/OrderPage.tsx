@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from
 import { createRoot } from "react-dom/client";
 import "../../../components/appTheme"; // the theme this browser already uses
 import { Button, List, Row } from "../../../design-system/components";
+import { copyText } from "../../../lib/copyText";
 import { ShareBrand, ShareGone, ShareSkeleton } from "../../../share/SharePackPage";
 import type { ShareTransportRuntime } from "../../../share/shareTransport";
 import { buyPath, purchaseOfOrder } from "../buy/startedPurchase";
@@ -162,7 +163,7 @@ function FileRow({ file, save }: { file: OrderFile; save: (onProgress: (done: nu
 function InsideApp() {
   const [copied, setCopied] = useState(false);
   return <div className="bgb-order-keep" data-tone="warn"><div><b>Open this page in your browser</b><small>This app can't save files. Copy the link and paste it in Safari or Chrome.</small></div>
-    <Button size={36} onClick={() => { void navigator.clipboard.writeText(window.location.origin + window.location.pathname).then(() => setCopied(true), () => {}); }}>{copied ? "Copied" : "Copy link"}</Button></div>;
+    <Button size={36} onClick={async () => { if (await copyText(window.location.origin + window.location.pathname)) setCopied(true); }}>{copied ? "Copied" : "Copy link"}</Button></div>;
 }
 
 /** Called by the light entry (src/share/main.tsx) for `/o/<token>`. */

@@ -1,6 +1,7 @@
 import type { CatalogStoreSnapshot } from "./catalogQueryStore";
 import type { Beat } from "../../../types";
 import type { appAlert } from "../../../lib/dialog";
+import { codeOf, messageOf } from "../../../lib/errorCode";
 import { cleanTags } from "../../../lib/metadataValidation";
 import { reportError } from "../../analytics/analytics";
 import { errorNotice, infoNotice, progressNotice, sameNotice, successNotice, type Notice } from "../../../lib/notice";
@@ -180,7 +181,7 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
     const reviewId = review.beat.id;
     blocked = null;
     const refusal = (error: unknown) => {
-      if ((error as { code?: unknown } | null)?.code === "QUOTA_EXCEEDED") {
+      if (codeOf(error) === "QUOTA_EXCEEDED") {
         blocked = { reviewId, updated };
         ports.onBeatLimit();
       }
@@ -306,7 +307,7 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
     retryBlocked() {
       const pending = blocked;
       if (!pending || snapshot.review?.beat.id !== pending.reviewId) return;
-      void save(pending.updated).catch((error: unknown) => update({ notice: errorNotice(error instanceof Error ? error.message : String(error)) }));
+      void save(pending.updated).catch((error: unknown) => update({ notice: errorNotice(messageOf(error)) }));
     },
     noteResident(ids) {
       for (const card of snapshot.pendingCards) {

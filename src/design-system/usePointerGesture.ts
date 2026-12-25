@@ -1,6 +1,7 @@
 // One reader for taps, drags and long presses under a finger (phone). The page keeps scrolling under the finger unless the
 // gesture asks for the lock; Safari's «back» keeps the screen's edges where a gesture guards them.
 import { useEffect, useRef, type RefObject } from "react";
+import { HOLD_MS, SLOP_PX } from "./gestures";
 
 interface Gesture {
   /** The long press arrived before the finger moved. */ held: boolean;
@@ -24,7 +25,7 @@ export interface GestureHandlers {
 
 /** A press this close to the screen's sides is the browser's «back». */
 export const SIDE_PX = 24;
-const SLOP_PX = 8, HOLD_MS = 320, STOPPED_MS = 90;
+const STOPPED_MS = 90;
 
 /** Reads gestures on `ref`'s element; `null` handlers turn it off. */
 export function usePointerGesture(ref: RefObject<HTMLElement | null>, handlers: GestureHandlers | null): void {

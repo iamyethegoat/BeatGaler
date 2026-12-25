@@ -6,6 +6,8 @@ import type { IconName } from "./PublisherV3Controls";
 import { chronological, dayAfter, followsInterval, initialJobs, jobProblem, localDay, publishTiming, spreadEvery, videoDetails, zoneLabel } from "../publishPlan";
 import type { BeatJob, BeatMetadata, PublisherBeat } from "../publishPlan";
 import type { PublishItem, PublishQueueSnapshot } from "../publishQueue";
+import { HOLD_MS, edgeStep } from "../../../design-system/gestures";
+import { reducedMotion } from "../../../lib/reducedMotion";
 
 /** A beat as the Publisher shows it. */
 export interface PublisherViewBeat extends PublisherBeat {
@@ -153,7 +155,7 @@ function CoverFlow({beats,ids,choose,cover}: {beats:readonly PublisherViewBeat[]
     return()=>{requestPaint.current=()=>{};resize.disconnect();el.removeEventListener("wheel",wheel);el.removeEventListener("scroll",nativeScroll);el.removeEventListener("touchstart",interrupt);cancelAnimationFrame(frame);window.clearTimeout(settleTimer);for(const [node,old] of painted){old.img.style.transform="";node.style.zIndex="";}delete el.dataset.scrolling;delete el.dataset.fadeLeft;delete el.dataset.fadeRight;};
   },[ids]);
   const move=(e:ReactPointerEvent<HTMLDivElement>)=>{
-    if(e.pointerType!=="mouse"||window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+    if(e.pointerType!=="mouse"||reducedMotion())return;
     pos.current={x:e.clientX,y:e.clientY};requestPaint.current();
   };
   const leave=()=>{pos.current=null;requestPaint.current();};
@@ -352,9 +354,8 @@ export default function PublisherV3({beats,username,presets,presetError,onPreset
     const from=ids.indexOf(p.id);setDrag({id:p.id,from,to:from});
     const edge=()=>{
       const q=press.current,root=listRef.current;if(!q||!q.live||!root)return;
-      const box=root.getBoundingClientRect(),zone=44;
-      const push=q.y<box.top+zone?-(box.top+zone-q.y):q.y>box.bottom-zone?q.y-(box.bottom-zone):0;
-      if(push){root.scrollTop+=Math.max(-14,Math.min(14,push*.3));aimDrag();}
+      const push=edgeStep(q.y,root.getBoundingClientRect(),{zone:44,perPx:.3,max:14});
+      if(push){root.scrollTop+=push;aimDrag();}
       q.frame=requestAnimationFrame(edge);
     };
     p.frame=requestAnimationFrame(edge);
@@ -381,7 +382,7 @@ export default function PublisherV3({beats,username,presets,presetError,onPreset
     const cancel=(ev:PointerEvent)=>{if(ev.pointerId===pointerId)endDrag(false);};
     window.addEventListener("pointermove",move);window.addEventListener("pointerup",up);window.addEventListener("pointercancel",cancel);
     const off=()=>{window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",up);window.removeEventListener("pointercancel",cancel);};
-    press.current={id,pointerId,startY:e.clientY,x:e.clientX,y:e.clientY,grab:0,mouse,live:false,timer:window.setTimeout(beginDrag,mouse?320:260),frame:0,el:e.currentTarget,off};
+    press.current={id,pointerId,startY:e.clientY,x:e.clientX,y:e.clientY,grab:0,mouse,live:false,timer:window.setTimeout(beginDrag,mouse?HOLD_MS:260),frame:0,el:e.currentTarget,off};
   };
   useEffect(()=>{
     if(!drag)return;
@@ -405,7 +406,7 @@ export default function PublisherV3({beats,username,presets,presetError,onPreset
   // Rows glide to their new slot whenever the order changes (drag preview, drop, or a date edit).
   useLayoutEffect(()=>{
     const root=listRef.current;if(!root)return;
-    const still=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const still=reducedMotion();
     const next=new Map<number,number>();
     root.querySelectorAll<HTMLElement>("[data-beat]").forEach(el=>{
       const id=Number(el.dataset.beat),top=el.offsetTop,prev=rowTops.current.get(id);
@@ -427,7 +428,7 @@ export default function PublisherV3({beats,username,presets,presetError,onPreset
     if(!root||!row)return;
     const top=row.offsetTop,bottom=top+row.offsetHeight;
     const target=top<root.scrollTop?top:bottom>root.scrollTop+root.clientHeight?bottom-root.clientHeight:null;
-    if(target!==null)root.scrollTo({top:target,behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
+    if(target!==null)root.scrollTo({top:target,behavior:reducedMotion()?"auto":"smooth"});
   },[active,step,orderKey,drag===null]);
   const applyMeta=()=>{
     const {title,description,tags,preset}=current;

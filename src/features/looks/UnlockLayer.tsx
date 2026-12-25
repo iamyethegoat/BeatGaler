@@ -1,8 +1,9 @@
 // Ola 8: a piece unlocked at any time (a goal, the month's piece, a gift; owner, 19-dic) gets its screen over the Gallery: one after
 // another if several came, each with «Put it on» or «Not now». The Inbox has its notice too (LOOK_UNLOCK, 0113). Escape sets them all
 // aside; either way they stop being new (the caller tells the server).
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { createPortal } from "react-dom";
+import { useDismiss } from "../../design-system/useDismiss";
 import { PieceReveal, type RevealGroup } from "./PieceReveal";
 import { isLooksError, type LooksApi, type LooksMe, type OwnedPiece } from "./looksApi";
 import "../../design-system/tokens.css";
@@ -16,11 +17,7 @@ export function UnlockLayer({ api, me, groups, onLooks, onClose }: {
   const [list] = useState(groups);
   const [at, setAt] = useState(0);
   const next = () => { if (at + 1 < list.length) setAt(at + 1); else onClose(); };
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useDismiss(true, onClose);
   const wear = async (item: OwnedPiece): Promise<string | null> => {
     try {
       const saved = await api.equip(me.version, { [item.slot]: item.id });
