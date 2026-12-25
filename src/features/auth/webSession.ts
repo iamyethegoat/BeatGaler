@@ -1,11 +1,10 @@
 // The session of this browser: signing up, in and out, restoring it, and what is kept of it here. The session itself is the
 // server's HttpOnly cookie; this module never sees it. What a signed-in account asks for is in accountApi.ts.
-import { platform } from "../../platform";
 import { playTrace } from "../playback/playTrace";
 import type { AuthResponse, BeatGalerAccount, PendingBeatGalerSignup } from "./accountTypes";
 import { getWebAccountGeneration, setActiveWebAccountId } from "./activeWebAccount";
 import { installWebFetchBoundary } from "./webFetchBoundary";
-import { adoptWebClientId, rotateWebClientId } from "../../lib/webClientId";
+import { adoptWebClientId, getWebClientId, rotateWebClientId } from "../../lib/webClientId";
 import { WEB_SESSION_ENDED, WEB_SESSION_MARKER_KEY, hasPossibleWebSession } from "../../lib/sessionMarker";
 import { WEB_CSRF_SESSION_KEY as CSRF_KEY } from "../../lib/webCsrfToken";
 
@@ -90,7 +89,7 @@ export function getResolvedCloudApiBase(): string {
 }
 
 export async function getBeatGalerInstallationId(): Promise<string> {
-  return platform.account.getInstallationId();
+  return getWebClientId();
 }
 
 // The session of this browser ended (sign-out, revoked, expired or replaced). The server keeps the installation bound
