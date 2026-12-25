@@ -82,6 +82,21 @@ test('una subida lista cuyo commit se paró cuenta; una terminada y un conjunto 
   await pool.query("DELETE FROM catalog_jobs WHERE job_id LIKE 'job-commit-%' OR job_id = 'job-set-1'");
 });
 
+test('con un bloqueo ya avisado, otro nuevo vuelve a avisar una vez; los de antes no', async () => {
+  await job('job-old', 'TRANSFER_RECONCILE', 'op-old');
+  assert.deepEqual((await watch()).opened, ['JOBS_BLOCKED']);
+  const before = await alerts();
+  await job('job-new', 'TRANSFER_RECONCILE', 'op-new');
+  assert.deepEqual(await watch(), { opened: ['JOBS_BLOCKED'], closed: [] });
+  assert.deepEqual(await watch(), { opened: [], closed: [] }, 'los mismos no se repiten');
+  assert.equal(await alerts(), before + 1);
+  assert.match((await one('SELECT detail FROM moderation_mail_outbox ORDER BY mail_id DESC LIMIT 1')).detail, /^Needs attention: more catalog jobs are blocked\.$/);
+  await pool.query("DELETE FROM catalog_jobs WHERE job_id = 'job-new'");
+  assert.deepEqual(await watch(), { opened: [], closed: [] }, 'uno menos no es noticia');
+  await pool.query("DELETE FROM catalog_jobs WHERE job_id = 'job-old'");
+  assert.deepEqual((await watch()).closed, ['JOBS_BLOCKED']);
+});
+
 test('un cambio en lote bloqueado no se reanuda: lo cancela su dueño; uno ya cancelado no cuenta', async () => {
   await pool.query(`INSERT INTO catalog_operations(user_id, operation_id, generation_id, authority_era, authority_epoch, kind, idempotency_key, request_hash, payload_json, status)
     SELECT user_id, 'op-bulk-1', active_generation_id, authority_era, authority_epoch, 'TAG_RENAME', 'k-bulk-1', repeat('a', 64), '{}', 'BLOCKED'
