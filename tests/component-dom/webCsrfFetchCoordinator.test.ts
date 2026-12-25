@@ -100,44 +100,12 @@ describe("Web CSRF fetch coordinator", () => {
     expect(delegate).toHaveBeenCalledTimes(1);
   });
 
-  it("classifies an event-ticket 403 as event-sync degradation without changing transport semantics", async () => {
-    cookieHeader = "__Host-beatgaler_csrf=csrf-live";
-    const delegate = vi.fn(async () => new Response(JSON.stringify({
-      code: "EVENT_AUTH_FORBIDDEN",
-      error: "BeatGaler event authorization failed.",
-    }), {
-      status: 403,
-      headers: { "Content-Type": "application/json" },
-    })) as unknown as typeof window.fetch;
-    const statuses: unknown[] = [];
-    const onStatus = (event: Event) => statuses.push((event as CustomEvent).detail);
-    window.addEventListener("beatgaler:event-sync-status", onStatus);
-
-    const response = await createWebCsrfCoordinatedFetch(delegate)(
-      "/beatgaler-api/events/ticket",
-      { method: "POST", body: JSON.stringify({ beatgalerUserId: "web-installation" }) },
-    );
-    const body = await response.json();
-
-    window.removeEventListener("beatgaler:event-sync-status", onStatus);
-    expect(response.status).toBe(200);
-    expect(body.ticket).toBeNull();
-    expect(body.event_sync_status).toBe("degraded");
-    expect(statuses).toEqual([{
-      state: "degraded",
-      source: "event_ticket",
-      status: 403,
-      code: "EVENT_AUTH_FORBIDDEN",
-    }]);
-    expect(delegate).toHaveBeenCalledTimes(1);
-  });
-
-  it("preserves real network failures for the existing offline/poor reachability path", async () => {
+  it("passes a network failure on as it is", async () => {
     const networkError = new TypeError("Failed to fetch");
     const delegate = vi.fn(async () => { throw networkError; }) as unknown as typeof window.fetch;
 
     await expect(createWebCsrfCoordinatedFetch(delegate)(
-      "/beatgaler-api/events/ticket",
+      "/beatgaler-api/auth/account",
       { method: "POST", body: "{}" },
     )).rejects.toBe(networkError);
     expect(delegate).toHaveBeenCalledTimes(1);

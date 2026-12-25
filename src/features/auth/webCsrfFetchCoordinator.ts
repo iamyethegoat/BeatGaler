@@ -1,7 +1,6 @@
 import { WEB_CSRF_COOKIE_NAME, WEB_CSRF_SESSION_KEY, readWebCookieValue } from "../../lib/webCsrfToken";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-const REMOTE_API_HOST = "desktop-7l93a0j.tailabe8ff.ts.net";
 
 function requestUrl(input: RequestInfo | URL): string {
   if (typeof input === "string") return input;
@@ -28,13 +27,7 @@ export function isBeatGalerWebApiRequest(input: RequestInfo | URL): boolean {
   const url = parsedRequestUrl(input);
   if (!url || typeof window === "undefined") return false;
   if (url.origin === window.location.origin && url.pathname.startsWith("/beatgaler-api/")) return true;
-  if (url.hostname === REMOTE_API_HOST) return true;
   return url.protocol === "http:" && url.hostname === "127.0.0.1";
-}
-
-function isEventTicketRequest(input: RequestInfo | URL): boolean {
-  const url = parsedRequestUrl(input);
-  return Boolean(url?.pathname.endsWith("/events/ticket"));
 }
 
 export function syncWebCsrfSessionFromCookie(): string {
@@ -80,73 +73,20 @@ function requestCanBeReplayed(input: RequestInfo | URL, init?: RequestInit): boo
   return true;
 }
 
-function degradedEventTicketResponse(response: Response, code: string): Response {
-  const detail = {
-    state: "degraded" as const,
-    source: "event_ticket" as const,
-    status: response.status,
-    code: code || `HTTP_${response.status}`,
-  };
-  console.warn("[event-sync] ticket authorization degraded; transport state unchanged", detail);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("beatgaler:event-sync-status", { detail }));
-  }
-  return new Response(JSON.stringify({
-    ok: false,
-    ticket: null,
-    event_sync_status: detail.state,
-    code: detail.code,
-  }), {
-    status: 200,
-    headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "no-store",
-    },
-  });
-}
-
 export function createWebCsrfCoordinatedFetch(delegate: typeof window.fetch): typeof window.fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const method = requestMethod(input, init);
-    const beatGalerApi = isBeatGalerWebApiRequest(input);
-    const unsafe = beatGalerApi && !SAFE_METHODS.has(method);
+    const unsafe = isBeatGalerWebApiRequest(input) && !SAFE_METHODS.has(requestMethod(input, init));
+    if (!unsafe) return delegate(input, init);
 
-    let requestInit = unsafe ? requestWithCurrentCsrf(input, init) : init;
-
-    let response = await delegate(input, requestInit);
-    let code = response.status === 403 ? await responseCode(response) : "";
+    const response = await delegate(input, requestWithCurrentCsrf(input, init));
+    if (response.status !== 403 || !requestCanBeReplayed(input, init)) return response;
+    if (await responseCode(response) !== "CSRF_REQUIRED") return response;
 
     // CSRF_REQUIRED is rejected by session-security before route execution, so
     // one replay is safe: no application mutation was admitted by the failed
     // request. Re-read the browser cookie and rebuild the outgoing header so
     // the retried request is coherent even when /auth/session rotated CSRF
     // concurrently after another wrapper had already captured the old token.
-    if (
-      unsafe &&
-      response.status === 403 &&
-      code === "CSRF_REQUIRED" &&
-      requestCanBeReplayed(input, init)
-    ) {
-      requestInit = requestWithCurrentCsrf(input, init);
-      response = await delegate(input, requestInit);
-      code = response.status === 403 ? await responseCode(response) : "";
-    }
-
-    // Event authorization is a secondary sync channel. An HTTP 403 proves the
-    // BeatGaler API was reachable; it must not downgrade transport/playback to
-    // "poor". Preserve the failure as explicit event-sync diagnostics while the
-    // legacy App listener simply sees "no ticket" and leaves connection state
-    // unchanged. Network exceptions and EventSource transport failures still
-    // propagate through the existing connectivity path.
-    if (
-      beatGalerApi &&
-      isEventTicketRequest(input) &&
-      response.status === 403 &&
-      (typeof navigator === "undefined" || navigator.onLine !== false)
-    ) {
-      return degradedEventTicketResponse(response, code);
-    }
-
-    return response;
+    return delegate(input, requestWithCurrentCsrf(input, init));
   }) as typeof window.fetch;
 }
