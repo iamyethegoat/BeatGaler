@@ -95,7 +95,7 @@ const inProduction = !import.meta.env.DEV && typeof window !== "undefined" && PR
 
 export const { track, identifyAccount, forgetAccount, reportError } = createAnalytics(inProduction ? async () => {
   // La edición corta de la biblioteca (la mitad de peso), más la pieza que da forma a los errores: lo demás está apagado en CONFIG.
-  const [{ default: posthog }, { ErrorTrackingExtensions }] = await Promise.all([import("posthog-js/dist/module.slim"), import("posthog-js/dist/extension-bundles")]);
+  const { posthog, ErrorTrackingExtensions } = await import("./posthogSlim");
   posthog.init(PROJECT_KEY, { ...CONFIG, __extensionClasses: ErrorTrackingExtensions });
   return posthog;
 } : null);
