@@ -24,6 +24,7 @@ const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
 const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // Los archivos se siembran como el navegador (Direct B)
 const pb = require('../../catalog/playback.js');
+const { createMemoryRound } = require('../helpers/memory-round.cjs');
 const mediaMod = require('../../catalog/media.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 const fileKeysMod = require('../../catalog/file-keys.js');
@@ -177,7 +178,7 @@ test('equivalencia SQL ↔ modelo puro con RNG inyectado (N=12): misma secuencia
   const values = [7n, 100n, 3n, 999999n, 42n, 1n << 47n, 5n, 11n, 0n, 123456789n, 2n, 88n];
   const { q, playback } = modules(pool, { rng: bytesOf(values) }); const hdr = hdrOf(lib); const set = await readySet(q, lib);
   const r0 = await playback.startRound({ ...hdr, setId: set.setId, consumerId: 'c1' });
-  const model = pb.createMemoryRound(12); const modelRng = bytesOf(values); const modelSlots = [];
+  const model = createMemoryRound(12); const modelRng = bytesOf(values); const modelSlots = [];
   while (model.state.remaining > 0) modelSlots.push(model.next(pb.uniformInt(model.state.remaining, modelRng)));
   const sqlSlots = []; let sequence = '0';
   for (;;) { const r = await playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence, idempotencyKey: key() }); sequence = r.sequence; if (r.beatId === null) break; sqlSlots.push(r.slot); }

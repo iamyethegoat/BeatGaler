@@ -10,6 +10,7 @@ const path = require('path');
 const { Readable } = require('stream');
 const express = require(path.join(__dirname, '..', '..', 'node_modules', 'express'));
 const pb = require('../../catalog/playback.js');
+const { createMemoryRound } = require('../helpers/memory-round.cjs');
 const media = require('../../catalog/media.js');
 const { createCatalogRouter } = require('../../catalog/routes.js');
 const { CatalogQueryError } = require('../../catalog/cursor.js');
@@ -35,7 +36,7 @@ test('uniformInt: rango exacto, m=1 sin sorteo, rechazo de valores sesgados (x �
 
 test('modelo puro: cada ronda contiene cada slot exactamente una vez para N=0/1/2/5/240; caminos RNG exhaustivos para N=4 producen las 24 permutaciones una vez cada una; mapping disperso acotado', () => {
   for (const n of [0, 1, 2, 5, 240]) {
-    const r = pb.createMemoryRound(n); const seen = [];
+    const r = createMemoryRound(n); const seen = [];
     while (r.state.remaining > 0) { const j = pb.uniformInt(r.state.remaining); seen.push(r.next(j)); }
     assert.equal(r.next(0), null, 'con m = 0 no hay sorteo');
     assert.deepEqual([...seen].sort((a, b) => a - b), Array.from({ length: n }, (_, i) => i));
@@ -43,21 +44,21 @@ test('modelo puro: cada ronda contiene cada slot exactamente una vez para N=0/1/
   }
   // exhaustivo: todas las secuencias j∈[0,4)×[0,3)×[0,2)×[0,1) → 24 permutaciones distintas, cada una exactamente una vez (uniformidad condicional)
   const perms = new Map();
-  for (let a = 0; a < 4; a++) for (let b = 0; b < 3; b++) for (let c = 0; c < 2; c++) { const r = pb.createMemoryRound(4); const p = [r.next(a), r.next(b), r.next(c), r.next(0)].join(','); perms.set(p, (perms.get(p) || 0) + 1); }
+  for (let a = 0; a < 4; a++) for (let b = 0; b < 3; b++) for (let c = 0; c < 2; c++) { const r = createMemoryRound(4); const p = [r.next(a), r.next(b), r.next(c), r.next(0)].join(','); perms.set(p, (perms.get(p) || 0) + 1); }
   assert.equal(perms.size, 24); assert.ok([...perms.values()].every((v) => v === 1));
   // mapping disperso: tras k sorteos hay ≤ k filas
-  const big = pb.createMemoryRound(100_000);
+  const big = createMemoryRound(100_000);
   for (let i = 0; i < 300; i++) big.next(pb.uniformInt(big.state.remaining));
   assert.ok(big.mappingSize() <= 300); assert.equal(big.state.remaining, 99_700);
 });
 
 test('modelo puro: consume explícito usa el inverso y el mismo swap; un consumido no se descuenta dos veces; el slot consumido no vuelve a salir', () => {
-  const r = pb.createMemoryRound(6);
+  const r = createMemoryRound(6);
   assert.equal(r.consume(4), true); assert.equal(r.state.remaining, 5);
   assert.equal(r.consume(4), false, 'segundo consume del mismo slot: sin efecto');
   assert.equal(r.next(0) !== 4, true);
   // slot movido: 5 (tail) ocupó la posición 4 al consumir el 4; consumirlo ahora debe localizarlo por el inverso
-  const r2 = pb.createMemoryRound(6); r2.consume(0); // tail 5 → posición 0
+  const r2 = createMemoryRound(6); r2.consume(0); // tail 5 → posición 0
   assert.equal(r2.positionOf(5), 0); assert.equal(r2.consume(5), true); assert.equal(r2.state.remaining, 4);
   const rest = []; while (r2.state.remaining > 0) rest.push(r2.next(0));
   assert.deepEqual(rest.sort((a, b) => a - b), [1, 2, 3, 4]);

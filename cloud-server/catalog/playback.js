@@ -18,6 +18,7 @@ const { canonicalJson } = require('./authority');
 const { ID_RE, CLIENT_KEY_RE } = require('./contract');
 const { requireIdempotencyKey } = require('./requests');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { requireMatch } = require('./inputs');
 const { createLibraryTx } = require('./library-tx');
 const { TUPLES } = require('./list-sql');
 const { SORTS, ORDERS } = require('./list-request');
@@ -45,55 +46,6 @@ function uniformInt(m, randomBytes = crypto.randomBytes) {
     if (x < limit) return Number(x % mod);
   }
   throw new CatalogQueryError('CATALOG_UNAVAILABLE', 503, 'random source exhausted', { reason: 'RNG' });
-}
-
-// ---------- modelo puro del mapping (misma aritmética que la versión SQL; sirve de oráculo en pruebas) ----------
-function createMemoryRound(n) {
-  const mapping = new Map(); // position → slot (ausencia = identidad)
-  const inverse = new Map(); // slot → position (solo movidos)
-  const state = { n, remaining: n, consumed: new Set(), drawn: [] };
-  const slotAt = (p) => (mapping.has(p) ? mapping.get(p) : p);
-  const positionOf = (slot) => (inverse.has(slot) ? inverse.get(slot) : slot);
-  function swapOut(position) {
-    const m = state.remaining;
-    if (position < 0 || position >= m) throw new Error(`position ${position} out of [0,${m})`);
-    const drawn = slotAt(position);
-    const tail = slotAt(m - 1);
-    if (mapping.has(position)) {
-      inverse.delete(mapping.get(position));
-      mapping.delete(position);
-    }
-    if (mapping.has(m - 1)) {
-      inverse.delete(mapping.get(m - 1));
-      mapping.delete(m - 1);
-    }
-    if (position !== m - 1 && tail !== position) {
-      mapping.set(position, tail);
-      inverse.set(tail, position);
-    }
-    state.remaining = m - 1;
-    state.consumed.add(drawn);
-    state.drawn.push(drawn);
-    return drawn;
-  }
-  return {
-    state,
-    slotAt,
-    positionOf,
-    next(j) {
-      if (state.remaining === 0) return null;
-      if (j < 0 || j >= state.remaining) throw new Error('j out of range');
-      return swapOut(j);
-    },
-    consume(slot) {
-      if (state.consumed.has(slot)) return false;
-      const p = positionOf(slot);
-      if (p >= state.remaining) throw new Error('slot already retired');
-      swapOut(p);
-      return true;
-    },
-    mappingSize: () => mapping.size,
-  };
 }
 
 function createCatalogPlayback({
@@ -146,7 +98,7 @@ function createCatalogPlayback({
       });
     return { setId: s.set_id, memberCount: Number(s.member_count) };
   }
-  // mapping SQL: misma aritmética que createMemoryRound.
+  // mapping en SQL; tests/helpers/memory-round.cjs hace la misma aritmética en memoria para compararla.
   async function slotAt(client, uid, roundId, position) {
     const r = (
       await client.query(
@@ -180,8 +132,7 @@ function createCatalogPlayback({
     const drawn = await slotAt(client, uid, roundId, position);
     const tail = await slotAt(client, uid, roundId, m - 1);
     await client.query(
-      `DELETE
-        FROM catalog_round_mapping
+      `DELETE FROM catalog_round_mapping
         WHERE user_id = $1 AND round_id = $2 AND position IN ($3::bigint, $4::bigint)`,
       [uid, roundId, position, m - 1],
     );
@@ -272,27 +223,52 @@ function createCatalogPlayback({
       );
     }
   }
-  async function finish(client, uid, round, result, kind, idempotencyKey, nextSequence) {
-    await client.query(
-      `UPDATE catalog_playback_rounds
-        SET remaining = $3::bigint, sequence = $4::bigint, status = CASE WHEN $3::bigint = 0
-          AND status = $5 THEN $6 ELSE status END, updated_at = now()
-        WHERE user_id = $1 AND round_id = $2`,
-      [uid, round.round_id, round.remaining, nextSequence, 'ACTIVE', 'COMPLETE'],
-    );
-    if (idempotencyKey)
-      await client.query(
-        `INSERT INTO catalog_round_commands(user_id, round_id, idempotency_key, kind, sequence, result_json)
-          VALUES ($1, $2, $3, $4, $5::bigint, $6)`,
-        [uid, round.round_id, idempotencyKey, kind, nextSequence, canonicalJson(result)],
-      );
-    return result;
+  // Una orden sobre la ronda (sorteo o consumo): bloquea la ronda, devuelve lo guardado si la clave se repite y exige que siga viva, al día y
+  // en la `sequence` del cliente. `apply` termina con finish(resultado): guarda lo que queda, la secuencia nueva y el resultado de la clave.
+  function command({ userId, era, epoch, roundId, sequence, idempotencyKey, kind }, apply) {
+    return libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
+      const round = await lockRound(client, uid, roundId);
+      const replay = (
+        await client.query(
+          `SELECT result_json
+            FROM catalog_round_commands
+            WHERE user_id = $1 AND round_id = $2 AND idempotency_key = $3`,
+          [uid, roundId, idempotencyKey],
+        )
+      ).rows[0];
+      if (replay) return { ...JSON.parse(replay.result_json), replay: true };
+      if (round.status === 'BUILDING')
+        throw new CatalogQueryError('ROUND_BUILDING', 409, 'round is still being rebuilt', { round_id: roundId });
+      if (round.status === 'RELEASED') throw new CatalogQueryError('ROUND_RELEASED', 409, 'round was released', { round_id: roundId });
+      await assertRoundFresh(client, uid, ctx, round);
+      if (round.sequence !== String(sequence))
+        throw new CatalogQueryError('SEQUENCE_MISMATCH', 409, 'a newer musical command was already applied', {
+          current_sequence: round.sequence,
+        });
+      const nextSequence = String(Number(round.sequence) + 1);
+      const finish = async (result) => {
+        await client.query(
+          `UPDATE catalog_playback_rounds
+            SET remaining = $3::bigint, sequence = $4::bigint,
+              status = CASE WHEN $3::bigint = 0 AND status = $5 THEN $6 ELSE status END, updated_at = now()
+            WHERE user_id = $1 AND round_id = $2`,
+          [uid, roundId, round.remaining, nextSequence, 'ACTIVE', 'COMPLETE'],
+        );
+        await client.query(
+          `INSERT INTO catalog_round_commands(user_id, round_id, idempotency_key, kind, sequence, result_json)
+            VALUES ($1, $2, $3, $4, $5::bigint, $6)`,
+          [uid, roundId, idempotencyKey, kind, nextSequence, canonicalJson(result)],
+        );
+        return result;
+      };
+      return apply({ client, uid, round, nextSequence, finish });
+    });
   }
 
   // ---------- POST /playback/rounds ----------
   async function startRound({ userId, era, epoch, setId, currentBeatId = null, consumerId, fromRoundId = null } = {}) {
-    if (typeof setId !== 'string' || !ID_RE.test(setId)) throw inputInvalid('SET_ID');
-    if (typeof consumerId !== 'string' || !CLIENT_KEY_RE.test(consumerId)) throw inputInvalid('CONSUMER_ID');
+    requireMatch(setId, ID_RE, 'SET_ID');
+    requireMatch(consumerId, CLIENT_KEY_RE, 'CONSUMER_ID');
     if (fromRoundId !== null && (typeof fromRoundId !== 'string' || !ID_RE.test(fromRoundId))) throw inputInvalid('FROM_ROUND_ID');
     const roundId = `rnd-${randomUUID()}`;
     const created = await libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
@@ -347,7 +323,7 @@ function createCatalogPlayback({
   }
   // Reconstrucción de una ronda: un lote (≤240) de consumidos de la ronda anterior por llamada.
   async function rebuildRound({ userId, era, epoch, roundId, batch = REBUILD_BATCH } = {}) {
-    if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
+    requireMatch(roundId, ID_RE, 'ROUND_ID');
     const n = Math.min(REBUILD_BATCH, Math.max(1, batch));
     return libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
       const round = await lockRound(client, uid, roundId);
@@ -382,54 +358,25 @@ function createCatalogPlayback({
 
   // ---------- POST /playback/rounds/:id/next ----------
   async function nextInRound({ userId, era, epoch, roundId, sequence, idempotencyKey, rng = randomBytes } = {}) {
-    if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
+    requireMatch(roundId, ID_RE, 'ROUND_ID');
     if (!/^[0-9]{1,18}$/.test(String(sequence ?? ''))) throw inputInvalid('SEQUENCE');
     requireIdempotencyKey(idempotencyKey);
-    return libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
-      const round = await lockRound(client, uid, roundId);
-      const replay = (
+    return command(
+      { userId, era, epoch, roundId, sequence, idempotencyKey, kind: 'NEXT' },
+      async ({ client, uid, round, nextSequence, finish }) => {
+        const m = Number(round.remaining);
+        if (m === 0)
+          return finish({ roundId, beatId: null, version: null, slot: null, remaining: 0, sequence: nextSequence, roundComplete: true });
+        const j = uniformInt(m, rng); // nunca con m = 0
+        const drawn = await swapOut(client, uid, roundId, j, m);
+        const member = await memberAtSlot(client, uid, round.set_id, drawn);
         await client.query(
-          `SELECT result_json
-            FROM catalog_round_commands
-            WHERE user_id = $1 AND round_id = $2 AND idempotency_key = $3`,
-          [uid, roundId, idempotencyKey],
-        )
-      ).rows[0];
-      if (replay) return { ...JSON.parse(replay.result_json), replay: true };
-      if (round.status === 'BUILDING')
-        throw new CatalogQueryError('ROUND_BUILDING', 409, 'round is still being rebuilt', { round_id: roundId });
-      if (round.status === 'RELEASED') throw new CatalogQueryError('ROUND_RELEASED', 409, 'round was released', { round_id: roundId });
-      await assertRoundFresh(client, uid, ctx, round);
-      if (round.sequence !== String(sequence))
-        throw new CatalogQueryError('SEQUENCE_MISMATCH', 409, 'a newer musical command was already applied', {
-          current_sequence: round.sequence,
-        });
-      const m = Number(round.remaining);
-      const nextSequence = String(Number(round.sequence) + 1);
-      if (m === 0)
-        return finish(
-          client,
-          uid,
-          round,
-          { roundId, beatId: null, version: null, slot: null, remaining: 0, sequence: nextSequence, roundComplete: true },
-          'NEXT',
-          idempotencyKey,
-          nextSequence,
-        );
-      const j = uniformInt(m, rng); // nunca con m = 0
-      const drawn = await swapOut(client, uid, roundId, j, m);
-      const member = await memberAtSlot(client, uid, round.set_id, drawn);
-      await client.query(
-        `INSERT INTO catalog_round_consumed(user_id, round_id, beat_id, slot, sequence, reason)
+          `INSERT INTO catalog_round_consumed(user_id, round_id, beat_id, slot, sequence, reason)
           VALUES ($1, $2, $3, $4::bigint, $5::bigint, $6)`,
-        [uid, roundId, member.beatId, drawn, nextSequence, 'DRAW'],
-      );
-      round.remaining = String(m - 1);
-      return finish(
-        client,
-        uid,
-        round,
-        {
+          [uid, roundId, member.beatId, drawn, nextSequence, 'DRAW'],
+        );
+        round.remaining = String(m - 1);
+        return finish({
           roundId,
           beatId: member.beatId,
           version: member.version,
@@ -438,46 +385,22 @@ function createCatalogPlayback({
           remaining: m - 1,
           sequence: nextSequence,
           roundComplete: m - 1 === 0,
-        },
-        'NEXT',
-        idempotencyKey,
-        nextSequence,
-      );
-    });
+        });
+      },
+    );
   }
   // ---------- POST /playback/rounds/:id/consume (play directo / cola: quita ese miembro de los candidatos) ----------
   async function consumeInRound({ userId, era, epoch, roundId, beatId, sequence, idempotencyKey } = {}) {
-    if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
+    requireMatch(roundId, ID_RE, 'ROUND_ID');
     if (typeof beatId !== 'string' || !beatId) throw inputInvalid('BEAT_ID');
     if (!/^[0-9]{1,18}$/.test(String(sequence ?? ''))) throw inputInvalid('SEQUENCE');
     requireIdempotencyKey(idempotencyKey);
-    return libraryTx.round(userId, { era, epoch }, async ({ client, ctx, uid }) => {
-      const round = await lockRound(client, uid, roundId);
-      const replay = (
-        await client.query(
-          `SELECT result_json
-            FROM catalog_round_commands
-            WHERE user_id = $1 AND round_id = $2 AND idempotency_key = $3`,
-          [uid, roundId, idempotencyKey],
-        )
-      ).rows[0];
-      if (replay) return { ...JSON.parse(replay.result_json), replay: true };
-      if (round.status === 'BUILDING')
-        throw new CatalogQueryError('ROUND_BUILDING', 409, 'round is still being rebuilt', { round_id: roundId });
-      if (round.status === 'RELEASED') throw new CatalogQueryError('ROUND_RELEASED', 409, 'round was released', { round_id: roundId });
-      await assertRoundFresh(client, uid, ctx, round);
-      if (round.sequence !== String(sequence))
-        throw new CatalogQueryError('SEQUENCE_MISMATCH', 409, 'a newer musical command was already applied', {
-          current_sequence: round.sequence,
-        });
-      const nextSequence = String(Number(round.sequence) + 1);
-      const s = await slotOfBeat(client, uid, round.set_id, beatId);
-      if (!s)
-        return finish(
-          client,
-          uid,
-          round,
-          {
+    return command(
+      { userId, era, epoch, roundId, sequence, idempotencyKey, kind: 'CONSUME' },
+      async ({ client, uid, round, nextSequence, finish }) => {
+        const s = await slotOfBeat(client, uid, round.set_id, beatId);
+        if (!s)
+          return finish({
             roundId,
             beatId,
             consumed: false,
@@ -485,17 +408,9 @@ function createCatalogPlayback({
             remaining: Number(round.remaining),
             sequence: nextSequence,
             roundComplete: Number(round.remaining) === 0,
-          },
-          'CONSUME',
-          idempotencyKey,
-          nextSequence,
-        );
-      const consumed = await consumeSlot(client, uid, round, s.slot, beatId, nextSequence, 'EXPLICIT');
-      return finish(
-        client,
-        uid,
-        round,
-        {
+          });
+        const consumed = await consumeSlot(client, uid, round, s.slot, beatId, nextSequence, 'EXPLICIT');
+        return finish({
           roundId,
           beatId,
           consumed,
@@ -503,15 +418,12 @@ function createCatalogPlayback({
           remaining: Number(round.remaining),
           sequence: nextSequence,
           roundComplete: Number(round.remaining) === 0,
-        },
-        'CONSUME',
-        idempotencyKey,
-        nextSequence,
-      );
-    });
+        });
+      },
+    );
   }
   async function releaseRound({ userId, era, epoch, roundId } = {}) {
-    if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
+    requireMatch(roundId, ID_RE, 'ROUND_ID');
     return libraryTx.round(userId, { era, epoch }, async ({ client, uid }) => {
       const r = await lockRound(client, uid, roundId);
       if (r.status !== 'RELEASED')
@@ -520,8 +432,7 @@ function createCatalogPlayback({
           [uid, roundId],
         );
       await client.query(
-        `DELETE
-          FROM catalog_query_set_leases
+        `DELETE FROM catalog_query_set_leases
           WHERE user_id = $1 AND set_id = $2 AND consumer_id = $3`,
         [uid, r.set_id, r.consumer_id],
       );
@@ -530,7 +441,7 @@ function createCatalogPlayback({
   }
   // ---------- GET /query-sets/:id/neighbor?beatId&direction (I2: Next/Previous globales sobre el orden del conjunto) ----------
   async function neighbor({ userId, setId, beatId, direction, sort = 'manual', order = 'asc' } = {}) {
-    if (typeof setId !== 'string' || !ID_RE.test(setId)) throw inputInvalid('SET_ID');
+    requireMatch(setId, ID_RE, 'SET_ID');
     if (!['next', 'previous'].includes(direction)) throw inputInvalid('DIRECTION');
     if (!SORTS.includes(sort)) throw inputInvalid('SORT');
     if (!ORDERS.includes(order)) throw inputInvalid('ORDER');
@@ -624,4 +535,4 @@ function buildCatalogPlayback(options = null) {
   return options && options.pool && options.authority ? createCatalogPlayback(options) : null;
 }
 
-module.exports = { REBUILD_BATCH, RNG_BITS, uniformInt, createMemoryRound, createCatalogPlayback, buildCatalogPlayback };
+module.exports = { REBUILD_BATCH, RNG_BITS, uniformInt, createCatalogPlayback, buildCatalogPlayback };
