@@ -9,7 +9,7 @@ function source(path: string): string {
 describe("Issue #97 production runtime follow-up", () => {
   it("keeps visible cloud cards playable while authority is still checking", () => {
     const card = source("src/components/BeatCard.tsx");
-    expect(card).toContain("if (!playbackInteractive || playbackBlocked) {");
+    expect(card).toContain("if (!playbackInteractive || slotUpdating) {");
     expect(card).toContain("onPlay(beat);");
   });
 
