@@ -195,7 +195,8 @@ async function beatSounds(at) {
 async function deleteAccount(at) {
   await at.press('Account');
   if (at.device === '390') {
-    await at.waitFor(() => at.exists('.bg-push-page[aria-label="Profile"]'), 'la página del perfil en el teléfono');
+    // Entra deslizándose: hasta que llega, el botón «Account» de la cabecera sigue a la vista.
+    await at.waitFor(() => at.ex(() => document.querySelector('.bg-push-page[aria-label="Profile"]')?.getBoundingClientRect().left === 0), 'la página del perfil en el teléfono');
     await at.press('Account');
   } else await at.press('Settings');
   await at.waitFor(() => at.ex(() => { const row = document.querySelector('[data-settings-account-data]'); row?.scrollIntoView({ block: 'end' }); return Boolean(row); }), 'los datos de la cuenta en Settings');
