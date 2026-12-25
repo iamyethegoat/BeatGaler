@@ -1,5 +1,5 @@
 // The square crop of a cover: drag to place it, zoom to come closer. An object over the editor, so Escape closes only this one.
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { Button, GlassObject } from "../design-system/components";
 import { COVER_JPEG_QUALITY, drawCoverCanvas } from "../lib/coverImage";
 import { OverLayer } from "./ObjectLayer";
@@ -79,7 +79,8 @@ export default function ImageCropModal({ imageSrc, onCancel, onConfirm }: Props)
         </div>
         <label className="bgo-crop-zoom">
           <span>Zoom</span><span>{zoom.toFixed(2)}x</span>
-          <input type="range" aria-label="Zoom" min={1} max={3} step={0.01} value={zoom} onChange={(event) => setZoom(Number(event.target.value))} />
+          <input type="range" aria-label="Zoom" min={1} max={3} step={0.01} value={zoom}
+            style={{ "--value": zoom } as CSSProperties} onChange={(event) => setZoom(Number(event.target.value))} />
         </label>
         <div className="bgo-pair">
           <Button size={48} onClick={onCancel}>Cancel</Button>

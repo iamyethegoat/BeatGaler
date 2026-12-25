@@ -247,6 +247,8 @@ async function start(values) {
     BEATGALER_PUBLIC_REGISTRATION: '1', BEATGALER_OAUTH_PUBLIC_BASE: `https://127.0.0.1:${ports.cloud}`,
     BEATGALER_DIRECT_TRANSPORT: 'false', BEATGALER_DIRECT_REQUIRED: 'false', BILLING_PROVIDER_ENVIRONMENT: 'sandbox',
     BEATGALER_CATALOG_NATIVE_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_PREFIX_PACKS_ENABLED: 'true',
+    // Perfil, amigos, Inbox e historial, como en producción; la tienda no, que pide las claves de los cobros.
+    BEATGALER_DOORS_ENABLED: 'true', BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_HISTORY_ENABLED: 'true', BEATGALER_COWORK_ENABLED: 'true', BEATGALER_LOOKS_ENABLED: 'true',
     BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0', DIRECT_DIAGNOSTICS_DIR: s('diag'), BEATGALER_PROJECT_UPLOAD_TEMP_DIR: `${s('uploads')}${path.sep}`,
     TRANSPORT_BOTS_FILE: s('no-pool.json'), TRANSPORT_POOL_STATE: s('pool-state.json'), MASTERS_FILE: s('no-masters.json'),
     VAULT_REGISTRY_FILE: s('vaults.json'), AWS_CONFIG_FILE: s('no-aws-config'), AWS_SHARED_CREDENTIALS_FILE: s('no-aws-credentials'),

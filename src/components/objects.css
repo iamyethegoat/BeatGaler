@@ -52,7 +52,12 @@
 .bgo-crop[data-dragging] { cursor: grabbing; }
 .bgo-crop > img { position: absolute; left: 50%; top: 50%; max-width: none; transform-origin: center; user-select: none; pointer-events: none; }
 .bgo-crop-zoom { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 12px; font-size: 12px; color: var(--bg-text-3); }
-.bgo-crop-zoom > input { grid-column: 1 / -1; width: 100%; accent-color: var(--bg-primary); }
+.bgo-crop-zoom > input { --done: calc((var(--value) - 1) / 2 * 100%); grid-column: 1 / -1; width: 100%; height: var(--bg-h-28); margin: 0; appearance: none;
+  background: linear-gradient(90deg, var(--bg-text-1) var(--done), var(--bg-fill-3) var(--done)) center / 100% 4px no-repeat; cursor: pointer; }
+.bgo-crop-zoom > input:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; border-radius: var(--bg-r-pill); }
+.bgo-crop-zoom > input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--bg-primary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.bgo-crop-zoom > input::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--bg-primary); box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
 /* A link to copy (Quick Pack). */
 .bgo-url { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px 0 18px; border-radius: var(--bg-r-16); background: var(--bg-well);
   box-shadow: var(--bg-sunk); color: var(--bg-yellow); font-weight: 600; margin-bottom: 12px; }
