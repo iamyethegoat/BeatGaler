@@ -8,6 +8,7 @@ const { createCatalogDirect } = require('../catalog/direct');
 const { createCatalogOperations } = require('../catalog/operations');
 const { createCatalogPurge } = require('../catalog/purge');
 const { createCatalogQueries } = require('../catalog/queries');
+const { plainSql } = require('./helpers/plain-sql.cjs');
 
 const uuid = '00000000-0000-4000-8000-000000000001';
 const request = { userId: 'u', era: uuid, epoch: '2', operationId: `top-${uuid}` };
@@ -30,7 +31,8 @@ function fake(responses, { failAt, existingJobs = [] } = {}) {
     return { rows: [] };
   };
   const client = {
-    async query(sql, params) {
+    async query(text, params) {
+      const sql = plainSql(text);
       trace.push(['client', sql, params ?? null]);
       if (sql === 'BEGIN') { pending = new Set(jobs); return; }
       if (sql === 'COMMIT') { for (const job of pending) jobs.add(job); pending = undefined; return; }
@@ -49,7 +51,8 @@ function fake(responses, { failAt, existingJobs = [] } = {}) {
     resolveAccess: async () => ({ maxBeats: null }),
     pool: {
       async connect() { trace.push(['connect']); return client; },
-      async query(sql, params) {
+      async query(text, params) {
+        const sql = plainSql(text);
         trace.push(['pool', sql, params ?? null]);
         if (sql.startsWith('INSERT INTO catalog_jobs')) return insert(sql, params, jobs);
         const match = responses.find(([pattern]) => sql.includes(pattern));
@@ -117,28 +120,28 @@ const baseline = {
       ['client', deduplicatedSql,
         [ "job-op-op-00000000-0000-4000-8000-000000000001", "u", "OPERATION_STEP", "op-00000000-0000-4000-8000-000000000001", "{\"operationId\":\"op-00000000-0000-4000-8000-000000000001\"}" ]],
     ],
-    '7c5c0f190b3d1bdcf4b67668ce6b6623f2e5d3d38d87f27ad3f5f90b540aa0c9',
+    '43f4bcb41556ab9a4a870a58e0c317f5a02db623595f928912ee55a7b29ef726',
   ],
   'bulk resume': [
     [
       ['client', deduplicatedSql,
         [ "job-op-top-00000000-0000-4000-8000-000000000001-resume-34", "u", "OPERATION_STEP", "top-00000000-0000-4000-8000-000000000001", "{\"operationId\":\"top-00000000-0000-4000-8000-000000000001\",\"resumedAt\":\"34\"}" ]],
     ],
-    'cb908d77e21872de4570eaad1e51a3bb38b0ec7d0d53921c879218206f9fac2d',
+    'd70baffd0963b7d8a6ecd2353c8da3efd18c2a1ca6aacc4cc4331b7b7ebbddee',
   ],
   'transfer verify': [
     [
       ['client', deduplicatedSql,
         [ "job-verify-top-00000000-0000-4000-8000-000000000001-FILES_0_0", "u", "TRANSFER_VERIFY", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:0:0\"}" ]],
     ],
-    '99783d79feb6285e930502d514401d3154999a170bf51e467b9d7dad4b1c8f84',
+    '7b1d822c7c0b63b89a7b2aacc45f84ae481f72ad1b88f07e7124461c31dab411',
   ],
   'transfer commit': [
     [
       ['client', deduplicatedSql,
         [ "job-commit-top-00000000-0000-4000-8000-000000000001", "u", "TRANSFER_COMMIT", "top-00000000-0000-4000-8000-000000000001", "{\"reason\":\"CLIENT_COMMIT\"}" ]],
     ],
-    'f6a660470a8b60e6163be2869401546c685ccebd1521d31c3817d5f0d3935a65',
+    '1cd258c3e814676dfe9b766dca44e3a29ffe1e0402b1b6f9aad0e94c63bd3d87',
   ],
   'transfer reconcile': [
     [
@@ -147,42 +150,42 @@ const baseline = {
       ['client', deduplicatedSql,
         [ "job-reconcile-top-00000000-0000-4000-8000-00000-69754a4732b8489e", "u", "TRANSFER_RECONCILE", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:segment.segment.segment.segment.segment.segment.0\"}" ]],
     ],
-    '05b2760e1d2be2cf8296d6fe9ddcd7bf3dfa0cbe68d4a1af8b447df3a7b91121',
+    'b5e572f79e2c7398039dc231c103de73d7b2b47fb87ee504642c17aa1630b71c',
   ],
   'direct reconcile': [
     [
       ['client', directSql,
         [ "job-reconcile-top-00000000-0000-4000-8000-000000000001-FILES_0_0", "u", "TRANSFER_RECONCILE", "top-00000000-0000-4000-8000-000000000001", "{\"partKey\":\"FILES:0:0\"}" ]],
     ],
-    '263bfd202ecf5f9b9d92c8d63038eaff4ccb28c618ac9269dab4d700febf1047',
+    '8525cd9893b6ac129e329d704e6df941f0312a0f4e82f88536b1c747499239c2',
   ],
   'purge request': [
     [
       ['client', purgeSql,
         [ "job-purge-op-purge-00000000-0000-4000-8000-000000000001", "u", "PURGE", "op-purge-00000000-0000-4000-8000-000000000001", "{\"purgeId\":\"op-purge-00000000-0000-4000-8000-000000000001\"}" ]],
     ],
-    '85f7423b8c2a3dfe5a136f1efbe51d85665fe94e637e9d3eb7ddffa60320f15b',
+    'ce0aa4707596dc2780ac962e9101c2c1cd082117663290761e1bba76c62f4bca',
   ],
   'purge cleanup': [
     [
       ['client', purgeSql,
         [ "job-pclean-00000000-0000-4000-8000-000000000001", "u", "PURGE", "op-purge-00000000-0000-4000-8000-000000000001", "{\"purgeId\":\"op-purge-00000000-0000-4000-8000-000000000001\"}" ]],
     ],
-    '2d52cfbe70073b128e3ba4785028acbecb0d69cc2864f0bad7f86718e65286de',
+    'f1f755b1647503bb4edf7ca38c4cb47d0e84ac2fff8a18e2ab718e786bc00968',
   ],
   'purge already running': [
     [
       ['client', purgeSql,
         [ "job-pclean-00000000-0000-4000-8000-000000000001", "u", "PURGE", "op-purge-00000000-0000-4000-8000-000000000001", "{\"purgeId\":\"op-purge-00000000-0000-4000-8000-000000000001\"}" ]],
     ],
-    '34e3b5068d5c128c213f4ee3c682bad5e9fa9fee50a9ba302dbf90fc1a5d4ff3',
+    '3f7a7c8c33ea16b099d9cc6d068c3a0d580c1b184a36cd2037f9b57cb87a4a07',
   ],
   'query set': [
     [
       ['client', deduplicatedSql,
         [ "job-qs-qs-00000000-0000-4000-8000-000000000001", "u", "QUERY_SET_BUILD", null, "{\"setId\":\"qs-00000000-0000-4000-8000-000000000001\"}" ]],
     ],
-    '128b4d9f68b0a146ab74573fbaffc8b7581d01fbc74ac5481c1f727d8caa336b',
+    'baadff122f5daf13e220e0903acf703860405d3f9c64481f8018f89f963b72bf',
   ],
   'worker': [
     [

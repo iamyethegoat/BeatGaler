@@ -116,56 +116,28 @@ test('catalog/ no importa transporte ni red', () => {
   const requires = (file) => [...fs.readFileSync(file, 'utf8').matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]);
   assert.deepEqual(requires(runtimeEnv), [], 'runtime-env.js debe ser un módulo sin dependencias');
   assert.deepEqual(requires(path.join(dir, '..', 'error-log.js')), ['node:async_hooks'], 'error-log.js solo escribe en stderr');
-  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
-    const reqs = requires(path.join(dir, f));
-    // T05-N: ./authority es módulo interno del catálogo (solo SQL + crypto); sigue prohibido importar transporte o red.
-    // T06: ./cursor y ./queries son módulos internos (SQL + HMAC); routes.js es el único que requiere express (servidor HTTP, no cliente de red).
-    // M4.3: ./library-tx es módulo interno (política de transacción + SQL); sin transporte ni red.
-    // Ola 2: ./file-keys es módulo interno (SQL + envolver claves con ../secret-envelope, que solo usa crypto); sin transporte ni red.
-    const allowed = ['crypto', './history', './history-contract', './contract', './beat-projection', './authority', './cursor', './queries', './metadata-rules', './commands', './facets', './name-uniqueness', './library-tx', './file-keys',
-      // Ola 4: idempotencia en catalog_requests, reglas del @ (puras), el predicado público (SQL), los perfiles y su puerta PROFILE
-      // (door-store.insertDoorInTx, solo SQL): SQL y reglas, sin red.
-      './requests', './handle-rules', './public-visibility', './profiles', './door-store'];
-    // S6: only the SQL scope and the pure decision. Social locks and Inbox stay injected.
-    if (['cowork.js', 'cowork-edits.js', 'cowork-reads.js', 'door-store.js'].includes(f)) allowed.push('./cowork-access'); // cowork-reads: lecturas del colaborador con el mismo alcance SQL
-    // Ola 6 · galería mixta: el mismo alcance SQL del permiso (cowork-access) y sus piezas SQL (cowork-gallery); el plan del dueño se inyecta.
-    if (f === 'cowork-gallery.js') allowed.push('./cowork-access');
-    if (f === 'queries.js') allowed.push('./cowork-access', './cowork-gallery');
-    if (f === 'cowork-reads.js') allowed.push('./cowork-gallery'); // las carpetas compartidas conmigo: la misma SQL de la galería mixta
-    if (f === 'cowork.js') allowed.push('./door-tokens'); // S6b: forma y hash del token del enlace para colaborar; la derivación se inyecta
-    if (f === 'cowork-edits.js') allowed.push('./cowork'); // deduplicación SQL por actor
-    if (f === 'cowork-access.js') allowed.push('./doors');
-    // Decisión del propietario (2026-12-19): estrellas personales (cowork-ratings, 0094) y el historial leído por el colaborador
-    // (history-media, variante guest): el mismo alcance SQL del permiso; la galería y las lecturas leen la puntuación personal.
-    if (['cowork-ratings.js', 'history-media.js'].includes(f)) allowed.push('./cowork-access');
-    if (['cowork-gallery.js', 'cowork-reads.js'].includes(f)) allowed.push('./cowork-ratings');
-    if (f === 'config.js') allowed.push('../runtime-env');
-    if (f === 'file-keys.js') allowed.push('../secret-envelope');
-    if (['authority.js', 'cursor.js'].includes(f)) allowed.push('./config');
-    if (f === 'worker.js') allowed.length = 1; // transporte inyectado, nunca importado
-    if (f === 'transport-gateway.js') allowed.length = 1; // T11: solo crypto; el SDK (telegram/big-integer) y el cliente se inyectan
-    if (f === 'library-tx.js') allowed.push('./queue'); // C7: el resto encola por la transacción (tx.enqueue/enqueueAutocommit) o por operations
-    if (f === 'queue.js') allowed.splice(0, allowed.length, './authority'); // C7: solo JSON canónico; la conexión se recibe del llamador
-    if (f === 'prefix-packs.js') allowed.push('./transport-gateway'); // E75: solo el marcador del paquete; verificador inyectado; sin fs, SDK ni red
-    if (f === 'direct.js') allowed.push('./transport-gateway', './operations'); // E70: Direct B; solo caption/identidad del gateway (sin SDK ni red); sesión y vinculación inyectadas. Ola 2: de ./operations solo la regla SQL de posible envío (C7.8)
-    if (f === 'visitor-direct.js') allowed.push('./direct'); // Ola 3 S4: el Bootstrap y el precalentado de direct.js; sesión y vinculación inyectadas
-    if (f === 'shared-media.js') allowed.push('./doors', './door-store', './media'); // Ola 2 S6b: regla pura, hechos SQL y fila/DTO de acceso de S3; sin transporte ni red
-    if (f === 'moderation.js') allowed.push('./doors', '../email-verification-authority'); // Ola 4 S6: regla pura de acceso y el estado del correo verificado (solo SQL); sin transporte ni red
-    // Ola 3 S5: buildDoors arma con el anillo los tokens, los packs y enlaces del dueño y la API pública (los arriendos se inyectan)
-    if (f === 'shared-media.js') allowed.push('./door-tokens', './share-store', './share-public');
-    if (f === 'share-store.js') allowed.push('./door-store', './door-tokens'); // Ola 3 S2: piezas de órdenes de puertas y ruta del enlace; sin transporte ni red
-    if (f === 'operations.js') allowed.push('./queue'); // despertar un trabajo que espera (wake)
-    if (f === 'operations.js') allowed.push('./cowork-access', './cowork'); // Ola 6 S8: permiso del colaborador (SQL y decisión pura) y su deduplicación por actor; puertas y bloqueos sociales inyectados
-    if (f === 'saved-copies.js') allowed.push('./doors', './door-store', './media', './operations'); // Ola 5 S6b: regla pura y hechos de puertas, fila de acceso, rango/ruta del IMPORT; Inbox inyectado; sin transporte ni red
-    if (f === 'restore.js') allowed.push('./queue', './operations'); // Ola 6 S9: el restore cierra las operaciones delegadas en vuelo; de ./operations solo la regla SQL de posible envío (C7.8) y encola su reconciliación por ./queue
-    if (f === 'routes.js') allowed.push('express', './public-routes'); // Ola 4 S8: las rutas de la Ola 4 se montan sobre el mismo router
-    if (f === 'share-public.js') allowed.push('./share-limits', './door-tokens'); // Ola 3 S3: límites en memoria y forma/hash del token; acceso y arriendos inyectados
-    if (f === 'share-routes.js') allowed.push('express', './share-limits'); // Ola 3 S3: el HTTP público /share/v1, sin sesión
-    if (f === 'public-routes.js') allowed.push('./share-limits'); // Ola 4 S8: los mismos límites en memoria para la galería pública; servicios inyectados, sin red
-    if (f === 'profiles.js') allowed.push('../identity-keys'); // S2: el cerrojo de nombres de la identidad (advisory lock en la misma transacción)
-    // El registro de errores (sin red, comprobado arriba) lo usa quien ve un error inesperado.
-    if (['library-tx.js', 'routes.js', 'public-routes.js', 'share-routes.js', 'worker.js'].includes(f)) allowed.push('../error-log');
-    for (const r of reqs) assert.ok(allowed.includes(r), `${f} requiere ${r}`);
+  // Dentro de catalog/ un módulo puede usar cualquier otro: todos pasan por esta misma regla. Hacia fuera, solo lo que dice la tabla
+  // (express es servidor HTTP, no cliente de red; lo demás es SQL, crypto o el registro de errores). El transporte siempre se inyecta.
+  const outside = {
+    'routes.js': ['express'], 'http.js': ['../error-log'], 'share-routes.js': ['express', '../error-log'],
+    'library-tx.js': ['../error-log'],
+    'config.js': ['../runtime-env'], 'file-keys.js': ['../secret-envelope'], 'profiles.js': ['../identity-keys'], 'moderation.js': ['../email-verification-authority'],
+  };
+  // Estos tres no usan nada más: al worker y al gateway se les inyecta todo; la cola recibe la conexión del llamador.
+  const alone = { 'worker.js': ['crypto', '../error-log'], 'transport-gateway.js': ['crypto'], 'queue.js': ['./authority'] };
+  // Encolar va por la transacción o por los trabajos de operations; del gateway solo se leen la identidad y la marca de los paquetes.
+  const usersOf = {
+    './queue': ['library-tx.js', 'jobs.js', 'transfer-cancel.js', 'restore.js'],
+    './transport-gateway': ['prefix-packs.js', 'direct-tickets.js'],
+  };
+  const files = fs.readdirSync(dir).filter((x) => x.endsWith('.js'));
+  for (const f of files) {
+    for (const r of requires(path.join(dir, f))) {
+      const allowed = alone[f] ? alone[f].includes(r)
+        : r.startsWith('./') ? files.includes(`${r.slice(2)}.js`) && (!usersOf[r] || usersOf[r].includes(f))
+          : r === 'crypto' || Boolean(outside[f]?.includes(r));
+      assert.ok(allowed, `${f} requiere ${r}`);
+    }
   }
 });
 

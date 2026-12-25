@@ -10,11 +10,11 @@ Cada término indica dónde vive hoy en el código. Mapa: [ARQUITECTURA.md](ARQU
 - **Época** — Contador de autoridad que permite rechazar peticiones con contexto obsoleto (`cloud-server/catalog/authority.js`).
 - **Generación** — Versión instantánea del catálogo de una biblioteca (`catalog_generations`); la biblioteca apunta a la activa con `active_generation_id` y las generaciones activas están protegidas contra cascadas (`cloud-server/catalog/authority.js`).
 - **Beat** — Unidad del catálogo: metadatos, tags, carátula y archivos (audio, PROJECT, portada). Su forma de lectura y de proyección está en `cloud-server/catalog/beat-projection.js`; en el cliente, `src/features/library/catalog/catalogGalleryCards.ts`.
-- **Versión** — Valor del beat que el cliente presenta para controlar escrituras concurrentes (`cloud-server/catalog/commands.js`, `cloud-server/catalog/beat-projection.js`).
-- **Operación** — Registro durable de una intención del catálogo y de su estado o resultado (`cloud-server/catalog/commands.js`, `cloud-server/catalog/operations.js`).
-- **Trabajo / cola** — Unidad de ejecución diferida de `catalog_jobs`, reclamada por el worker con lease y generación de lease (`cloud-server/catalog/operations.js`, `cloud-server/catalog/worker.js`).
+- **Versión** — Valor del beat que el cliente presenta para controlar escrituras concurrentes (`cloud-server/catalog/beat-edit.js`, `cloud-server/catalog/beat-projection.js`).
+- **Operación** — Registro durable de una intención del catálogo y de su estado o resultado (`cloud-server/catalog/commands.js`, `cloud-server/catalog/operations.js`, `cloud-server/catalog/operation-log.js`).
+- **Trabajo / cola** — Unidad de ejecución diferida de `catalog_jobs`, reclamada por el worker con lease y generación de lease (`cloud-server/catalog/jobs.js`, `cloud-server/catalog/worker.js`).
 - **Transacción de biblioteca** — Envoltorio SQL que aplica la política de la intención elegida: `read`, `status`, `deriveWrite`, `mutate`, `continuePurge` o `round` (`cloud-server/catalog/library-tx.js`).
-- **Lápida (catálogo)** — Fila de `catalog_tombstones` que se escribe en la misma transacción que pasa un beat a PURGED, para que la salida definitiva del catálogo quede registrada (`cloud-server/catalog/purge.js`).
+- **Lápida (catálogo)** — Fila de `catalog_tombstones` que se escribe en la misma transacción que pasa un beat a PURGED, para que la salida definitiva del catálogo quede registrada (`cloud-server/catalog/purge-catalog.js`).
 - **Lápida (cuenta)** — Fila de `account_tombstones` en PostgreSQL que deja el borrado de una cuenta (`account_close`, migraciones `0043` y `0117`; `cloud-server/account-lifecycle.js`).
 - **Cuarentena de flush** — Fila histórica de `control_plane_flush_quarantine` que registra un conflicto de vault. Mientras esté abierta, sigue restringiendo las operaciones del catálogo según su intención. Desde la Ola 2 ningún CLI la resuelve (`rebind-chat` se retiró) (`cloud-server/catalog/authority.js`, `cloud-server/catalog/native-cli.js`).
 
@@ -34,15 +34,15 @@ Cada término indica dónde vive hoy en el código. Mapa: [ARQUITECTURA.md](ARQU
 - **Clave temporal MTProto** — `temp_auth_key` generada en el navegador y vinculada a una sesión MTProto con `auth.bindTempAuthKey`; nunca se devuelve al Cloud ni se mezcla con la clave permanente, `bot_token` o `api_hash`, que no llegan al navegador (`src/features/cloud/webTransportSession.ts`, `cloud-server/direct-transport-control.js`).
 - **MASTER** — Sesión de usuario de Telegram del operador, usada por las herramientas de operador (cajones, membresías) y tareas internas excepcionales; desde la Ola 2 no crea grupos privados por cuenta (`cloud-server/direct-transport-control.js`, `cloud-server/TELEGRAM-DIRECT-V5-BOTAPI.md`).
 - **MANAGER** — Bot gestor que obtiene mediante la API de bots los tokens de los bots gestionados del pool (`managerBotApiCall` en `cloud-server/direct-transport-control.js`).
-- **C7.8** — Regla de integridad que persiste la identidad antes de enviar y reconcilia un envío incierto sin reenviarlo a ciegas (`cloud-server/catalog/direct.js`, `src/features/library/catalog/catalogTransfer.ts`).
+- **C7.8** — Regla de integridad que persiste la identidad antes de enviar y reconcilia un envío incierto sin reenviarlo a ciegas (`cloud-server/catalog/transfer-send.js`, `cloud-server/catalog/direct-tickets.js`, `src/features/library/catalog/catalogTransfer.ts`).
 
 ## Cajones, cifrado y puertas
 
 Decisión técnica en [ADR-0005](adr/0005-cajones-cifrado-puertas.md). 
 
-- **Cajón** — Canal de Telegram compartido que guarda bytes cifrados de muchas bibliotecas; no separa usuarios (los separan PostgreSQL y el cifrado). Estados PROVISIONING, OPEN, SEALED y RETIRED; cada operación sube al cajón OPEN con menos objetos. Sustituye al vault privado por usuario (`transport_drawers`; `cloud-server/catalog/drawers.js`, `cloud-server/drawer-operator.js`).
+- **Cajón** — Canal de Telegram compartido que guarda bytes cifrados de muchas bibliotecas; no separa usuarios (los separan PostgreSQL y el cifrado). Estados PROVISIONING, OPEN, SEALED y RETIRED; cada operación sube al cajón OPEN con menos objetos. Sustituye al vault privado por usuario (`transport_drawers`; `cloud-server/catalog/drawers.js`, `cloud-server/drawer-operator.js`, `cloud-server/drawer-bots.js`).
 - **Familia de cajones** — Grupo de cajones con los mismos bots miembros. Un canal admite 50 administradores, así que una familia tiene como mucho MASTER y 49 bots (`transport_drawer_families`, `transport_drawer_members`; `cloud-server/catalog/drawers.js`).
-- **Arriendo de sesión** — Reserva de un bot de transporte para una sesión del navegador (`direct_session_leases`, id `ds-…`). Un arriendo nuevo toma el bot elegible menos ocupado y la renovación conserva ese bot mientras siga elegible. Si deja de serlo, hay relevo (`handover`) a otro bot sin cortar el audio (`cloud-server/catalog/drawers.js`, `cloud-server/catalog/direct.js`, `src/features/cloud/webTransport.worker.ts`).
+- **Arriendo de sesión** — Reserva de un bot de transporte para una sesión del navegador (`direct_session_leases`, id `ds-…`). Un arriendo nuevo toma el bot elegible menos ocupado y la renovación conserva ese bot mientras siga elegible. Si deja de serlo, hay relevo (`handover`) a otro bot sin cortar el audio (`cloud-server/catalog/drawers.js`, `cloud-server/catalog/direct-session.js`, `src/features/cloud/webTransport.worker.ts`).
 - **Clave de archivo** — Clave AES-256 aleatoria de cada versión de archivo, con su `keyId` (UUID), en formato BGE1. Se genera en el navegador y se persiste antes de cualquier envío (C7.8). El Cloud solo la guarda envuelta con su KEK y la entrega con el acceso (`src/features/library/catalog/catalogFileCipher.ts`; `catalog_operation_keys`, `catalog_file_keys`; `cloud-server/catalog/file-keys.js`).
 
 **Decisión del propietario (2026-12-18).** Quien puede escuchar un beat también puede descargarlo: el MP3 con sus tags y su portada, y nada más. Stems y proyecto (PROJECT y FILES:n) solo para quien compró stems (PURCHASE) y para un colaborador (COWORK); el dueño, todo. La migración `0084` unifica el acceso sin cambiar la visibilidad ni la vigencia de las puertas.
@@ -52,7 +52,7 @@ Decisión técnica en [ADR-0005](adr/0005-cajones-cifrado-puertas.md).
 - **Enlace de un beat** — Puerta LINK de un solo beat, como mucho una por beat (`access_door_links`); permite escuchar y descargar el MP3 (`cloud-server/catalog/share-store.js`).
 - **Token de puerta** — Secreto de 128 bits de la ruta `/p/<token>` o `/l/<token>`, derivado del anillo del servidor; se guarda solo su sha256 (`cloud-server/catalog/door-tokens.js`; ADR-0006).
 - **Visitante** — Quien abre un enlace sin cuenta: un secreto por pestaña en el cuerpo de cada petición a `/share/v1`, sin cookie; arrienda un bot VISITOR (`cloud-server/catalog/share-public.js`, `cloud-server/catalog/visitor-direct.js`).
-- **Bot visitante** — Bot miembro de los cajones sin derecho a publicar (administrador de solo lectura, rol `VISITOR`): puede leer pero no publicar, editar ni borrar. Su número sale del reparto de bots de la familia, pendiente del propietario (`transport_bots.role`, `transport_drawer_members.rights = 'READ_ONLY'`; `cloud-server/drawer-operator.js`).
+- **Bot visitante** — Bot miembro de los cajones sin derecho a publicar (administrador de solo lectura, rol `VISITOR`): puede leer pero no publicar, editar ni borrar. Su número sale del reparto de bots de la familia, pendiente del propietario (`transport_bots.role`, `transport_drawer_members.rights = 'READ_ONLY'`; `cloud-server/drawer-rights.js`).
 
 ## Amigos, Inbox y copias guardadas
 

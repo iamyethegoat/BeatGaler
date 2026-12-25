@@ -15,12 +15,11 @@
 
 const crypto = require('crypto');
 const { sharedTx } = require('../catalog/library-tx');
-const { canonicalJson, sha256Hex } = require('../catalog/authority');
+const { once, requestHash, requireIdempotencyKey } = require('../catalog/requests');
 const { CatalogQueryError, inputInvalid, notFound } = require('../catalog/cursor');
 const { statusForUser } = require('../email-verification-authority');
 const { SOCIAL_LIMITS } = require('./limits');
 
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const REQUEST_ID_RE = /^fr-[0-9a-f-]{36}$/;
 const STATUS_MAX_CHARS = 16;
 const Q_MAX = 64;
@@ -103,7 +102,6 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
   if (!inbox || typeof inbox.notify !== 'function' || !limits || typeof limits.consume !== 'function') throw new Error('createSocialGraph requires inbox and limits');
   const tx = (fn) => sharedTx(pool, 'social-graph', fn);
   const requireUser = (userId) => { if (!isId(userId)) throw inputInvalid('USER_ID'); };
-  const requireKey = (key) => { if (typeof key !== 'string' || !IDEMPOTENCY_KEY_RE.test(key)) throw inputInvalid('IDEMPOTENCY_KEY'); };
   const requireOther = (userId, otherId) => {
     requireUser(userId);
     if (!isId(otherId) || otherId === userId) throw inputInvalid('OTHER_USER_ID');
@@ -118,19 +116,9 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
 
   function command(op, { userId, idempotencyKey }, request, apply) {
     requireUser(userId);
-    requireKey(idempotencyKey);
-    const hash = sha256Hex(canonicalJson({ op, ...request }));
-    return tx(async (client) => {
-      const prior = (await client.query('SELECT request_hash, result_json FROM social_requests WHERE user_id = $1 AND idempotency_key = $2', [userId, idempotencyKey])).rows[0];
-      if (prior) {
-        if (prior.request_hash !== hash) throw conflict('IDEMPOTENCY_MISMATCH', 'idempotency key was used with a different request');
-        return { ...JSON.parse(prior.result_json), replay: true };
-      }
-      const result = await apply(client);
-      await client.query(`INSERT INTO social_requests(user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)
-        ON CONFLICT DO NOTHING`, [userId, idempotencyKey, hash, canonicalJson(result)]);
-      return { ...result, replay: false };
-    });
+    const hash = requestHash(op, idempotencyKey, request);
+    const key = { user_id: userId, idempotency_key: idempotencyKey };
+    return tx((client) => once(client, { table: 'social_requests', key, hash, keepFirst: true }, () => apply(client)));
   }
 
   // Turns a request into a friendship (both users already locked). → since (ISO)
@@ -156,7 +144,7 @@ function createSocialGraph({ pool, inbox, limits, profiles = null, randomUUID = 
   // → { requestId, state: 'PENDING' } | { state: 'ACCEPTED', since }
   async function requestFriend({ userId, idempotencyKey, toUserId } = {}) {
     requireOther(userId, toUserId);
-    requireKey(idempotencyKey);
+    requireIdempotencyKey(idempotencyKey);
     await limits.consume('friendRequest', userId);
     return command('requestFriend', { userId, idempotencyKey }, { toUserId }, async (client) => {
       await lockUsers(client, userId, toUserId);

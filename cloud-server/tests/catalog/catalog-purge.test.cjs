@@ -12,6 +12,7 @@ const express = require(path.join(__dirname, '..', '..', 'node_modules', 'expres
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 const purge = require('../../catalog/purge.js');
+const purgeRules = require('../../catalog/purge-rules.js');
 const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
 const journalMod = require('../../catalog-deletion-journal.js');
@@ -20,28 +21,28 @@ const { CatalogQueryError } = require('../../catalog/cursor.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 
 test('E81 reglas puras: beat (OPAQUE > operación en vuelo → sigue en la papelera) y objeto de limpieza (SHARED > RETENTION = conservado; RESTORE_HOLD > CLEANUP_DISABLED = diferido); sin motivos → null', () => {
-  assert.equal(purge.evaluateBeatBlock({ opaque: true, pendingOperations: 1 }), 'OPAQUE_REFERENCE');
-  assert.equal(purge.evaluateBeatBlock({ pendingOperations: 1 }), 'PENDING_OPERATION');
-  assert.equal(purge.evaluateBeatBlock({}), null);
-  assert.equal(purge.evaluateObjectBlock({ otherLiveRefs: 1, retainedUntilFuture: true, restoreHold: true }), 'SHARED_OBJECT');
-  assert.equal(purge.evaluateObjectBlock({ retainedUntilFuture: true, restoreHold: true }), 'RETENTION_WINDOW');
-  assert.equal(purge.evaluateObjectBlock({ restoreHold: true, cleanupEnabled: false }), 'RESTORE_HOLD');
-  assert.equal(purge.evaluateObjectBlock({ cleanupEnabled: false }), 'CLEANUP_DISABLED');
-  assert.equal(purge.evaluateObjectBlock({ cleanupEnabled: true, restoreHold: false }), null);
-  assert.deepEqual([...purge.KEPT_REASONS], ['SHARED_OBJECT', 'RETENTION_WINDOW']);
-  for (const r of ['RESTORE_HOLD', 'CLEANUP_DISABLED', 'JOURNAL_UNAVAILABLE', 'TRANSPORT_UNAVAILABLE', 'PENDING_OPERATION']) assert.ok(purge.DEFERRED_REASONS.includes(r));
-  for (const r of ['OPAQUE_REFERENCE', 'PENDING_OPERATION', 'BEAT_STATE']) assert.ok(purge.BLOCK_REASONS.includes(r));
+  assert.equal(purgeRules.evaluateBeatBlock({ opaque: true, pendingOperations: 1 }), 'OPAQUE_REFERENCE');
+  assert.equal(purgeRules.evaluateBeatBlock({ pendingOperations: 1 }), 'PENDING_OPERATION');
+  assert.equal(purgeRules.evaluateBeatBlock({}), null);
+  assert.equal(purgeRules.evaluateObjectBlock({ otherLiveRefs: 1, retainedUntilFuture: true, restoreHold: true }), 'SHARED_OBJECT');
+  assert.equal(purgeRules.evaluateObjectBlock({ retainedUntilFuture: true, restoreHold: true }), 'RETENTION_WINDOW');
+  assert.equal(purgeRules.evaluateObjectBlock({ restoreHold: true, cleanupEnabled: false }), 'RESTORE_HOLD');
+  assert.equal(purgeRules.evaluateObjectBlock({ cleanupEnabled: false }), 'CLEANUP_DISABLED');
+  assert.equal(purgeRules.evaluateObjectBlock({ cleanupEnabled: true, restoreHold: false }), null);
+  assert.deepEqual([...purgeRules.KEPT_REASONS], ['SHARED_OBJECT', 'RETENTION_WINDOW']);
+  for (const r of ['RESTORE_HOLD', 'CLEANUP_DISABLED', 'JOURNAL_UNAVAILABLE', 'TRANSPORT_UNAVAILABLE', 'PENDING_OPERATION']) assert.ok(purgeRules.DEFERRED_REASONS.includes(r));
+  for (const r of ['OPAQUE_REFERENCE', 'PENDING_OPERATION', 'BEAT_STATE']) assert.ok(purgeRules.BLOCK_REASONS.includes(r));
 });
 
 test('E81 classifyProviderError: rechazo permanente/credencial → REJECTED; flood (sin efecto posible) → NOT_APPLIED; timeout/genérico/sin prueba → UNCERTAIN (nunca "ausente")', () => {
   const ge = (code, kind, rpc, extra = {}) => new g.GatewayError(code, code, { classification: { kind, code: rpc, ...extra }, transient: kind !== 'PERMANENT' });
-  assert.deepEqual(purge.classifyProviderError(ge('DELETE_REJECTED_PERMANENT', 'PERMANENT', 'MESSAGE_DELETE_FORBIDDEN')), { outcome: 'REJECTED', transient: false, reason: 'MESSAGE_DELETE_FORBIDDEN' });
-  assert.deepEqual(purge.classifyProviderError(ge('CREDENTIAL_REVOKED', 'REVOKED', 'AUTH_KEY_UNREGISTERED')), { outcome: 'REJECTED', transient: false, reason: 'REVOKED' });
-  assert.deepEqual(purge.classifyProviderError(ge('DELETE_REJECTED', 'REJECTED', 'FLOOD_WAIT_3', { effectPossible: false, retryAfterMs: 3000 })), { outcome: 'NOT_APPLIED', transient: true, reason: 'FLOOD_WAIT_3', retryAfterMs: 3000 });
+  assert.deepEqual(purgeRules.classifyProviderError(ge('DELETE_REJECTED_PERMANENT', 'PERMANENT', 'MESSAGE_DELETE_FORBIDDEN')), { outcome: 'REJECTED', transient: false, reason: 'MESSAGE_DELETE_FORBIDDEN' });
+  assert.deepEqual(purgeRules.classifyProviderError(ge('CREDENTIAL_REVOKED', 'REVOKED', 'AUTH_KEY_UNREGISTERED')), { outcome: 'REJECTED', transient: false, reason: 'REVOKED' });
+  assert.deepEqual(purgeRules.classifyProviderError(ge('DELETE_REJECTED', 'REJECTED', 'FLOOD_WAIT_3', { effectPossible: false, retryAfterMs: 3000 })), { outcome: 'NOT_APPLIED', transient: true, reason: 'FLOOD_WAIT_3', retryAfterMs: 3000 });
   const flood = g.classifyError({ errorMessage: 'FLOOD_WAIT_5' }); // clasificación real del gateway: sin efecto posible
-  assert.equal(purge.classifyProviderError(new g.GatewayError('DELETE_REJECTED', 'x', { classification: flood, transient: true })).outcome, 'NOT_APPLIED');
-  assert.deepEqual(purge.classifyProviderError(Object.assign(new Error('t'), { code: 'ETIMEDOUT' })), { outcome: 'UNCERTAIN', transient: true, reason: 'ETIMEDOUT' });
-  assert.equal(purge.classifyProviderError(new g.GatewayError('PROBE_UNVERIFIED', 'x', { transient: true })).outcome, 'UNCERTAIN');
+  assert.equal(purgeRules.classifyProviderError(new g.GatewayError('DELETE_REJECTED', 'x', { classification: flood, transient: true })).outcome, 'NOT_APPLIED');
+  assert.deepEqual(purgeRules.classifyProviderError(Object.assign(new Error('t'), { code: 'ETIMEDOUT' })), { outcome: 'UNCERTAIN', transient: true, reason: 'ETIMEDOUT' });
+  assert.equal(purgeRules.classifyProviderError(new g.GatewayError('PROBE_UNVERIFIED', 'x', { transient: true })).outcome, 'UNCERTAIN');
 });
 
 test('journal externo: memoria (append/verify/list, fallo de persistencia) y disco (JSON Lines + fsync + relectura; hash incorrecto → false; nunca sobrescribe)', async () => {
