@@ -16,6 +16,7 @@ const { performance } = require('node:perf_hooks');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createAccountEntryRoutes } = require('./account-entry-routes');
 const { createAccountMfaRoutes } = require('./account-mfa-routes');
+const { createOAuthProviders } = require('./account-oauth-provider');
 const { createAccountOAuthRoutes } = require('./account-oauth-routes');
 const { createAccountEmailRoutes } = require('./account-email-routes');
 const { createAccountLifecycleRoutes } = require('./account-lifecycle');
@@ -86,8 +87,6 @@ const LIFECYCLE_GUARDS = Object.freeze({
 // the notice and the tombstone, and revokes sessions and capabilities.
 const ACCOUNT_RETENTION_DAYS = 0;
 
-const PROVIDER_TIMEOUT_MS = 8000;
-
 // Public signup policy (explicit configuration; the retired registration-hardening patch no longer decides it).
 function publicRegistrationOpen(env) {
   return String(env?.BEATGALER_PUBLIC_REGISTRATION || '') === '1';
@@ -99,53 +98,6 @@ function failure(code) {
 
 function stop(message) {
   return Object.assign(new Error(`STOP: ${message}; refusing to start.`), { code: 'ACCOUNT_COMPOSITION_INVALID' });
-}
-
-// The public Web origin of the OAuth callback (BEATGALER_OAUTH_PUBLIC_BASE). Production requires an HTTPS origin; any
-// other environment without one gets an origin no request can match, so every OAuth route fails closed.
-function oauthOrigin(env, production) {
-  const base = String(env.BEATGALER_OAUTH_PUBLIC_BASE || env.BEATGALER_PUBLIC_BASE || '').replace(/\/$/, '');
-  try {
-    const url = new URL(base);
-    if (url.protocol === 'https:') return { origin: url.origin, base };
-  } catch { /* falls through */ }
-  if (production) throw stop('BEATGALER_OAUTH_PUBLIC_BASE must be an HTTPS origin');
-  return { origin: 'https://oauth.invalid', base: 'https://oauth.invalid' };
-}
-
-function providerConfigs(env, base) {
-  return {
-    google: { clientId: String(env.GOOGLE_CLIENT_ID || ''), clientSecret: String(env.GOOGLE_CLIENT_SECRET || ''),
-      authUrl: 'https://accounts.google.com/o/oauth2/v2/auth', tokenUrl: 'https://oauth2.googleapis.com/token',
-      identityUrl: 'https://openidconnect.googleapis.com/v1/userinfo', callbackUrl: `${base}/auth/oauth/google/callback` },
-    x: { clientId: String(env.X_CLIENT_ID || ''), clientSecret: String(env.X_CLIENT_SECRET || ''),
-      authUrl: 'https://x.com/i/oauth2/authorize', tokenUrl: 'https://api.x.com/2/oauth2/token',
-      identityUrl: 'https://api.x.com/2/users/me?user.fields=name,username', callbackUrl: `${base}/auth/oauth/x/callback` },
-  };
-}
-
-// Exchange of the provider code (PKCE for both) and read of its identity. The client secret never leaves this adapter;
-// a provider error becomes a fixed code without its text.
-function createProviderExchange(configs, fetchImpl = fetch) {
-  return async function exchangeProvider({ provider, code, callbackUrl, pkceVerifier }) {
-    const cfg = configs[provider];
-    if (!cfg?.clientId) throw failure('OAUTH_CONFIG_REQUIRED');
-    const form = { grant_type: 'authorization_code', code, redirect_uri: callbackUrl, client_id: cfg.clientId,
-      code_verifier: pkceVerifier };
-    const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    if (provider === 'google') form.client_secret = cfg.clientSecret;
-    else if (cfg.clientSecret) headers.Authorization = `Basic ${Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString('base64')}`;
-    const tokenResponse = await fetchImpl(cfg.tokenUrl, { method: 'POST', headers, body: new URLSearchParams(form).toString(),
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
-    const token = await tokenResponse.json().catch(() => null);
-    if (!tokenResponse.ok || typeof token?.access_token !== 'string' || !token.access_token) throw failure('OAUTH_EXCHANGE_FAILED');
-    const identityResponse = await fetchImpl(cfg.identityUrl, { headers: { Authorization: `Bearer ${token.access_token}` },
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
-    const raw = await identityResponse.json().catch(() => null);
-    if (!identityResponse.ok || !raw) throw failure('OAUTH_IDENTITY_FAILED');
-    const seconds = Number(token.expires_in);
-    return { raw, tokenExpiresAt: Number.isFinite(seconds) && seconds > 0 ? new Date(Date.now() + seconds * 1000) : null };
-  };
 }
 
 // Mail of the worker (B) through SES. `null` keeps the worker to its cleanup only. The signup code travels in the outbox
@@ -248,23 +200,8 @@ function createAccountComposition({
   const common = { express, ipQuota, sessionGuard, csrfGuard, parseJson, bodyGuards, clearSession,
     credentialFields: () => credentialFields, accounts };
 
-  const { origin, base } = oauthOrigin(env, production);
-  const configs = providerConfigs(env, base);
-  const getProviderConfig = provider => {
-    const cfg = configs[provider];
-    if (!cfg?.clientId) throw failure('OAUTH_CONFIG_REQUIRED');
-    return { clientId: cfg.clientId, authUrl: cfg.authUrl, callbackUrl: cfg.callbackUrl };
-  };
-  // The Web hosts that start and collect flows (BEATGALER_ALLOWED_ORIGINS, HTTPS only); the callback returns to them.
-  const webOrigins = [...new Set(String(env.BEATGALER_ALLOWED_ORIGINS || '').split(',').map(value => {
-    try {
-      const url = new URL(value.trim());
-      return url.protocol === 'https:' ? url.origin : '';
-    } catch { return ''; }
-  }).filter(Boolean))];
   const oauth = {
-    oauthFlows, webOrigin: origin, webOrigins, requestHost, epoch, getProviderConfig,
-    exchangeProvider: createProviderExchange(configs, fetchImpl),
+    oauthFlows, requestHost, epoch, ...createOAuthProviders({ env, production, fetchImpl }),
     async reserveProviderInstallation({ claim, candidate }) {
       const status = await sessions.installations.reserve({ installationId: claim.installationId,
         token: `oauth:${claim.flowId}`, ...(candidate?.userId ? { userId: candidate.userId } : {}) });
@@ -348,5 +285,5 @@ function createAccountComposition({
   });
 }
 
-module.exports = { ENTRY_GUARDS, MFA_GUARDS, OAUTH_GUARDS, EMAIL_GUARDS, LIFECYCLE_GUARDS, ACCOUNT_RETENTION_DAYS, createAccountComposition, createProviderExchange, withinBudget,
+module.exports = { ENTRY_GUARDS, MFA_GUARDS, OAUTH_GUARDS, EMAIL_GUARDS, LIFECYCLE_GUARDS, ACCOUNT_RETENTION_DAYS, createAccountComposition, withinBudget,
   publicRegistrationOpen, sesSender };

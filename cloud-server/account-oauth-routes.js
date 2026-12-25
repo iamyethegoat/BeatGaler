@@ -1,33 +1,16 @@
 'use strict';
 
-const { createHash } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const { addRoute, actorWithPermit, authorityUnavailable, failure, permitBody, permitHeader,
   sendError, textInput, unavailableCodes,
 } = require('./account-sensitive-http');
+const { createPollQuota, trackFlows } = require('./account-oauth-flow-memory');
+const { authorizationUrl, providerConfig } = require('./account-oauth-provider');
+const { loginLink, sendExpired, sendResult } = require('./account-oauth-result-page');
 const { flowCookies, setFlowCookie } = require('./account-request-credentials');
 const { decodeProviderIdentity, pgText } = require('./identity-input');
-const { FLOW_ID } = require('./oauth-flow-primitives');
 const { recordError } = require('./error-log');
 
-// The page where the provider's window or tab ends, with the look of the Web's entry and nothing to load. The headers every
-// answer carries allow nothing; this one also allows its own style, by hash.
-const RESULT_STYLE = `:root{color-scheme:dark}
-body{box-sizing:border-box;min-height:100vh;min-height:100svh;margin:0;padding:24px;display:grid;place-content:center;justify-items:center;text-align:center;background:#0b0b0b;color:rgba(255,255,255,.72);font:14px/1.5 "SF Pro Text","Segoe UI Variable Text","Segoe UI","Helvetica Neue",system-ui,sans-serif}
-h2{margin:0;font-size:28px;font-weight:600;letter-spacing:-.02em;line-height:1.2;color:rgba(255,255,255,.96)}
-p{max-width:300px;margin:10px 0 0}
-a{margin-top:26px;padding:0 26px;border-radius:999px;background:#ececec;color:#101010;font-weight:600;line-height:48px;text-decoration:none}
-a:hover{background:#fff}
-a:focus-visible{outline:2px solid #fff;outline-offset:3px}`;
-const RESULT_POLICY = `default-src 'none'; style-src 'sha256-${createHash('sha256').update(RESULT_STYLE).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'`;
-function sendResult(res, status, title, text, link) {
-  res.set('Content-Security-Policy', RESULT_POLICY);
-  return res.status(status).type('html').send(`<!DOCTYPE html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>${title}</title><style>${RESULT_STYLE}</style></head><body><h2>${title}</h2><p>${text}</p>${link ? `<a rel="noreferrer" href="${link}">Continue to BeatGaler</a>` : ''}</body></html>`);
-}
-const sendExpired = (res, link) => sendResult(res, 400, 'This sign-in expired', 'Return to BeatGaler and try again.', link);
-// Which attempt the Web asks about when the link is opened, in this tab or in another one. The id opens nothing without the
-// flow's HttpOnly cookie, and what follows # is never sent. The secret half of the state stays out.
-const loginLink = flowId => (FLOW_ID.test(flowId) ? `/login#signin=${flowId}` : '/login');
 const restart = [400, null, 'OAuth sign-in request expired. Start again.'];
 const startInvalid = [400, 'OAUTH_START_INVALID', 'OAuth sign-in request is invalid.'];
 const browserRequired = [403, 'OAUTH_BROWSER_REQUIRED', 'Authentication service is temporarily unavailable. Please try again.'];
@@ -39,13 +22,6 @@ const sessionExpired = [401, 'SESSION_INVALID', 'Session expired. Sign in again.
 // code is exchanged (as in 79cc584). Only the Host header counts; X-Forwarded-Host never does.
 const WEB_API_PATH = '/beatgaler-api';
 const RETURN_MARK = 'beatgaler_return';
-// Longer than the flow and its result, which last ten minutes each.
-const FLOW_TTL_MS = 25 * 60 * 1000;
-// N1: the client collects every 0.9 s for up to ten minutes (667 times). A poll that proves its flow cookie counts here, per
-// flow and in memory, instead of in the durable quotas (which would stop it after about 18 s): this many plus one per
-// second. Polls without a valid flow keep the strict durable quotas.
-const POLL_BURST = 200;
-const MAX_TRACKED_FLOWS = 30_000;
 
 function oauthHeaders(res) {
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
@@ -55,28 +31,6 @@ function provider(value) {
   const normalized = value.toLowerCase();
   if (!['google', 'x'].includes(normalized)) throw failure('IDENTITY_INPUT_INVALID');
   return normalized;
-}
-
-function providerConfig(getProviderConfig, providerName, origin) {
-  const cfg = getProviderConfig(providerName);
-  const callback = new URL(cfg.callbackUrl);
-  const auth = new URL(cfg.authUrl);
-  if (callback.origin !== origin || callback.username || callback.password || callback.search || callback.hash ||
-      !callback.pathname.endsWith(`/auth/oauth/${providerName}/callback`) || auth.protocol !== 'https:' || !cfg.clientId) {
-    throw failure('OAUTH_CONFIG_REQUIRED');
-  }
-  return cfg;
-}
-
-function authorizationUrl(cfg, flow, purpose, providerName) {
-  const url = new URL(cfg.authUrl);
-  for (const [key, value] of Object.entries({
-    client_id: cfg.clientId, redirect_uri: cfg.callbackUrl, response_type: 'code', state: flow.state,
-    scope: providerName === 'google' ? 'openid email profile' : 'tweet.read users.read',
-    code_challenge: flow.pkceChallenge, code_challenge_method: 'S256',
-  })) url.searchParams.set(key, value);
-  if (providerName === 'google') url.searchParams.set('prompt', purpose === 'reauth' ? 'login' : 'select_account');
-  return url.toString();
 }
 
 function decodeCallbackQuery(req) {
@@ -104,16 +58,9 @@ function createAccountOAuthRoutes(deps) {
     if (web.host !== origin.host) webHosts.set(web.host, web.origin);
   }
   const allowedHost = host => host === origin.host || webHosts.has(host);
-  // Flow ID → the Web origin its callback returns to (only for flows started on a Web host). Oldest first.
-  const returns = new Map();
-  // Flow ID → its owned polls. Oldest first.
-  const ownedPolls = new Map();
-  const forgetExpired = map => {
-    for (const [id, entry] of map) {
-      if (entry.until > now() && map.size < MAX_TRACKED_FLOWS) break;
-      map.delete(id);
-    }
-  };
+  // Flow ID → the Web origin its callback returns to (only for flows started on a Web host).
+  const returns = trackFlows(now);
+  const pollQuota = createPollQuota({ oauthFlows, now, strict: deps });
   const router = express.Router();
   const route = (path, spec, handler) => addRoute(router, deps, { path, ...spec }, handler);
   const providerField = read => textInput(read, 'provider', 16, { normalize: provider });
@@ -203,8 +150,7 @@ function createAccountOAuthRoutes(deps) {
       authorization_url: authorizationUrl(cfg, flow, purpose, name) };
     const startOrigin = webHosts.get(req.accountInput.host);
     if (startOrigin) {
-      forgetExpired(returns);
-      returns.set(flow.flowId, { origin: startOrigin, until: now() + FLOW_TTL_MS });
+      returns.add(flow.flowId, { origin: startOrigin });
     }
     setFlowCookie(res, flow.flowId, flow.cookie, 600);
     return res.json(payload);
@@ -276,54 +222,7 @@ function createAccountOAuthRoutes(deps) {
     return sendResult(res, 200, 'Connected to BeatGaler', 'You can close this window or go on here.', loginLink(claim.flowId));
   });
 
-  // H2: the owned poll. Before the IP quota (and so before the parser) only the cookies can say which flow this browser
-  // owns; the body's flowId is checked against it once parsed, and a poll for another flow pays the strict quotas then.
-  function ownedFlow(req) {
-    for (const [id, proof] of flowCookies(req.get('cookie'))) {
-      if (proof && oauthFlows.owns({ flowId: id, proof })) return id;
-    }
-    return null;
-  }
-  function pollWait(id) {
-    let entry = ownedPolls.get(id);
-    if (!entry) {
-      forgetExpired(ownedPolls);
-      entry = { startedAt: now(), polls: 0, until: now() + FLOW_TTL_MS };
-      ownedPolls.set(id, entry);
-    }
-    const wait = entry.startedAt + (entry.polls - POLL_BURST + 1) * 1000 - now();
-    if (wait > 0) return wait;
-    entry.polls += 1;
-    return 0;
-  }
-  const pollDeps = {
-    ...deps,
-    ipQuota: path => {
-      const strict = deps.ipQuota(path);
-      return (req, res, next) => {
-        const id = ownedFlow(req);
-        if (!id) return strict(req, res, next);
-        const wait = pollWait(id);
-        if (wait) {
-          res.set('Retry-After', String(Math.max(1, Math.ceil(wait / 1000))));
-          return res.status(429).json({ error: 'Too many authentication attempts. Please retry later.', code: 'AUTH_RATE_LIMITED' });
-        }
-        req.accountOwnedPoll = id;
-        return next();
-      };
-    },
-    bodyGuards: path => {
-      const strictIp = deps.ipQuota(path);
-      const strict = deps.bodyGuards(path);
-      return (req, res, next) => {
-        if (!req.accountOwnedPoll) return strict(req, res, next);
-        if (req.body?.flowId === req.accountOwnedPoll) return next();
-        return strictIp(req, res, error => (error ? next(error) : strict(req, res, next)));
-      };
-    },
-  };
-
-  addRoute(router, pollDeps, { path: '/auth/oauth/poll',
+  addRoute(router, { ...deps, ipQuota: pollQuota.ipQuota, bodyGuards: pollQuota.bodyGuards }, { path: '/auth/oauth/poll',
     session: 'optional', early: { ...webFields, oauthCookies }, earlyGuards: [requireWeb], invalid: restart,
     body: { flowId: textInput(req => req.body?.flowId, 'flowId', 43, { optional: true }), installationId: install },
   }, async (req, res) => {
@@ -367,7 +266,7 @@ function createAccountOAuthRoutes(deps) {
     const payload = result.permission ? { ok: true, purpose: 'reauth', provider: result.provider,
       reauth_token: result.permission, expires_in_ms: result.expiresInMs } : render(res, result);
     setFlowCookie(res, flowId, '', 0);
-    ownedPolls.delete(flowId);
+    pollQuota.forget(flowId);
     return res.json(payload);
   });
 
