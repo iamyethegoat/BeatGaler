@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const mig = require('../../postgres-migrations.js');
+const { assertInitialSchemaContract } = require('../helpers/schema-contract.cjs');
 const contract = require('../../catalog/contract.js');
 
 const all = mig.listMigrations();
@@ -91,7 +92,7 @@ test('0026 (T03), 0027 (T05-N) y 0028 (T06) son las migraciones del catálogo y 
     '0028_catalog_queries.sql',
   ];
   for (const name of expected) assert.ok(named.has(name), name);
-  mig.assertInitialSchemaContract(all);
+  assertInitialSchemaContract(all);
 });
 
 test('el guard rechaza desviaciones del contrato del catálogo', () => {
@@ -103,8 +104,8 @@ test('el guard rechaza desviaciones del contrato del catálogo', () => {
     'sin FK a vault': core.sql.replace('FOREIGN KEY (user_id, vault_id) REFERENCES vaults(user_id, id)', 'FOREIGN KEY (vault_id) REFERENCES vaults(id)'),
     'tabla ausente': core.sql.replace('CREATE TABLE catalog_part_locations (', 'CREATE TABLE catalog_part_locs ('),
   };
-  for (const [label, sql] of Object.entries(cases)) assert.throws(() => mig.assertInitialSchemaContract(withCore(sql)), /catalog/i, label);
-  assert.throws(() => mig.assertInitialSchemaContract(withCore(`${core.sql}\nCREATE TABLE beats (id text);`)), /Forbidden authority/, 'beats sigue prohibido');
+  for (const [label, sql] of Object.entries(cases)) assert.throws(() => assertInitialSchemaContract(withCore(sql)), /catalog/i, label);
+  assert.throws(() => assertInitialSchemaContract(withCore(`${core.sql}\nCREATE TABLE beats (id text);`)), /Forbidden authority/, 'beats sigue prohibido');
 });
 
 test('catalog/ no importa transporte ni red', () => {
@@ -175,8 +176,7 @@ test('ausencia de lecturas de process.env en los consumidores del catálogo', ()
   }
 });
 
-// Guarda de TEXTO (no de comportamiento): el archivo de 0084 solo sirve para volver atrás. Ningún módulo del servidor lo nombra, salvo la
-// lista de tablas del contrato.
+// Guarda de TEXTO (no de comportamiento): el archivo de 0084 solo sirve para volver atrás. Ningún módulo del servidor lo nombra.
 test('0084: ningún módulo del servidor lee catalog_access_0084_archive', () => {
   const cloud = path.resolve(__dirname, '..', '..');
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -184,7 +184,7 @@ test('0084: ningún módulo del servidor lee catalog_access_0084_archive', () =>
     return e.isFile() && /\.[cm]?js$/.test(e.name) ? [path.join(dir, e.name)] : [];
   });
   const naming = walk(cloud).filter((f) => fs.readFileSync(f, 'utf8').includes('catalog_access_0084_archive')).map((f) => path.relative(cloud, f));
-  assert.deepEqual(naming.sort(), ['postgres-migrations.js']);
+  assert.deepEqual(naming, []);
 });
 
 test('beatIdIssues coincide con D-06 y el fixture t01-id-astral', () => {

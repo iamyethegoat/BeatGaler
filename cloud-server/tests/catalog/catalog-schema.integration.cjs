@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
 const mig = require('../../postgres-migrations.js');
+const { CATALOG_REQUIRED_TABLES } = require('../helpers/schema-contract.cjs');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget(); // sin destino aprobado el archivo falla, no se salta
@@ -56,7 +57,7 @@ test('fresh: todas las migraciones (0001–0055, 0060–0061, 0070–0073, 0080�
   const again = await mig.applyMigrations(pool);
   assert.equal(again.applied.length, 0); assert.equal(again.skipped.length, MIGRATIONS);
   const tables = await pool.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'catalog\\_%'");
-  assert.equal(tables.rows[0].n, mig.CATALOG_REQUIRED_TABLES.length);
+  assert.equal(tables.rows[0].n, CATALOG_REQUIRED_TABLES.length);
   const types = await pool.query("SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_name LIKE 'catalog\\_%' AND data_type IN ('jsonb','json')");
   assert.deepEqual(types.rows, [], 'ninguna columna JSON binaria en el catálogo');
   const size = await pool.query("SELECT sum(pg_total_relation_size(c.oid))::bigint AS bytes, count(*)::int AS rels FROM pg_class c WHERE c.relname LIKE 'catalog\\_%' AND c.relkind IN ('r','i')");
