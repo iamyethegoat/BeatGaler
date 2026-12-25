@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { CatalogQueryError } = require('./cursor');
 const { partJobId } = require('./contract');
 const { enqueue } = require('./queue');
-const { PART_MAY_HAVE_SENT_SQL } = require('./operations'); // la misma condición de «pudo enviarse» que el cancel
+const { PART_MAY_HAVE_SENT_SQL } = require('./transfer-rows'); // la misma condición de «pudo enviarse» que el cancel
 
 const HISTORY_BATCH = 1000;
 const BLOCKING = Object.freeze(['UNRECOVERABLE', 'PROVIDER_UNREACHABLE', 'BYTES_MISMATCH', 'BYTES_MISSING']);

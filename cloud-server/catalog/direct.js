@@ -23,7 +23,7 @@ const { sha256Hex, stripDirectPublicJson } = require('./authority');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 const { captionFor, storedDocumentFor } = require('./transport-gateway');
-const { UNBOUND, PART_MAY_HAVE_SENT_SQL } = require('./operations');
+const { UNBOUND, PART_MAY_HAVE_SENT_SQL } = require('./transfer-rows');
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PART_RE = /^[A-Za-z0-9._:-]{1,64}$/;

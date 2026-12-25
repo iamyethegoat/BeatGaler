@@ -4,6 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const ops = require('../../catalog/operations.js');
+const transferRows = require('../../catalog/transfer-rows.js');
+const transferIntent = require('../../catalog/transfer-intent.js');
+const beatProjection = require('../../catalog/beat-projection.js');
 const { cipherSizeOf } = require('../../catalog/file-keys.js');
 const { plainSql } = require('../helpers/plain-sql.cjs');
 
@@ -57,13 +60,13 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
 });
 
 test('random_id: entero firmado de 64 bits como texto, uniforme en todo el rango, con extremos exactos', () => {
-  for (let i = 0; i < 2000; i++) assert.ok(ops.int64(ops.randomInt64String()), 'dentro del rango int64');
-  const max = ops.randomInt64String(() => Buffer.from('7fffffffffffffff', 'hex'));
-  const min = ops.randomInt64String(() => Buffer.from('8000000000000000', 'hex'));
-  const neg1 = ops.randomInt64String(() => Buffer.from('ffffffffffffffff', 'hex'));
+  for (let i = 0; i < 2000; i++) assert.ok(transferRows.int64(transferRows.randomInt64String()), 'dentro del rango int64');
+  const max = transferRows.randomInt64String(() => Buffer.from('7fffffffffffffff', 'hex'));
+  const min = transferRows.randomInt64String(() => Buffer.from('8000000000000000', 'hex'));
+  const neg1 = transferRows.randomInt64String(() => Buffer.from('ffffffffffffffff', 'hex'));
   assert.deepEqual([max, min, neg1], ['9223372036854775807', '-9223372036854775808', '-1']);
-  assert.equal(ops.int64('9223372036854775808'), false); assert.equal(ops.int64('abc'), false); assert.equal(ops.int64(1), false);
-  const sample = new Set(Array.from({ length: 500 }, () => ops.randomInt64String()));
+  assert.equal(transferRows.int64('9223372036854775808'), false); assert.equal(transferRows.int64('abc'), false); assert.equal(transferRows.int64(1), false);
+  const sample = new Set(Array.from({ length: 500 }, () => transferRows.randomInt64String()));
   assert.equal(sample.size, 500, 'sin colisiones en 500 muestras');
   assert.ok([...sample].some((s) => s.startsWith('-')) && [...sample].some((s) => !s.startsWith('-')), 'ambos signos aparecen');
 });
@@ -76,13 +79,13 @@ const partOf = (slotKey, role, plainSize, extra = {}) => ({ slotKey, role, plain
 test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expectedVersion, PURGE → 400 PURGE_ROUTE (lo atiende catalog/purge.js desde T15), partes acotadas y sin duplicados; tamaños/hashes/roles estrictos', () => {
   const master = partOf('MASTER', 'MASTER', 984, { partKey: 'm0', partIndex: 0, filename: 'beat.mp3', mime: 'audio/mpeg' });
   const keys = [keyOf('MASTER', 1)];
-  const ok = ops.validateIntent({ kind: 'IMPORT', parts: [master, partOf('ARTWORK', 'ARTWORK', 10)], keys: [keyOf('MASTER', 1), keyOf('ARTWORK', 2)], metadata: { name: 'New beat', tags: ['trap'], bpm: '120' } });
+  const ok = transferIntent.validateIntent({ kind: 'IMPORT', parts: [master, partOf('ARTWORK', 'ARTWORK', 10)], keys: [keyOf('MASTER', 1), keyOf('ARTWORK', 2)], metadata: { name: 'New beat', tags: ['trap'], bpm: '120' } });
   assert.deepEqual([ok.kind, ok.parts.length, ok.parts[1].partKey, ok.metadata.bpm, ok.beatId], ['IMPORT', 2, 'ARTWORK:0', '120', null]);
   assert.deepEqual([ok.parts[0].size, ok.parts[0].plainSize], [1000, 984]);
   // La clave en crudo se valida pero no entra en la intención (ni en su hash ni en intent_json).
   assert.deepEqual(ok.keys, [{ slotKey: 'ARTWORK', keyId: keyOf('ARTWORK', 2).keyId, plainSha256: sha('b') }, { slotKey: 'MASTER', keyId: keys[0].keyId, plainSha256: sha('b') }]);
   assert.equal(JSON.stringify(ok).includes(keys[0].key), false);
-  const bad = (intent, reason) => assert.throws(() => ops.validateIntent(intent), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, reason);
+  const bad = (intent, reason) => assert.throws(() => transferIntent.validateIntent(intent), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, reason);
   bad({ kind: 'MOVE' }, 'OPERATION_KIND');
   bad({ kind: 'IMPORT', parts: [], keys }, 'PARTS_EMPTY');
   bad({ kind: 'IMPORT', parts: Array.from({ length: 65 }, (_, i) => partOf(`FILES:${i}`, 'WAV', 1)) }, 'PARTS_TOO_MANY');
@@ -90,9 +93,9 @@ test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expecte
   bad({ kind: 'IMPORT', parts: [master], keys }, 'IMPORT_REQUIRES_NAME');
   // T5: la marca de invitado solo vale en un IMPORT y solo viaja cuando es cierta.
   const named = { kind: 'IMPORT', parts: [master], keys, metadata: { name: 'Guest beat' } };
-  assert.equal(ops.validateIntent({ ...named, guest: true }).guest, true);
-  assert.equal('guest' in ops.validateIntent({ ...named, guest: false }), false);
-  assert.equal('guest' in ops.validateIntent(named), false);
+  assert.equal(transferIntent.validateIntent({ ...named, guest: true }).guest, true);
+  assert.equal('guest' in transferIntent.validateIntent({ ...named, guest: false }), false);
+  assert.equal('guest' in transferIntent.validateIntent(named), false);
   bad({ ...named, guest: 'yes' }, 'GUEST');
   bad({ kind: 'REPLACE', parts: [master], keys, beatId: 'b1', expectedVersion: 3, guest: true }, 'GUEST');
   bad({ ...named, metadata: { name: 'x', tags: ['Bad;'] } }, 'METADATA');
@@ -124,14 +127,14 @@ test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expecte
   bad({ ...named, keys: [{ ...keys[0], plainSha256: undefined }] }, 'PLAIN_SHA256');
   bad({ kind: 'REPLACE', parts: [master], keys }, 'BEAT_ID');
   bad({ kind: 'REPLACE', parts: [master], keys, beatId: 'b1' }, 'EXPECTED_VERSION');
-  const rep = ops.validateIntent({ kind: 'REPLACE', parts: [master], keys, beatId: 'b1', expectedVersion: 3 });
+  const rep = transferIntent.validateIntent({ kind: 'REPLACE', parts: [master], keys, beatId: 'b1', expectedVersion: 3 });
   assert.deepEqual([rep.beatId, rep.expectedVersion, rep.metadata], ['b1', '3', null]);
-  assert.throws(() => ops.validateIntent({ kind: 'PURGE', parts: [master] }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'PURGE_ROUTE');
-  assert.throws(() => ops.validateIntent({ ...named, parts: [{ ...master, filename: 'x'.repeat(60000) }] }), (e) => e.code === 'PAYLOAD_TOO_LARGE' || e.detail.reason === 'PART_FILENAME');
+  assert.throws(() => transferIntent.validateIntent({ kind: 'PURGE', parts: [master] }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'PURGE_ROUTE');
+  assert.throws(() => transferIntent.validateIntent({ ...named, parts: [{ ...master, filename: 'x'.repeat(60000) }] }), (e) => e.code === 'PAYLOAD_TOO_LARGE' || e.detail.reason === 'PART_FILENAME');
   // Un archivo de varias partes: índices 0..n-1 por slot, cada parte con su tamaño cifrado.
-  const multi = ops.validateIntent({ ...named, parts: [partOf('MASTER', 'MASTER', 65_520, { partIndex: 0 }), partOf('MASTER', 'MASTER', 65_521, { partIndex: 1 })] });
+  const multi = transferIntent.validateIntent({ ...named, parts: [partOf('MASTER', 'MASTER', 65_520, { partIndex: 0 }), partOf('MASTER', 'MASTER', 65_521, { partIndex: 1 })] });
   assert.deepEqual(multi.parts.map((p) => [p.partIndex, p.plainSize, p.size]), [[0, 65_520, 65_536], [1, 65_521, 65_553]]);
-  const doc = ops.nativeBeatDocument('b-1', { name: 'N', tags: ['a'], crop: null });
+  const doc = beatProjection.nativeBeatDocument('b-1', { name: 'N', tags: ['a'], crop: null });
   assert.deepEqual(doc, { id: 'b-1', name: 'N', bpm: '', key: '', tags: ['a'], rating: 0, color: '', color2: '', image_crop: null });
 });
 
@@ -150,8 +153,8 @@ test('backoff C8: exponencial con jitter, tope 15 min, Retry-After mayor manda; 
 test('IMPORT/REPLACE: metadata.name de más de 50 caracteres → INPUT_INVALID (no se recorta); 50 se acepta tal cual', () => {
   const master = partOf('MASTER', 'MASTER', 10, { partKey: 'm0', partIndex: 0, filename: 'beat.mp3', mime: 'audio/mpeg' });
   const keys = [keyOf('MASTER')];
-  assert.throws(() => ops.validateIntent({ kind: 'IMPORT', parts: [master], keys, metadata: { name: 'ñ'.repeat(51) } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'METADATA');
-  const ok = ops.validateIntent({ kind: 'IMPORT', parts: [master], keys, metadata: { name: 'ñ'.repeat(50) } });
+  assert.throws(() => transferIntent.validateIntent({ kind: 'IMPORT', parts: [master], keys, metadata: { name: 'ñ'.repeat(51) } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'METADATA');
+  const ok = transferIntent.validateIntent({ kind: 'IMPORT', parts: [master], keys, metadata: { name: 'ñ'.repeat(50) } });
   assert.equal(ok.metadata.name, 'ñ'.repeat(50));
 });
 
@@ -321,11 +324,11 @@ test('S8 Cowork apagado: sin API de colaborador; metadata.artwork solo vale con 
     ['asCollaborator', 'cancelOperation', 'commitOperation', 'createOperation', 'dispatchInTx', 'getOperation', 'putReceiptInTx']);
   const replace = (metadata, parts = [partOf('MASTER', 'MASTER', 984)]) => ({ kind: 'REPLACE', beatId: 'b1', expectedVersion: '1', parts, keys: parts.map((p, i) => keyOf(p.slotKey, i + 1)), metadata });
   const invalid = (fn, reason) => assert.throws(fn, (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, reason);
-  invalid(() => ops.validateIntent(replace({ artwork: null })), 'METADATA'); // como antes de la Ola 6
-  assert.deepEqual(ops.validateIntent(replace({ artwork: null, name: 'N' }), { artworkRemoval: true }).metadata, { artwork: null, name: 'N' });
-  invalid(() => ops.validateIntent(replace({ artwork: null, crop: { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' } }), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
-  invalid(() => ops.validateIntent(replace({ artwork: null }, [partOf('MASTER', 'MASTER', 984), partOf('ARTWORK', 'ARTWORK', 10)]), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
-  invalid(() => ops.validateIntent({ ...replace({ artwork: null, name: 'N' }), kind: 'IMPORT' }, { artworkRemoval: true }), 'METADATA');
+  invalid(() => transferIntent.validateIntent(replace({ artwork: null })), 'METADATA'); // como antes de la Ola 6
+  assert.deepEqual(transferIntent.validateIntent(replace({ artwork: null, name: 'N' }), { artworkRemoval: true }).metadata, { artwork: null, name: 'N' });
+  invalid(() => transferIntent.validateIntent(replace({ artwork: null, crop: { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' } }), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
+  invalid(() => transferIntent.validateIntent(replace({ artwork: null }, [partOf('MASTER', 'MASTER', 984), partOf('ARTWORK', 'ARTWORK', 10)]), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
+  invalid(() => transferIntent.validateIntent({ ...replace({ artwork: null, name: 'N' }), kind: 'IMPORT' }, { artworkRemoval: true }), 'METADATA');
 });
 
 test('S8 el colaborador instala en la biblioteca del dueño: permiso comprobado antes de tocar la operación, autor en el historial, portada retirada y reemplazo en la misma versión', async () => {

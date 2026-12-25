@@ -11,6 +11,7 @@ const db = require('../helpers/catalog-test-db.cjs');
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
+const transferRows = require('../../catalog/transfer-rows.js');
 const queries = require('../../catalog/queries.js');
 const fileKeysMod = require('../../catalog/file-keys.js');
 const { DRAWER_CHAT, seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = require('../helpers/catalog-file-keys.cjs');
@@ -77,7 +78,7 @@ test('IMPORT completo: PREPARED (reserva, pending+1, random_id persistido antes 
   assert.match(op.beatId, /^b-[0-9a-f-]{36}$/, 'beat_id generado por el servidor, dentro del alcance Direct');
   assert.ok(!JSON.stringify(op).includes(lib.chatId) && !JSON.stringify(op).includes(DRAWER_CHAT), 'la respuesta no expone el chat');
   const part = (await pool.query('SELECT random_id, sender_id, chat_id, dispatch_state FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2', [lib.userId, op.operationId])).rows[0];
-  assert.deepEqual([operations.int64(part.random_id), part.sender_id, part.chat_id, part.dispatch_state], [true, 'Bot20', DRAWER_CHAT, 'PENDING'], 'identidad de envío persistida antes del efecto (cajón de escritura)');
+  assert.deepEqual([transferRows.int64(part.random_id), part.sender_id, part.chat_id, part.dispatch_state], [true, 'Bot20', DRAWER_CHAT, 'PENDING'], 'identidad de envío persistida antes del efecto (cajón de escritura)');
   assert.deepEqual(await libRow(pool, lib.userId), { revision: '1', active: 0, trash: 0, purging: 0, pending: 1 });
   // replay exacto → misma operación; misma clave con otro cuerpo → 409
   const again = await ops.createOperation({ ...hdr, idempotencyKey: k, intent: importIntent('Árbol') });

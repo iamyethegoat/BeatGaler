@@ -32,7 +32,7 @@ const fileKeysMod = require('./file-keys');
 const { nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, refreshBeatTagFacets } = require('./beat-projection');
 const { findNameOwner } = require('./name-uniqueness');
 const { NAME_MAX_CHARS } = require('./metadata-rules');
-const { legacyPathOf, prependRank } = require('./operations');
+const { legacyPathOf, prependRank } = require('./transfer-rows');
 
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const DOOR_TOKEN_MIN = 16;
