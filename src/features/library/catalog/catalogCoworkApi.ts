@@ -21,8 +21,8 @@
 // same answer) and If-Match "<version>" of what they change (the grant, or the beat). Any refusal on someone else's grant (closed,
 // revoked, never there, the owner's plan) is the same 404: the UI leaves that view. A beat changed meanwhile is 409 VERSION_CONFLICT,
 // never retried here.
-import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "./catalogHttp";
-import { assertBeatNameWithinLimit, type CatalogMetadataPatch, type CatalogWriteHeaders } from "./catalogCommandsApi";
+import { createCatalogHttp, type CatalogHttpOptions, type LibraryEra } from "./catalogHttp";
+import { assertBeatNameWithinLimit, type CatalogMetadataPatch } from "./catalogCommandsApi";
 import type { MediaAccessWire } from "./catalogMediaClient";
 import type { HistoryDetail, HistoryPage, HistoryRestoreResult } from "./catalogHistoryApi";
 
@@ -62,25 +62,12 @@ interface CoworkOwnerCard { userId: string; handle: string; displayName: string;
 export interface SharedFolder extends CoworkGrantHead { folderId: string; name: string; beatCount: number; covers: Array<{ beatId: string; artwork: { fileId: string; revision: string } | null }>; owner: CoworkOwnerCard }
 interface Write { era: string; epoch: string; idempotencyKey: string; ifMatch?: string }
 
-export function createCatalogCoworkApi(options: CatalogHttpOptions & { headers: () => CatalogWriteHeaders }) {
+export function createCatalogCoworkApi(options: CatalogHttpOptions & { headers: () => LibraryEra }) {
   const http = createCatalogHttp(options, 20_000);
-  async function request<T>(method: "GET" | "POST" | "PATCH", path: string, { body, write, signal, headers: extra }: { body?: unknown; write?: Write; signal?: AbortSignal; headers?: Record<string, string> } = {}): Promise<T> {
-    const headers: Record<string, string> = { ...extra };
-    if (method !== "GET") {
-      const csrf = http.csrf();
-      if (csrf) headers["X-BeatGaler-CSRF"] = csrf;
-      headers["Content-Type"] = "application/json";
-    }
-    if (write) {
-      headers["X-Catalog-Era"] = write.era; headers["X-Catalog-Epoch"] = write.epoch;
-      headers["Idempotency-Key"] = write.idempotencyKey;
-      if (write.ifMatch) headers["If-Match"] = write.ifMatch;
-    }
-    const response = await http.send(method, `/catalog/v1${path}`, { headers, body, signal });
-    const payload = await readCatalogJson(response);
-    if (!response.ok) throw catalogHttpError(response, payload);
-    return payload as T;
-  }
+  const request = <T>(method: "GET" | "POST" | "PATCH", path: string, { body, write, signal, headers }: {
+    body?: unknown; write?: Write; signal?: AbortSignal; headers?: Record<string, string>;
+  } = {}) => http.json<T>(method, `/catalog/v1${path}`, { body, signal, library: () => write,
+    headers: { ...headers, "Idempotency-Key": write?.idempotencyKey, "If-Match": write?.ifMatch } }).then((reply) => reply.body);
   const enc = encodeURIComponent;
   const own = (idempotencyKey: string): Write => ({ ...options.headers(), idempotencyKey });
   const query = (entries: Record<string, string | number | null | undefined>) => {

@@ -1,7 +1,7 @@
 // T08 — Cliente tipado de /catalog/v1 (CONTRATO C5, NATIVO r2.1 §3.3, api-manifest.json v2 `delivered`).
 // Solo metadata por HTTP: nunca construye WebGalerCloudTransport ni toca Telegram/INDEX. Las credenciales son la sesión
 // Cloud existente (bearer + cookie). Errores estables como CatalogApiError{status, code, detail}; nunca "lista vacía" ante error.
-import { CatalogApiError, catalogHttpError, createCatalogHttp, readCatalogJson } from "./catalogHttp";
+import { CatalogApiError, createCatalogHttp } from "./catalogHttp";
 
 export type CatalogSort = "manual" | "rating" | "name" | "bpm";
 /** Direction of a sort: "asc" is each sort's own order (Stars: best first); "desc" is its exact mirror. */
@@ -161,19 +161,9 @@ function buildQuery(req: CatalogListRequest): string {
 export function createCatalogApi(options: CatalogApiOptions = {}) {
   const http = createCatalogHttp(options, DEFAULT_TIMEOUT_MS);
 
-  // Política: lecturas sin cabeceras de escritura; POST (provisión) con CSRF y Content-Type, sin era/época (aún no hay contexto).
-  async function request<T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    const headers: Record<string, string> = {};
-    if (method === "POST") {
-      headers["Content-Type"] = "application/json";
-      const c = http.csrf();
-      if (c) headers["X-BeatGaler-CSRF"] = c;
-    }
-    const response = await http.send(method, path, { headers, body, signal });
-    const payload = await readCatalogJson(response);
-    if (!response.ok) throw catalogHttpError(response, payload);
-    return payload as T;
-  }
+  // La provisión va sin era ni época: aún no hay contexto.
+  const request = <T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal) =>
+    http.json<T>(method, path, { body, signal }).then((reply) => reply.body);
 
   const api = {
     context: (signal?: AbortSignal) => request<CatalogContext>("GET", "/catalog/v1/context", undefined, signal),

@@ -1,8 +1,7 @@
 // Client of the owner's sharing routes of /catalog/v1 (Quick Packs and single-beat links). Only metadata: the shared
 // files are read by the visitor's page, never through here. Write policy as the other catalog clients: session CSRF,
 // era/epoch of the context, Idempotency-Key on every command and If-Match on a change to a pack or link that exists.
-import { catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "../library/catalog/catalogHttp";
-import type { CatalogWriteHeaders } from "../library/catalog/catalogCommandsApi";
+import { createCatalogHttp, type CatalogHttpOptions, type LibraryEra } from "../library/catalog/catalogHttp";
 
 export type PackExpiry = "7d" | "30d" | "never";
 /** A Quick Pack sends several beats: it is made with 2 or more and never goes below 2 (the server says PACK_TOO_SMALL). One beat goes by
@@ -23,24 +22,12 @@ export interface NewPack { title: string; source: PackSource; expires: PackExpir
 interface Command { idempotencyKey: string }
 interface Change extends Command { expectedVersion: string }
 
-export function createSharesApi(options: CatalogHttpOptions & { headers: () => CatalogWriteHeaders }) {
+export function createSharesApi(options: CatalogHttpOptions & { headers: () => LibraryEra }) {
   const http = createCatalogHttp(options, 20_000);
-  async function request<T>(method: "GET" | "POST" | "PATCH", path: string, { body, idempotencyKey, expectedVersion, signal }: { body?: unknown; idempotencyKey?: string; expectedVersion?: string; signal?: AbortSignal } = {}): Promise<T> {
-    const headers: Record<string, string> = {};
-    if (method !== "GET") {
-      const csrf = http.csrf();
-      if (csrf) headers["X-BeatGaler-CSRF"] = csrf;
-      const { era, epoch } = options.headers();
-      headers["X-Catalog-Era"] = era; headers["X-Catalog-Epoch"] = epoch;
-      headers["Content-Type"] = "application/json";
-    }
-    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-    if (expectedVersion) headers["If-Match"] = `"${expectedVersion}"`;
-    const response = await http.send(method, `/catalog/v1${path}`, { headers, body, signal });
-    const payload = await readCatalogJson(response);
-    if (!response.ok) throw catalogHttpError(response, payload);
-    return payload as T;
-  }
+  const request = <T>(method: "GET" | "POST" | "PATCH", path: string, { body, idempotencyKey, expectedVersion, signal }: {
+    body?: unknown; idempotencyKey?: string; expectedVersion?: string; signal?: AbortSignal;
+  } = {}) => http.json<T>(method, `/catalog/v1${path}`, { body, signal, library: options.headers,
+    headers: { "Idempotency-Key": idempotencyKey, "If-Match": expectedVersion && `"${expectedVersion}"` } }).then((reply) => reply.body);
   const pack = (id: string) => `/packs/${encodeURIComponent(id)}`;
   return Object.freeze({
     sendToFriend: (body: import("../social/send/sendToFriend").SendBody, idempotencyKey: string) =>
