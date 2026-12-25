@@ -13,20 +13,16 @@ const crypto = require('crypto');
 const { requireUserId } = require('./contract');
 const { readCatalogConfig, NATIVE_FLAG_ENV, ACCOUNT_DELETION_FLAG_ENV } = require('./config');
 
-// Alta nativa y reset de la CLI comparten las sentencias, con sus variantes de retorno y procedencia. Ninguna registra chat.
-function libraryBirthSql({ eraColumn, origin, revokeReason }) {
-  return Object.freeze({
-    insertLibrary: `INSERT INTO catalog_libraries(user_id, vault_id, authority, migration_state, authority_epoch, revision, active_generation_id,
-      active_count, trash_count, purging_count, pending_count, cleanup_enabled, restore_hold)
-      VALUES ($1, $2, 'POSTGRES', 'IDLE', 1, 1, $3, 0, 0, 0, 0, false, true) RETURNING ${eraColumn}`,
-    insertGeneration: `INSERT INTO catalog_generations(user_id, generation_id, snapshot_id, status, source_hash, raw_index, raw_index_sha256, descriptor_json, validated_at, origin)
-      VALUES ($1, $2, $3, 'ACTIVE', $4, NULL, NULL, $5, now(), '${origin}')`,
-    revokeCapabilities: `UPDATE direct_capabilities SET status = 'REVOKED', revoked_at = now(), revoke_reason = '${revokeReason}' WHERE user_id = $1 AND status IN ('ACTIVE', 'AUTHORIZED')`,
-    finishBootstrap: 'UPDATE vaults SET index_bootstrap_pending = false, updated_at = now() WHERE id = $1 AND user_id = $2',
-  });
-}
-const PROVISION_LIBRARY_SQL = libraryBirthSql({ eraColumn: 'authority_era', origin: 'NATIVE', revokeReason: 'CATALOG_NATIVE' });
-const RESET_LIBRARY_SQL = libraryBirthSql({ eraColumn: 'authority_era::text AS era', origin: 'RESET', revokeReason: 'CATALOG_RESET' });
+// El alta de una biblioteca. No registra chat.
+const PROVISION_LIBRARY_SQL = Object.freeze({
+  insertLibrary: `INSERT INTO catalog_libraries(user_id, vault_id, authority, migration_state, authority_epoch, revision, active_generation_id,
+    active_count, trash_count, purging_count, pending_count, cleanup_enabled, restore_hold)
+    VALUES ($1, $2, 'POSTGRES', 'IDLE', 1, 1, $3, 0, 0, 0, 0, false, true) RETURNING authority_era`,
+  insertGeneration: `INSERT INTO catalog_generations(user_id, generation_id, snapshot_id, status, source_hash, raw_index, raw_index_sha256, descriptor_json, validated_at, origin)
+    VALUES ($1, $2, $3, 'ACTIVE', $4, NULL, NULL, $5, now(), 'NATIVE')`,
+  revokeCapabilities: `UPDATE direct_capabilities SET status = 'REVOKED', revoked_at = now(), revoke_reason = 'CATALOG_NATIVE' WHERE user_id = $1 AND status IN ('ACTIVE', 'AUTHORIZED')`,
+  finishBootstrap: 'UPDATE vaults SET index_bootstrap_pending = false, updated_at = now() WHERE id = $1 AND user_id = $2',
+});
 
 const INDEX_OPERATION_TYPES = Object.freeze(['get_index', 'replace_index', 'delete_messages']);
 // §8.5: ningún cliente nativo recibe credenciales de Telegram.
@@ -304,7 +300,6 @@ async function assertNoNativeActivation(pool, action = 'control-plane cutover') 
 }
 
 module.exports = {
-  RESET_LIBRARY_SQL,
   NATIVE_FLAG_ENV, ACCOUNT_DELETION_FLAG_ENV, DIRECT_CREDENTIAL_KEYS, SQLSTATE,
   CatalogAuthorityError, catalogNativeConfig, createCatalogAuthority, evaluateNativePredicate, canonicalJson, sha256Hex, assertNotQuarantined,
   stripDirectCredentials, stripDirectPublicJson, containsDirectCredentials, assertNativeStartupCompatible, assertNoNativeActivation,

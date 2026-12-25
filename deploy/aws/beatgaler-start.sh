@@ -7,9 +7,8 @@
 #   sudo -u ec2-user /usr/local/bin/beatgaler-start drawers <comando> [opciones] [--apply --confirm <destino>]
 # CLI de cajones y bots (cloud-server/operator/drawers-cli.js) con el pool, MANAGER y MASTER del Cloud; la URL de PostgreSQL le llega
 # por nombre de variable (nunca en la línea de órdenes). Simulación sin --apply. Con el Cloud en marcha: el cerrojo MASTER los turna.
-#   sudo -u ec2-user /usr/local/bin/beatgaler-start native <comando> [opciones]   (CLI nativa, p. ej. allow-bots; igual de explícita)
-#   sudo -u ec2-user /usr/local/bin/beatgaler-start move [--user <id>] [--apply --confirm <destino>]
-# T1 exige que tanto Cloud como el worker estén parados.
+#   sudo -u ec2-user /usr/local/bin/beatgaler-start native <comando> [opciones]
+# CLI del catálogo (cloud-server/operator/catalog-cli.js): readiness y allow-bots; igual de explícita.
 # NO contiene secretos: los lee de archivos del host (root/ec2-user, 0600/0640) y de AWS Secrets Manager.
 #   /etc/beatgaler-direct.env       Telegram API (app de producción) + token MANAGER + flags Direct legacy
 #   /etc/beatgaler-production.env   entorno de producción (rutas runtime, billing, alertas, SES, registro)
@@ -20,7 +19,7 @@ ROLE="${1:-cloud}"
 # El cierre de sesiones exige el Cloud parado: su memoria y su archivo de estado desharían el cierre. Solo sigue con
 # el servicio inactivo o fallido; cualquier otro estado (activo, arrancando, recargando, desconocido) lo detiene.
 require_stopped() {
-  local service="$1" state
+  local service=beatgaler-cloud state
   command -v systemctl >/dev/null 2>&1 || { echo "STOP: systemctl not found; cannot check that $service is stopped" >&2; exit 2; }
   state="$(systemctl is-active "$service" 2>/dev/null || true)"
   case "$state" in
@@ -28,12 +27,7 @@ require_stopped() {
     *) echo "STOP: $service is not stopped (state: ${state:-unknown}); run 'systemctl stop $service' first" >&2; exit 2 ;;
   esac
 }
-if [ "$ROLE" = close-sessions ] || [ "$ROLE" = move ]; then
-  require_stopped beatgaler-cloud
-fi
-if [ "$ROLE" = move ]; then
-  require_stopped beatgaler-catalog-worker
-fi
+if [ "$ROLE" = close-sessions ]; then require_stopped; fi
 RELEASES=/home/ec2-user/BeatGaler-releases
 RELEASE="$(readlink -f "$RELEASES/current")"
 [ -d "$RELEASE/cloud-server" ] || { echo "STOP: no active release at $RELEASES/current" >&2; exit 2; }
@@ -121,7 +115,7 @@ export NODE_EXTRA_CA_CERTS="/home/ec2-user/rds-global-bundle.pem"
 # su rol (beatgaler_catalog_rt): usan esa credencial cuando llega (scripts/aws/server.sh start las lanza con el mismo LoadCredential que
 # el servicio); sin ella siguen con la URL de Secrets Manager, como antes.
 case "$ROLE" in
-  close-sessions|drawers|move) ;;
+  close-sessions|drawers) ;;
   native|looks|trash)
     if [ -f "${CREDENTIALS_DIRECTORY:-}/catalog-runtime-db.env" ]; then set -a; source "$CREDENTIALS_DIRECTORY/catalog-runtime-db.env"; set +a; fi ;;
   *)
@@ -149,12 +143,11 @@ case "$ROLE" in
     exec node cloud-server/catalog-worker.js ;;
   close-sessions) exec node cloud-server/scripts/close-all-sessions.cjs "${@:2}" ;;
   drawers) OPERATOR=cloud-server/operator/drawers-cli.js ;;
-  native) OPERATOR=cloud-server/scripts/catalog-native.cjs ;;
-  move) OPERATOR=cloud-server/operator/move-to-drawers.js ;;
+  native) OPERATOR=cloud-server/operator/catalog-cli.js ;;
   # Ola 8: la foto de perfil (sync del catálogo de piezas, launch, regalos y códigos); ver docs/operations/looks-launch.md.
   looks) OPERATOR=cloud-server/operator/looks-cli.js ;;
-  # Vaciar la papelera de una biblioteca con la purga de la app (p. ej. antes de repetir move); ver cloud-server/operator/trash-cli.js.
+  # Vaciar la papelera de una biblioteca con la purga de la app; ver cloud-server/operator/trash-cli.js.
   trash) OPERATOR=cloud-server/operator/trash-cli.js ;;
-  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]|drawers <comando>|native <comando>|move [opciones]|looks <comando>|trash list|purge <userId>" >&2; exit 64 ;;
+  *) echo "usage: beatgaler-start cloud|worker|close-sessions [--execute]|drawers <comando>|native <comando>|looks <comando>|trash list|purge <userId>" >&2; exit 64 ;;
 esac
 exec node "$OPERATOR" --database-url-env DATABASE_URL "${@:2}"

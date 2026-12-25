@@ -67,7 +67,7 @@ const getGateway = () => {
 };
 
 // MASTER de pruebas: solo LECTURA para la línea base del chat (E77: PROJECT ya no se publica por MASTER; va por Direct B con el bot).
-// Ola 2: una sola sesión MASTER a la vez entre procesos (el monitor del Cloud, drawers-cli, move-to-drawers): la línea base toma el cerrojo
+// Ola 2: una sola sesión MASTER a la vez entre procesos (el monitor del Cloud, drawers-cli): la línea base toma el cerrojo
 // MASTER, lee y cierra; si está ocupado, no hay línea base (nunca dos conexiones con la misma clave).
 (async () => {
   const { Pool } = require(R + 'node_modules/pg');

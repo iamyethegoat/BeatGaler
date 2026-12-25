@@ -1,10 +1,9 @@
 'use strict';
 // Vaciar la papelera de una biblioteca desde el servidor, con la misma purga que «Delete forever» de la app (catalog/purge.js): los beats
 // de la papelera pasan a PURGED en la fase de catálogo, aquí mismo; la limpieza física de Telegram queda en el job PURGE del worker y
-// sigue sus propias reglas (hoy apagada: sin journal ningún mensaje se borra). Uso del dueño, p. ej. antes de repetir la mudanza a cajones
-// (move-to-drawers no mueve beats de la papelera y una biblioteca no se cierra mientras quede alguno). Proceso aparte, nunca en el Cloud.
+// sigue sus propias reglas (hoy apagada: sin journal ningún mensaje se borra). Uso del dueño. Proceso aparte, nunca en el Cloud.
 const crypto = require('crypto');
-const { parseArgs, NativeCliError } = require('../catalog/native-cli');
+const { OperatorError, usage, stop, parseArgs } = require('./cli-args');
 const { CatalogAuthorityError, createCatalogAuthority } = require('../catalog/authority');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createCatalogPurge } = require('../catalog/purge');
@@ -23,13 +22,11 @@ Comandos:
 
 Salida: JSON en stdout. Códigos: 0 ok, 2 uso, 3 rechazo, 4 error inesperado.`;
 
-// Como move-to-drawers: el catálogo nativo es la autoridad; el operador no pasa por el control-plane del Cloud.
+// El catálogo nativo es la autoridad; el operador no pasa por el control-plane del Cloud.
 const NATIVE = Object.freeze({ nativeEnabled: true, accountDeletionRequested: false });
 // Un lote de enumeración son ≤50 beats; este tope solo corta un bucle que no avanzara.
 const ENUMERATE_STEPS_MAX = 1000;
 
-const usage = (message) => new NativeCliError('USAGE', 'USAGE', message);
-const stop = (kind, code, message, detail = {}) => new NativeCliError(code, kind, message, detail);
 
 const TRASH_SQL = `SELECT b.user_id, b.beat_id, b.updated_at FROM catalog_beats b JOIN catalog_libraries l ON l.user_id = b.user_id AND l.active_generation_id = b.generation_id
   WHERE b.state = 'TRASH' AND ($1::text IS NULL OR b.user_id = $1) ORDER BY b.user_id, b.beat_id COLLATE "C"`;
@@ -80,7 +77,7 @@ function createTrashCli({ pool, confirm, randomUUID = () => crypto.randomUUID() 
   }
 
   function describeError(error) {
-    if (error instanceof NativeCliError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
+    if (error instanceof OperatorError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
     if (error instanceof CatalogAuthorityError || error instanceof CatalogQueryError) return { stop: 'STOP-DATA', code: error.code, message: error.message, detail: error.detail || {}, exit_code: 3 };
     return { stop: 'ERROR', code: (error && error.code) || 'UNEXPECTED', message: String(error && error.message ? error.message : error), detail: {}, exit_code: 4 };
   }

@@ -152,7 +152,6 @@ test('catalog/ no importa transporte ni red', () => {
     if (f === 'share-store.js') allowed.push('./door-store', './door-tokens'); // Ola 3 S2: piezas de órdenes de puertas y ruta del enlace; sin transporte ni red
     if (f === 'operations.js') allowed.push('./cowork-access', './cowork'); // Ola 6 S8: permiso del colaborador (SQL y decisión pura) y su deduplicación por actor; puertas y bloqueos sociales inyectados
     if (f === 'saved-copies.js') allowed.push('./doors', './door-store', './media', './operations'); // Ola 5 S6b: regla pura y hechos de puertas, fila de acceso, rango/ruta del IMPORT; Inbox inyectado; sin transporte ni red
-    if (f === 'native-cli.js') allowed.push('fs', '../legacy-import-executor'); // T17: manifiestos en disco y el id determinista de vault del importador (R12)
     if (f === 'backup.js') allowed.push('fs', 'path'); // T19-N: almacén de backups en disco local (fake/laboratorio); journal, gateway y proveedor inyectados
     if (f === 'backup.js') allowed.push('./queue', './operations'); // Ola 6 S9: el restore cierra las operaciones delegadas en vuelo; de ./operations solo la regla SQL de posible envío (C7.8) y encola su reconciliación por ./queue
     if (f === 'routes.js') allowed.push('express', './public-routes'); // Ola 4 S8: las rutas de la Ola 4 se montan sobre el mismo router

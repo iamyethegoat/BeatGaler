@@ -3,7 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const { createMasterTransport, withMasterDeadline } = require("./master-storage-transport");
 
-// MASTER session for the drawer membership monitor and the operator tools (operator/drawers-cli.js, operator/move-to-drawers.js). Since
+// MASTER session for the drawer membership monitor and the operator tools (operator/drawers-cli.js). Since
 // Ola 2 no account gets a private group: a library keeps its files in shared drawers, so the Cloud never asks MASTER for anything while it
 // serves requests.
 const SESSION_FILE = path.join(__dirname, "master-session.txt");

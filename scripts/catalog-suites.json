@@ -314,12 +314,12 @@
           "network": "loopback"
         },
         {
-          "id": "t17-catalog-native-cli",
+          "id": "catalog-cli",
           "cmd": [
             "node",
             "--test",
             "--test-reporter=tap",
-            "cloud-server/tests/catalog/catalog-native-cli.test.cjs"
+            "cloud-server/tests/catalog/catalog-cli.test.cjs"
           ],
           "kind": "node-test",
           "network": "deny"
@@ -1738,15 +1738,15 @@
       "requires": [
         "catalog-test-db"
       ],
-      "note": "CLI nativa (NATIVO r2.1 §3.1, §4): inspect solo lectura, activate/reset dry-run por defecto; precondiciones §3.1/§5.0 verificables en SQL; reset nunca vacía una biblioteca nativa ni borra filas legacy/medios. FAKE: sin Telegram ni entorno real.",
+      "note": "CLI de operador del catálogo (allow-bots, readiness) y operador de cajones. FAKE: sin Telegram ni entorno real.",
       "cases": [
         {
-          "id": "t17-catalog-native-cli",
+          "id": "catalog-cli",
           "cmd": [
             "node",
             "--test",
             "--test-reporter=tap",
-            "cloud-server/tests/catalog/catalog-native-cli.test.cjs"
+            "cloud-server/tests/catalog/catalog-cli.test.cjs"
           ],
           "kind": "node-test",
           "network": "deny"
@@ -1772,13 +1772,13 @@
           "network": "deny"
         },
         {
-          "id": "catalog-native-cli-integration",
+          "id": "catalog-cli-integration",
           "cmd": [
             "node",
             "--test",
             "--test-reporter=tap",
             "--test-concurrency=1",
-            "cloud-server/tests/catalog/catalog-native-cli.integration.cjs"
+            "cloud-server/tests/catalog/catalog-cli.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 900000
@@ -1791,18 +1791,6 @@
             "--test-reporter=tap",
             "--test-concurrency=1",
             "cloud-server/tests/catalog/drawer-operator.integration.cjs"
-          ],
-          "kind": "node-test",
-          "timeout_ms": 900000
-        },
-        {
-          "id": "ola2-move-to-drawers-integration",
-          "cmd": [
-            "node",
-            "--test",
-            "--test-reporter=tap",
-            "--test-concurrency=1",
-            "cloud-server/tests/catalog/move-to-drawers.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 900000

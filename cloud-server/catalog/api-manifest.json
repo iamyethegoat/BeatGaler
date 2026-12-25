@@ -1887,12 +1887,9 @@
     "mounted": "routes /catalog/v1 con operations, transport, playback, media y purge; sin BEATGALER_CATALOG_GATEWAY_ENABLED → 503 TRANSFER_UNAVAILABLE y jobs en reintento (fail-closed); con el flag, enrutador por chat→bot (catalog-gateway-runtime.js, sesiones perezosas) y, en producción, STOP-GATE salvo BEATGALER_CATALOG_G2_APPROVED=true (G2 NOT_PROVEN)"
   },
   "cli": {
-    "task": "T17",
-    "entry": "node cloud-server/scripts/catalog-native.cjs --database-url <url> <inspect|activate|reset|allow-bots> [--manifest f] [--apply]",
-    "dryRun": "activate/reset/allow-bots solo leen sin --apply (BEGIN READ ONLY); inspect es solo lectura y exige rol sin UPDATE salvo --allow-write-role",
-    "activate": "única fila catalog_native_activation con precondiciones §3.1/§5.0 en SQL (cutover READY, JSON-compat = SQL, 0 cuarentena, inventario = inspect aprobado, sin R12, rol antiguo NOLOGIN con 0 backends, bots listos, instancias paradas); idempotente por environment_id+manifest_sha256",
-    "reset": "biblioteca POSTGRES con generación reset-<uuid> origin RESET, era nueva y época +1, sin chat (sus archivos van a los cajones); exige hash de inventario bajo lock y 0 operaciones legacy en vuelo; capacidades Direct revocadas; no registra ni retira chats; nunca vacía una biblioteca nativa (LIBRARY_ALREADY_NATIVE) ni borra filas legacy, medios o INDEX",
-    "allowBots": "amplía transport_bot_ids de la activación existente (mismo environment_id) con bots registrados en transport_bots sin cuarentena ni rotación pendiente; solo añade al final, sin reordenar ni quitar; todo presente → no-op ALREADY_ALLOWED; manifest_sha256 de activate intacto; constancia en audit_events (catalog_native.allow_bots)"
+    "entry": "node cloud-server/operator/catalog-cli.js --database-url <url> <readiness|allow-bots> [--manifest f] [--apply]",
+    "readiness": "solo lectura: si la base admite el historial y Cowork (CLEAR | REVIEW | NOT_MIGRATED)",
+    "allowBots": "amplía transport_bot_ids de la activación existente (mismo environment_id) con bots registrados en transport_bots sin cuarentena ni rotación pendiente; solo añade al final, sin reordenar ni quitar; todo presente → no-op ALREADY_ALLOWED; constancia en audit_events (catalog_native.allow_bots)"
   },
   "public": {
     "task": "Ola 4",
