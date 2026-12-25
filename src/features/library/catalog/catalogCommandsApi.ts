@@ -29,7 +29,8 @@ export interface CatalogBeatDetail extends CatalogBeatDto {
   generationId: string;
 }
 export type CatalogMetadataPatch = Partial<{ name: string; bpm: string; key: string; tags: string[]; rating: number; color: string | null; color2: string | null; crop: { x: number; y: number; w: number; h: number; unit: "ratio" } | null; /** Solo PATCH individual: `null` desvincula la portada (el archivo de Telegram no se toca). */ artwork: null }>;
-/** Bulk add/remove de tags sobre BULK_PATCH (C12-V-INTERACTION, "bulk desde Drawer con reporte por lote"); nunca reemplaza el set. */
+/** Lo que un lote cambia en todos sus beats. Los tags van aparte: en lote se añaden o se quitan, el servidor nunca reemplaza el conjunto. */
+export type CatalogBulkPatch = Omit<CatalogMetadataPatch, "name" | "tags" | "artwork">;
 export type CatalogBulkTagsOp = { op: "add" | "remove"; tags: string[] };
 export type CatalogBeatSharing = { privacy: NonNullable<CatalogBeatDto["visibility"]> };
 export interface CatalogPatchResult { profile?: { handle: string; created: true }; noop: boolean; beat: CatalogBeatDto | null; revision: string; eventSeq?: string; operationId: string; replay: boolean }
@@ -126,10 +127,8 @@ export function createCatalogCommandsApi(options: CatalogCommandsOptions) {
     applySelectionOp: async (selectionId: string, { selectionVersion, op, idempotencyKey }: { selectionVersion: string; op: CatalogSelectionOp; idempotencyKey: string }, signal?: AbortSignal) =>
       (await request<CatalogSelection>("POST", `/catalog/v1/selections/${enc(selectionId)}/ops`, { body: { selectionVersion, op }, idempotencyKey, signal })).body,
     releaseSelection: async (selectionId: string, signal?: AbortSignal) => (await request<CatalogSelection>("POST", `/catalog/v1/selections/${enc(selectionId)}/release`, { body: {}, signal })).body,
-    createBulkOperation: async ({ kind, selectionId, selectionVersion, patch, tagsOp, sharing, idempotencyKey }: { kind: Exclude<CatalogBulkKind, "TAG_RENAME">; selectionId: string; selectionVersion: string; patch?: CatalogMetadataPatch; tagsOp?: CatalogBulkTagsOp; sharing?: CatalogBeatSharing; idempotencyKey: string }, signal?: AbortSignal) => {
-      assertBeatNameWithinLimit(patch?.name);
-      return (await request<CatalogBulkOperation>("POST", "/catalog/v1/operations", { body: { kind, selectionId, selectionVersion, patch, tagsOp, sharing }, idempotencyKey, signal })).body;
-    },
+    createBulkOperation: async ({ kind, selectionId, selectionVersion, patch, tagsOp, sharing, idempotencyKey }: { kind: Exclude<CatalogBulkKind, "TAG_RENAME">; selectionId: string; selectionVersion: string; patch?: CatalogBulkPatch; tagsOp?: CatalogBulkTagsOp; sharing?: CatalogBeatSharing; idempotencyKey: string }, signal?: AbortSignal) =>
+      (await request<CatalogBulkOperation>("POST", "/catalog/v1/operations", { body: { kind, selectionId, selectionVersion, patch, tagsOp, sharing }, idempotencyKey, signal })).body,
     getOperation: async (operationId: string, detailsAfter: string | null = null, signal?: AbortSignal) =>
       (await request<CatalogBulkOperation>("GET", `/catalog/v1/operations/${enc(operationId)}${detailsAfter ? `?detailsAfter=${enc(detailsAfter)}` : ""}`, { signal })).body,
     /** T15: purge durable (C9). 202 = intención aceptada; el estado se observa en GET /operations/:id; nunca es un éxito inmediato. */

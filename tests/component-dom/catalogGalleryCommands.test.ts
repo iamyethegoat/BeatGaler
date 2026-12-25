@@ -129,7 +129,7 @@ it("envía ordinal y query global, mantiene tagsOp del lote y refresca un renomb
   expect(setSelectMode).toHaveBeenCalledExactlyOnceWith(true);
   selection.toggleSelection(beat, true);
   expect(store.toggle).toHaveBeenCalledExactlyOnceWith(dto.id, { shiftKey: true, ordinal: 42, query });
-  selection.applyBulkUpdate({ tags: ["nuevo"], rating: 0 }, { tagsMode: "add" });
+  selection.applyBulkUpdate({ tagsOp: { op: "add", tags: ["nuevo"] }, rating: 0 });
   expect(store.startBulk).toHaveBeenCalledExactlyOnceWith("BULK_PATCH", { rating: 0 }, { op: "add", tags: ["nuevo"] }, undefined, expect.any(Function));
   selection.handleRemoveBulk();
   expect(store.startBulk).toHaveBeenLastCalledWith("BULK_TRASH");

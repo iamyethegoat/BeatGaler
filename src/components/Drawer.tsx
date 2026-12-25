@@ -16,7 +16,6 @@ import { Button, Chip, GlassObject, List, PriceField, Row, Segmented, Stars } fr
 import { COMING_SOON, Soon, type SoonFeature } from "../features/comingSoon";
 import { userAvatar } from "../features/social/userAvatar";
 import { PurchasedLicense } from "../features/store/orders/Purchased";
-import { appConfirm } from "../lib/dialog";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";
 import { platform } from "../platform";
 import type { PlatformCloudCommitProgress, PlatformBeatEditFiles, PlatformBeatEditSlotKind, PlatformImportSlotKind } from "../platform/contracts";
@@ -30,11 +29,13 @@ import type { BeatSaleEdit } from "../features/store/seller/BeatSale";
 type BeatPrivacy = NonNullable<Beat["visibility"]>;
 const PRIVACY = [{ value: "PRIVATE", label: "Private" }, { value: "PUBLIC", label: "Public" }] as const;
 
-type TagsMode = "add" | "replace" | "remove";
+type TagsMode = "add" | "remove";
+/** What «Edit N beats» changes in every selected beat: tags to add or to take off (never the whole set), stars and visibility. */
+export interface BulkChange { tagsOp?: { op: TagsMode; tags: string[] }; rating?: number; privacy?: BeatPrivacy }
 type SaveProgress = (progress: PlatformCloudCommitProgress) => void;
 export type WebDrawerSave = (request:
   | { kind: "edit"; original: Beat; updated: Beat; files: PlatformBeatEditFiles; artworkRemoved: boolean; onProgress: SaveProgress; /** The version the save must match (If-Match), when Edit knows it. */ expectedVersion?: string }
-  | { kind: "bulk"; updates: Partial<Beat>; options?: { tagsMode?: TagsMode; privacy?: BeatPrivacy } }
+  | { kind: "bulk"; change: BulkChange }
   | { kind: "review"; updated: Beat; onProgress: SaveProgress }
 ) => Promise<void> | void;
 
@@ -81,8 +82,8 @@ const Off = ({ children }: { children: ReactNode }) => <Soon><span className="bg
 const soon = (feature: SoonFeature, control: ReactNode) => (COMING_SOON[feature] ? <Off>{control}</Off> : control);
 const nothing = () => {};
 
-const TAGS_MODES: readonly { value: TagsMode; label: string }[] = [{ value: "add", label: "Add" }, { value: "replace", label: "Replace" }, { value: "remove", label: "Remove" }];
-const TAGS_MODE_TITLE: Record<TagsMode, string> = { add: "Add tags", replace: "Replace tags", remove: "Remove tags" };
+const TAGS_MODES: readonly { value: TagsMode; label: string }[] = [{ value: "add", label: "Add" }, { value: "remove", label: "Remove" }];
+const TAGS_MODE_TITLE: Record<TagsMode, string> = { add: "Add tags", remove: "Remove tags" };
 /** A file that is there but whose name Galer Cloud didn't give: what it is, in the Download window's words. */
 const FILE_PRESENT = { MASTER: "Master audio", WAV: "Original high-quality audio", STEMS: "Stems archive", PROJECT: "Project archive" } as const;
 const FILE_SLOTS: readonly { kind: PlatformBeatEditSlotKind & PlatformImportSlotKind; title: string }[] = [{ kind: "MASTER", title: "MP3" }, { kind: "WAV", title: "WAV" }, { kind: "PROJECT", title: "Project" }];
@@ -274,22 +275,18 @@ export default function Drawer({
 
     if (isBulk) {
       const tagsInput = Array.from(new Set(cleanedTags.tags.map(t => t.trim().toLowerCase()).filter(Boolean)));
-      // "Replace" with no tags written leaves the selected beats without tags: it is asked first.
-      const clearsTags = bulkTagsMode === "replace" && tagsInput.length === 0;
-      const updates: Partial<Beat> = {};
-      if (tagsInput.length || clearsTags) updates.tags = tagsInput;
-      if (bulkRating !== null) updates.rating = bulkRating;
-      if (updates.tags === undefined && updates.rating === undefined && !bulkPrivacyChange) return;
-      if (clearsTags && !(await appConfirm({ title: `Remove all tags from ${bulkCount} beats?`, message: "Replace with no tags written removes every tag of the selected beats.", confirmLabel: "Remove tags", danger: true }))) return;
-      const options = updates.tags || bulkPrivacyChange
-        ? { ...(updates.tags && { tagsMode: bulkTagsMode }), ...(bulkPrivacyChange && { privacy: bulkPrivacyChange }) }
-        : undefined;
+      const change: BulkChange = {
+        ...(tagsInput.length > 0 && { tagsOp: { op: bulkTagsMode, tags: tagsInput } }),
+        ...(bulkRating !== null && { rating: bulkRating }),
+        ...(bulkPrivacyChange && { privacy: bulkPrivacyChange }),
+      };
+      if (Object.keys(change).length === 0) return;
       setData(d => ({ ...d, tags: cleanedTags.tags }));
       setTagText("");
       setSaving(true);
       setError(null);
       try {
-        await onWebSave({ kind: "bulk", updates, options });
+        await onWebSave({ kind: "bulk", change });
         onClose();
       } catch (cause) { // not accepted: what was written stays here
         setError(cause instanceof Error ? cause.message : String(cause));
@@ -338,7 +335,7 @@ export default function Drawer({
       setSaving(false);
       setSaveProgress(null);
     }
-  }, [original, baseVersion, data, tagText, isBulk, bulkCount, bulkTagsMode, bulkRating, bulkPrivacyChange, onClose, reviewInfo, mutationAllowed, maxNameChars, onWebSave, submitEdit, openClash]);
+  }, [original, baseVersion, data, tagText, isBulk, bulkTagsMode, bulkRating, bulkPrivacyChange, onClose, reviewInfo, mutationAllowed, maxNameChars, onWebSave, submitEdit, openClash]);
   /** One save at a time: Enter arrives again before `saving` is drawn, and a second save would clash with the first. */
   const savingRef = useRef(false);
   const handleSave = useCallback(async () => {
@@ -392,7 +389,7 @@ export default function Drawer({
   const typedTagCounts = tagText.trim() !== "" && validateTag(tagText).valid;
   const tagsCount = data.tags.length + (typedTagCounts ? 1 : 0);
   const footer = getReviewFooterState({
-    mutationAllowed, saving, isBulk, bulkFieldCount: (tagsCount > 0 || bulkTagsMode === "replace" ? 1 : 0) + (bulkRating !== null ? 1 : 0) + (bulkPrivacyChange ? 1 : 0),
+    mutationAllowed, saving, isBulk, bulkFieldCount: (tagsCount > 0 ? 1 : 0) + (bulkRating !== null ? 1 : 0) + (bulkPrivacyChange ? 1 : 0),
     bpmValid: bpmValidation.valid, keyValid: keyValidation.valid,
     reviewCurrent: reviewInfo?.current, reviewTotal: reviewInfo?.total,
     pendingFileCount: Object.keys(pendingWebEdit).length,

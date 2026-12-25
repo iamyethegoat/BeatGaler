@@ -460,12 +460,12 @@ export function dispatchWebDrawerSave(
   handlers: {
     review(updated: Beat, onProgress: Extract<WebDrawerRequest, { kind: "review" }>["onProgress"]): Promise<void> | void;
     edit(request: Extract<WebDrawerRequest, { kind: "edit" }>): Promise<void> | void;
-    bulk(updates: Partial<Beat>, options?: Extract<WebDrawerRequest, { kind: "bulk" }>["options"]): Promise<void> | void;
+    bulk(change: Extract<WebDrawerRequest, { kind: "bulk" }>["change"]): Promise<void> | void;
   },
 ): Promise<void> | void {
   switch (request.kind) {
     case "review": return handlers.review(request.updated, request.onProgress);
     case "edit": return handlers.edit(request);
-    case "bulk": return handlers.bulk(request.updates, request.options);
+    case "bulk": return handlers.bulk(request.change);
   }
 }

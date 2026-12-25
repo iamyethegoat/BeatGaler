@@ -1,5 +1,6 @@
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import type { Beat } from "../../../types";
+import type { BulkChange } from "../../../components/Drawer";
 // T13 / V07-A — InteractionStore por cuenta (plan B §3; r4 §4 y §6; MATRIZ-V V07 §11–§12; RV4).
 // Selección GLOBAL server-side: el navegador guarda solo token (selectionId), selectionVersion (CAS), count y flags de los DTO residentes;
 // nunca un Set creciente de IDs. Select All = conjunto READY del query/revisión + defaultSelected=true; individual = default=false +
@@ -14,7 +15,7 @@ import { sleep as wait, trimOldest } from "../../../lib/async";
 import { querySetQueryOf } from "./catalogQueryIdentity";
 import { isSharedKey } from "./catalogSharedItems";
 import { CatalogApiError, type CatalogApi, type CatalogFacetsPage, type CatalogQueryFilters, type CatalogSort, type CatalogState } from "./catalogApi";
-import { type CatalogBeatSharing, type CatalogBulkKind, type CatalogBulkOperation, type CatalogBulkStatus, type CatalogBulkTagsOp, type CatalogCommandsApi, type CatalogMetadataPatch, type CatalogRenamePreview, type CatalogSelection, normalizeTagKey } from "./catalogCommandsApi";
+import { type CatalogBeatSharing, type CatalogBulkKind, type CatalogBulkOperation, type CatalogBulkStatus, type CatalogBulkPatch, type CatalogBulkTagsOp, type CatalogCommandsApi, type CatalogRenamePreview, type CatalogSelection, normalizeTagKey } from "./catalogCommandsApi";
 
 export interface InteractionQuery { filters: CatalogQueryFilters; sort: CatalogSort; revision: string }
 export type SelectionStatus = "none" | "preparing" | "active" | "pending" | "conflict" | "frozen";
@@ -239,7 +240,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     }
   }
   /** `onAccepted`: el servidor ya tiene la operación; lo que sigue es esperar a que la termine. */
-  async function startBulk(kind: Exclude<CatalogBulkKind, "TAG_RENAME">, patch?: CatalogMetadataPatch, tagsOp?: CatalogBulkTagsOp, sharing?: CatalogBeatSharing, onAccepted?: () => void): Promise<BulkState> {
+  async function startBulk(kind: Exclude<CatalogBulkKind, "TAG_RENAME">, patch?: CatalogBulkPatch, tagsOp?: CatalogBulkTagsOp, sharing?: CatalogBeatSharing, onAccepted?: () => void): Promise<BulkState> {
     const gen = generation;
     const { selectionId, selectionVersion } = requireCommandsEnabled();
     if (kind === "BULK_PATCH" && !sharing && !tagsOp && (!patch || Object.keys(patch).length === 0)) throw new CatalogApiError(400, "INPUT_INVALID", "There are no changes to apply.", { reason: "EMPTY_PATCH" });
@@ -353,19 +354,9 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
   function clearSelection() { void interactionStore.clearSelection(); }
   function finishSelection() { setSelectMode(false); void interactionStore.clearSelection(); }
   /** Se cumple cuando el servidor acepta el cambio (la ventana ya puede cerrarse) y falla si no lo acepta (lo escrito sigue en ella). */
-  function applyBulkUpdate(updates: Partial<Beat>, options?: { tagsMode?: "add" | "replace" | "remove"; privacy?: CatalogBeatSharing["privacy"] }): Promise<void> {
-    // r4 T16/V09: "añadir"/"quitar" tags en lote es BULK_PATCH con tagsOp (add/remove), nunca un reemplazo del set; "reemplazar"
-    // sigue siendo un patch.tags normal (ya validado por el servidor, un solo lote con reporte).
-    const tagsMode = updates.tags && options?.tagsMode ? options.tagsMode : null;
-    const patch: CatalogMetadataPatch = {};
-    if (updates.bpm !== undefined) patch.bpm = updates.bpm;
-    if (updates.key !== undefined) patch.key = updates.key;
-    if (updates.rating !== undefined) patch.rating = updates.rating;
-    if (updates.color !== undefined) patch.color = updates.color;
-    if (updates.color2 !== undefined) patch.color2 = updates.color2;
-    if (updates.tags && tagsMode === "replace") patch.tags = [...updates.tags];
-    const tagsOp = updates.tags && (tagsMode === "add" || tagsMode === "remove") ? { op: tagsMode, tags: [...updates.tags] } : undefined;
-    const sharing = options?.privacy ? { privacy: options.privacy } : undefined;
+  function applyBulkUpdate({ rating, tagsOp, privacy }: BulkChange): Promise<void> {
+    const patch = rating === undefined ? {} : { rating };
+    const sharing = privacy && { privacy };
     return new Promise((resolve, reject) => {
       let accepted = false;
       const onAccepted = () => { accepted = true; resolve(); };
