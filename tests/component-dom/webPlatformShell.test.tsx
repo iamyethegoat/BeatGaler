@@ -3,7 +3,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../src/features/auth/webSession", () => ({
+vi.mock("../../src/features/auth/accountApi", () => ({
   beginMfaSetup: vi.fn(async () => ({ secret: "TEST" })),
   changeBeatGalerEmail: vi.fn(),
   changeBeatGalerPassword: vi.fn(),

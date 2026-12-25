@@ -7,12 +7,11 @@ const api = vi.hoisted(() => ({
   account: vi.fn(), plan: vi.fn(), catalog: vi.fn(), checkout: vi.fn(), portalAvailable: vi.fn(), portalOpen: vi.fn(), embed: vi.fn(),
 }));
 vi.mock("@polar-sh/checkout/embed", () => ({ PolarEmbedCheckout: { create: api.embed } }));
-vi.mock("../../src/features/auth/webSession", () => ({
+vi.mock("../../src/features/auth/accountApi", () => ({
   beginMfaSetup: vi.fn(), changeBeatGalerEmail: vi.fn(), changeBeatGalerPassword: vi.fn(),
   disableMfa: vi.fn(), disconnectOAuthProvider: vi.fn(), enableMfa: vi.fn(),
   getBeatGalerAccountInfo: api.account, getBeatGalerCurrentPlan: api.plan,
   getBeatGalerPlanCatalog: api.catalog, startBeatGalerCheckout: api.checkout,
-  resolveBeatGalerCloudApi: vi.fn(() => new Promise<string>(() => {})),
   oauthBeatGalerAccount: vi.fn(),
 }));
 vi.mock("../../src/features/billing/billingPortal", async (original) => ({

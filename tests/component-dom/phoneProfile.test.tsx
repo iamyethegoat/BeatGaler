@@ -3,7 +3,7 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-vi.mock("../../src/features/auth/webSession", () => ({
+vi.mock("../../src/features/auth/accountApi", () => ({
   beginMfaSetup: vi.fn(), changeBeatGalerPassword: vi.fn(), disableMfa: vi.fn(), disconnectOAuthProvider: vi.fn(), enableMfa: vi.fn(),
   getBeatGalerAccountInfo: vi.fn(async () => ({ id: "user", username: "user", providers: {} })),
   getBeatGalerCurrentPlan: vi.fn(async () => { throw new Error("no plan"); }), getBeatGalerPlanCatalog: vi.fn(async () => []),

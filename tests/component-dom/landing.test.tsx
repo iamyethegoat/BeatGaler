@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const analytics = vi.hoisted(() => ({ track: vi.fn() }));
 vi.mock("../../src/features/analytics/analytics", async (original) => ({ ...(await original<object>()), track: analytics.track }));
 const cloud = vi.hoisted(() => ({ plans: vi.fn() }));
-vi.mock("../../src/features/auth/webSession", async (original) => ({ ...(await original<object>()), getBeatGalerPlanCatalog: cloud.plans }));
+vi.mock("../../src/features/auth/accountApi", async (original) => ({ ...(await original<object>()), getBeatGalerPlanCatalog: cloud.plans }));
 
 import LandingPage from "../../src/features/design/LANDING/LandingPage";
 
