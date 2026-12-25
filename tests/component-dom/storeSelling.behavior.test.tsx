@@ -157,6 +157,11 @@ describe("Settings → Selling", () => {
     expect([sent.method, sent.path, sent.body]).toEqual(["POST", "/seller/onboarding", { country: "MX", legalName: "Alex Rivera", termsVersion: "v2", accept: true }]);
     expect(sent.headers.get("X-BeatGaler-CSRF")).toBe("csrf-1");
     expect(h.go).toHaveBeenCalledWith("https://connect.stripe.com/setup/s/test");
+    // Back with the browser's own Back, the same page is shown again: it can go on.
+    const submit = () => document.querySelector<HTMLButtonElement>('.bgsl-setup button[type="submit"]')!;
+    expect(submit().disabled).toBe(true);
+    act(() => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
+    expect(submit().disabled).toBe(false);
   });
   it("a country where the store is not open cannot go on", async () => {
     await pane();

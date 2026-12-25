@@ -67,6 +67,17 @@ describe("Web subscriber management", () => {
     await view.close();
   });
 
+  it("back from the portal with the browser's own Back, it can be opened again", async () => {
+    api.open.mockResolvedValue("#portal");
+    const view = await mount(); await view.click("Plan");
+    const manage = () => Array.from(view.host.querySelectorAll("button")).find((item) => /manage subscription|opening/i.test(item.textContent ?? ""))!;
+    await act(async () => { manage().click(); await Promise.resolve(); });
+    expect(manage().disabled).toBe(true);
+    await act(async () => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
+    expect(manage().disabled).toBe(false);
+    await view.close();
+  });
+
   it("hides management when availability fails closed", async () => {
     api.available.mockRejectedValue(new Error("unavailable"));
     const view = await mount(); await view.click("Plan");

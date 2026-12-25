@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { FormStatus } from "../../../components/settingsParts";
 import { Button } from "../../../design-system/components";
+import { usePageReturn } from "../../../lib/pageReturn";
 import { paidBy, sellerErrorText, type Seller, type SellerApi, type SellerStatus } from "./sellerApi";
 import "./selling.css";
 
@@ -15,6 +16,7 @@ export function AcceptTerms({ api, status, seller, onStatus, go }: { api: Pick<S
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  usePageReturn(() => setBusy(false));
   const accept = async () => {
     setBusy(true); setError(null);
     try {

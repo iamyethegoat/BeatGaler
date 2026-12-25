@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { FormStatus, Pane, SettingsField } from "../../../components/settingsParts";
 import { Button, Icon, Segmented } from "../../../design-system/components";
+import { usePageReturn } from "../../../lib/pageReturn";
 import { CountryField } from "../CountryField";
 import { COUNTRY_CLOSED } from "../countries";
 import { SalesList } from "../sales/SalesList";
@@ -60,6 +61,7 @@ function PaySetup({ api, status, seller, onStatus, requireProfile, failed, go = 
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(failed ?? null);
+  usePageReturn(() => setBusy(false));
   const provider = providerOf(status, country);
 
   const run = async (work: () => Promise<void>) => {

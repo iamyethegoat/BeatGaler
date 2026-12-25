@@ -3,6 +3,7 @@
 // The server sets the amount, the files and the contract: here we only send what the buyer saw, and if it no longer holds the server says so.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { OverLayer } from "../../../components/ObjectLayer";
+import { usePageReturn } from "../../../lib/pageReturn";
 import { Button, Field, GlassObject } from "../../../design-system/components";
 import { LicenseText } from "../orders/LicenseText";
 import type { BuyerApi } from "../buyerApi";
@@ -100,12 +101,7 @@ function Pay({ client, buyer, handle, offer, license, signedIn, notice, setNotic
   const payment = { handle, beatId: offer.beatId, tier: license.tier, files: license.files, samples: offer.samples };
 
   useEffect(() => { setWithAccount(signedIn); }, [signedIn]);
-  // Coming back with the browser's own Back, the page is the same one that left: it can pay again.
-  useEffect(() => {
-    const shown = (event: PageTransitionEvent) => { if (event.persisted) setBusy(false); };
-    window.addEventListener("pageshow", shown);
-    return () => window.removeEventListener("pageshow", shown);
-  }, []);
+  usePageReturn(() => setBusy(false));
 
   function readLicense() {
     setReading({});
