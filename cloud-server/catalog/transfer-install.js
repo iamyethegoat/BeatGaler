@@ -16,7 +16,24 @@ const {
 const history = require('./history');
 const { assertNameFree } = require('./name-uniqueness');
 const fileKeysMod = require('./file-keys');
-const { fileIdOf, prependRank, legacyPathOf, USAGE_SQL, quotaExtra, OP_SQL, PARTS_SQL, opDto } = require('./transfer-rows');
+const { endWithoutInstalling } = require('./transfer-cancel');
+const { fileIdOf, prependRank, legacyPathOf, USAGE_SQL, quotaExtra, OP_SQL, PARTS_SQL, opDto, isCancelling } = require('./transfer-rows');
+
+// Un commit que nunca se admitirá, se repita cuando se repita: la operación termina FAILED con ese motivo. Lo demás (una avería, una espera,
+// la biblioteca sin admitir cambios) no la toca. Un conflicto de versión tiene su propio estado. → el motivo, o null.
+const REJECTED = Object.freeze([
+  'NAME_TAKEN',
+  'BEAT_NOT_ACTIVE',
+  'QUOTA_EXCEEDED',
+  'RESERVATION_INVALID',
+  'CATALOG_EPOCH_STALE', // la operación es de otra época o generación de la biblioteca
+  'FILE_KEY_MISSING', // la clave no se preparó con la operación: no hay con qué leer el archivo
+  'INPUT_INVALID',
+]);
+const rejectionOf = (error) => {
+  if (error?.code === 'BGN04') return 'CATALOG_NATIVE_RULE'; // el mensaje está en borrado: no vuelve
+  return REJECTED.includes(error?.code) ? error.code : null;
+};
 
 function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requireDrawers, closeStranded }) {
   // ---------- POST /operations/:id/commit (idempotente; 202 | 200 | 409) ----------
@@ -26,7 +43,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
   }
   // `actorId` y `operation` solo llegan de asCollaborator: el colaborador autor de la versión y su operación ya bloqueada.
   async function install(tx, operationId) {
-    const { client, ctx, uid, enqueue, publish, actorId, operation } = tx;
+    const { client, uid, enqueue, actorId, operation } = tx;
     const o = operation || (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
     if (!o) throw notFound('operation');
     if (o.delegated && !actorId) {
@@ -36,7 +53,7 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
       });
     }
     if (o.status === 'COMMITTED') return { status: 200, operation: await opDto(client, uid, operationId, { replay: true }) };
-    if (['CANCELED', 'FAILED', 'CONFLICT', 'BLOCKED'].includes(o.status))
+    if (isCancelling(o) || ['CANCELED', 'FAILED', 'CONFLICT', 'BLOCKED'].includes(o.status))
       throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
     const parts = (await client.query(PARTS_SQL, [uid, operationId])).rows;
     if (parts.some((p) => p.dispatch_state !== 'VERIFIED')) {
@@ -54,6 +71,19 @@ function createTransferInstall({ catalogConfig, resolveAccess, libraryTx, requir
         uid,
         operationId,
       ]);
+    await client.query('SAVEPOINT install');
+    try {
+      return await installVerified(tx, o, parts);
+    } catch (error) {
+      const reason = rejectionOf(error);
+      if (!reason) throw error;
+      await client.query('ROLLBACK TO SAVEPOINT install');
+      await endWithoutInstalling(client, uid, o, { status: 'FAILED', lastError: reason });
+      throw Object.assign(error, { commit: true });
+    }
+  }
+  async function installVerified({ client, ctx, uid, publish, actorId }, o, parts) {
+    const operationId = o.operation_id;
     const gen = o.generation_id;
     if (gen !== ctx.generation_id || o.authority_epoch !== ctx.authority_epoch)
       throw new CatalogQueryError('CATALOG_EPOCH_STALE', 409, 'operation belongs to a previous epoch/generation', {});

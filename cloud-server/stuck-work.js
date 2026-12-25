@@ -15,15 +15,17 @@ const WORKER_SQL = `SELECT max(seen_at) AS "seenAt", coalesce(max(seen_at) < now
     EXISTS (SELECT 1 FROM catalog_jobs WHERE state = 'QUEUED' AND next_attempt_at < now() - interval '10 minutes')) AS down
   FROM worker_heartbeat`;
 
-// Un trabajo parado cuya operación ya terminó (o que la persona canceló) no espera a nadie: no cuenta.
+// Un trabajo parado cuya operación ya terminó (o que la persona canceló) no espera a nadie: no cuenta. READY solo termina un conjunto de
+// resultados: una transferencia READY está verificada y aún sin instalar, así que su commit parado sí cuenta.
 const JOBS_SQL = `SELECT j.job_id AS "jobId", j.kind, j.operation_id AS "operationId", left(j.last_error, 200) AS error, j.updated_at AS "since"
   FROM catalog_jobs j
   LEFT JOIN catalog_transfer_operations t ON j.kind LIKE 'TRANSFER_%' AND t.user_id = j.user_id AND t.operation_id = j.operation_id
   LEFT JOIN catalog_operations o ON j.kind = 'OPERATION_STEP' AND o.user_id = j.user_id AND o.operation_id = j.operation_id
   LEFT JOIN catalog_purges p ON j.kind = 'PURGE' AND p.user_id = j.user_id AND p.purge_id = j.operation_id
   LEFT JOIN catalog_query_sets s ON j.kind = 'QUERY_SET_BUILD' AND s.user_id = j.user_id AND s.set_id = j.payload_json::json->>'setId'
-  WHERE j.state = 'BLOCKED' AND coalesce(t.status, o.status, p.status, s.status, '') NOT IN ('COMMITTED', 'CANCELED', 'FAILED', 'CONFLICT',
-    'COMPLETED', 'PARTIAL', 'CANCELLED', 'PURGED', 'READY', 'STALE', 'RELEASED')
+  WHERE j.state = 'BLOCKED'
+    AND coalesce(t.status, o.status, p.status, '') NOT IN ('COMMITTED', 'CANCELED', 'FAILED', 'CONFLICT', 'COMPLETED', 'PARTIAL', 'CANCELLED', 'PURGED')
+    AND coalesce(s.status, 'BUILDING') = 'BUILDING'
   ORDER BY j.updated_at DESC LIMIT ${LIST_MAX}`;
 
 const BILLING_EVENTS_SQL = `SELECT event_id AS "eventId", event_type AS type, attempt_count AS attempts, last_error_code AS code, updated_at AS "since"

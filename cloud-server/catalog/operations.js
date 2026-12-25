@@ -9,11 +9,11 @@
 //    epoch/lease_generation/operation. Mismo recibo → replay; distinto → 409 RECEIPT_CONFLICT.
 //  - commit: idempotente; 202 si falta verificación; 200 COMMITTED (instala archivos/objetos, beat nuevo o versión nueva, contadores,
 //    claves de archivo, contadores del cajón, reserva CONSUMED, eventos y resultado en la misma transacción, sin red); 409 ante conflicto
-//    (objetos nuevos conservados sin vincular).
+//    (objetos nuevos conservados sin vincular) o ante un rechazo definitivo (FAILED, con la plaza de vuelta).
 //  - cancel: no revierte COMMITTED; con un envío incierto (PART_MAY_HAVE_SENT_SQL y sin verificar) → RECONCILE con objetos retenidos hasta
 //    que el worker lo resuelva (finishCancelled si el proveedor no permite buscar); si no → CANCELED y la reserva se libera. Una reserva HELD vencida
-//    no bloquea el commit: la cuota se vuelve a comprobar al confirmar (esa es la readmisión); el worker termina CANCELED las importaciones
-//    abandonadas (reserva vencida y nada enviado) con expireAbandonedImports.
+//    no bloquea el commit: la cuota se vuelve a comprobar al confirmar (esa es la readmisión); el worker termina lo que
+//    nadie va a continuar (reserva vencida sin nada enviado, o un envío cuya pestaña ya no está) con expireAbandoned.
 //  - Jobs: claim FOR UPDATE SKIP LOCKED (lote ≤10, lease 60 s, lease_generation creciente), renew en transacción propia,
 //    checkpoint con fencing; backoff exponencial con jitter ≤15 min; 8 fallos transitorios → BLOCKED. El bucle está en worker.js.
 // Sin transporte: solo SQL + crypto.
@@ -73,15 +73,16 @@ function createCatalogOperations({
   const coworkOn = coworkEnabled(catalogConfig) && !!cowork;
 
   const deps = { pool, authority, catalogConfig, cowork, resolveAccess, randomUUID, randomBytes, fileKeys, libraryTx, requireDrawers };
-  const { asCollaborator, closeStranded, allowWorker } = createTransferDelegation({ ...deps, coworkOn });
+  const { asCollaborator, closeDelegated, closeStranded, allowWorker } = createTransferDelegation({ ...deps, coworkOn });
   const { createOperation, createCoworkOperation } = createTransferPrepare(deps);
   const { markDispatched, dispatchInTx, bindSenderInTx, bindSender, putReceipt, recordVerification } = createTransferSend({
     ...deps,
     allowWorker,
   });
   const { commitOperation, install } = createTransferInstall({ ...deps, closeStranded });
-  const { cancelOperation, cancel, finishCancelled, expireAbandonedImports } = createTransferCancel({
+  const { cancelOperation, cancel, finishCancelled, expireAbandoned } = createTransferCancel({
     ...deps,
+    closeDelegated,
     closeStranded,
     allowWorker,
   });
@@ -134,7 +135,7 @@ function createCatalogOperations({
     cancelOperation,
     finishCancelled,
     renewReservation,
-    expireAbandonedImports,
+    expireAbandoned,
     getOperation,
     // Las mismas operaciones para un colaborador (h lleva además grantId); null con Cowork apagado. asCollaborator, dispatchInTx y
     // putReceiptInTx son para direct.js (ticket y recibo dentro de la misma transacción autorizada).

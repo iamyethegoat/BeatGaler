@@ -1,19 +1,19 @@
 'use strict';
-// Terminar una transferencia sin instalarla: cancelar, cerrar lo cancelado sin respuesta y barrer importaciones abandonadas.
+// Terminar una transferencia sin instalarla: cancelar, cerrar lo cancelado sin respuesta y barrer lo abandonado.
 
 const { ID_RE, partJobId } = require('./contract');
 const { CatalogQueryError, notFound } = require('./cursor');
 const { requireMatch } = require('./inputs');
 const queue = require('./queue');
-const { CANCEL_AFTER_DISPATCH, PART_MAY_HAVE_SENT_SQL, fileIdPrefix, OP_SQL, opDto, sentParts } = require('./transfer-rows');
+const { CANCEL_AFTER_DISPATCH, isCancelling, PART_MAY_HAVE_SENT_SQL, fileIdPrefix, OP_SQL, opDto, sentParts } = require('./transfer-rows');
 
-// Fin sin instalar nada: CANCELED, la plaza vuelve a la cuota y las versiones STAGED se retiran.
-async function endCanceled(client, uid, o, { lastError = null, reservationState = 'RELEASED' } = {}) {
+// Fin sin instalar nada (CANCELED o FAILED): la plaza vuelve a la cuota y las versiones STAGED se retiran. Las partes conservan su evidencia.
+async function endWithoutInstalling(client, uid, o, { status = 'CANCELED', lastError = null, reservationState = 'RELEASED' } = {}) {
   await client.query(
     `UPDATE catalog_transfer_operations
-      SET status = 'CANCELED', last_error = coalesce($3, last_error), completed_at = now()
+      SET status = $4, last_error = coalesce($3, last_error), completed_at = now()
       WHERE user_id = $1 AND operation_id = $2`,
-    [uid, o.operation_id, lastError],
+    [uid, o.operation_id, lastError, status],
   );
   const r = await client.query(
     `UPDATE catalog_reservations SET state = $3, resolved_at = now()
@@ -29,7 +29,36 @@ async function endCanceled(client, uid, o, { lastError = null, reservationState 
   );
 }
 
-function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
+// Importación con la reserva vencida (nadie la renovó) y ninguna parte que pudiera llegar al proveedor.
+const EXPIRED_UNSENT_SQL = `(o.status IN ('PREPARED', 'TRANSFERRING')
+  AND EXISTS (SELECT FROM catalog_reservations r
+    WHERE r.user_id = o.user_id AND r.operation_id = o.operation_id AND r.state = 'HELD' AND r.expires_at <= now())
+  AND NOT EXISTS (SELECT FROM catalog_operation_parts p
+    WHERE p.user_id = o.user_id AND p.operation_id = o.operation_id AND ${PART_MAY_HAVE_SENT_SQL}))`;
+// Transferencia a la que le falta un recibo y cuya pestaña ya no está: solo ella podía darlo. Una subida viva, por larga que sea, renueva la
+// clave de su sesión cada pocos minutos y eso alarga su arriendo; sin arriendo vigente el navegador no puede enviar nada, y otra sesión no
+// continúa el envío. Cuentan los arriendos del que sube (el dueño o el colaborador) que ya existían en la última actividad de la operación, y
+// los que sustituyen a otro (cambio de bot a mitad). El plazo pasa de sobra lo que vive una clave (15 min) y la mayor espera entre intentos (1 h).
+// Un envío que la pestaña ya informó como incierto no se reanuda: no espera a que se cierre.
+const SILENT_FOR = "interval '2 hours'";
+const TICKETS = 'FROM catalog_transfer_capabilities c WHERE c.user_id = o.user_id AND c.operation_id = o.operation_id';
+const SILENT_SQL = `(EXISTS (SELECT FROM catalog_operation_parts p
+    WHERE p.user_id = o.user_id AND p.operation_id = o.operation_id AND p.dispatch_state IN ('PENDING', 'DISPATCHED'))
+  AND NOT EXISTS (SELECT FROM catalog_reservations r
+    WHERE r.user_id = o.user_id AND r.operation_id = o.operation_id AND r.state = 'HELD' AND r.expires_at > now())
+  AND active.at < now() - ${SILENT_FOR}
+  AND (EXISTS (SELECT ${TICKETS} AND c.outcome = 'UNCERTAIN') OR NOT EXISTS (SELECT FROM direct_session_leases s
+    WHERE s.expires_at > now() - ${SILENT_FOR} AND (s.created_at <= active.at + interval '1 minute' OR s.replaces IS NOT NULL)
+      AND (s.user_id = o.user_id OR s.user_id IN (SELECT w.actor_id FROM catalog_cowork_operations w
+        WHERE w.user_id = o.user_id AND w.operation_id = o.operation_id)))))`;
+const ABANDONED_SQL = `SELECT o.user_id, o.operation_id, o.updated_at, ${EXPIRED_UNSENT_SQL} AS unsent
+  FROM catalog_transfer_operations o
+  CROSS JOIN LATERAL (SELECT greatest(o.updated_at,
+    (SELECT max(p.dispatched_at) FROM catalog_operation_parts p WHERE p.user_id = o.user_id AND p.operation_id = o.operation_id),
+    (SELECT max(greatest(c.redeemed_at, c.resolved_at)) ${TICKETS})) AS at) active
+  WHERE o.status IN ('PREPARED', 'TRANSFERRING', 'VERIFYING') AND (${EXPIRED_UNSENT_SQL} OR ${SILENT_SQL})`;
+
+function createTransferCancel({ pool, libraryTx, closeDelegated, closeStranded, allowWorker }) {
   const { translateError: sqlError } = libraryTx;
 
   // ---------- POST /operations/:id/cancel ----------
@@ -50,7 +79,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
     if (['CANCELED', 'FAILED'].includes(o.status)) return opDto(client, uid, operationId, { changed: false });
     // Lo verificado ya no es dudoso: cancelar solo deja de instalarlo (la parte conserva su evidencia).
     const uncertain = (await sentParts(client, uid, operationId)).filter((p) => p.dispatch_state !== 'VERIFIED');
-    if (uncertain.length && !(o.status === 'RECONCILE' && o.last_error === CANCEL_AFTER_DISPATCH)) {
+    if (uncertain.length && !isCancelling(o)) {
       // Pudo haber envío: RECONCILE con objetos retenidos; la reserva sigue HELD hasta resolver (nada se borra).
       await client.query(
         "UPDATE catalog_transfer_operations SET status = 'RECONCILE', last_error = $3 WHERE user_id = $1 AND operation_id = $2",
@@ -66,10 +95,10 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
       return opDto(client, uid, operationId, { changed: true });
     }
     if (uncertain.length) return opDto(client, uid, operationId, { changed: false });
-    await endCanceled(client, uid, o);
+    await endWithoutInstalling(client, uid, o);
     return opDto(client, uid, operationId, { changed: true });
   }
-  // El proveedor no permite buscar si un envío incierto llegó, así que esperar más no lo aclara: lo que el usuario canceló termina CANCELED y
+  // Lo cancelado que ya se verificó, o cuyo envío es incierto y el proveedor no permite buscar (esperar más no lo aclara), termina CANCELED y
   // devuelve su plaza. Las partes conservan la identidad y el recibo del envío; no se reenvía ni se borra nada. → ¿la operación ya terminó?
   async function finishCancelled({ userId, era, epoch, operationId, lease } = {}) {
     return libraryTx.mutate(userId, { era, epoch }, async ({ client, uid }) => {
@@ -84,36 +113,33 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
       const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, operationId])).rows[0];
       if (!o) throw notFound('operation');
       if (['CANCELED', 'FAILED'].includes(o.status)) return true;
-      if (o.status !== 'RECONCILE' || o.last_error !== CANCEL_AFTER_DISPATCH) return false;
+      if (!isCancelling(o)) return false;
       await allowWorker(client, o, lease);
-      await endCanceled(client, uid, o);
+      await endWithoutInstalling(client, uid, o);
       return true;
     });
   }
 
-  // ---------- barrido del worker: importaciones abandonadas ----------
-  // Reserva vencida (nadie la renovó) y ninguna parte pudo llegar al proveedor → CANCELED con la plaza liberada (reserva EXPIRED). Lo que
-  // pudo enviarse no se toca: queda para la reconciliación. Cada operación en su propia transacción corta, con el lock de su
-  // biblioteca y re-comprobación; sin red. Con una restauración sin reconciliar no se barre nada (mismo cierre que el reclamo de jobs).
-  // Solo bibliotecas que libraryTx.mutate admite (POSTGRES, IDLE, sin cuarentena): una congelada no ocupa el lote en cada pasada.
-  async function expireAbandonedImports({ limit = 20 } = {}) {
+  // ---------- barrido del worker: transferencias abandonadas ----------
+  // Las que nadie va a continuar (ABANDONED_SQL) terminan por el camino de siempre: sin envío posible, CANCELED con la plaza de vuelta; con un
+  // envío que pudo llegar, como si se cancelaran (reconciliación y cierre, sin reenviar ni borrar). La de un colaborador se cierra FAILED.
+  // Cada operación en su propia transacción corta, con el lock de su biblioteca y re-comprobación; sin red. Con una restauración sin
+  // reconciliar no se barre nada (mismo cierre que el reclamo de jobs). Solo bibliotecas que libraryTx.mutate admite (POSTGRES, IDLE, sin
+  // cuarentena): una congelada no ocupa el lote en cada pasada.
+  async function expireAbandoned({ limit = 20 } = {}) {
     const n = Math.min(50, Math.max(1, Math.floor(Number(limit)) || 1));
     let rows;
     try {
       rows = (
         await pool.query(
-          `SELECT r.user_id, r.operation_id, l.authority_era::text AS era,
-            l.authority_epoch::text AS epoch FROM catalog_libraries l
-            JOIN catalog_reservations r ON r.user_id = l.user_id AND r.state = 'HELD' AND r.expires_at <= now()
-            JOIN catalog_transfer_operations o ON o.user_id = r.user_id AND o.operation_id = r.operation_id
-              AND o.status IN ('PREPARED', 'TRANSFERRING')
-            WHERE l.pending_count > 0 AND l.authority = 'POSTGRES' AND l.migration_state = 'IDLE'
+          `SELECT a.user_id, a.operation_id, l.authority_era::text AS era, l.authority_epoch::text AS epoch
+            FROM catalog_libraries l
+            CROSS JOIN LATERAL (${ABANDONED_SQL} AND o.user_id = l.user_id) a
+            WHERE l.authority = 'POSTGRES' AND l.migration_state = 'IDLE'
               AND NOT EXISTS (SELECT 1 FROM control_plane_flush_quarantine q
                 WHERE q.user_id = l.user_id AND q.resolved_at IS NULL)
-              AND NOT EXISTS (SELECT 1 FROM catalog_operation_parts p
-                WHERE p.user_id = o.user_id AND p.operation_id = o.operation_id AND ${PART_MAY_HAVE_SENT_SQL})
               AND NOT EXISTS (SELECT 1 FROM catalog_restore_runs x WHERE x.status <> 'RECONCILED')
-            ORDER BY r.expires_at LIMIT $1`,
+            ORDER BY a.updated_at LIMIT $1`,
           [n],
         )
       ).rows;
@@ -123,19 +149,14 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
     const out = { expired: 0, skipped: 0, failed: 0 };
     for (const row of rows) {
       try {
-        const done = await libraryTx.mutate(row.user_id, { era: row.era, epoch: row.epoch }, async ({ client, uid }) => {
+        const done = await libraryTx.mutate(row.user_id, { era: row.era, epoch: row.epoch }, async (tx) => {
+          const { client, uid } = tx;
           const o = (await client.query(`${OP_SQL} FOR UPDATE OF o`, [uid, row.operation_id])).rows[0];
-          if (!o || !['PREPARED', 'TRANSFERRING'].includes(o.status)) return false;
-          const held =
-            (
-              await client.query(
-                `SELECT 1 FROM catalog_reservations
-                  WHERE user_id = $1 AND operation_id = $2 AND state = 'HELD' AND expires_at <= now() FOR UPDATE`,
-                [uid, row.operation_id],
-              )
-            ).rows.length > 0;
-          if (!held || (await sentParts(client, uid, row.operation_id)).length) return false; // renovada o con un envío nuevo entre medias
-          await endCanceled(client, uid, o, { lastError: 'RESERVATION_EXPIRED', reservationState: 'EXPIRED' });
+          const still = (await client.query(`${ABANDONED_SQL} AND o.user_id = $1 AND o.operation_id = $2`, [uid, row.operation_id])).rows[0];
+          if (!o || !still) return false; // renovada, continuada o terminada entre medias
+          if (still.unsent) await endWithoutInstalling(client, uid, o, { lastError: 'RESERVATION_EXPIRED', reservationState: 'EXPIRED' });
+          else if (o.delegated) await closeDelegated(tx, row.operation_id);
+          else await cancel(tx, row.operation_id);
           return true;
         });
         out[done ? 'expired' : 'skipped']++;
@@ -146,7 +167,7 @@ function createTransferCancel({ pool, libraryTx, closeStranded, allowWorker }) {
     return out;
   }
 
-  return { cancelOperation, cancel, finishCancelled, expireAbandonedImports };
+  return { cancelOperation, cancel, finishCancelled, expireAbandoned };
 }
 
-module.exports = { createTransferCancel };
+module.exports = { endWithoutInstalling, createTransferCancel };

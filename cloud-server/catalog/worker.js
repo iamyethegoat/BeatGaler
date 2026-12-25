@@ -9,7 +9,7 @@
 //    una verificación con el proveedor o la base caídos), permanentes → BLOCKED inmediato;
 //  - cada heartbeatEveryMs deja su latido en worker_heartbeat;
 //  - shutdown deja checkpoint y lease (expiran solos); health: backlog, oldest_age, blocked, leased, running;
-//  - cada sweepEveryMs barre importaciones abandonadas (reserva vencida, ninguna parte pudo enviarse) → CANCELED; lo que pudo enviarse no se toca.
+//  - cada sweepEveryMs termina las transferencias que nadie va a continuar (pestaña cerrada): operations.expireAbandoned.
 // El transporte es una interfaz inyectada (transport-gateway.js); aquí nunca se envía nada: solo verify/search sobre identidades ya persistidas.
 
 const crypto = require('crypto');
@@ -125,10 +125,14 @@ function createCatalogWorker({
     await enqueueOnce({ userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason }, jobId });
     await operations.wakeJob({ jobId });
   }
+  // → ¿la operación estaba cancelada y ya terminó?
+  const finishCancelled = async (job) => operations.finishCancelled({ ...(await libraryHeaders(job.userId)), operationId: job.operationId,
+    lease: { jobId: job.jobId, owner, generation: job.lease.generation } });
   // La parte se verificó en un intento que no llegó a terminar. Si era la última, su commit pudo quedarse sin encolar: con la página cerrada
-  // nadie más lo pediría y la subida quedaría a medias.
+  // nadie más lo pediría y la subida quedaría a medias. Si estaba cancelada, falta cerrarla.
   async function alreadyVerified(job, part) {
     if (part.operation_status === 'READY') await commitNow(job, 'READY');
+    if (part.operation_status === 'RECONCILE') await finishCancelled(job);
     return { skipped: 'ALREADY_VERIFIED' };
   }
   // Un paso largo sigue en un job nuevo `${root}-cN` (acotado a 64); QUERY_SET_BUILD no lleva operación.
@@ -178,10 +182,11 @@ function createCatalogWorker({
         lease: { jobId: job.jobId, owner, generation: job.lease.generation },
       });
       if (r.ready) await commitNow(job, 'READY');
+      if (r.cancelled) await finishCancelled(job);
       return { verified: true, ready: r.ready };
     },
-    // Commit idempotente: 202 → pendiente (reintento con backoff), 200 → DONE; conflicto → BLOCKED visible. Una reserva vencida no lo
-    // impide (el commit vuelve a comprobar la cuota); nada se reenvía: solo se instala lo ya verificado.
+    // Commit idempotente: 202 → pendiente (reintento con backoff), 200 → DONE; rechazo definitivo → BLOCKED al primer intento. Una reserva
+    // vencida no lo impide (el commit vuelve a comprobar la cuota); nada se reenvía: solo se instala lo ya verificado.
     async TRANSFER_COMMIT(job) {
       const h = await libraryHeaders(job.userId);
       // La operación de un colaborador se instala con el actor y el permiso persistidos al crearla; operations vuelve a comprobar
@@ -201,19 +206,15 @@ function createCatalogWorker({
           ? await operations.cowork.commitOperation({ ...h, userId: guest.actor_id, grantId: guest.grant_id, operationId: job.operationId })
           : await operations.commitOperation({ ...h, operationId: job.operationId });
       } catch (error) {
-        if (
-          error &&
-          ['VERSION_CONFLICT', 'RESERVATION_INVALID', 'QUOTA_EXCEEDED', 'OPERATION_TRANSITION_INVALID', 'CATALOG_EPOCH_STALE'].includes(
-            error.code,
-          )
-        )
+        // `commit`: el rechazo terminó la operación (transfer-install.js). OPERATION_TRANSITION_INVALID: ya había terminado. Repetir no cambia nada.
+        if (error?.commit === true || ['VERSION_CONFLICT', 'OPERATION_TRANSITION_INVALID'].includes(error?.code))
           throw new WorkerJobError(error.code, error.message, { transient: false });
         throw error;
       }
       if (r.status === 202) throw new WorkerJobError('NOT_READY', 'verification pending', { transient: true, retryAfterMs: 5000 });
       return { committed: true, beatId: r.operation.beatId };
     },
-    // Reconciliación: buscar evidencia por identidad persistida; 0 → sigue RECONCILE (no se reenvía); 1 → adopta recibo y verifica; >1 → BLOCKED.
+    // Reconciliación: buscar evidencia por identidad persistida; 0 → sigue RECONCILE (no se reenvía); 1 → adopta recibo y verifica (lo cancelado se cierra sin instalarse); >1 → BLOCKED.
     async TRANSFER_RECONCILE(job) {
       if (!transport || typeof transport.searchByRandomId !== 'function')
         throw new WorkerJobError('TRANSPORT_UNAVAILABLE', 'no transport gateway configured', { transient: true, retryAfterMs: 30_000 });
@@ -225,9 +226,7 @@ function createCatalogWorker({
         found = await remote(job.userId, () => transport.searchByRandomId({ chatId: part.chat_id, senderId: part.sender_id, randomId: part.random_id,
           declaredSize: Number(part.declared_size), declaredSha256: part.declared_sha256, operationId: job.operationId, partKey }));
       } catch (error) {
-        const lease = { jobId: job.jobId, owner, generation: job.lease.generation };
-        if (error?.code !== 'SEARCH_UNSUPPORTED'
-          || !(await operations.finishCancelled({ ...(await libraryHeaders(job.userId)), operationId: job.operationId, lease }))) throw error;
+        if (error?.code !== 'SEARCH_UNSUPPORTED' || !(await finishCancelled(job))) throw error;
         return { cancelled: true };
       }
       const matches = Array.isArray(found) ? found : [];
@@ -287,6 +286,7 @@ function createCatalogWorker({
         lease: { jobId: job.jobId, owner, generation: job.lease.generation },
       });
       if (r.ready) await commitNow(job, 'RECONCILED');
+      if (r.cancelled) await finishCancelled(job);
       return { reconciled: true, ready: r.ready };
     },
     // Construcción de conjuntos: hasta stepsPerClaim lotes por claim; BUILDING restante → re-encolar; READY/STALE → DONE.
@@ -391,12 +391,12 @@ function createCatalogWorker({
     metrics.claimed += jobs.length;
     return Promise.all(jobs.map((j) => execute(j)));
   }
-  // Barrido periódico (sweepEveryMs): importaciones abandonadas sin nada enviado → CANCELED con la plaza liberada (operations.expireAbandonedImports).
+  // Barrido periódico (sweepEveryMs): lo abandonado termina y devuelve su plaza (operations.expireAbandoned).
   async function sweep() {
     lastSweepAt = now();
-    const r = await operations.expireAbandonedImports({ limit: o.sweepLimit });
+    const r = await operations.expireAbandoned({ limit: o.sweepLimit });
     metrics.abandonedExpired += r.expired;
-    if (r.expired || r.failed) log('[catalog-worker] abandoned imports', r);
+    if (r.expired || r.failed) log('[catalog-worker] abandoned transfers', r);
     return r;
   }
   // Latido: lo escribe el propio bucle, así que un bucle atascado también deja de latir (lo mira stuck-watch.js).

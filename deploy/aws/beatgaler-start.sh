@@ -129,8 +129,8 @@ export BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED=true
 export BEATGALER_CATALOG_DIRECT_PREWARM_BOTS=1
 # Eliminación física: SIN journal configurado ningún delete puede ejecutarse. No se habilita aquí.
 
-# Vuelta atrás: esta release ya no lee estas banderas, pero la anterior no arranca sin ellas, y el rollback manual solo cambia
-# el enlace `current`, no este script. Se borran cuando la release anterior tampoco las lea (el segundo despliegue).
+# Esta release ya no lee estas banderas; la anterior no arranca sin ellas. La vuelta atrás (rollback-release.sh) instala el arranque de la
+# release a la que vuelve, que trae las suyas: quedan solo por si alguien cambia el enlace `current` a mano. Se borran en el segundo despliegue.
 export BEATGALER_POSTGRES_ENABLED=true BEATGALER_CONTROL_PLANE_AUTHORITY=postgres
 export BEATGALER_CATALOG_NATIVE_ENABLED=true BEATGALER_CATALOG_PREFIX_PACKS_ENABLED=true
 [ "$ROLE" != worker ] || export BEATGALER_CATALOG_WORKER_ENABLED=true

@@ -13,6 +13,9 @@ const DOCUMENT_ID_RE = /^-?[0-9]{1,20}$/; // id de documento de Telegram (int64)
 const UNBOUND = 'UNBOUND';
 // `last_error` de una operación cancelada cuando algo pudo haberse enviado ya.
 const CANCEL_AFTER_DISPATCH = 'CANCEL_AFTER_DISPATCH';
+// Cancelada y aún sin cerrar: lo que llegue después (recibo, verificación) se anota en su parte, pero ya no se instala nunca.
+const CLOSED = Object.freeze(['COMMITTED', 'CANCELED', 'FAILED']);
+const isCancelling = (o) => o.last_error === CANCEL_AFTER_DISPATCH && !CLOSED.includes(o.status);
 
 // Únicos estados en los que ninguna parte puede haber llegado al proveedor (VERIFYING/READY/CONFLICT ya tienen recibo o verificación).
 const DISCARDABLE_STATUSES = Object.freeze(['PREPARED', 'TRANSFERRING', 'RECONCILE']);
@@ -144,6 +147,7 @@ module.exports = {
   DOCUMENT_ID_RE,
   UNBOUND,
   CANCEL_AFTER_DISPATCH,
+  isCancelling,
   DISCARDABLE_STATUSES,
   PART_MAY_HAVE_SENT_SQL,
   randomInt64String,

@@ -14,6 +14,7 @@ const {
   randomInt64String,
   OP_SQL,
   opDto,
+  isCancelling,
 } = require('./transfer-rows');
 
 function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWorker }) {
@@ -151,10 +152,11 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
         if (p.receipt_hash === hash) return opDto(client, uid, operationId, { replay: true, partKey });
         throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'a different receipt was already recorded for this part', { partKey });
       }
-      // Recibo tardío de una operación delegada ya cerrada (reconciliación): se registra para verificarlo, sin reabrirla.
-      const late = !!o.delegated && !!lease && o.status === 'FAILED';
-      if (!late && !['PREPARED', 'TRANSFERRING', 'VERIFYING', 'RECONCILE'].includes(o.status))
-        throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
+      // Recibo tardío de un envío cuya operación ya terminó sin instalarse: se registra y se verifica, para no perder el rastro del mensaje,
+      // sin reabrirla. Al navegador se le dice igual que ha terminado.
+      const late = ['CANCELED', 'FAILED'].includes(o.status) && p.dispatch_state === 'DISPATCHED';
+      const over = () => new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
+      if (!late && !['PREPARED', 'TRANSFERRING', 'VERIFYING', 'RECONCILE'].includes(o.status)) throw over();
       if (size !== Number(p.declared_size))
         throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'receipt size differs from the declared size', {
           declared: p.declared_size,
@@ -167,13 +169,14 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
           WHERE user_id = $1 AND operation_id = $2 AND part_key = $3`,
         [uid, operationId, partKey, canonical, hash, messageId, documentId],
       );
-      if (!late && o.status !== 'VERIFYING')
+      if (!late && !isCancelling(o) && o.status !== 'VERIFYING')
         await client.query(`UPDATE catalog_transfer_operations SET status = 'VERIFYING' WHERE user_id = $1 AND operation_id = $2`, [
           uid,
           operationId,
         ]);
       // El worker verifica con el proveedor fuera de SQL; el job nace en la misma transacción que el recibo.
       await enqueue({ jobId: partJobId('verify', operationId, partKey), kind: 'TRANSFER_VERIFY', operationId, payload: { partKey } });
+      if (late && !lease) throw Object.assign(over(), { commit: true });
       return opDto(client, uid, operationId, { replay: false, partKey });
     }
   }
@@ -254,14 +257,16 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
             [uid, operationId],
           )
         ).rows[0].n;
-        if (pending === 0 && ['VERIFYING', 'TRANSFERRING', 'PREPARED', 'RECONCILE'].includes(o.status))
+        const cancelled = isCancelling(o);
+        if (pending === 0 && !cancelled && ['VERIFYING', 'TRANSFERRING', 'PREPARED', 'RECONCILE'].includes(o.status))
           await client.query(`UPDATE catalog_transfer_operations SET status = 'READY' WHERE user_id = $1 AND operation_id = $2`, [
             uid,
             operationId,
           ]);
         await client.query('COMMIT');
-        // Una operación ya cerrada conserva lo verificado sin instalarlo: nadie programa su commit.
-        return { operationId, partKey, verified: true, replay: false, ready: pending === 0 && !['CANCELED', 'FAILED'].includes(o.status) };
+        // Una operación cerrada o cancelada conserva lo verificado sin instalarlo: nadie programa su commit.
+        const ready = pending === 0 && !cancelled && !['CANCELED', 'FAILED'].includes(o.status);
+        return { operationId, partKey, verified: true, replay: false, ready, cancelled };
       } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         throw error;

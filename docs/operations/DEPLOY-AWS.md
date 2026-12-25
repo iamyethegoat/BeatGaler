@@ -38,17 +38,18 @@ bash scripts/aws/deploy.sh
 
 `deploy.sh`: comprueba rama, árbol limpio y push → `npm run build:web` (se detiene si el build no lleva el cliente de Google del Publisher) + `source-sha.txt` → `git archive` del Cloud → S3 → URLs prefirmadas (1 h) → SSM ejecuta `deploy/aws/activate-release.sh` de ese SHA.
 
-`activate-release.sh`: verifica el SHA-256 de los artefactos; crea las releases (reutiliza `node_modules` si el lock es idéntico); respalda scripts y unidades en `/home/ec2-user/beatgaler-backups/activate-*`; cambia los symlinks atómicamente; arranca y exige `/readyz` con `sourceSha` = SHA y `source-sha.txt` = SHA. **Si algo falla NO hay rollback automático:** detiene Cloud y worker y pide restauración manual. Nunca borra releases antiguas.
+`activate-release.sh`: verifica el SHA-256 de los artefactos; crea las releases (reutiliza `node_modules` si el lock es idéntico); respalda scripts y unidades en `/home/ec2-user/beatgaler-backups/activate-*`; cambia los symlinks atómicamente; arranca y exige `/readyz` con `sourceSha` = SHA y `source-sha.txt` = SHA. **Si algo falla NO hay rollback automático:** detiene Cloud y worker y dice la orden para volver. Nunca borra releases antiguas.
 
-## Rollback manual
+## Volver a la release anterior
 
 ```bash
-ln -sfn /home/ec2-user/BeatGaler-releases/<sha12-anterior> /home/ec2-user/BeatGaler-releases/current.tmp && mv -T …/current.tmp …/current
-ln -sfn /var/www/beatgaler-web/releases/<sha12-anterior> /var/www/beatgaler-web/current.tmp && mv -T …/current.tmp …/current
-systemctl restart beatgaler-cloud beatgaler-catalog-worker
+bash scripts/aws/server.sh rollback                    # lista las releases del servidor
+bash scripts/aws/server.sh rollback <sha12-anterior>   # vuelve Cloud, worker y Web a esa release
 ```
 
-**Migraciones y vuelta atrás.** El Cloud aplica las migraciones nuevas al arrancar, cada una en su transacción. Un binario anterior se niega a arrancar (Cloud y worker) si la base tiene migraciones que no conoce (`CATALOG_SCHEMA_AHEAD`, `cloud-server/postgres-migrations.js`). Si una migración falla, las anteriores quedan aplicadas: corregir la causa y volver a arrancar el Cloud nuevo, o restaurar el respaldo previo en una base nueva y volver al binario anterior ([POSTGRES-RESTORE.md](POSTGRES-RESTORE.md)). Con migraciones que toquen tablas de cuentas, parar antes Cloud y worker: una sesión ajena abierta hace fallar la migración por `lock_timeout`. Tocar `schema_migrations` a mano es una operación sobre producción que necesita autorización.
+Vale con todo en marcha o parado por un despliegue fallido. No toca la base: ni la restaura ni borra filas de `schema_migrations`. `deploy/aws/rollback-release.sh` comprueba primero que puede volver y, si no, se niega sin cambiar nada; luego para los servicios, instala el arranque de esa release, cambia los dos enlaces y exige `/readyz` con su SHA, el worker activo y la Web con su SHA. **No cambies los enlaces a mano:** la release anterior no arrancaría si hay migraciones nuevas.
+
+**Migraciones y vuelta atrás.** El Cloud aplica las migraciones nuevas al arrancar, cada una en su transacción. Un binario anterior se niega a arrancar (Cloud y worker) si la base tiene migraciones que no conoce (`CATALOG_SCHEMA_AHEAD`, `cloud-server/postgres-migrations.js`). Por eso la vuelta atrás copia a la release anterior los `.sql` que le faltan y ya están aplicados, y solo si figuran en `cloud-server/migrations/rollback-safe.txt`: las que el código anterior aguanta sin conocerlas. Cada migración nueva se apunta ahí o no, al escribirla. Con una que no figure, la orden se niega: corregir la causa y volver a arrancar el Cloud nuevo, o restaurar el respaldo previo en una base nueva y volver al binario anterior ([POSTGRES-RESTORE.md](POSTGRES-RESTORE.md)). Si una migración falla, las anteriores quedan aplicadas y la que falló no se copia. Con migraciones que toquen tablas de cuentas, parar antes Cloud y worker: una sesión ajena abierta hace fallar la migración por `lock_timeout`. Tocar `schema_migrations` a mano es una operación sobre producción que necesita autorización.
 
 ## Proxy y límites por IP (A1)
 

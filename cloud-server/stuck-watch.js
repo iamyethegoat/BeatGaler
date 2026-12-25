@@ -1,7 +1,7 @@
 'use strict';
 // La vigilancia de lo atascado (stuck-work.js), cada 5 minutos en el Cloud. Un problema que empieza o termina se anota en
-// operations_problems y sale en un correo a la moderación (moderation-mail.js); mientras dura no se repite. También queda en el registro:
-// si lo que falla es el correo, es el único sitio donde se ve.
+// operations_problems y sale en un correo a la moderación (moderation-mail.js); mientras dura no se repite, salvo que se bloqueen otros
+// trabajos. También queda en el registro: si lo que falla es el correo, es el único sitio donde se ve.
 const { startPeriodicPass } = require('./periodic-pass');
 const { sharedTx } = require('./catalog/library-tx');
 const { recordError } = require('./error-log');
@@ -38,15 +38,21 @@ function problemsOf(work, { billingOff = false } = {}) {
 function createStuckWatch({ pool, billingOff = () => false, log = console.error }) {
   // → { opened, closed }: lo que cambió desde la pasada anterior.
   async function check() {
-    const now = problemsOf(await stuckWork(pool), { billingOff: billingOff() });
+    const work = await stuckWork(pool);
+    const now = problemsOf(work, { billingOff: billingOff() });
+    // Un bloqueo puede durar para siempre: opened_at guarda el más reciente que ya se avisó y solo uno posterior es noticia.
+    const lastBlocked = new Date(Math.max(0, ...work.jobs.map((job) => job.since.getTime())));
     const change = await sharedTx(pool, 'stuck-watch', async (client) => {
-      const before = (await client.query('SELECT problem FROM operations_problems ORDER BY problem FOR UPDATE')).rows.map((row) => row.problem);
-      const opened = now.filter((problem) => !before.includes(problem));
-      const closed = before.filter((problem) => !now.includes(problem));
+      const { rows } = await client.query('SELECT problem, opened_at AS "openedAt" FROM operations_problems ORDER BY problem FOR UPDATE');
+      const before = new Map(rows.map((row) => [row.problem, row.openedAt]));
+      const opened = now.filter((problem) => !before.has(problem) || (problem === 'JOBS_BLOCKED' && lastBlocked > before.get(problem)));
+      const closed = [...before.keys()].filter((problem) => !now.includes(problem));
       if (!opened.length && !closed.length) return { opened, closed };
-      await client.query('INSERT INTO operations_problems(problem) SELECT unnest($1::text[])', [opened]);
+      await client.query(`INSERT INTO operations_problems(problem, opened_at)
+        SELECT problem, CASE problem WHEN 'JOBS_BLOCKED' THEN $2::timestamptz ELSE now() END FROM unnest($1::text[]) AS problem
+        ON CONFLICT (problem) DO UPDATE SET opened_at = EXCLUDED.opened_at`, [opened, lastBlocked]);
       await client.query('DELETE FROM operations_problems WHERE problem = ANY($1::text[])', [closed]);
-      const lines = [...opened.map((problem) => `Needs attention: ${PROBLEMS[problem]}.`),
+      const lines = [...opened.map((problem) => `Needs attention: ${before.has(problem) ? 'more ' : ''}${PROBLEMS[problem]}.`),
         ...closed.map((problem) => `Solved: ${PROBLEMS[problem] ?? problem}.`)];
       await client.query("INSERT INTO moderation_mail_outbox(kind, to_moderators, detail) VALUES ('OPERATIONS_ALERT', true, $1)", [lines.join('\n')]);
       return { opened, closed };

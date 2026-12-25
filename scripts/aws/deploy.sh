@@ -44,7 +44,7 @@ CID=$(aws ssm send-command --region $REGION --instance-ids $INSTANCE --document-
 rm -f "$OUT/ssm.json"
 while :; do sleep 5; S=$(aws ssm get-command-invocation --region $REGION --command-id "$CID" --instance-id $INSTANCE --query Status --output text 2>/dev/null || echo Pending); case "$S" in Success|Failed|Cancelled|TimedOut) break;; esac; done
 aws ssm get-command-invocation --region $REGION --command-id "$CID" --instance-id $INSTANCE --query "[Status,StandardOutputContent,StandardErrorContent]" --output text | tail -40
-[ "$S" = Success ] || { echo "DEPLOY FAILED ($S) — activate-release.sh stopped the services; no automatic rollback (restore manually)" >&2; exit 9; }
+[ "$S" = Success ] || { echo "DEPLOY FAILED ($S) — activate-release.sh stopped the services; no automatic rollback: bash scripts/aws/server.sh rollback <sha12 anterior>" >&2; exit 9; }
 echo "== public checks"
 curl -fsS https://api.beatgaler.com/readyz; echo
 [ "$(curl -fsS https://beatgaler.com/.well-known/source-sha.txt | tr -d '[:space:]')" = "$SHA" ] && echo "WEB_SOURCE_SHA_OK $SHA"

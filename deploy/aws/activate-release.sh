@@ -3,8 +3,8 @@
 # Entradas (entorno): SHA (40 hex), CLOUD_URL, CLOUD_SHA256, WEB_URL, WEB_SHA256 (URLs S3 prefirmadas de solo lectura).
 # Garantías: nunca borra releases, estado ni configuración; respaldo previo de lo que reemplaza.
 # PostgreSQL es la única autoridad de cuentas. No se exigen ni se copian archivos JSON de cuentas
-# y NO hay vuelta atrás automática: la release previa escribía cuentas en JSON y es incompatible con 0047.
-# Si la salud falla, se detienen los servicios y se pide restauración manual (PostgreSQL + release previa).
+# y NO hay vuelta atrás automática: si la salud falla se detienen los servicios, y volver a la release previa es una orden aparte
+# (rollback-release.sh), que comprueba antes que su código funcione con las migraciones ya aplicadas.
 set -euo pipefail
 umask 022
 : "${SHA:?}" "${CLOUD_URL:?}" "${CLOUD_SHA256:?}" "${WEB_URL:?}" "${WEB_SHA256:?}"
@@ -71,10 +71,10 @@ if [ ! -f /etc/beatgaler-oauth.env ]; then
 fi
 
 rollback() {
-  # Sin vuelta atrás automática a un escritor incompatible: se para todo y se deja la evidencia para restaurar a mano.
-  log "STOP-APPROVAL: $1 — sin rollback automático (la release previa $PREV_CLOUD no es compatible con la autoridad PostgreSQL)."
+  # Sin vuelta atrás automática: se para todo y decide quien despliega.
+  log "STOP-APPROVAL: $1 — servicios parados, sin rollback automático."
   systemctl stop beatgaler-catalog-worker beatgaler-cloud || true
-  log "Restaurar: docs/operations/POSTGRES-RESTORE.md; respaldo de unidades en $BK"
+  log "Volver a la previa: bash scripts/aws/server.sh rollback $(basename "$PREV_CLOUD"); respaldo de unidades en $BK"
   exit 9
 }
 
