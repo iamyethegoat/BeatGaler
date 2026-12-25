@@ -7,7 +7,7 @@
 // (`services.sharedItems` null) this hook returns nothing and the Gallery is the one of before.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Beat } from "../../../types";
-import type { WebDrawerSave } from "../../../components/Drawer";
+import type { WebDrawerSave } from "../../../components/drawer/drawerSave";
 import type { FixedTag } from "../../design/GALLERY/TagNavigation";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import type { CatalogCopyTarget } from "./catalogCommandsApi";

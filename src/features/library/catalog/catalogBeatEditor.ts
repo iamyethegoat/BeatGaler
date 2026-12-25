@@ -1,5 +1,5 @@
 import type { Beat } from "../../../types";
-import type { WebDrawerSave } from "../../../components/Drawer";
+import type { WebDrawerSave } from "../../../components/drawer/drawerSave";
 import type { PlatformBeatEditFiles, PlatformCloudCommitProgress } from "../../../platform/contracts";
 import type { ArtworkDropSource } from "../../dragdrop/browserArtwork";
 import { fetchInternetArtworkDataUrl } from "../../artwork/internetArtwork";

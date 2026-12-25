@@ -1,7 +1,7 @@
 // Composición del AppShell PostgreSQL. La sesión del catálogo decide qué suena y useAudio reproduce la URL arrendada.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Beat } from "../../../types";
-import type { WebDrawerSave } from "../../../components/Drawer";
+import type { WebDrawerSave } from "../../../components/drawer/drawerSave";
 import { useGalleryAudio } from "./useGalleryAudio";
 import { useTagColors } from "../../../lib/tagColors";
 import { platform } from "../../../platform";

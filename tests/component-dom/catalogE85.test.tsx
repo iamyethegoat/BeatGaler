@@ -11,7 +11,8 @@ vi.mock("../../src/platform", () => ({
     importer: { slotFilesForBeat: () => ({ MASTER: { name: "Review Beat.mp3" } }), pickSlotFile: vi.fn(async () => null) },
   },
 }));
-import Drawer, { type WebDrawerSave } from "../../src/components/Drawer";
+import Drawer from "../../src/components/Drawer";
+import type { WebDrawerSave } from "../../src/components/drawer/drawerSave";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const beat = (over: Partial<Beat> = {}): Beat => ({ id: "review-1", name: "Review Beat", bpm: "", key: "", tags: [], rating: 0, image_base64: null, has_wav: false, has_stems: false, has_project: false, color: "#777777", color2: "#999999", ...over }) as Beat;

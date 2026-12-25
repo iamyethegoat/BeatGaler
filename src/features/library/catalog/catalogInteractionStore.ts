@@ -1,6 +1,6 @@
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import type { Beat } from "../../../types";
-import type { BulkChange } from "../../../components/Drawer";
+import type { BulkChange } from "../../../components/drawer/drawerSave";
 // T13 / V07-A — InteractionStore por cuenta (plan B §3; r4 §4 y §6; MATRIZ-V V07 §11–§12; RV4).
 // Selección GLOBAL server-side: el navegador guarda solo token (selectionId), selectionVersion (CAS), count y flags de los DTO residentes;
 // nunca un Set creciente de IDs. Select All = conjunto READY del query/revisión + defaultSelected=true; individual = default=false +
