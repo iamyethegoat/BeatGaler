@@ -330,8 +330,6 @@ test('facetas r4 §6: frecuencia desc, representante por primer manual_rank, nom
   const f = await q.listFacets({ userId: lib.userId, query: {} });
   assert.deepEqual(f.items, [{ key: 'trap', label: 'Trap', count: 3, representativeBeatId: 'red' }, { key: 'dark', label: 'Dark', count: 2, representativeBeatId: 'blue' }]);
   assert.deepEqual([f.totalFacets, f.startOrdinal, f.nextCursor], [2, 0, null]);
-  const act = await q.activeFacets({ userId: lib.userId, keys: ['dark', 'nope', 'trap'] });
-  assert.deepEqual([act.items.map((i) => i.key).sort(), act.missing], [['dark', 'trap'], ['nope']]);
   assert.deepEqual((await q.listFacets({ userId: lib.userId, query: { q: 'a' } })).items.map((i) => i.key), ['trap', 'dark']);
   assert.deepEqual((await q.listFacets({ userId: lib.userId, query: { q: 'ar' } })).items.map((i) => i.key), ['dark']);
   assert.deepEqual((await q.listFacets({ userId: lib.userId, query: { q: 'tr' } })).items.map((i) => i.key), ['trap']);

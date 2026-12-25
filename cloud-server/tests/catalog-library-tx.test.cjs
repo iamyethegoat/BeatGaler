@@ -77,7 +77,6 @@ test('cuarentena: toda intención falla cerrada antes del lock o del contexto, s
 
 test('servicios: los estados siguen legibles en cuarentena (D13.4) y Shuffle admite una biblioteca congelada (D13.3)', async () => {
   const statusReads = [
-    (db) => createCatalogPlayback(db).getRound({ userId: 'u', roundId: 'r' }),
     (db) => createCatalogPurge(db).getPurge({ userId: 'u', purgeId: 'p' }),
     (db) => createCatalogOperations({ ...db, resolveAccess: () => ({}) }).getOperation({ userId: 'u', operationId: 'o' }),
     (db) => createCatalogCommands(db).getOperation({ userId: 'u', operationId: 'o' }),

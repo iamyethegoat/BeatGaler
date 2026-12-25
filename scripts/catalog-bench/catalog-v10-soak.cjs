@@ -209,13 +209,11 @@ async function measureSelectAllAndFacets({ q, cmd, lib, setId, memberCount, labe
   const { ms: selMs, value: selection } = await timeMs(() => cmd.createSelection({ userId: lib.userId, era: lib.era, epoch: lib.epoch, setId, sort: 'rating', defaultSelected: true, consumerId }));
   const facetsMs = [];
   for (let i = 0; i < 5; i++) { const { ms } = await timeMs(() => q.listFacets({ userId: lib.userId, query: {} })); facetsMs.push(ms); }
-  const activeFacetsMs = [];
-  for (let i = 0; i < 5; i++) { const t0 = process.hrtime.bigint(); await q.activeFacets ? q.activeFacets({ userId: lib.userId, keys: ['tags'] }).catch(() => null) : null; activeFacetsMs.push(Number(process.hrtime.bigint() - t0) / 1e6); }
   await cmd.releaseSelection({ userId: lib.userId, era: lib.era, epoch: lib.epoch, selectionId: selection.selectionId }).catch(() => {});
   return {
     label, member_count: memberCount, select_all_ms: Math.round(selMs * 1000) / 1000,
     select_all_selected_count: selection.count ?? null,
-    facets_stats: statsOf(facetsMs), active_facets_stats: statsOf(activeFacetsMs),
+    facets_stats: statsOf(facetsMs),
   };
 }
 

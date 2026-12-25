@@ -152,12 +152,12 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
       return roundDto({ ...round, remaining: round.remaining }, { currentConsumed, created: true });
     });
     if (created.status !== 'BUILDING') return created;
-    // reconstrucción en lotes (transacciones cortas) hasta ACTIVE o hasta el límite de bucles (el cliente puede seguir con /rebuild)
+    // reconstrucción en lotes (transacciones cortas) hasta ACTIVE o hasta el límite de bucles 
     let r = created;
     for (let i = 0; i < REBUILD_MAX_LOOPS && r.status === 'BUILDING'; i++) r = await rebuildRound({ userId, era, epoch, roundId });
     return { ...r, created: true, currentConsumed: created.currentConsumed };
   }
-  // ---------- POST /playback/rounds/:id/rebuild (lote ≤240 de consumidos de la ronda anterior) ----------
+  // Reconstrucción de una ronda: un lote (≤240) de consumidos de la ronda anterior por llamada.
   async function rebuildRound({ userId, era, epoch, roundId, batch = REBUILD_BATCH } = {}) {
     if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
     const n = Math.min(REBUILD_BATCH, Math.max(1, batch));
@@ -222,14 +222,6 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
       return finish(client, uid, round, { roundId, beatId, consumed, member: true, remaining: Number(round.remaining), sequence: nextSequence, roundComplete: Number(round.remaining) === 0 }, 'CONSUME', idempotencyKey, nextSequence);
     });
   }
-  async function getRound({ userId, roundId } = {}) {
-    if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
-    return libraryTx.status(userId, async ({ client, uid }) => {
-      const r = (await client.query(ROUND_SQL, [uid, roundId])).rows[0]; if (!r) throw notFound('round');
-      const c = (await client.query('SELECT count(*)::int AS n FROM catalog_round_consumed WHERE user_id = $1 AND round_id = $2', [uid, roundId])).rows[0].n;
-      return roundDto(r, { consumedCount: c });
-    });
-  }
   async function releaseRound({ userId, era, epoch, roundId } = {}) {
     if (typeof roundId !== 'string' || !ID_RE.test(roundId)) throw inputInvalid('ROUND_ID');
     return libraryTx.round(userId, { era, epoch }, async ({ client, uid }) => {
@@ -275,7 +267,7 @@ function createCatalogPlayback({ pool = null, authority = null, randomBytes = cr
     });
   }
 
-  return Object.freeze({ startRound, rebuildRound, nextInRound, consumeInRound, getRound, releaseRound, neighbor, limits: Object.freeze({ REBUILD_BATCH, REBUILD_MAX_LOOPS, LEASE_MINUTES }) });
+  return Object.freeze({ startRound, rebuildRound, nextInRound, consumeInRound, releaseRound, neighbor, limits: Object.freeze({ REBUILD_BATCH, REBUILD_MAX_LOOPS, LEASE_MINUTES }) });
 }
 
 function buildCatalogPlayback(options = null) { return options && options.pool && options.authority ? createCatalogPlayback(options) : null; }

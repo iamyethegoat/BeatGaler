@@ -100,8 +100,8 @@ test('IMPORT completo por Direct B (MASTER, WAV, portada y PROJECT con el bot): 
     assert.equal(sent['PROJECT:0'].ticket.caption, 'catalog:v1 op=' + op.operationId + ' part=PROJECT:0');
     await drain(m, lib, ['TRANSFER_VERIFY']);
     assert.equal((await m.ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
-    const attempts = await m.direct.listAttempts({ userId: lib.userId, operationId: op.operationId });
-    assert.equal(attempts.attempts.length, 4); assert.ok(attempts.attempts.every((x) => x.status === 'CONSUMED' && x.outcome === 'SENT'), JSON.stringify(attempts.attempts.map((x) => [x.status, x.outcome])));
+    const attempts = (await pool.query('SELECT status, outcome FROM catalog_transfer_capabilities WHERE user_id = $1 AND operation_id = $2', [lib.userId, op.operationId])).rows;
+    assert.deepEqual(attempts, Array(4).fill({ status: 'CONSUMED', outcome: 'SENT' }));
     // remitente persistido de TODAS las partes = el bot (ninguna identidad MASTER)
     const senders = (await pool.query('SELECT DISTINCT sender_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2', [lib.userId, op.operationId])).rows.map((r) => r.sender_id);
     assert.deepEqual(senders, ['Bot20']);

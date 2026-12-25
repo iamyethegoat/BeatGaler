@@ -46,7 +46,7 @@ test('montaje completo: con operations+direct+playback+media+purge inyectados, l
     getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }),
     authority: {}, queries: {}, commands: anyAsync(),
     operations: { async createOperation(a) { calls.push('transfer'); return { operationId: 'top-1', created: true }; }, async getOperation() { return { operationId: 'top-1' }; } },
-    direct: { async issueSendTicket() { calls.push('ticket'); return { randomId: '-1' }; }, async listAttempts() { return { attempts: [] }; } },
+    direct: { async issueSendTicket() { calls.push('ticket'); return { randomId: '-1' }; } },
     playback: { async startRound() { calls.push('round'); return { roundId: 'rnd-1' }; }, async nextInRound() { return {}; }, async consumeInRound() { return {}; }, async rebuildRound() { return {}; }, async releaseRound() { return {}; }, async getRound() { return {}; }, async neighbor() { return {}; } },
     media: { async issueAccess() { calls.push('access'); return { parts: [] }; } },
     purge: { async requestPurge() { calls.push('purge'); return { operationId: 'op-purge-1', created: true, status: 'ENUMERATING' }; }, async getPurge() { return {}; }, async cancelPurge() { return {}; }, async releaseRestoreHold() { return { restoreHold: false }; } },
@@ -60,7 +60,6 @@ test('montaje completo: con operations+direct+playback+media+purge inyectados, l
     assert.equal((await raw(port, 'POST', '/catalog/v1/playback/rounds', { headers: W, body: { setId: 's' } })).status, 201);
     assert.equal((await raw(port, 'POST', '/catalog/v1/files/f-1/access', { headers: W })).status, 201);
     assert.equal((await raw(port, 'POST', '/catalog/v1/operations', { headers: W, body: { kind: 'PURGE' } })).status, 202);
-    assert.equal((await raw(port, 'POST', '/catalog/v1/library/restore-hold/release', { headers: W })).status, 200);
     assert.deepEqual(calls, ['transfer', 'ticket', 'round', 'access', 'purge']);
   } finally { server.close(); }
   const off = createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }), authority: null, queries: null, authenticate: () => ({ id: 'u1' }) });

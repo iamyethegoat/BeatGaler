@@ -14,11 +14,9 @@ function fakeOperations(calls) {
   return {
     async createOperation(a) { calls.push(['t-create', a]); if (a.intent.kind === 'PURGE') throw new CatalogQueryError('NOT_IMPLEMENTED', 501, 'T15', {}); return op; },
     async getOperation(a) { calls.push(['t-get', a]); return { ...op, status: 'VERIFYING' }; },
-    async putReceipt(a) { calls.push(['t-receipt', a]); if (a.receipt.messageId === 2) throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'x', {}); return { ...op, status: 'VERIFYING' }; },
     async commitOperation(a) { calls.push(['t-commit', a]); return a.operationId === 'top-ready' ? { status: 200, operation: { ...op, status: 'COMMITTED' } } : { status: 202, operation: { ...op, pending: ['m0'] } }; },
     async cancelOperation(a) { calls.push(['t-cancel', a]); return { ...op, status: 'RECONCILE' }; },
     async renewReservation(a) { calls.push(['t-renew', a]); return { ...op, renewed: true }; },
-    async markDispatched(a) { calls.push(['t-dispatch', a]); return { operationId: a.operationId, partKey: a.partKey, randomId: '-42' }; },
   };
 }
 
@@ -36,8 +34,6 @@ function fakeCommands(calls) {
     async createOperation(a) { calls.push(['op-create', a]); return { operationId: 'op-9', kind: a.kind, status: 'QUEUED', created: true }; },
     async getOperation(a) { calls.push(['op-get', a]); return { operationId: a.operationId, status: 'RUNNING' }; },
     async cancelOperation(a) { calls.push(['op-cancel', a]); return { operationId: a.operationId, status: 'CANCELLING' }; },
-    async resumeOperation(a) { calls.push(['op-resume', a]); return { operationId: a.operationId, status: 'RUNNING' }; },
-    async listChanges(a) { calls.push(['changes', a]); return { events: [], next: a.query.after }; },
   };
 }
 
@@ -62,7 +58,6 @@ function fakeQueries(calls) {
     async listBeatFiles({ userId, beatId, query }) { calls.push(['files', userId, beatId, query]); return { items: [], nextAfter: null }; },
     async resolveLegacyNavigation({ userId, query }) { calls.push(['legacy', userId, query]); return { items: [], resolution: 'empty' }; },
     async listFacets({ userId, query }) { calls.push(['facets', userId, query]); return { items: [] }; },
-    async activeFacets({ userId, keys }, scope) { calls.push(['active', userId, keys, scope]); return { items: [], missing: keys }; },
     async createQuerySet({ userId, query, consumer }) { calls.push(['qs-create', userId, query, consumer]); return { setId: 'qs-1', status: 'BUILDING', created: true }; },
     async getQuerySet({ userId, setId }) { calls.push(['qs-get', userId, setId]); return { setId, status: 'BUILDING' }; },
     async cancelQuerySet({ userId, setId }) { calls.push(['qs-cancel', userId, setId]); return { setId, status: 'CANCELLED' }; },
@@ -114,8 +109,6 @@ test('autenticación server-side, contexto, provision 201/200 y mapeo estable de
     assert.equal((await s.call('GET', '/catalog/v1/beats/b1/files?limit=5')).status, 200);
     assert.equal((await s.call('GET', '/catalog/v1/navigation/legacy?offset=240')).status, 200);
     assert.equal((await s.call('GET', '/catalog/v1/facets?scope=ACTIVE')).status, 200);
-    const act = await s.call('GET', '/catalog/v1/facets/active?key=trap&key=dark&scope=TRASH');
-    assert.equal(act.status, 200); assert.deepEqual(calls.find((c) => c[0] === 'active').slice(2), [['trap', 'dark'], 'TRASH']);
     const qs = await s.call('POST', '/catalog/v1/query-sets', { body: { query: { q: 'x' }, consumer: { id: 'c1', kind: 'SHUFFLE' } } });
     assert.deepEqual([qs.status, qs.body.setId], [201, 'qs-1']);
     assert.equal((await s.call('GET', '/catalog/v1/query-sets/qs-1')).status, 200);
@@ -162,13 +155,11 @@ test('T07: rutas de escritura exigen Idempotency-Key + X-Catalog-Era + X-Catalog
     assert.equal((await callH('POST', '/catalog/v1/operations', W, { kind: 'BULK_TRASH', selectionId: 'sel-1', selectionVersion: '1' })).status, 201);
     assert.equal((await callH('GET', '/catalog/v1/operations/op-9?detailsAfter=1:b', {})).status, 200);
     assert.equal((await callH('POST', '/catalog/v1/operations/op-9/cancel', E)).body.status, 'CANCELLING');
-    assert.equal((await callH('POST', '/catalog/v1/operations/op-9/resume', E, { revision: '4' })).body.status, 'RUNNING');
-    assert.equal((await callH('GET', '/catalog/v1/changes?after=0', {})).status, 200);
     assert.ok(calls.filter((c) => c[1] && c[1].userId).every((c) => c[1].userId === 'ua'), 'tenant siempre del token');
   } finally { await s.close(); }
 });
 
-test('T09: operaciones de transferencia por prefijo top-, recibo PUT, commit 202/200, reserva renew, dispatch; PURGE → 501; cabeceras obligatorias', async () => {
+test('T09: operaciones de transferencia por prefijo top-, commit 202/200, reserva renew; PURGE → 501; cabeceras obligatorias', async () => {
   const calls = [];
   const s = await serve(createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }), authority: fakeAuthority(calls), queries: fakeQueries(calls), commands: fakeCommands(calls), operations: fakeOperations(calls), authenticate }));
   const W = { 'idempotency-key': 'k-9', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
@@ -187,15 +178,11 @@ test('T09: operaciones de transferencia por prefijo top-, recibo PUT, commit 202
     assert.deepEqual((await callH('POST', '/catalog/v1/operations', W, { kind: 'NOPE' })).body.code, 'INPUT_INVALID');
     assert.equal((await callH('GET', '/catalog/v1/operations/top-1', {})).body.status, 'VERIFYING');
     assert.equal((await callH('GET', '/catalog/v1/operations/op-9', {})).body.status, 'RUNNING', 'op- sigue en comandos bulk');
-    const rc = await callH('PUT', '/catalog/v1/operations/top-1/parts/m0/receipt', E, { messageId: 1, size: 10 });
-    assert.equal(rc.status, 200);
-    assert.deepEqual([(await callH('PUT', '/catalog/v1/operations/top-1/parts/m0/receipt', E, { messageId: 2, size: 10 })).status, (await callH('PUT', '/catalog/v1/operations/top-1/parts/m0/receipt', {}, { messageId: 1, size: 10 })).status], [409, 428]);
     assert.equal((await callH('POST', '/catalog/v1/operations/top-1/commit', E)).status, 202);
     assert.equal((await callH('POST', '/catalog/v1/operations/top-ready/commit', E)).status, 200);
     assert.equal((await callH('POST', '/catalog/v1/operations/top-1/cancel', E)).body.status, 'RECONCILE');
     assert.equal((await callH('POST', '/catalog/v1/operations/op-9/cancel', E)).body.status, 'CANCELLING', 'cancel bulk intacto');
     assert.equal((await callH('POST', '/catalog/v1/operations/top-1/reservation/renew', E)).body.renewed, true);
-    assert.equal((await callH('POST', '/catalog/v1/operations/top-1/parts/m0/dispatch', E)).body.randomId, '-42');
     assert.ok(calls.filter((c) => c[1] && c[1].userId).every((c) => c[1].userId === 'ua'));
   } finally { await s.close(); }
 });
@@ -214,7 +201,7 @@ test('sin autoridad montada toda la API responde 503 CATALOG_UNAVAILABLE; el mó
   assert.throws(() => createCatalogRouter({ authenticate: () => null }), /getActor/);
 });
 
-test('E5 (PD): sin actor de la sesión, o con otro usuario, toda ruta del catálogo responde 401 sin llamar a servicios; /dispatch incluida', async () => {
+test('E5 (PD): sin actor de la sesión, o con otro usuario, toda ruta del catálogo responde 401 sin llamar a servicios', async () => {
   for (const getActor of [() => null, () => ({ userId: 'otro', sessionHash: 'a'.repeat(64) }),
     (_req, user) => ({ userId: String(user.id), sessionHash: 'nope' })]) {
     const calls = [];
@@ -222,7 +209,7 @@ test('E5 (PD): sin actor de la sesión, o con otro usuario, toda ruta del catál
       commands: fakeCommands(calls), operations: fakeOperations(calls), authenticate }));
     try {
       for (const [method, p] of [['GET', '/catalog/v1/context'], ['GET', '/catalog/v1/beats'], ['POST', '/catalog/v1/library/provision'],
-        ['POST', '/catalog/v1/operations/top-1/parts/m0/dispatch']]) {
+        ['POST', '/catalog/v1/operations/top-1/commit']]) {
         const res = await fetch(`http://127.0.0.1:${s.port}${p}`, { method, headers: { authorization: 'Bearer tok-a',
           'content-type': 'application/json', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' } });
         assert.equal(res.status, 401, `${method} ${p}`);
@@ -339,7 +326,6 @@ test('Ola 2: la sesión Direct es un arriendo de la sesión web (reservar, renov
     async startSession(a) { calls.push(['session', a]); return { session_id: a.sessionId || 'ds-new', transport_id: 'Bot20', lease_state: a.tempAuthMetadata ? 'ACTIVE' : 'RESERVED', drawers: [{ chatId: '-1009000000001', writable: true }] }; },
     async stopSession(a) { calls.push(['stop', a]); return { released: true }; },
     async issueSendTicket(a) { calls.push(['ticket', a]); return { operationId: a.operationId, partKey: a.partKey, botId: 'Bot20', sessionId: a.sessionId, plainSize: 1484, size: 1500 }; },
-    async listAttempts(a) { calls.push(['attempts', a]); return { attempts: [] }; },
   };
   const prefixPacks = {
     async manifest(a) { calls.push(['manifest', a]); return { main: null, entries: [] }; },
@@ -395,9 +381,8 @@ test('Ola 2: la sesión Direct es un arriendo de la sesión web (reservar, renov
   } finally { await s.close(); }
 });
 
-test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encendidas: acceso compartido sin caché, órdenes del dueño con Idempotency-Key, era/época e If-Match', async () => {
-  const doorRoutes = [['/catalog/v1/shared/uo/beats/b1/files/MASTER/access'], ['/catalog/v1/doors'], ['/catalog/v1/doors/door-1/members'],
-    ['/catalog/v1/doors/door-1/members/ub/revoke'], ['/catalog/v1/doors/door-1/revoke']];
+test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encendidas: acceso compartido sin caché', async () => {
+  const doorRoutes = [['/catalog/v1/shared/uo/beats/b1/files/MASTER/access'], ['/catalog/v1/inbox/send']];
   const W = { 'idempotency-key': 'k-d', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
   const offCalls = [];
   const off = await serve(ola2Router(offCalls, { doors: null }));
@@ -412,12 +397,6 @@ test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encen
   const calls = [];
   const doors = {
     sharedMedia: { async issueSharedAccess(a) { calls.push(['shared', a]); return { fileId: 'f1', cacheKey: 'uo:k:1' }; } },
-    doorStore: {
-      async createDoor(a) { calls.push(['create', a]); return { door: { doorId: 'door-1', version: '1' }, beatCount: 1 }; },
-      async addMember(a) { calls.push(['add', a]); return { door: { doorId: a.doorId, version: '2' } }; },
-      async revokeMember(a) { calls.push(['revoke-member', a]); return { door: { doorId: a.doorId, version: '3' } }; },
-      async revokeDoor(a) { calls.push(['revoke', a]); return { door: { doorId: a.doorId, version: '4' } }; },
-    },
   };
   const s = await serve(ola2Router(calls, { doors }));
   const call = callOn(s);
@@ -425,21 +404,19 @@ test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encen
     const shared = await call('POST', '/catalog/v1/shared/uo/beats/b1/files/MASTER/access', {}, { doorToken: 't'.repeat(20) });
     assert.deepEqual([shared.status, shared.headers.get('cache-control')], [201, 'no-store']);
     assert.deepEqual(calls.at(-1), ['shared', { viewerId: 'ua', ownerId: 'uo', beatId: 'b1', slotKey: 'MASTER', doorToken: 't'.repeat(20) }], 'el visitante es el de la sesión');
+  } finally { await s.close(); }
+});
 
-    assert.equal((await call('POST', '/catalog/v1/doors', {}, { kind: 'ITEMS' })).status, 428);
-    const created = await call('POST', '/catalog/v1/doors', W, { kind: 'ITEMS', mode: 'RESTRICTED', beatIds: ['b1'], userId: 'ub', tokenHash: 'c'.repeat(64) });
-    assert.equal(created.status, 201);
-    assert.deepEqual(calls.at(-1), ['create', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', kind: 'ITEMS', mode: 'RESTRICTED', beatIds: ['b1'], startsAt: null, expiresAt: null }]);
-
-    assert.equal((await call('POST', '/catalog/v1/doors/door-1/members', { 'if-match': '"1"' }, { memberUserId: 'ub' })).status, 428, 'sin era/época');
-    await call('POST', '/catalog/v1/doors/door-1/members', W, { memberUserId: 'ub' });
-    assert.equal(calls.at(-1)[1].expectedVersion, undefined, 'sin If-Match no hay versión: el almacén responde 428');
-    await call('POST', '/catalog/v1/doors/door-1/members', { ...W, 'if-match': '"1"' }, { memberUserId: 'ub', expectedVersion: '9' });
-    assert.deepEqual(calls.at(-1), ['add', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', doorId: 'door-1', memberUserId: 'ub', expectedVersion: '1' }], 'la versión sale de If-Match, no del cuerpo');
-    await call('POST', '/catalog/v1/doors/door-1/members/ub/revoke', { ...W, 'if-match': 'W/"2"' });
-    assert.deepEqual(calls.at(-1), ['revoke-member', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', doorId: 'door-1', memberUserId: 'ub', expectedVersion: '2' }]);
-    await call('POST', '/catalog/v1/doors/door-1/revoke', { ...W, 'if-match': '3' });
-    assert.deepEqual(calls.at(-1), ['revoke', { userId: 'ua', idempotencyKey: 'k-d', era: 'era-1', epoch: '1', doorId: 'door-1', expectedVersion: '3' }]);
+test('las rutas que ningún cliente llamaba ya no existen: 501 NOT_IMPLEMENTED', async () => {
+  const s = await serve(ola2Router([], {}));
+  try {
+    for (const [method, p] of [['GET', '/facets/active?key=trap'], ['GET', '/changes?after=0'], ['GET', '/operations/top-1/attempts'],
+      ['POST', '/operations/op-9/resume'], ['PUT', '/operations/top-1/parts/m0/receipt'], ['POST', '/operations/top-1/parts/m0/dispatch'],
+      ['GET', '/playback/rounds/rnd-1'], ['POST', '/playback/rounds/rnd-1/rebuild'], ['POST', '/library/restore-hold/release'],
+      ['POST', '/doors'], ['POST', '/doors/door-1/members'], ['POST', '/doors/door-1/members/ub/revoke'], ['POST', '/doors/door-1/revoke']]) {
+      const r = await callOn(s)(method, `/catalog/v1${p}`, {});
+      assert.deepEqual([r.status, r.body.code], [501, 'NOT_IMPLEMENTED'], `${method} ${p}`);
+    }
   } finally { await s.close(); }
 });
 

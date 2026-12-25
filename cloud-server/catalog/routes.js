@@ -7,15 +7,13 @@
 //  - GET  /catalog/v1/beats/:id                    detalle (ETag débil por versión) → 200 | 404
 //  - GET  /catalog/v1/beats/:id/files              versiones/partes visibles (≤100) → 200 | 404
 //  - GET  /catalog/v1/navigation/legacy            resolver bgPage acotado (C12 §5.2) → 200 | 400 LEGACY_OFFSET_INVALID | 409 LEGACY_OFFSET_UNRESOLVABLE
-//  - GET  /catalog/v1/facets, GET /catalog/v1/facets/active?key=…  facetas globales (C12-r4 §6)
+//  - GET  /catalog/v1/facets                       facetas globales (C12-r4 §6)
 //  - POST /catalog/v1/query-sets, GET /:id, POST /:id/cancel, POST /:id/release   conjuntos (C12-r4 §3); los pasos los programa T10
 //  - E77: ninguna ruta recibe ni sirve bytes de archivos. Los archivos (MASTER, WAV, portada, PROJECT, MAIN) viajan navegador ↔ Telegram por
-//    Direct B: send-ticket → envío del navegador → direct-receipt; GET /operations/:id/attempts muestra los intentos. Todos los cuerpos son JSON.
+//    Direct B: send-ticket → envío del navegador → direct-receipt. Todos los cuerpos son JSON.
 //  - GET/PUT /catalog/v1/publisher/presets         presets de metadatos del Publisher (P-4b): documento por biblioteca con versión → 200 | 400 | 409 | 428
 //  - GET/POST /catalog/v1/publisher/permits         permisos de publicación (P-6/P-7): qué se publicó, uso y límites; conceder un lote → 200 | 400 | 409 | 428
-//  - Puertas (Ola 2, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND): POST /shared/:ownerId/beats/:beatId/files/:slotKey/access {doorToken?},
-//    POST /doors, POST /doors/:doorId/members, POST /doors/:doorId/members/:memberUserId/revoke, POST /doors/:doorId/revoke. Las órdenes del
-//    dueño llevan Idempotency-Key y era/época; las que cambian una puerta existente, su versión en If-Match (sin ella → 428).
+//  - Puertas (Ola 2, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND): POST /shared/:ownerId/beats/:beatId/files/:slotKey/access {doorToken?}.
 //  - Quick Packs y enlaces (Ola 3, misma bandera): GET /shares, POST /packs, GET|PATCH /packs/:packId, POST /packs/:packId/beats,
 //    POST /packs/:packId/beats/remove, POST /packs/:packId/delete, POST /beats/:beatId/link, PATCH /links/:linkId. /context anuncia
 //    capabilities.sharing solo si además existe la API pública /share/v1 (share-routes.js, montada aparte y sin sesión).
@@ -101,7 +99,7 @@ const COWORK_REPLACE_FIELDS = Object.freeze(['kind', 'parts', 'keys', 'metadata'
 
 function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, social = null, copies = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, publicSide = null, history = null, cowork = null, looks = null, store = null, authenticate, getActor, log = () => {} } = {}) {
   if (typeof authenticate !== 'function') throw new Error('createCatalogRouter requires authenticate(req, res) → user | null');
-  // E5 (PD): every catalog route, /dispatch included, needs the actor of the live session ({ userId, sessionHash }).
+  // E5 (PD): every catalog route needs the actor of the live session ({ userId, sessionHash }).
   if (typeof getActor !== 'function') throw new Error('createCatalogRouter requires getActor(req, user) → actor | null');
   const router = express.Router();
   router.use(CATALOG_PREFIX, (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
@@ -146,11 +144,6 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   router.get(`${CATALOG_PREFIX}/beats`, handle(async (req, _res, userId) => ({ body: await queries.listBeats({ userId, query: req.query }) })));
   router.get(`${CATALOG_PREFIX}/navigation/legacy`, handle(async (req, _res, userId) => ({ body: await queries.resolveLegacyNavigation({ userId, query: req.query }) })));
   router.get(`${CATALOG_PREFIX}/facets`, handle(async (req, _res, userId) => ({ body: await queries.listFacets({ userId, query: req.query }) })));
-  router.get(`${CATALOG_PREFIX}/facets/active`, handle(async (req, _res, userId) => {
-    const keys = req.query.key === undefined ? [] : Array.isArray(req.query.key) ? req.query.key : [req.query.key];
-    const scope = typeof req.query.scope === 'string' ? req.query.scope : 'ACTIVE';
-    return { body: await queries.activeFacets({ userId, keys }, scope) };
-  }));
   router.get(`${CATALOG_PREFIX}/beats/:id`, handle(async (req, res, userId) => {
     const beat = await queries.getBeat({ userId, beatId: req.params.id });
     res.setHeader('ETag', beat.etag);
@@ -221,23 +214,18 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
       return { body: await commands.cancelOperation({ userId, ...eraHeaders(req), operationId: req.params.id }) };
     }));
     if (operations) {
-      // T09 — transferencias C7: recibo candidato, commit idempotente (202/200/409), renovar la reserva, despacho (gateway).
-      router.put(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/receipt`, handle(async (req, _res, userId) => ({ body: await operations.putReceipt({ userId, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey, receipt: body(req) }) })));
+      // Transferencias (C7): commit idempotente (202/200/409) y renovar la reserva.
       router.post(`${CATALOG_PREFIX}/operations/:id/commit`, handle(async (req, _res, userId) => { const r = await operations.commitOperation({ userId, ...eraHeaders(req), operationId: req.params.id }); return { status: r.status, body: r.operation }; }));
       router.post(`${CATALOG_PREFIX}/operations/:id/reservation/renew`, handle(async (req, _res, userId) => ({ body: await operations.renewReservation({ userId, ...eraHeaders(req), operationId: req.params.id }) })));
-      router.post(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/dispatch`, handle(async (req, _res, userId) => ({ body: await operations.markDispatched({ userId, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey }) })));
     }
     if (operations && direct) {
       // Direct B (E70) — plano de datos navegador↔Telegram. La sesión no entrega credenciales permanentes; el ticket fija random_id y despacho ANTES
       // del efecto; el recibo del navegador es un candidato que verifica el worker (PROVIDER). E77: único transporte de archivos (PROJECT incluido); el Cloud no recibe bytes.
-      router.get(`${CATALOG_PREFIX}/operations/:id/attempts`, handle(async (req, _res, userId) => ({ body: await direct.listAttempts({ userId, operationId: req.params.id }) })));
       // El ticket ata el envío al bot del arriendo de esta sesión web (C7.8): sessionId en el cuerpo, la sesión web la pone el servidor.
       router.post(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/send-ticket`, handle(async (req, _res, userId, actor) => ({ status: 201, body: await direct.issueSendTicket({ userId, webSessionHash: actor.sessionHash, sessionId: body(req).sessionId ?? null, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey }) })));
       router.post(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/send-report`, handle(async (req, _res, userId) => { const b = body(req); return { body: await direct.reportSend({ userId, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey, attempt: b.attempt, outcome: b.outcome, code: b.code ?? null, retryAfterMs: b.retryAfterMs ?? null }) }; }));
       router.put(`${CATALOG_PREFIX}/operations/:id/parts/:partKey/direct-receipt`, handle(async (req, _res, userId) => { const b = body(req); return { body: await direct.submitReceipt({ userId, ...eraHeaders(req), operationId: req.params.id, partKey: req.params.partKey, attempt: b.attempt, receipt: b.receipt }) }; }));
     }
-    router.post(`${CATALOG_PREFIX}/operations/:id/resume`, handle(async (req, _res, userId) => ({ body: await commands.resumeOperation({ userId, ...eraHeaders(req), operationId: req.params.id, revision: body(req).revision }) })));
-    router.get(`${CATALOG_PREFIX}/changes`, handle(async (req, _res, userId) => ({ body: await commands.listChanges({ userId, query: req.query }) })));
   }
   if (prefixPacks) {
     // E75 — MAIN de prefijos: SOLO metadatos y autorización (el navegador construye y sube el documento por Direct B; el Cloud no ve sus bytes).
@@ -273,16 +261,10 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
   if (playback) {
     // T14 — rondas Shuffle persistidas (r4 §5) y vecinos de orden (I2). El cliente nunca recibe la permutación ni los IDs del conjunto.
     router.post(`${CATALOG_PREFIX}/playback/rounds`, handle(async (req, _res, userId) => { const b = body(req); return { status: 201, body: await playback.startRound({ userId, ...eraHeaders(req), setId: b.setId, currentBeatId: b.currentBeatId ?? null, consumerId: b.consumerId, fromRoundId: b.fromRoundId ?? null }) }; }));
-    router.get(`${CATALOG_PREFIX}/playback/rounds/:id`, handle(async (req, _res, userId) => ({ body: await playback.getRound({ userId, roundId: req.params.id }) })));
     router.post(`${CATALOG_PREFIX}/playback/rounds/:id/next`, handle(async (req, _res, userId) => { const b = body(req); return { body: await playback.nextInRound({ userId, ...eraHeaders(req), roundId: req.params.id, sequence: b.sequence, idempotencyKey: b.idempotencyKey ?? req.get('idempotency-key') }) }; }));
     router.post(`${CATALOG_PREFIX}/playback/rounds/:id/consume`, handle(async (req, _res, userId) => { const b = body(req); return { body: await playback.consumeInRound({ userId, ...eraHeaders(req), roundId: req.params.id, beatId: b.beatId, sequence: b.sequence, idempotencyKey: b.idempotencyKey ?? req.get('idempotency-key') }) }; }));
-    router.post(`${CATALOG_PREFIX}/playback/rounds/:id/rebuild`, handle(async (req, _res, userId) => ({ body: await playback.rebuildRound({ userId, ...eraHeaders(req), roundId: req.params.id }) })));
     router.post(`${CATALOG_PREFIX}/playback/rounds/:id/release`, handle(async (req, _res, userId) => ({ body: await playback.releaseRound({ userId, ...eraHeaders(req), roundId: req.params.id }) })));
     router.get(`${CATALOG_PREFIX}/query-sets/:id/neighbor`, handle(async (req, _res, userId) => ({ body: await playback.neighbor({ userId, setId: req.params.id, beatId: typeof req.query.beatId === 'string' ? req.query.beatId : null, direction: req.query.direction, sort: typeof req.query.sort === 'string' ? req.query.sort : 'manual', order: typeof req.query.order === 'string' ? req.query.order : 'asc' }) })));
-  }
-  if (purge) {
-    // T15 — restore_hold se libera solo con el journal externo reconciliado y cleanup aprobado (§7).
-    router.post(`${CATALOG_PREFIX}/library/restore-hold/release`, handle(async (req, _res, userId) => ({ body: await purge.releaseRestoreHold({ userId, ...eraHeaders(req) }) })));
   }
   if (media) {
     // T14/E77 — acceso a medios por referencia SQL (§8.6): autorización y referencia directa por parte; los bytes los lee el navegador de Telegram.
@@ -307,17 +289,6 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     const { beatIds, toUserIds } = body(req);
     return { status: 201, body: await social.send({ userId, ...writeHeaders(req), beatIds, toUserIds }) };
   }));
-  router.post(`${CATALOG_PREFIX}/doors`, withDoors(async (req, _res, userId) => {
-    const b = body(req);
-    return { status: 201, body: await doors.doorStore.createDoor({ userId, ...writeHeaders(req), kind: b.kind, mode: b.mode, beatIds: b.beatIds ?? [],
-      startsAt: b.startsAt ?? null, expiresAt: b.expiresAt ?? null }) };
-  }));
-  router.post(`${CATALOG_PREFIX}/doors/:doorId/members`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.addMember({ userId, ...writeHeaders(req),
-    doorId: req.params.doorId, memberUserId: body(req).memberUserId, expectedVersion: ifMatchVersion(req) }) })));
-  router.post(`${CATALOG_PREFIX}/doors/:doorId/members/:memberUserId/revoke`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.revokeMember({ userId, ...writeHeaders(req),
-    doorId: req.params.doorId, memberUserId: req.params.memberUserId, expectedVersion: ifMatchVersion(req) }) })));
-  router.post(`${CATALOG_PREFIX}/doors/:doorId/revoke`, withDoors(async (req, _res, userId) => ({ body: await doors.doorStore.revokeDoor({ userId, ...writeHeaders(req),
-    doorId: req.params.doorId, expectedVersion: ifMatchVersion(req) }) })));
   // Quick Packs y enlaces de un beat (Ola 3, §3.2): las mismas reglas de órdenes; el token nunca viaja, solo su ruta (/p/…, /l/…).
   const withShares = (fn) => withDoors((req, res, userId) => fn(req, res, userId, (cmd) => ({ userId, ...writeHeaders(req), ...cmd })));
   router.get(`${CATALOG_PREFIX}/shares`, withShares(async (_req, _res, userId) => ({ body: await doors.shares.summary({ userId }) })));

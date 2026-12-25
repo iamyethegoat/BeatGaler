@@ -71,15 +71,13 @@ function raw(port, method, p, { headers = {}, body = null } = {}) {
 }
 const fakeCmd = () => new Proxy({}, { get: () => async () => ({}) });
 
-test('rutas T14: rondas (start/next/consume/rebuild/release/get) con era/época, vecino de orden, acceso a medios 201 con referencia directa (sin rutas de bytes); 401 sin sesión; 501 sin módulos', async () => {
+test('rutas T14: rondas (start/next/consume/release) con era/época, vecino de orden, acceso a medios 201 con referencia directa (sin rutas de bytes); 401 sin sesión; 501 sin módulos', async () => {
   const calls = [];
   const playback = {
     async startRound(a) { calls.push(['start', a]); return { roundId: 'rnd-1', status: 'ACTIVE', remaining: 9, sequence: '0', created: true }; },
     async nextInRound(a) { calls.push(['next', a]); if (a.sequence !== '0') throw new CatalogQueryError('SEQUENCE_MISMATCH', 409, 'seq', { current_sequence: '0' }); return { roundId: a.roundId, beatId: 'g7', remaining: 8, sequence: '1', roundComplete: false }; },
     async consumeInRound(a) { calls.push(['consume', a]); return { roundId: a.roundId, beatId: a.beatId, consumed: true, remaining: 7, sequence: '2' }; },
-    async rebuildRound(a) { calls.push(['rebuild', a]); return { roundId: a.roundId, status: 'ACTIVE', processed: 3 }; },
     async releaseRound(a) { calls.push(['release', a]); return { roundId: a.roundId, status: 'RELEASED' }; },
-    async getRound(a) { calls.push(['get', a]); return { roundId: a.roundId, status: 'ACTIVE', remaining: 8 }; },
     async neighbor(a) { calls.push(['neighbor', a]); return { setId: a.setId, beatId: a.direction === 'next' ? 'g2' : 'g0', slot: 2 }; },
   };
   const mediaMod = { async issueAccess(a) { calls.push(['access', a]); return { fileId: a.fileId, parts: [{ partIndex: 0, size: 16, direct: { chatId: '-1001', messageId: 7 } }] }; } };
@@ -95,9 +93,7 @@ test('rutas T14: rondas (start/next/consume/rebuild/release/get) con era/época,
     assert.deepEqual([r.status, r.body.code], [409, 'SEQUENCE_MISMATCH']);
     r = await raw(port, 'POST', '/catalog/v1/playback/rounds/rnd-1/consume', { headers: H, body: { beatId: 'g9', sequence: '1', idempotencyKey: 'k3' } });
     assert.deepEqual([r.status, r.body.consumed], [200, true]);
-    assert.equal((await raw(port, 'POST', '/catalog/v1/playback/rounds/rnd-1/rebuild', { headers: H })).body.processed, 3);
     assert.equal((await raw(port, 'POST', '/catalog/v1/playback/rounds/rnd-1/release', { headers: H })).body.status, 'RELEASED');
-    assert.equal((await raw(port, 'GET', '/catalog/v1/playback/rounds/rnd-1', { headers: { authorization: 'Bearer ok' } })).body.remaining, 8);
     r = await raw(port, 'POST', '/catalog/v1/playback/rounds', { headers: { authorization: 'Bearer ok', 'content-type': 'application/json' }, body: { setId: 'set-1' } });
     assert.equal(r.status, 428, 'escrituras musicales exigen era/época');
     r = await raw(port, 'GET', '/catalog/v1/query-sets/set-1/neighbor?beatId=g1&direction=next', { headers: { authorization: 'Bearer ok' } });

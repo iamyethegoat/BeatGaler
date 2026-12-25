@@ -278,7 +278,6 @@ test('precondiciones antes de la transacción: patch inválido, versión, lote >
   await assert.rejects(c.createOperation({ userId: 'u1', ...H, kind: 'BULK_PATCH', selectionId: 'sel-1', selectionVersion: '0', patch: {} }), (e) => e.detail.reason === 'PATCH', 'sin tagsOp y sin campos: sigue requiriendo un patch no vacío');
   await assert.rejects(c.createOperation({ userId: 'u1', ...H, kind: 'BULK_TRASH', selectionId: 'sel-1', selectionVersion: '0', tagsOp: { op: 'add', tags: ['a'] } }), (e) => e.detail.reason === 'BULK_TAGS_OP', 'tagsOp solo aplica a BULK_PATCH');
   await assert.rejects(c.applySelectionOp({ userId: 'u1', ...H, selectionId: 'sel-1', selectionVersion: '0', op: { kind: 'INCLUDE_IDS', beatIds: [] } }), (e) => e.detail.reason === 'SELECTION_IDS');
-  await assert.rejects(c.listChanges({ userId: 'u1', query: { after: '-1' } }), (e) => e.detail.reason === 'AFTER');
   assert.equal(pool.statements.length, 0, 'ninguna sentencia SQL antes de validar');
   // Clave de idempotencia inválida se detecta dentro de la transacción, antes de cualquier escritura
   await assert.rejects(c.patchBeat({ userId: 'u1', beatId: 'b1', era: 'era-1', epoch: '1', idempotencyKey: 'bad key!', expectedVersion: '1', patch: { name: 'x' } }), (e) => e.detail.reason === 'IDEMPOTENCY_KEY');

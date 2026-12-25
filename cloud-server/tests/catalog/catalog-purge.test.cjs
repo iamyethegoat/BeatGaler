@@ -96,13 +96,12 @@ function listen(router) { const app = express(); app.use(express.json()); app.us
 function raw(port, method, p, { headers = {}, body = null } = {}) { return new Promise((resolve, reject) => { const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => resolve({ status: res.statusCode, body: d ? JSON.parse(d) : null })); }); req.on('error', reject); if (body) req.write(JSON.stringify(body)); req.end(); }); }
 const fakeCmd = () => new Proxy({}, { get: () => async () => ({}) });
 
-test('rutas T15: POST /operations {kind: PURGE} → 202 ENUMERATING (ALL_TRASH | beatIds), GET/cancel por prefijo op-purge-, restore-hold/release; sin módulo → 501; cabeceras obligatorias', async () => {
+test('rutas T15: POST /operations {kind: PURGE} → 202 ENUMERATING (ALL_TRASH | beatIds), GET/cancel por prefijo op-purge-; sin módulo → 501; cabeceras obligatorias', async () => {
   const calls = [];
   const purgeMod = {
     async requestPurge(a) { calls.push(['request', a]); return { operationId: 'op-purge-1', purgeId: 'op-purge-1', kind: 'PURGE', status: 'ENUMERATING', created: true, durable: true }; },
     async getPurge(a) { calls.push(['get', a]); return { operationId: a.purgeId, status: 'DELETING', progress: { total: 2, purged: 1, blocked: 0, pending: 1 } }; },
     async cancelPurge(a) { calls.push(['cancel', a]); if (a.purgeId === 'op-purge-busy') throw new CatalogQueryError('PURGE_IN_FLIGHT', 409, 'x', { in_flight: 1 }); return { operationId: a.purgeId, status: 'CANCELLED' }; },
-    async releaseRestoreHold(a) { calls.push(['hold', a]); return { restoreHold: false, journalEntries: 0 }; },
   };
   const router = createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }), authority: {}, queries: {}, commands: fakeCmd(), operations: { async createOperation() { throw new Error('no debe llamarse para PURGE'); } }, purge: purgeMod, authenticate: () => ({ id: 'u1' }) });
   const { server, port } = await listen(router);
@@ -116,7 +115,6 @@ test('rutas T15: POST /operations {kind: PURGE} → 202 ENUMERATING (ALL_TRASH |
     r = await raw(port, 'GET', '/catalog/v1/operations/op-purge-1'); assert.deepEqual([r.status, r.body.progress.pending], [200, 1]);
     r = await raw(port, 'POST', '/catalog/v1/operations/op-purge-1/cancel', { headers: W }); assert.equal(r.body.status, 'CANCELLED');
     r = await raw(port, 'POST', '/catalog/v1/operations/op-purge-busy/cancel', { headers: W }); assert.deepEqual([r.status, r.body.code], [409, 'PURGE_IN_FLIGHT']);
-    r = await raw(port, 'POST', '/catalog/v1/library/restore-hold/release', { headers: W }); assert.deepEqual([r.status, r.body.restoreHold], [200, false]);
   } finally { server.close(); }
   const bare = createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }), authority: {}, queries: {}, commands: fakeCmd(), operations: { async createOperation() { return {}; } }, authenticate: () => ({ id: 'u1' }) });
   const s2 = await listen(bare);
