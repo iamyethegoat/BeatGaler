@@ -4,15 +4,15 @@
 //  - «Make <folder> public?»: the one confirmation before all the beats of a folder become public.
 import { useState } from "react";
 import { Button, Dot, Field, GlassObject, Icon, List, Row, shortKey } from "../../../design-system/components";
+import { PENDING_COVER } from "../../../design-system/pileCovers";
 import type { Beat } from "../../../types";
-import { beatsOf, folderNote } from "./CatalogFolderHeader";
+import { beatsOf } from "../../../lib/words";
+import { folderNote } from "./CatalogFolderHeader";
 import type { CatalogFolder } from "./catalogFoldersApi";
 import { profileAddress } from "../../profile/myProfileApi";
 import "../../../components/objects.css";
 import "./folders.css";
 
-/** A row's place while its cover is still on its way, so the rows do not move when it arrives. */
-const NO_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const NAME_MAX = 60;
 
 export function FolderPickerObject({ showVisibility, create = false, beats, count, folders, insideId, busy, coverOf, onAdd, onCreate, onClose }: {
@@ -44,7 +44,7 @@ export function FolderPickerObject({ showVisibility, create = false, beats, coun
               </button>}
           {folders.map((folder) => {
             const inside = folder.folderId === insideId;
-            return <Row key={folder.folderId} large image={coverOf(folder) ?? NO_COVER} title={folder.name}
+            return <Row key={folder.folderId} large image={coverOf(folder) ?? PENDING_COVER} title={folder.name}
               note={<span className="bgf-inline">{showVisibility && folder.visibility === "PUBLIC" && <Dot tone="public" />}{showVisibility ? folderNote(folder) : beatsOf(folder.beatCount)}{inside && one ? ` · ${one.name} is here` : ""}</span>}
               end={inside ? <Icon name="check" /> : undefined} onClick={inside || busy ? undefined : () => onAdd(folder)} />;
           })}

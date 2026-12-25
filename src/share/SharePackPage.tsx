@@ -13,10 +13,11 @@
 import { Brand } from "../design-system/Brand";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
-import { Button, Icon, List, MenuButton, Row } from "../design-system/components";
-import { pickCovers } from "../design-system/pileCovers";
+import { Button, Icon, List, MenuButton, Row, beatNote } from "../design-system/components";
+import { PENDING_COVER, pickCovers } from "../design-system/pileCovers";
 import { whenNear } from "../lib/nearView";
-import { Collection, PENDING_COVER, beatNote } from "./Collection";
+import { beatsOf } from "../lib/words";
+import { Collection } from "./Collection";
 import { audioClock, playerBeat } from "./playbarAudio";
 import { getProceduralBeatBackgroundDataUrl } from "../lib/proceduralBeatBackground";
 import { saveBlobWithBrowser } from "../lib/saveBlob";
@@ -290,7 +291,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
       <ShareBrand />
       {busy && <div className="sm-toast sm-busy" role="status"><i className="sm-spin" aria-hidden="true" />{SHARE_TEXT.busy}</div>}
       {pack ? <Collection body={body} covers={[...pile].reverse().map(beat => ({ id: beat.beatId, src: covers[beat.beatId] }))} title={page.title}
-          note={[owner, `${beats.length} ${beats.length === 1 ? "beat" : "beats"}`].filter(Boolean).join(" · ")} playing={pausable} onPlay={playButton}
+          note={[owner, beatsOf(beats.length)].filter(Boolean).join(" · ")} playing={pausable} onPlay={playButton}
           actions={<Button float size={48} icon="download" label="Download all" disabled={zipping !== null} onClick={downloadAll}
             data-progress={zipping !== null ? "" : undefined} style={zipping !== null ? { "--sm-progress": zipping } as CSSProperties : undefined} />}>
           <List>

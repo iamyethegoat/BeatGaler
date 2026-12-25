@@ -2,15 +2,9 @@
 // clean list (beside it on a computer). A pack's link (SharePackPage) and a public folder (PublicProfilePage) are this same page; the frame
 // around it says data-kind="pack". Styles: collection.css.
 import type { ReactNode, Ref } from "react";
-import { Button, shortKey } from "../design-system/components";
+import { Button } from "../design-system/components";
+import { PENDING_COVER } from "../design-system/pileCovers";
 import "./collection.css";
-
-/** A cover on its way: an empty picture over the dark square of collection.css. A valid 1×1 transparent GIF: Safari draws a broken-image
- *  icon for an invalid one (Chrome draws nothing). */
-export const PENDING_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-
-/** What a beat's row says under its name. */
-export const beatNote = ({ bpm, key }: { bpm: number | null; key: string | null }) => [bpm ? `${bpm} BPM` : "", key ? shortKey(key) : ""].filter(Boolean).join(" · ");
 
 export function Collection({ body, covers, title, note, playing, onPlay, actions, children }: {
   body?: Ref<HTMLDivElement>; /** The pile, the top one last; undefined while it is on its way. */ covers: readonly { id: string; src: string | undefined }[];
