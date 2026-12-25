@@ -16,7 +16,7 @@ import type { SortKey } from "../../src/features/library/shell/GalleryTools";
 import type { Beat } from "../../src/types";
 import { createBuyerApi } from "../../src/features/store/buyerApi";
 import { purchases } from "../../src/features/store/orders/purchases";
-import "../../src/styles/design-foundations.css";
+import "../../src/design-system/base";
 
 const names = ["Night Drive", "Amethyst", "Blue Hour", "Slow Motion", "Afterglow", "Velvet", "Orbit", "Dawn"];
 const tags = ["Ambient", "Dark", "Melodic", "Trap", "Textures", "Late Night", "Synth", "Cinematic"];

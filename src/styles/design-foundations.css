@@ -1,26 +1,13 @@
-/* Page-wide bases of the Web app: resets, the keyboard focus ring and reduced motion. Components and their tokens live in
-   the design system (src/design-system). The values below are the older palette that the public pages (Landing, legal
-   texts) still read through `.bg-design` (features/design/shared/tokens.css). */
+/* Page-wide bases of the app: resets, the keyboard focus ring and reduced motion. Values are the tokens' (src/design-system/tokens.css)
+   and pieces the system's (system.css). */
 :root {
   color-scheme: dark;
-  font-family: "SF Pro Text", "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
+  font-family: var(--bg-font-page);
   font-synthesis: none;
-
-  --text-primary: #f2f2f2;
-  --text-secondary: #b0b0b0;
-  --text-muted: #8b8b8b;
-
-  --border-subtle: #242424;
-  --focus-ring: #f2f2f2;
-
-  --motion-fast: 120ms;
-  --motion-normal: 180ms;
-  --ease-standard: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-/* Light theme (design-system/tokens.css): inside the design system's roots the browser's own pieces and the focus ring
-   follow it (and in the legal texts). The pages that are always dark (Landing, the entry object: `.bg-dark`) keep theirs. */
-:root[data-theme="light"] :is(.bg-root, .lab-legal-page) { color-scheme: light; --focus-ring: #16161a; }
-:root[data-theme="light"] .bg-dark { color-scheme: dark; --focus-ring: #f2f2f2; }
+/* In the light theme the browser's own pieces follow it, except where it is always dark (the entry object: `.bg-dark`). */
+:root[data-theme="light"] :is(.bg-root, .lab-legal-page) { color-scheme: light; }
+:root[data-theme="light"] .bg-dark { color-scheme: dark; }
 
 *, *::before, *::after { box-sizing: border-box; }
 
@@ -31,8 +18,7 @@ button { -webkit-tap-highlight-color: transparent; }
 
 :where(button, input, select, textarea, a[href], [tabindex]):focus { outline: none; }
 :where(button, input, select, textarea, a[href], [tabindex]):focus-visible {
-  /* The design system's soft ring wherever its tokens are loaded; the older ring only without them. */
-  outline: 2px solid var(--bg-ring, var(--focus-ring));
+  outline: 2px solid var(--bg-ring);
   outline-offset: 2px;
 }
 

@@ -22,7 +22,7 @@ vi.mock("../../src/features/auth/webFetchBoundary", () => ({ installWebFetchBoun
 vi.mock("../../src/app/WebExperience", () => ({ default: () => createElement("main", { "data-web-experience": "yes" }) }));
 vi.mock("../../src/platform", () => ({ platform: { kind: "web" } }));
 vi.mock("../../src/features/playback/playTrace", () => ({ playTrace: vi.fn() }));
-vi.mock("../../src/styles/design-foundations.css", () => ({}));
+vi.mock("../../src/design-system/base", () => ({}));
 vi.mock("../../src/styles/auth-ui.css", () => ({}));
 
 describe("Web entry wiring", () => {

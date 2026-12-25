@@ -8,7 +8,7 @@ import { PhonePlayer } from "../../src/features/phone/PhonePlayer";
 import { getProceduralBeatBackgroundDataUrl } from "../../src/lib/proceduralBeatBackground";
 import type { AudioClock } from "../../src/hooks/useAudio";
 import type { Beat } from "../../src/types";
-import "../../src/styles/design-foundations.css";
+import "../../src/design-system/base";
 
 const names = ["midnight drive", "paper planes", "no sleep", "velvet", "afterglow", "blue hour"];
 const beats = names.map((name, i) => ({ id: `g${i}`, name, key: ["Am", "F#m", "Cm", "Gm"][i % 4], bpm: String([140, 92, 150, 124][i % 4]),
