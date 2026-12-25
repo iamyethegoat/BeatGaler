@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { zoneLabel } from "../publishPlan";
 import type { PublishQueueSnapshot } from "../publishQueue";
 import type { PublisherViewBeat } from "./publisherParts";
-import { DateParts, FloatingMenu, Icon, TimeParts, WheelPart } from "./PublisherV3Controls";
+import { DateParts, FloatingMenu, Icon, TimeParts, WheelPart } from "./publisherControls";
 import { ReleaseCalendar } from "./ReleaseCalendar";
 import type { PublishPlan } from "./usePublishPlan";
 import type { ScheduleDrag } from "./useScheduleDrag";

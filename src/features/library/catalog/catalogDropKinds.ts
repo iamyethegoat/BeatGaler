@@ -1,7 +1,7 @@
 // Clasificación de lo que se arrastra sobre la Gallery. Depende del TIPO de archivo, nunca de la zona de la tarjeta bajo el cursor.
 //  - Durante `dragover` el navegador solo expone tipos/kinds (modo protegido): `classifyDragPayload`.
 //  - En `drop` se conocen nombre y bytes: `classifyDroppedFile`.
-import { looksLikeArtworkDrop } from "../../dragdrop/browserArtwork";
+import { looksLikeArtworkDrop } from "../../artwork/droppedArtwork";
 import { isProjectDawFileName } from "../../projects/projectFileTypes";
 
 export type DroppedAudioKind = "MP3" | "WAV" | "PROJECT";

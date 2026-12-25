@@ -5,7 +5,7 @@ import {
   captureArtworkSourcesFromDataTransfer,
   internetImageUrlFromDataTransfer,
   isDirectInternetArtworkUrl,
-} from "../../src/features/dragdrop/browserArtwork";
+} from "../../src/features/artwork/droppedArtwork";
 
 function transfer(data: Record<string, string>, items: Array<{ type: string; value: string }> = []): DataTransfer {
   return {

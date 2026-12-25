@@ -1,7 +1,7 @@
 // «Visual»: what the video of the active beat is made from, its own cover or an image chosen for it, and how it looks.
 import { useRef } from "react";
 import type { PublisherViewBeat } from "./publisherParts";
-import { Icon } from "./PublisherV3Controls";
+import { Icon } from "./publisherControls";
 import type { PublishPlan } from "./usePublishPlan";
 
 export function VisualStep({ beat, plan, expanded, onExpand }: {

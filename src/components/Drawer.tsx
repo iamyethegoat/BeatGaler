@@ -7,7 +7,7 @@
 // Its pieces are in drawer/: what one beat's edit holds and saves (useBeatEdit), the cover, the fields and the files.
 import { useState, type ReactNode } from "react";
 import { Button, GlassObject } from "../design-system/components";
-import { getReviewFooterState, reviewHeaderLabel } from "../features/components/componentLogic";
+import { getReviewFooterState, reviewHeaderLabel } from "./drawer/editorLabels";
 import type { BeatSaleEdit } from "../features/store/seller/BeatSale";
 import { validateBpm, validateMusicKey } from "../lib/metadataValidation";
 import { sanitizeUserVisibleText } from "../lib/userVisibleError";

@@ -1,7 +1,7 @@
 // «Metadata»: the title, the description and the tags of the active beat's video, written by hand or from a preset.
 import type { BeatMetadata } from "../publishPlan";
 import { Menu } from "./publisherParts";
-import { TagEditor, TokenEditor } from "./PublisherV3Controls";
+import { TagEditor, TokenEditor } from "./publisherControls";
 import type { PublishPlan } from "./usePublishPlan";
 
 type VariableExamples = Parameters<typeof TokenEditor>[0]["examples"];

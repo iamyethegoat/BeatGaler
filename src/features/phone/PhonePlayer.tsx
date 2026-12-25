@@ -2,13 +2,13 @@
 // the large player as a sheet. The title (small, only its words move) and the cover (large) also swipe sideways to the previous or next beat.
 import { useEffect, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
-import { Artwork } from "../../components/ui";
+import { Artwork } from "../../components/Artwork";
 import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/playbarParts";
 import { Button, GlassObject, Icon } from "../../design-system/components";
 import { cloneDrawn } from "../../design-system/cloneDrawn";
 import { pullsSheet } from "../../design-system/phoneLayers";
 import { usePointerGesture } from "../../design-system/usePointerGesture";
-import { playerMetaLabel, playerToggleTitle } from "../components/componentLogic";
+import { playerMetaLabel, playerToggleTitle } from "../../components/playerLabels";
 import type { AudioClock } from "../../hooks/useAudio";
 import queuePng from "../../assets/player-icons/music.note.list.png";
 import backwardFillPng from "../../assets/player-icons/backward.fill.png";

@@ -2,7 +2,7 @@
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Button } from "../../design-system/components";
 import type { Beat } from "../../types";
-import { Artwork } from "../ui";
+import { Artwork } from "../Artwork";
 
 const IMAGE_TYPES = "image/jpeg,image/png,image/webp,image/bmp,image/gif,image/avif";
 

@@ -5,7 +5,7 @@ import { isBeatCloudUpdateBusy } from "../features/cloud/beatCloudUpdateBusy";
 import { BeatTagRow } from "../features/design/shared/BeatTagRow";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Beat } from "../types";
-import { Artwork } from "./ui";
+import { Artwork } from "./Artwork";
 import { CardMenu, closeCardMenus } from "./CardMenu";
 import { useTagColors } from "../lib/tagColors";
 import { playTrace } from "../features/playback/playTrace";

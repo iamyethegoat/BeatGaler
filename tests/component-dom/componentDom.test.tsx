@@ -6,7 +6,7 @@ import type { Beat } from "../../src/types";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock("../../src/components/ui", () => ({
+vi.mock("../../src/components/Artwork", () => ({
   Artwork: ({ beat }: { beat: Beat }) => <div data-testid="artwork">{beat.name}</div>,
 }));
 

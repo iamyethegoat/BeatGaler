@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import type { BeatJob } from "../publishPlan";
 import { dateLabel, Round, timeLabel, type PublisherViewBeat } from "./publisherParts";
-import { FloatingMenu, Icon } from "./PublisherV3Controls";
+import { FloatingMenu, Icon } from "./publisherControls";
 
 const WEEKDAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 

@@ -5,7 +5,7 @@
 //   sin tarjeta bajo el cursor    → banner global «Suelta aquí para agregar como beat aparte».
 // La zona de la tarjeta NO decide la acción: la decide el tipo de archivo (ver catalogDropKinds).
 import { useEffect, useRef, useState } from "react";
-import { captureArtworkSourcesFromDataTransfer, looksLikeArtworkDrop, type ArtworkDropSource } from "../../dragdrop/browserArtwork";
+import { captureArtworkSourcesFromDataTransfer, looksLikeArtworkDrop, type ArtworkDropSource } from "../../artwork/droppedArtwork";
 import { droppedFolder, type FolderFile } from "../../import/bulk/folderFiles";
 import { classifyDragPayload, type DragPayloadKind } from "./catalogDropKinds";
 

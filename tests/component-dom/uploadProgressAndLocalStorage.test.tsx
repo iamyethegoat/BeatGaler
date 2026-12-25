@@ -4,7 +4,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
-import { Artwork } from "../../src/components/ui";
+import { Artwork } from "../../src/components/Artwork";
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";
 import { createCatalogMutations, createLocalOperationRefStore, beatFromCatalogDetail } from "../../src/features/library/catalog/catalogMutations";
 import { createCatalogTransfer } from "../../src/features/library/catalog/catalogTransfer";

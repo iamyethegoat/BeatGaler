@@ -1,7 +1,7 @@
 // The chosen beats at the side of the last three steps. In «Publish» they are in the order they go out, with their date, and can be dragged.
 import { beatsOf } from "../../../lib/words";
 import { dateLabel, SCHEDULE_STEP, tempo, timeLabel, type PublisherViewBeat } from "./publisherParts";
-import { Icon } from "./PublisherV3Controls";
+import { Icon } from "./publisherControls";
 import type { PublishPlan } from "./usePublishPlan";
 import type { ScheduleDrag } from "./useScheduleDrag";
 

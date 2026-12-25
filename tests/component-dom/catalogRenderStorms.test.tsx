@@ -8,8 +8,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const renders = vi.hoisted(() => ({ shell: 0, gallery: 0, playbar: 0 }));
-vi.mock("../../src/components/ui", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../src/components/ui")>()),
+vi.mock("../../src/components/Artwork", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/components/Artwork")>()),
   Artwork: (props: { gallery?: boolean; size?: number }) => { if (props.gallery) renders.gallery++; else if (props.size === 48) renders.playbar++; return null; },
 }));
 vi.mock("../../src/features/library/catalog/useCatalogGalleryScope", async (importOriginal) => {

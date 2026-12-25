@@ -3,7 +3,7 @@
 import type { WebDrawerSave } from "../../../components/drawer/drawerSave";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../../lib/notice";
 import type { Beat } from "../../../types";
-import type { ArtworkDropSource } from "../../dragdrop/browserArtwork";
+import type { ArtworkDropSource } from "../../artwork/droppedArtwork";
 import {
   createBeatEditor, drawerEditError, errorText, type AudioEditOptions, type DrawerPort, type DrawerSaveDeps, type DrawerSaveInput, type EditResult,
 } from "./catalogBeatEditor";

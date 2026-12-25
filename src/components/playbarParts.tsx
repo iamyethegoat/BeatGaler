@@ -6,7 +6,7 @@ import shufflePng from "../assets/player-icons/shuffle.png";
 import type { MenuItem } from "../design-system/components";
 import type { AudioClock } from "../hooks/useAudio";
 import type { Beat } from "../types";
-import { Artwork } from "./ui";
+import { Artwork } from "./Artwork";
 import "./player.css";
 
 export type PlaybarAction = Extract<MenuItem, { kind?: "item" }> & { run: () => void };

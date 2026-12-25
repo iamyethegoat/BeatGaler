@@ -1,6 +1,6 @@
 import type { Beat } from "../../../types";
 import type { PlatformBeatEditFiles, PlatformCloudCommitProgress } from "../../../platform/contracts";
-import type { ArtworkDropSource } from "../../dragdrop/browserArtwork";
+import type { ArtworkDropSource } from "../../artwork/droppedArtwork";
 import { fetchInternetArtworkDataUrl } from "../../artwork/internetArtwork";
 import { artworkFromDataUrl, dataUrlToFile, EXT_BY_MIME } from "./catalogFileKinds";
 import { classifyDroppedAudio, SUPPORTED_ARTWORK_MIME, type DroppedAudioKind } from "./catalogDropKinds";
