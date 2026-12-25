@@ -14,7 +14,7 @@ test('OAuth secrets use exactly 256 random bits and base64url', () => {
   assert.throws(() => randomSecret(() => Buffer.alloc(31)), TypeError);
 });
 
-test('H4 hashes are SHA-256 and equality rejects malformed and unequal values', () => {
+test('Flow cookie hashes are SHA-256 and equality rejects malformed and unequal values', () => {
   const hash = secretHash('abc');
   assert.equal(hash, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   assert.equal(sameHash(hash, secretHash('abc')), true);

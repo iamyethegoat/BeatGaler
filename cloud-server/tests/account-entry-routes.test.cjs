@@ -489,7 +489,7 @@ test('uncertain vault creation retains the signup concession and sends no sessio
   ]);
 });
 
-test('H4 (corte R1): reset/complete derives nothing for a dead token', async t => {
+test('reset/complete derives nothing for a dead token', async t => {
   const derived = [];
   let outcome = null;
   const f = await fixture(t, {

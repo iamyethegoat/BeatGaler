@@ -15,7 +15,7 @@ const { createOAuthFlows } = require('./oauth-flows');
 const { createIdentityInstallations } = require('./identity-installations');
 const { createIdentityVaults } = require('./identity-vaults');
 const { requestSession } = require('./session-authority');
-const { sameHash, secretHash } = require('./oauth-flow-primitives');
+const { proveFlowCookie } = require('./oauth-flow-primitives');
 
 const EPOCH = /^[0-9a-f]{32}$/;
 const HASH = /^[0-9a-f]{64}$/;
@@ -63,16 +63,6 @@ function gatedPool(pool, isOpen) {
   });
 }
 
-// H4 (§5.3, Web only after D-C): the flow cookie the route read from the request proves continuity if its hash is the
-// one P5 kept at start. Synchronous and without state. B may inject another proof with the same signature.
-function proveCookieH4({ expectedHash, proof }) {
-  try {
-    return typeof proof === 'string' && proof.length > 0 && sameHash(secretHash(proof), expectedHash);
-  } catch {
-    return false;
-  }
-}
-
 // The pepper of signup challenges (P4/P2-C): required whenever the authority runs, at least 32 bytes in production.
 function signupPepperFrom(env) {
   const pepper = String(env?.BEATGALER_SIGNUP_PEPPER || '').trim();
@@ -91,11 +81,11 @@ function actorOf(req) {
   return Object.freeze({ userId: session.userId, sessionHash: session.innerHash });
 }
 
-function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 = proveCookieH4,
+function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveCookie = proveFlowCookie,
   providerRegistrationOpen = false, alert = () => {}, commandOptions = {}, flowNow } = {}) {
   if (!pool || typeof pool.connect !== 'function' || typeof pool.query !== 'function') throw stop('PostgreSQL pool missing');
   if (!EPOCH.test(String(epoch))) throw stop('single-Cloud epoch missing');
-  if (typeof proveH4 !== 'function') throw stop('OAuth H4 proof missing');
+  if (typeof proveCookie !== 'function') throw stop('OAuth cookie proof missing');
   if (typeof signupPepper !== 'string' || !signupPepper) throw stop('signup pepper missing');
   if (!keyring) throw stop('secret keyring missing');
 
@@ -103,7 +93,7 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
   let closedReason = null;
   const gated = gatedPool(pool, () => open);
   const transactions = createIdentityTransactions({ pool: gated });
-  const oauthFlows = createOAuthFlows({ proveH4, readStart: createOAuthStart(gated, epoch),
+  const oauthFlows = createOAuthFlows({ proveCookie, readStart: createOAuthStart(gated, epoch),
     ...(typeof flowNow === 'function' ? { now: flowNow } : {}) });
   const { sessions, accounts, mfa, completeProviderReauth, publicName } = createPostgresAccounts({ pool: gated,
     transactions, keyring, signupPepper, commandOptions,
@@ -155,4 +145,4 @@ function sessionAdmissionOf(req) {
   return actor ? Object.freeze({ kind: 'account', proof: Object.freeze({ sessionHash: actor.sessionHash }) }) : undefined;
 }
 
-module.exports = { sessionAdmissionOf, PORT_METHODS, actorOf, assertCompletePort, createIdentityAuthority, proveCookieH4, signupPepperFrom };
+module.exports = { sessionAdmissionOf, PORT_METHODS, actorOf, assertCompletePort, createIdentityAuthority, signupPepperFrom };

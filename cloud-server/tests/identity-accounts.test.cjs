@@ -170,9 +170,9 @@ function guardRows(epochs, user = null, delivery = null) {
 const userRow = (g, extra = {}) => ({ id: 'u1', g, session: null, subject: 's', visible: true, provisional: false,
   bumped_here: false, ...extra });
 
-// The real P5 engine (oauth-flows) with an injected H4 and start authority.
+// The real P5 engine (oauth-flows) with an injected cookie proof and start authority.
 async function realClaim(purpose = 'login', bound = {}) {
-  const flows = createOAuthFlows({ proveH4: () => true, readStart: async () => ({ epoch: EPOCH, snapshot: '10:20:' }) });
+  const flows = createOAuthFlows({ proveCookie: () => true, readStart: async () => ({ epoch: EPOCH, snapshot: '10:20:' }) });
   const started = await flows.start({ provider: 'google', purpose, installationId: 'inst-1', ...bound });
   const claim = flows.claimCallback({ state: started.state, provider: 'google', proof: 'cookie' });
   assert.ok(claim);

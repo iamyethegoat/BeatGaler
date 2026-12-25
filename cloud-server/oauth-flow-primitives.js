@@ -26,4 +26,9 @@ function remainingMs({ startedAt, now, limitMs }) {
   return Math.max(0, limitMs - Math.max(0, now - startedAt));
 }
 
-module.exports = { FLOW_ID, randomSecret, secretHash, sameHash, remainingMs };
+// The browser that comes back is the one that started if its flow cookie hashes to what the flow kept. Synchronous.
+function proveFlowCookie({ expectedHash, proof }) {
+  return typeof proof === 'string' && FLOW_ID.test(proof) && sameHash(secretHash(proof), expectedHash);
+}
+
+module.exports = { FLOW_ID, proveFlowCookie, randomSecret, secretHash, sameHash, remainingMs };

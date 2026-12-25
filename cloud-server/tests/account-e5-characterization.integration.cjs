@@ -139,7 +139,7 @@ test('H1: un guardado de otra cuenta mientras el reset espera a PG no devuelve l
   });
 });
 
-test('corte R1 H4: un token de reset inexistente responde 400 sin llegar a derivar la clave', { timeout: 150_000 }, async () => {
+test('un token de reset inexistente responde 400 sin llegar a derivar la clave', { timeout: 150_000 }, async () => {
   await withCloud(async ({ barriers, cloud }) => {
     // Si la KDF corriera antes de comprobar el token, la petición quedaría detenida en esta barrera.
     const paused = barriers.hold('hash:e5-r1-dead-token');
@@ -147,7 +147,7 @@ test('corte R1 H4: un token de reset inexistente responde 400 sin llegar a deriv
     try {
       const outcome = await Promise.race([
         completeReset(cloud, { email: 'e5-r1-nobody@example.test', code: '000-000' }, 'e5-r1-dead-token').then(response => response.status),
-        until(() => done || paused.waiting() >= 1, 'corte R1 H4: sin respuesta ni KDF').then(() => 'kdf'),
+        until(() => done || paused.waiting() >= 1, 'sin respuesta ni KDF').then(() => 'kdf'),
       ]);
       assert.equal(outcome, 400, 'el token se comprueba antes de la KDF');
       assert.equal(paused.waiting(), 0);
@@ -172,7 +172,7 @@ test('H2: dos resets con un guardado después de cada uno no reviven la clave an
   }, { seed: async pool => [await seedAccount(pool, 'e5-h2', 303), await seedAccount(pool, 'e5-h2-other', 304)] });
 });
 
-test('H4/X133: solo el navegador iniciador completa y recoge el OAuth', { timeout: 150_000 }, async () => {
+test('solo el navegador iniciador completa y recoge el OAuth', { timeout: 150_000 }, async () => {
   await withCloud(async ({ cloud }) => {
     const flow = await startOAuth(cloud, 'e5-h4-victim', 'e5-h4-installation');
     assert.equal((await flow.callback({ foreignBrowser: true })).status, 400);

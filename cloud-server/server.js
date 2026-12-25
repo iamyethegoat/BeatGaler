@@ -19,7 +19,6 @@ const { acquireSingleCloudGuard } = require("./single-cloud-guard");
 const authorityBoot = require("./cloud-authority-boot");
 const { createIdentityAuthority, signupPepperFrom } = require("./identity-authority");
 const { createPortAlerts } = require("./identity-port-alerts");
-const { proveAccountOAuthCookie } = require("./account-oauth-routes");
 const { createAccountComposition, publicRegistrationOpen } = require("./cloud-account-composition");
 const { createCloudStorage } = require("./cloud-storage-composition");
 const accessRuntime = require("./access-runtime");
@@ -94,7 +93,6 @@ async function start(boot) {
       return createIdentityAuthority({
         pool: authorityPool, epoch, keyring,
         signupPepper: signupPepperFrom(env),
-        proveH4: proveAccountOAuthCookie,
         providerRegistrationOpen: publicRegistrationOpen(env),
         alert: portAlerts.alert,
       });

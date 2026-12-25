@@ -7,7 +7,7 @@ const { addRoute, actorWithPermit, authorityUnavailable, failure, permitBody, pe
 } = require('./account-sensitive-http');
 const { flowCookies, setFlowCookie } = require('./account-request-credentials');
 const { decodeProviderIdentity, pgText } = require('./identity-input');
-const { FLOW_ID, sameHash, secretHash } = require('./oauth-flow-primitives');
+const { FLOW_ID } = require('./oauth-flow-primitives');
 const { recordError } = require('./error-log');
 
 // The page where the provider's window or tab ends, with the look of the Web's entry and nothing to load. The headers every
@@ -46,10 +46,6 @@ const FLOW_TTL_MS = 25 * 60 * 1000;
 // second. Polls without a valid flow keep the strict durable quotas.
 const POLL_BURST = 200;
 const MAX_TRACKED_FLOWS = 30_000;
-
-function proveAccountOAuthCookie({ expectedHash, proof }) {
-  return typeof proof === 'string' && FLOW_ID.test(proof) && sameHash(secretHash(proof), expectedHash);
-}
 
 function oauthHeaders(res) {
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
@@ -391,4 +387,4 @@ function createAccountOAuthRoutes(deps) {
   return router;
 }
 
-module.exports = { createAccountOAuthRoutes, proveAccountOAuthCookie };
+module.exports = { createAccountOAuthRoutes };

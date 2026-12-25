@@ -5,8 +5,8 @@
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const test = require('node:test');
-const { PORT_METHODS, actorOf, assertCompletePort, createIdentityAuthority, proveCookieH4 } = require('../identity-authority');
-const { secretHash } = require('../oauth-flow-primitives');
+const { PORT_METHODS, actorOf, assertCompletePort, createIdentityAuthority } = require('../identity-authority');
+const { proveFlowCookie, secretHash } = require('../oauth-flow-primitives');
 const { createPortAlerts } = require('../identity-port-alerts');
 
 const EPOCH = 'a'.repeat(32);
@@ -35,7 +35,7 @@ function compose(overrides = {}) {
   const pool = overrides.pool ?? countingPool();
   const alerts = [];
   const authority = createIdentityAuthority({ pool, epoch: EPOCH, keyring: { key: randomBytes(32), keyVersion: 1 },
-    signupPepper: 'p'.repeat(32), proveH4: () => false, alert: event => alerts.push(event), ...overrides });
+    signupPepper: 'p'.repeat(32), proveCookie: () => false, alert: event => alerts.push(event), ...overrides });
   return { authority, pool, alerts };
 }
 
@@ -51,9 +51,9 @@ test('compone el puerto completo de §10 sobre PostgreSQL, sin adaptador JSON', 
   assert.ok(Object.isFrozen(authority.port) && Object.isFrozen(authority.port.accounts));
 });
 
-test('sin pool, época, H4, pimienta o llavero no hay autoridad: el arranque se detiene', () => {
+test('sin pool, época, prueba de la cookie, pimienta o llavero no hay autoridad: el arranque se detiene', () => {
   for (const [name, overrides] of [
-    ['pool', { pool: null }], ['época', { epoch: 'abc' }], ['H4', { proveH4: 'yes' }],
+    ['pool', { pool: null }], ['época', { epoch: 'abc' }], ['cookie', { proveCookie: 'yes' }],
     ['pimienta', { signupPepper: '' }], ['llavero', { keyring: null }],
   ]) {
     assert.throws(() => compose(overrides), error => error.code === 'IDENTITY_AUTHORITY_INCOMPLETE', name);
@@ -160,12 +160,12 @@ test('el puerto compuesto envía sus alertas por el limitador (una por causa y v
   assert.deepEqual(sent, [{ event: 'IDENTITY_PORT_UNEXPECTED', sqlState: '08006', constraint: null, suppressed: 0 }]);
 });
 
-test('H4 por defecto: solo la cookie cuyo hash guardó P5 prueba la continuidad, de forma síncrona', () => {
-  const cookie = 'cookie-secret-of-this-flow';
+test('por defecto, solo la cookie cuyo hash guardó P5 prueba la continuidad, de forma síncrona', () => {
+  const cookie = 'c'.repeat(43);
   const expectedHash = secretHash(cookie);
-  assert.equal(proveCookieH4({ expectedHash, proof: cookie }), true);
-  for (const proof of ['other-cookie', '', undefined, null, 42]) assert.equal(proveCookieH4({ expectedHash, proof }), false);
-  assert.equal(proveCookieH4({ expectedHash: 'not-a-hash', proof: cookie }), false);
+  assert.equal(proveFlowCookie({ expectedHash, proof: cookie }), true);
+  for (const proof of ['d'.repeat(43), 'other-cookie', '', undefined, null, 42]) assert.equal(proveFlowCookie({ expectedHash, proof }), false);
+  assert.equal(proveFlowCookie({ expectedHash: 'not-a-hash', proof: cookie }), false);
 });
 
 test('el motor P5 compuesto exige la cookie del flujo: sin ella no reclama el state', async () => {
@@ -176,7 +176,7 @@ test('el motor P5 compuesto exige la cookie del flujo: sin ella no reclama el st
     return { rows: [{ valid: true }] };
   };
   readsThroughClient(pool);
-  const { authority } = compose({ pool, proveH4: undefined });
+  const { authority } = compose({ pool, proveCookie: undefined });
   const started = await authority.oauthFlows.start({ purpose: 'login', provider: 'google', installationId: 'install-a' });
   assert.equal(authority.oauthFlows.claimCallback({ state: started.state, provider: 'google', proof: 'other' }), null);
   assert.equal(authority.oauthFlows.claimCallback({ state: started.state, provider: 'google' }), null);

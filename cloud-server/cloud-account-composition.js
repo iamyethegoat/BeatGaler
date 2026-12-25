@@ -16,7 +16,7 @@ const { performance } = require('node:perf_hooks');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createAccountEntryRoutes } = require('./account-entry-routes');
 const { createAccountMfaRoutes } = require('./account-mfa-routes');
-const { createAccountOAuthRoutes, proveAccountOAuthCookie } = require('./account-oauth-routes');
+const { createAccountOAuthRoutes } = require('./account-oauth-routes');
 const { createAccountEmailRoutes } = require('./account-email-routes');
 const { createAccountLifecycleRoutes } = require('./account-lifecycle');
 const { startAccountMailWorker } = require('./account-mail-worker');
@@ -333,7 +333,7 @@ function createAccountComposition({
 
   let worker = null;
   return Object.freeze({
-    sessions, security, modules, ensureVault, deliveryConfigured, proveOAuthCookie: proveAccountOAuthCookie,
+    sessions, security, modules, ensureVault, deliveryConfigured,
     // After listen (writes admitted); idempotent.
     startWorker() {
       worker ??= startAccountMailWorker({ accounts, send: sesSender(sesNotifier), clearExpiredSetups, alert });
