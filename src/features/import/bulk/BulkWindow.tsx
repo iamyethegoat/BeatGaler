@@ -73,12 +73,13 @@ export function BulkWindow({ bulk, state, limits, lifted, onChooseFolder, onUpgr
       </Stage>
     );
   } else if (uploading) {
-    body = (
+    // «Stop» is in the corner across the window: where «Add» was there is only something harmless, so a second click stops nothing.
+    body = <>
+      <Button className="bgu-stop" variant="bare" size={36} disabled={state.stopping} onClick={bulk.stop}>{state.stopping ? "Stopping…" : "Stop"}</Button>
       <Stage title={progress(state)} text={state.stopping ? "Finishing the beats on their way…" : "Don’t close BeatGaler or your browser."} bar={state.settled / total}>
         <Button size={48} variant="primary" onClick={bulk.hide}>Keep browsing</Button>
-        <Button size={48} disabled={state.stopping} onClick={bulk.stop}>{state.stopping ? "Stopping…" : "Stop"}</Button>
       </Stage>
-    );
+    </>;
   } else {
     const missing = state.remaining.length;
     body = (

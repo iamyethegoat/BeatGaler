@@ -55,6 +55,8 @@ describe("BulkWindow", () => {
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving);
     expect(leaving.defaultPrevented).toBe(true);
+    // Donde estaba «Add» no queda «Stop»: un segundo clic en el mismo sitio no detiene nada.
+    expect([...host.querySelectorAll(".bgu-do button")].map((b) => b.textContent)).toEqual(["Keep browsing"]);
     press("Stop"); press("Keep browsing");
     expect(bulk.stop).toHaveBeenCalled(); expect(bulk.hide).toHaveBeenCalled();
     const away = mount({ phase: "uploading", open: false });
