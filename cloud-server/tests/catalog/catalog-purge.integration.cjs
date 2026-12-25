@@ -25,6 +25,7 @@ const telegramOp = require('../../operator/telegram-file-io.js');
 const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // E77: los archivos se siembran como el navegador (Direct B)
 const mediaMod = require('../../catalog/media.js');
 const purgeMod = require('../../catalog/purge.js');
+const purgeRows = require('../../catalog/purge-rows.js');
 const journalMod = require('../../catalog-deletion-journal.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 
@@ -274,9 +275,9 @@ test('E81 Telegram falla: rechazo → REJECTED (no se reintenta solo); timeout s
   failJournal = false; assert.ok((await m.purge.resumeCleanup(hdr)).requeued >= 1);
   assert.deepEqual([outcomes(await run(m.purge, lib, Q.purgeId)), del() - d0], [['DELETED'], 1]);
   // (6) tope de intentos existente: cada ciclo es delete (timeout) → consulta (presente); tras OBJECT_MAX_ATTEMPTS queda para el operador
-  const R = await one('R'); d0 = del(); for (let i = 0; i < purgeMod.OBJECT_MAX_ATTEMPTS; i++) m.client.script({ type: 'timeout' }).script({ type: 'noop' }); // la cola de faults es FIFO: delete (timeout), consulta (neutra)
+  const R = await one('R'); d0 = del(); for (let i = 0; i < purgeRows.OBJECT_MAX_ATTEMPTS; i++) m.client.script({ type: 'timeout' }).script({ type: 'noop' }); // la cola de faults es FIFO: delete (timeout), consulta (neutra)
   await run(m.purge, lib, R.purgeId, 60);
-  assert.deepEqual([(await row(R)).status, (await row(R)).block_reason, (await row(R)).attempts, del() - d0, alive(R)], ['BLOCKED', 'PROVIDER_UNCERTAIN', purgeMod.OBJECT_MAX_ATTEMPTS, purgeMod.OBJECT_MAX_ATTEMPTS, true]);
+  assert.deepEqual([(await row(R)).status, (await row(R)).block_reason, (await row(R)).attempts, del() - d0, alive(R)], ['BLOCKED', 'PROVIDER_UNCERTAIN', purgeRows.OBJECT_MAX_ATTEMPTS, purgeRows.OBJECT_MAX_ATTEMPTS, true]);
   await m.purge.resumeCleanup(hdr); assert.equal((await row(R)).status, 'BLOCKED', 'el tope no se reanuda solo');
   assert.deepEqual(await counts(pool, lib.userId), { active: 0, trash: 0, purging: 0, pending: 0 }, 'ningún beat quedó en la papelera ni en PURGING');
 }));
