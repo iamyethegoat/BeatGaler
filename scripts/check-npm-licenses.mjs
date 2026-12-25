@@ -43,11 +43,17 @@ const metadataOverrides = new Map([
   }]
 ]);
 
-// Excepciones por paquete aceptadas por el propietario (2026-12-16). Solo valen
-// con el nombre y la cadena de licencia exactos; no amplian el conjunto global.
+// Excepciones por paquete; cada una dice quien la acepto y cuando. Solo valen con
+// el nombre y la cadena de licencia exactos; no amplian el conjunto global.
 const acceptedLicenses = new Map([
-  ["@breezystack/lamejs", { license: "LGPL-3.0", evidence: "owner accepted 2026-12-16: separate chunk, unmodified" }],
   ["mediabunny", { license: "MPL-2.0", evidence: "owner accepted 2026-12-16: unmodified" }],
+  // Lleva dentro LAME compilado (LGPL), que la cadena del paquete no menciona.
+  ["@mediabunny/mp3-encoder", {
+    license: "MPL-2.0",
+    evidence: "technical decision 2026-12-25 (not an owner approval): bundles LAME (LGPL). Same family as the two the owner accepted on "
+      + "2026-12-16 (mediabunny MPL-2.0, lamejs LGPL-3.0, which it replaces). Unmodified, only in the file of the conversion worker; "
+      + "notices in public/licenses/mp3-encoder.txt"
+  }],
   ["jsonify", { license: "Public Domain", evidence: "owner accepted 2026-12-16: declares Public Domain" }]
 ]);
 

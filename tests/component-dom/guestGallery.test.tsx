@@ -13,7 +13,7 @@ import { PHONE_QUERY } from "../../src/lib/phone";
 
 const tracked = vi.hoisted(() => [] as string[]);
 vi.mock("../../src/features/analytics/analytics", () => ({ track: (event: string) => { tracked.push(event); } }));
-// La conversión WAV→MP3 (lamejs) la controla cada prueba; el ID3 de un WAV no aporta nada aquí.
+// La conversión WAV→MP3 la controla cada prueba; el ID3 de un WAV no aporta nada aquí.
 vi.mock("../../src/features/import/webWavMaster", () => ({ createWebWavMaster: vi.fn() }));
 vi.mock("../../src/features/import/webAudioMetadata", () => ({ parseId3FromFile: async () => ({ bpm: "", key: "", tags: [], image_base64: null, rating: 0 }) }));
 vi.mock("../../src/lib/dialog", async (original) => ({ ...(await original<typeof import("../../src/lib/dialog")>()), appAlert: vi.fn(async () => {}) }));
