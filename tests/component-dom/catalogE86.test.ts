@@ -58,7 +58,7 @@ describe("E86 lectura del POPM", () => {
     expect(await readMp3Rating(new File([buildBeatGalerId3Tag({ name: "x", rating: 0 })], "d.mp3"))).toBe(0);
   });
   it("lee ID3 de un MP3 sin lector global ni peticiones de red", async () => {
-    const bytes = readFileSync("tests/e2e-web/fixtures/stage1-playback.mp3");
+    const bytes = readFileSync("tests/component-dom/fixtures/stage1-playback.mp3");
     const source = new File([new Uint8Array(bytes)], "stage1-playback.mp3", { type: "audio/mpeg" });
     const { file: audio } = await stripId3MetadataForCloud(source);
     const id3 = buildBeatGalerId3Tag(
