@@ -3,10 +3,14 @@ import type { CatalogInteractionStore, InteractionQuery, SelectionStatus } from 
 import { LEGACY_UNRESOLVABLE_COPY, createHistoryWriter, parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
 import { playbackFiltersKey, withFolderScope } from "./catalogQueryIdentity";
 import { infoNotice, type Notice } from "../../../lib/notice";
+import { reportError } from "../../analytics/analytics";
 import type { CatalogPlaybackSession, PlaybackQuery } from "./catalogPlaybackSession";
 import type { CatalogQueryStore, CatalogStoreSnapshot } from "./catalogQueryStore";
 
 const SEARCH_DEBOUNCE_MS = 250;
+/** The tags did not arrive: asked again after 2, 4 and 8 s. */
+const FACETS_RETRIES = 3;
+const FACETS_RETRY_MS = 2_000;
 
 interface FilterDraft {
   search: string;
@@ -136,11 +140,19 @@ export function createCatalogQuerySession({ store, interaction, playback, histor
     const { revision, provisional, status } = snapshot;
     if (!revision || provisional || !["ready", "empty", "no-results"].includes(status)) return;
     let cancelled = false;
-    void interaction.loadFacets({ scope: "ACTIVE", q: "", revision, limit: 240 }).then((page) => {
-      if (cancelled) return;
-      receive({ revision, tags: page.items.map((f) => f.label || f.key), shared: page.sharedFacet ? { count: page.sharedFacet.count } : null });
-    }).catch(() => {});
-    return () => { cancelled = true; };
+    let cancelRetry: (() => void) | undefined;
+    const read = (failures: number) => {
+      void interaction.loadFacets({ scope: "ACTIVE", q: "", revision, limit: 240 }).then((page) => {
+        if (cancelled) return;
+        receive({ revision, tags: page.items.map((f) => f.label || f.key), shared: page.sharedFacet ? { count: page.sharedFacet.count } : null });
+      }).catch((error) => {
+        if (cancelled) return;
+        if (failures < FACETS_RETRIES) cancelRetry = schedule(() => read(failures + 1), FACETS_RETRY_MS * 2 ** failures);
+        else reportError(error);
+      });
+    };
+    read(0);
+    return () => { cancelled = true; cancelRetry?.(); };
   }
 
   function syncResidentFlags(blocks: CatalogStoreSnapshot["blocks"]): void {
