@@ -71,6 +71,7 @@ describe("public and authenticated entry routes", () => {
     for (const provider of providers) expect(host.textContent).toContain(provider);
     expect(host.textContent).not.toMatch(/third-party (payment )?providers/i);
     expect(host.querySelector('a[href="mailto:support@beatgaler.com"]')).not.toBeNull();
+    expect(host.querySelector('a[href="/licenses/mp3-encoder.txt"]')?.textContent ?? null).toBe(path === "/terms" ? "Open-source licenses" : null);
     expect(renders.auth).not.toHaveBeenCalled();
   });
   it("/copyright is always there, whole: every title, list and contact, and nothing left to fill in", async () => {
