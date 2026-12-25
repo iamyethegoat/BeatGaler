@@ -14,8 +14,9 @@ let lastStack = { key: null, at: 0 };
 const IDENTIFIER = /^[A-Za-z_][A-Za-z_.$]{0,62}$/;
 const CODE = /^[A-Za-z0-9_.-]{1,64}$/;
 const PLAIN_SEGMENT = /^(?:v\d+|[a-z]+(?:-[a-z]+)*)$/;
-// Una palabra larga se queda solo si parece un nombre de código: snake_case, MAYÚSCULAS_CON_GUIONES o letras seguidas.
-const CODE_NAME = /^(?:[a-z0-9]+(?:_[a-z0-9]+)+|[A-Z0-9]+(?:_[A-Z0-9]+)+|[A-Za-z]{1,40})$/;
+// Una palabra larga se queda solo si parece un nombre de código: snake_case, MAYÚSCULAS_CON_GUIONES o camelCase con palabras de 3 a 15 letras.
+// Que sean todo letras no basta: uno de cada cien enlaces privados no lleva ni cifras ni guiones.
+const CODE_NAME = /^(?:[a-z]{2,}[0-9]*(?:_[a-z0-9]+)+|[A-Z]{2,}[0-9]*(?:_[A-Z0-9]+)+|[A-Z]?[a-z]{2,14}(?:[A-Z][a-z]{2,14})*)$/;
 
 function cleanText(value, { hideQuoted = false } = {}) {
   return String(value ?? '')
