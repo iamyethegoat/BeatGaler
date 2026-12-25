@@ -21,8 +21,10 @@ const { SOURCE_PARTS_SQL, freeName, lockSourceInTx, installFilesInTx } = require
 const { nativeBeatDocument, beatRowsFromDoc, insertBeatDoc, refreshBeatTagFacets } = require('../catalog/beat-projection');
 const { prependRank } = require('../catalog/operations');
 const licenses = require('./licenses');
+const { recordError } = require('../error-log');
 const { TOKEN_RE, conflict, orderHolder, orderPath, recordEvent } = require('./store');
 
+const MAIL_RETRY_MS = 60 * 60_000;
 const HOLD_GENERATION = 'order'; // las retenciones de un pedido no viven en ninguna generación de biblioteca
 const FREE_SLOTS = new Set(['MASTER', 'ARTWORK']); // lo que también da una copia guardada: un reembolso no lo retira
 const SLOT_RE = /^(MASTER|ARTWORK|PROJECT|FILES:[0-9]{1,6})$/;
@@ -58,7 +60,7 @@ async function closeInTx(client, orderId, status, detail) {
 function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {}) {
   if (!store || !store.parts) throw new Error('createDelivery requires the store');
   if (!fileKeys || typeof fileKeys.rewrapForHolder !== 'function') throw new Error('createDelivery requires the file keys');
-  const { pool, libraryTx, tokens, lim, take, webOrigin, publishableKey, now, randomUUID, log } = store.parts;
+  const { pool, libraryTx, tokens, lim, take, webOrigin, publishableKey, now, randomUUID } = store.parts;
 
   const orderById = async (queryable, orderId, lock = '') => (await queryable.query(`SELECT ${ORDER_COLUMNS} FROM store_orders WHERE order_id = $1 ${lock}`, [orderId])).rows[0] || null;
   // El pedido de un enlace. Token mal formado o desconocido → null (el llamador responde 404 y cuenta el fallo del origen).
@@ -177,7 +179,7 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     return { delivered: done };
   }
 
-  // El correo con el enlace del pedido, una vez. Si falla, no se reintenta aquí: el enlace sigue en la página de vuelta y en «mis compras».
+  // El correo con el enlace del pedido, una vez. Si falla, retryMails lo repite; mientras, el enlace está en la página de vuelta y en «mis compras».
   async function mailOnce(order) {
     if (!sendMail || order.mail_sent_at) return;
     const claimed = await pool.query('UPDATE store_orders SET mail_sent_at = now() WHERE order_id = $1 AND mail_sent_at IS NULL', [order.order_id]);
@@ -186,10 +188,20 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
       const to = store.parts.emails.open(order.order_id, order.buyer_email_enc);
       const url = `${webOrigin}${orderPath(tokens.tokenFor(order.order_id, order.token_kek_version).token)}`;
       await sendMail({ kind: 'store_purchase', to, token: url, idempotency_key: `store-order-${order.order_id}` }, { signal: AbortSignal.timeout(20_000) });
-    } catch {
-      log('[store] purchase mail failed');
+    } catch (error) {
+      recordError('store', error, { event: 'PURCHASE_MAIL_FAILED', orderId: order.order_id });
       await pool.query('UPDATE store_orders SET mail_sent_at = NULL WHERE order_id = $1', [order.order_id]).catch(() => {});
     }
+  }
+
+  // Los correos que fallaron, cada hora durante 30 días. La clave de idempotencia de mailOnce es la del pedido.
+  let mailsRetriedAt = -Infinity;
+  async function retryMails() {
+    if (!sendMail || now() - mailsRetriedAt < MAIL_RETRY_MS) return;
+    mailsRetriedAt = now();
+    const { rows } = await pool.query(`SELECT ${ORDER_COLUMNS} FROM store_orders WHERE status = 'PAID' AND mail_sent_at IS NULL
+      AND delivered_at BETWEEN now() - interval '30 days' AND now() - interval '5 minutes' ORDER BY delivered_at LIMIT 50`);
+    for (const order of rows) await mailOnce(order);
   }
 
   // ---------- el enlace del pedido (sin cuenta) ----------
@@ -378,7 +390,7 @@ function createDelivery({ store, fileKeys, inbox = null, sendMail = null } = {})
     });
   }
 
-  return Object.freeze({ readSource, freeze, deliver, paused, open, orderToPay, access, visitorDoor, claim, revoke, askRefund, retireCopyFiles, orderById });
+  return Object.freeze({ readSource, freeze, deliver, retryMails, paused, open, orderToPay, access, visitorDoor, claim, revoke, askRefund, retireCopyFiles, orderById });
 }
 
 module.exports = { DeliveryError, closeInTx, createDelivery };

@@ -799,3 +799,25 @@ test('HTTP: bandera apagada → 404 en todo; encendida → oferta pública, chec
     assert.equal((await on.call('GET', `/store/v1/orders/${bought.body.orderId}/license`, { headers: { authorization: `Bearer ${A.userId}` } })).body.sha256, row.terms_sha256);
   } finally { await on.close(); }
 });
+
+test('el correo de una compra que falló se reintenta solo, y el fallo se registra sin el enlace', async (t) => {
+  const printed = t.mock.method(console, 'error', () => {});
+  let down = true;
+  const s = shop({ sendMail: async (msg) => { if (down) throw new Error(`mail provider down for ${msg.token}`); } });
+  const A = await s.seller();
+  const beat = await s.forSale(A, 'Late mail', { BASIC: null });
+  const order = await s.buy(A, beat, 'BASIC', 2900);
+  await s.send('checkout.session.completed', ...s.paidEvent(order));
+  const pending = await orderRow(order.orderId);
+  assert.deepEqual([pending.status, pending.mail_sent_at, s.mails.length], ['PAID', null, 0]);
+  const log = printed.mock.calls.map((call) => String(call.arguments[0])).join('\n');
+  assert.match(log, /PURCHASE_MAIL_FAILED/);
+  assert.ok(!log.includes(s.tokenOf(order)) && !log.includes('bo@buyer.invalid'));
+
+  down = false;
+  await pool.query("UPDATE store_orders SET delivered_at = now() - interval '10 minutes' WHERE order_id = $1", [order.orderId]);
+  await s.delivery.retryMails();
+  await s.delivery.retryMails();
+  assert.deepEqual(s.mails.map((mail) => mail.token), [`${WEB}/o/${s.tokenOf(order)}`]);
+  assert.notEqual((await orderRow(order.orderId)).mail_sent_at, null);
+});
