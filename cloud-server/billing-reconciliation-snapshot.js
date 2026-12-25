@@ -91,7 +91,10 @@ function safeOrderSnapshot(row, catalog) {
 }
 
 async function readLocal(client, userId, provider, environment) {
-  const customer = (await client.query(`SELECT provider_customer_id,external_id FROM billing_customers WHERE user_id=$1 AND provider=$2 AND provider_environment=$3 LIMIT 1`, [userId, provider, environment])).rows[0] || null;
+  const customer = (await client.query(`
+    SELECT provider_customer_id,external_id FROM billing_customers
+    WHERE user_id=$1 AND provider=$2 AND provider_environment=$3 LIMIT 1
+  `, [userId, provider, environment])).rows[0] || null;
   const subscription = (await client.query('SELECT * FROM billing_subscription_state WHERE user_id=$1', [userId])).rows[0] || null;
   const payments = (await client.query(`
     SELECT provider_order_id,provider_subscription_id,offer_id,period_start,period_end,amount_minor,currency,status,

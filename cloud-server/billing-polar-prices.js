@@ -39,7 +39,9 @@ function validateProviderProductForOffer({ product, offer, organizationId = null
   const prices = Array.isArray(product.prices) ? product.prices : [];
   // A provider-priced offer sells the product's one active USD price, whatever its amount; any other offer sells exactly
   // its configured price at exactly its BeatGaler amount.
-  const price = offer.priceFromProvider ? providerPrice(prices, offer) : prices.find(candidate => String(candidate?.id || '') === offer.providerMapping.priceId);
+  const price = offer.priceFromProvider
+    ? providerPrice(prices, offer)
+    : prices.find(candidate => String(candidate?.id || '') === offer.providerMapping.priceId);
   if (!price) {
     throw new PolarConfigError(
       `Polar price for ${offer.id} was not found on the configured product.`,

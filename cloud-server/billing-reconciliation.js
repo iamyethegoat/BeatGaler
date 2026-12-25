@@ -35,13 +35,19 @@ const RANK = Object.freeze({ free: 0, paid_entry: 1, highest_paid: 2 });
 
 function validLimit(value, fallback) {
   const number = value == null ? fallback : Number(value);
-  if (!Number.isInteger(number) || number < 1 || number > MAX_SWEEP_LIMIT) throw new BillingReconciliationError('Reconciliation limit is invalid.', 'BILLING_RECONCILIATION_INVALID');
+  if (!Number.isInteger(number) || number < 1 || number > MAX_SWEEP_LIMIT) {
+    throw new BillingReconciliationError('Reconciliation limit is invalid.', 'BILLING_RECONCILIATION_INVALID');
+  }
   return number;
 }
 
 function createBillingReconciliationService({ pool, externalWaitPool, adapter, lifecycle = null, logger = null } = {}) {
-  if (!pool || typeof pool.connect !== 'function' || typeof pool.query !== 'function') throw new BillingReconciliationError('PostgreSQL pool is required.', 'BILLING_RECONCILIATION_CONFIG_INVALID');
-  if (typeof externalWaitPool?.connect !== 'function') throw new BillingReconciliationError('External wait pool is required.', 'BILLING_RECONCILIATION_CONFIG_INVALID');
+  if (!pool || typeof pool.connect !== 'function' || typeof pool.query !== 'function') {
+    throw new BillingReconciliationError('PostgreSQL pool is required.', 'BILLING_RECONCILIATION_CONFIG_INVALID');
+  }
+  if (typeof externalWaitPool?.connect !== 'function') {
+    throw new BillingReconciliationError('External wait pool is required.', 'BILLING_RECONCILIATION_CONFIG_INVALID');
+  }
   if (!adapter || typeof adapter.listSubscriptionsForUser !== 'function' || typeof adapter.listOrdersForUser !== 'function') {
     throw new BillingReconciliationError('Provider discovery primitives are required.', 'BILLING_RECONCILIATION_CONFIG_INVALID');
   }
@@ -83,11 +89,38 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
     }
   }
 
+  // What cannot be repaired safely: one open exception per user and reason, and nothing of the user changes.
+  async function divergent(client, details) {
+    const { exceptionKey } = await exception(details, client);
+    return { reconciled: false, divergent: true, repairable: false, reason: details.reason, exceptionKey, entitlementGranted: false };
+  }
+
   async function resolveExceptions(client, userId) {
     await client.query(`
       UPDATE billing_reconciliation_exceptions SET state='RESOLVED',resolved_at=now(),last_error=NULL,updated_at=now()
       WHERE user_id=$1 AND provider_snapshot->>'provider'=$2 AND provider_snapshot->>'environment'=$3 AND state='OPEN'
     `, [userId, provider, environment]);
+  }
+
+  // The customer, subscription, orders and checkouts Polar gives for this user must not already belong to another one here.
+  async function assertOwned(client, userId, { customerId: providerCustomerId, subscriptionId, orders }) {
+    const check = (rows, message) => {
+      if (rows.some(row => row.user_id !== userId)) throw new BillingReconciliationError(message, 'BILLING_RECONCILIATION_BINDING_CONFLICT');
+    };
+    if (providerCustomerId) {
+      check((await client.query(`
+        SELECT user_id FROM billing_customers WHERE provider=$1 AND provider_environment=$2 AND provider_customer_id=$3 LIMIT 1
+      `, [provider, environment, providerCustomerId])).rows, 'Provider binding belongs to another user.');
+    }
+    check((await client.query(`
+      SELECT user_id FROM billing_subscription_state WHERE provider=$1 AND provider_environment=$2 AND provider_subscription_id=$3 LIMIT 1
+    `, [provider, environment, subscriptionId])).rows, 'Subscription belongs to another user.');
+    for (const order of orders) {
+      check((await client.query(`
+        SELECT user_id FROM billing_payments WHERE provider=$1 AND provider_environment=$2 AND provider_order_id=$3
+        UNION SELECT user_id FROM billing_checkout_requests WHERE provider=$1 AND provider_environment=$2 AND provider_checkout_id=$4
+      `, [provider, environment, order.id, optionalText(order.checkout_id)])).rows, 'Order binding belongs to another user.');
+    }
   }
 
   async function reconcileLocked({ userId, reconciliationId, mode = 'manual', now = new Date() }, client) {
@@ -123,43 +156,36 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
     } catch (error) {
       const local = await readLocal(client, uid, provider, environment);
       const errorCode = safeErrorCode(error, 'BILLING_PROVIDER_SNAPSHOT_INVALID');
-      const why = error?.code === 'BILLING_PROVIDER_RESULT_TRUNCATED' ? 'PROVIDER_RESULT_TRUNCATED' : 'PROVIDER_STATE_AMBIGUOUS';
-      const { exceptionKey } = await exception({ userId: uid, operationId, reason: why, localSnapshot: local, errorCode }, client);
-      return { reconciled: false, divergent: true, repairable: false, reason: why, exceptionKey, entitlementGranted: false };
+      const reason = error?.code === 'BILLING_PROVIDER_RESULT_TRUNCATED' ? 'PROVIDER_RESULT_TRUNCATED' : 'PROVIDER_STATE_AMBIGUOUS';
+      return divergent(client, { userId: uid, operationId, reason, localSnapshot: local, errorCode });
     }
 
     const localBefore = await readLocal(client, uid, provider, environment);
     if (localBefore.subscription &&
         ((localBefore.subscription.provider && localBefore.subscription.provider !== provider) ||
          (localBefore.subscription.provider_environment && localBefore.subscription.provider_environment !== environment))) {
-      const reason = 'BINDING_CONTRADICTION';
-      const { exceptionKey } = await exception({ userId: uid, operationId, reason, localSnapshot: localBefore }, client);
-      return { reconciled: false, divergent: true, repairable: false, reason, exceptionKey, entitlementGranted: false };
+      return divergent(client, { userId: uid, operationId, reason: 'BINDING_CONTRADICTION', localSnapshot: localBefore });
     }
     const localSubId = optionalText(localBefore.subscription?.provider_subscription_id);
     if (localSubId && !subscriptions.some(row => subId(row) === localSubId)) {
-      const reason = 'PROVIDER_SUBSCRIPTION_MISSING';
-      const { exceptionKey } = await exception({ userId: uid, operationId, reason, localSnapshot: localBefore }, client);
-      return { reconciled: false, divergent: true, repairable: false, reason, exceptionKey, entitlementGranted: false };
+      return divergent(client, { userId: uid, operationId, reason: 'PROVIDER_SUBSCRIPTION_MISSING', localSnapshot: localBefore });
     }
     const selected = selectSubscription(subscriptions, localSubId, nowIso);
     if (selected.ambiguous) {
-      const { exceptionKey } = await exception({ userId: uid, operationId, reason: selected.reason,
-        providerSnapshot: { subscription: null, orders: [], count: subscriptions.length }, localSnapshot: localBefore }, client);
-      return { reconciled: false, divergent: true, repairable: false, reason: selected.reason, exceptionKey, entitlementGranted: false };
+      return divergent(client, { userId: uid, operationId, reason: selected.reason,
+        providerSnapshot: { subscription: null, orders: [], count: subscriptions.length }, localSnapshot: localBefore });
     }
     if (!selected.subscription) {
       if (localSubId) {
-        const why = 'PROVIDER_SUBSCRIPTION_MISSING';
-        const { exceptionKey } = await exception({ userId: uid, operationId, reason: why,
-          providerSnapshot: { subscription: null, orders: [], count: subscriptions.length }, localSnapshot: localBefore }, client);
-        return { reconciled: false, divergent: true, repairable: false, reason: why, exceptionKey, entitlementGranted: false };
+        return divergent(client, { userId: uid, operationId, reason: 'PROVIDER_SUBSCRIPTION_MISSING',
+          providerSnapshot: { subscription: null, orders: [], count: subscriptions.length }, localSnapshot: localBefore });
       }
-      const uncertainCheckout = (await client.query(`SELECT 1 FROM billing_checkout_requests WHERE user_id=$1 AND provider=$2 AND provider_environment=$3 AND state IN ('CREATING','AMBIGUOUS') LIMIT 1`, [uid, provider, environment])).rowCount;
+      const uncertainCheckout = (await client.query(`
+        SELECT 1 FROM billing_checkout_requests
+        WHERE user_id=$1 AND provider=$2 AND provider_environment=$3 AND state IN ('CREATING','AMBIGUOUS') LIMIT 1
+      `, [uid, provider, environment])).rowCount;
       if (uncertainCheckout || orders.length || selected.historicalOnly) {
-        const reason = 'PROVIDER_STATE_AMBIGUOUS';
-        const { exceptionKey } = await exception({ userId: uid, operationId, reason, localSnapshot: localBefore }, client);
-        return { reconciled: false, divergent: true, repairable: false, reason, exceptionKey, entitlementGranted: false };
+        return divergent(client, { userId: uid, operationId, reason: 'PROVIDER_STATE_AMBIGUOUS', localSnapshot: localBefore });
       }
       try { await client.query('BEGIN'); await resolveExceptions(client, uid); await client.query('COMMIT'); }
       catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
@@ -176,12 +202,13 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
           new Set(orders.map(row => row.id)).size !== orders.length) {
         throw new BillingReconciliationError('Provider identities are ambiguous.', 'BILLING_PROVIDER_SNAPSHOT_INVALID');
       }
-      bundle = { subscription: safeSubscriptionSnapshot(selected.subscription, catalog), orders: relevantOrders.map(order => safeOrderSnapshot(order, catalog)) };
+      bundle = {
+        subscription: safeSubscriptionSnapshot(selected.subscription, catalog),
+        orders: relevantOrders.map(order => safeOrderSnapshot(order, catalog)),
+      };
     } catch (error) {
-      const why = reasonFor(error) || 'PROVIDER_STATE_AMBIGUOUS';
-      const { exceptionKey } = await exception({ userId: uid, operationId, reason: why, localSnapshot: localBefore,
-        errorCode: safeErrorCode(error, 'BILLING_PROVIDER_SNAPSHOT_INVALID') }, client);
-      return { reconciled: false, divergent: true, repairable: false, reason: why, exceptionKey, entitlementGranted: false };
+      return divergent(client, { userId: uid, operationId, reason: reasonFor(error) || 'PROVIDER_STATE_AMBIGUOUS', localSnapshot: localBefore,
+        errorCode: safeErrorCode(error, 'BILLING_PROVIDER_SNAPSHOT_INVALID') });
     }
 
     const incomingCustomer = bundle.subscription?.customerId;
@@ -192,9 +219,7 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
       return external && external !== uid;
     }) || (localBefore.customer?.external_id && localBefore.customer.external_id !== uid);
     if (orderBindingConflict || externalBindingConflict || (localCustomer && incomingCustomer && localCustomer !== incomingCustomer)) {
-      const why = 'BINDING_CONTRADICTION';
-      const { exceptionKey } = await exception({ userId: uid, operationId, reason: why, providerSnapshot: bundle, localSnapshot: localBefore }, client);
-      return { reconciled: false, divergent: true, repairable: false, reason: why, exceptionKey, entitlementGranted: false };
+      return divergent(client, { userId: uid, operationId, reason: 'BINDING_CONTRADICTION', providerSnapshot: bundle, localSnapshot: localBefore });
     }
 
     let before;
@@ -204,23 +229,11 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
     let repaired = false;
     try {
       await client.query('BEGIN');
-      if (incomingCustomer) {
-        const owner = (await client.query(`SELECT user_id FROM billing_customers WHERE provider=$1 AND provider_environment=$2 AND provider_customer_id=$3 LIMIT 1`, [provider, environment, incomingCustomer])).rows[0];
-        if (owner && owner.user_id !== uid) throw new BillingReconciliationError('Provider binding belongs to another user.', 'BILLING_RECONCILIATION_BINDING_CONFLICT');
-      }
-      const subscriptionOwner = (await client.query('SELECT user_id FROM billing_subscription_state WHERE provider=$1 AND provider_environment=$2 AND provider_subscription_id=$3', [provider, environment, chosenId])).rows[0];
-      if (subscriptionOwner && subscriptionOwner.user_id !== uid) throw new BillingReconciliationError('Subscription belongs to another user.', 'BILLING_RECONCILIATION_BINDING_CONFLICT');
       // Establish the newest paid coverage before evaluating historical refunds.
       // Otherwise an old refund can enqueue a revoke for a renewal in this batch.
       const projectionOrders = relevantOrders.filter(order => !orderProjection(order).fullRefund)
         .concat(relevantOrders.filter(order => orderProjection(order).fullRefund));
-      for (const order of projectionOrders) {
-        const bound = (await client.query(`
-          SELECT user_id FROM billing_payments WHERE provider=$1 AND provider_environment=$2 AND provider_order_id=$3
-          UNION SELECT user_id FROM billing_checkout_requests WHERE provider=$1 AND provider_environment=$2 AND provider_checkout_id=$4
-        `, [provider, environment, order.id, optionalText(order.checkout_id)])).rows;
-        if (bound.some(row => row.user_id !== uid)) throw new BillingReconciliationError('Order binding belongs to another user.', 'BILLING_RECONCILIATION_BINDING_CONFLICT');
-      }
+      await assertOwned(client, uid, { customerId: incomingCustomer, subscriptionId: chosenId, orders: projectionOrders });
       before = await readLocal(client, uid, provider, environment);
       accessBefore = (await readUserAccess(client, uid, () => nowIso)).access;
       const beforeFingerprint = fingerprint(before);
@@ -246,10 +259,10 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
-      const why = error?.code === 'BILLING_RECONCILIATION_BINDING_CONFLICT' ? 'BINDING_CONTRADICTION' : (reasonFor(error) || 'PROVIDER_STATE_AMBIGUOUS');
-      const { exceptionKey } = await exception({ userId: uid, operationId, reason: why, providerSnapshot: bundle, localSnapshot: before || localBefore,
-        errorCode: safeErrorCode(error, 'BILLING_RECONCILIATION_APPLY_FAILED') }, client);
-      return { reconciled: false, divergent: true, repairable: false, reason: why, exceptionKey, entitlementGranted: false };
+      const reason = error?.code === 'BILLING_RECONCILIATION_BINDING_CONFLICT'
+        ? 'BINDING_CONTRADICTION' : (reasonFor(error) || 'PROVIDER_STATE_AMBIGUOUS');
+      return divergent(client, { userId: uid, operationId, reason, providerSnapshot: bundle, localSnapshot: before || localBefore,
+        errorCode: safeErrorCode(error, 'BILLING_RECONCILIATION_APPLY_FAILED') });
     }
 
     if (repaired) {
@@ -260,8 +273,13 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
     }
     const beforeRank = RANK[accessBefore?.effectivePlanId] ?? 0;
     const afterRank = RANK[accessAfter?.effectivePlanId] ?? 0;
-    return { reconciled: true, divergent: repaired, repaired, accessChanged: accessBefore?.effectivePlanId !== accessAfter?.effectivePlanId,
-      effectivePlanBefore: accessBefore?.effectivePlanId || 'free', effectivePlanAfter: accessAfter?.effectivePlanId || 'free', entitlementGranted: afterRank > beforeRank };
+    return {
+      reconciled: true, divergent: repaired, repaired,
+      accessChanged: accessBefore?.effectivePlanId !== accessAfter?.effectivePlanId,
+      effectivePlanBefore: accessBefore?.effectivePlanId || 'free',
+      effectivePlanAfter: accessAfter?.effectivePlanId || 'free',
+      entitlementGranted: afterRank > beforeRank,
+    };
   }
 
   const withUserLock = createExternalWaitLock(externalWaitPool, 'hashtextextended($1, 0)');
@@ -293,6 +311,13 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
     return summary;
   }
 
+  // One page of users. `nextCursor`: where the next page starts, or null when there is nobody left.
+  async function sweepPage(candidates, { max, cursor, runId, mode, shouldContinue }) {
+    const { lastUserId, ...summary } = await runSweep(candidates, runId, mode, shouldContinue);
+    const more = summary.checkedCount < candidates.length || candidates.length === max;
+    return Object.freeze({ sweepId: runId, nextCursor: more ? lastUserId || cursor : null, ...summary });
+  }
+
   // A user with an open exception waits 1, 3, 7 and then 15 minutes between attempts, whatever else lists them.
   async function runPendingSweep({ cursor = null, limit = DEFAULT_PENDING_LIMIT, sweepId = null, shouldContinue = () => true } = {}) {
     const max = validLimit(limit, DEFAULT_PENDING_LIMIT);
@@ -302,25 +327,27 @@ function createBillingReconciliationService({ pool, externalWaitPool, adapter, l
         SELECT user_id FROM billing_checkout_requests WHERE provider=$1 AND provider_environment=$2
           AND (state IN ('CREATING','OPEN','AMBIGUOUS') OR (last_error_code='BILLING_CHECKOUT_REPLACED' AND updated_at > now() - interval '48 hours'))
         UNION SELECT user_id FROM billing_subscription_state WHERE provider=$1 AND provider_environment=$2 AND status IN ('past_due','unpaid','incomplete')
-        UNION SELECT resolved_user_id AS user_id FROM billing_webhook_events WHERE provider=$1 AND provider_environment=$2 AND state='FAILED' AND resolved_user_id IS NOT NULL
-        UNION SELECT user_id FROM billing_reconciliation_exceptions WHERE state='OPEN' AND provider_snapshot->>'provider'=$1 AND provider_snapshot->>'environment'=$2
+        UNION SELECT resolved_user_id AS user_id FROM billing_webhook_events
+          WHERE provider=$1 AND provider_environment=$2 AND state='FAILED' AND resolved_user_id IS NOT NULL
+        UNION SELECT user_id FROM billing_reconciliation_exceptions
+          WHERE state='OPEN' AND provider_snapshot->>'provider'=$1 AND provider_snapshot->>'environment'=$2
       ) q WHERE user_id>$4 AND NOT EXISTS (
         SELECT 1 FROM billing_reconciliation_exceptions e WHERE e.user_id=q.user_id AND e.state='OPEN'
           AND e.provider_snapshot->>'provider'=$1 AND e.provider_snapshot->>'environment'=$2
           AND e.updated_at > now() - least(15, power(2, least(e.attempt_count, 4)) - 1) * interval '1 minute'
       ) ORDER BY user_id LIMIT $3
     `, [provider, environment, max, optionalText(cursor) || ''])).rows.map(row => row.user_id);
-    const { lastUserId, ...summary } = await runSweep(candidates, runId, 'pending', shouldContinue);
-    return Object.freeze({ sweepId: runId, nextCursor: summary.checkedCount < candidates.length || candidates.length === max ? lastUserId || cursor : null, ...summary });
+    return sweepPage(candidates, { max, cursor, runId, mode: 'pending', shouldContinue });
   }
 
   async function runCommercialSweep({ cursor = null, limit = DEFAULT_SWEEP_LIMIT, sweepId = null, shouldContinue = () => true } = {}) {
     const max = validLimit(limit, DEFAULT_SWEEP_LIMIT);
     const after = optionalText(cursor) || '';
     const runId = optionalText(sweepId) || billingId('billing_commercial_sweep', provider, environment, new Date().toISOString());
-    const rows = (await pool.query(`SELECT user_id FROM billing_customers WHERE provider=$1 AND provider_environment=$2 AND user_id>$3 ORDER BY user_id LIMIT $4`, [provider, environment, after, max])).rows;
-    const { lastUserId, ...summary } = await runSweep(rows.map(row => row.user_id), runId, 'daily', shouldContinue);
-    return Object.freeze({ sweepId: runId, nextCursor: summary.checkedCount < rows.length || rows.length === max ? lastUserId || cursor : null, ...summary });
+    const candidates = (await pool.query(`
+      SELECT user_id FROM billing_customers WHERE provider=$1 AND provider_environment=$2 AND user_id>$3 ORDER BY user_id LIMIT $4
+    `, [provider, environment, after, max])).rows.map(row => row.user_id);
+    return sweepPage(candidates, { max, cursor, runId, mode: 'daily', shouldContinue });
   }
 
   return Object.freeze({ provider, environment, reconcile: reconcileUser, reconcileUser, runPendingSweep, runCommercialSweep });
