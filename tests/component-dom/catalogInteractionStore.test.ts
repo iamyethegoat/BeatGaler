@@ -132,6 +132,33 @@ describe("catalogInteractionStore (V07-A)", () => {
     await expect(h.store.startBulk("BULK_PATCH", {}, { op: "add", tags: [] })).rejects.toBeTruthy();
   });
 
+  it("limpiar la selección o cambiar los filtros no corta lo que ya está en marcha: renombrar, cambios en grupo ni la lista de tags", async () => {
+    const h = harness({ beats: fakeBeats(130), bulkBatch: 50 });
+    h.store.openRename("even"); h.store.setRenameTarget("pares");
+    await h.store.previewRename();
+    const renaming = h.store.confirmRename();
+    await h.store.clearSelection();
+    expect((await renaming)?.status).toBe("COMPLETED");
+    expect(h.store.getSnapshot().rename?.stage).toBe("done");
+
+    h.store.openRename("t0"); h.store.setRenameTarget("t00");
+    const preview = h.store.previewRename();
+    h.store.closeRename(); // cerrada a media vista previa: no vuelve a abrirse
+    await preview;
+    expect(h.store.getSnapshot().rename).toBeNull();
+
+    const facets = h.store.loadFacets({ revision: h.server.revision() });
+    await h.store.onFiltersChanged(h.query({ q: "Beat 1" }));
+    expect((await facets).items.map((tag) => tag.key)).toContain("pares");
+
+    await h.store.selectAll(h.query());
+    const bulk = h.store.startBulk("BULK_PATCH", { rating: 5 });
+    await h.store.clearSelection();
+    await h.store.toggle("g3", { query: h.query() });
+    expect((await bulk).report.completed).toBe(true);
+    expect(h.store.isSelected("g3")).toBe(true); // la selección nueva no es la que consumió la operación
+  });
+
   it("facetas globales con cache acotado; capability reorder Web = false", async () => {
     const h = harness({ beats: fakeBeats(30) });
     const rev = h.server.revision();
