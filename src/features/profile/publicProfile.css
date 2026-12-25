@@ -66,11 +66,11 @@
   .bgp .bgs-header-row > .bgs-tags:not([data-more-left]) { --fade-left: 0px; }
   .bgp .bgs-header-row > .bgs-tags .bgs-tag { font-size: 15px; }
   .bgp .bgs-header-row > .bgs-tags .bgs-tags-track { gap: 20px; }
-  :root .bgs-page.bgp > .lab-gallery-main { padding-top: calc(72px + var(--safe-top, 0px)); }
+  :root:not([data-phone]) .bgs-page.bgp > .lab-gallery-main { padding-top: calc(72px + var(--safe-top, 0px)); }
   :root .bgs-page.bgp:has(.bgs-tags) > .lab-gallery-main { padding-top: calc(118px + var(--safe-top, 0px)); }
   :root .bgs-page.bgp:has(.bgs-tags) .bgs-veil { height: calc(200px + var(--safe-top, 0px)); } /* as far down as the tags, which stay put here */
   /* A visitor without an account has the name, the tools and Log in: they fit in one row, so the tags never fall over the picture. */
-  .bgp .bgs-header:has(.bg-brand) { width: calc(100vw - 32px); }
+  :root:not([data-phone]) .bgp .bgs-header:has(.bg-brand) { width: calc(100vw - 32px); }
   .bgp-hero { margin-bottom: 18px; padding-top: 0; }
   .bgp-hero > .bgp-face { width: 96px; height: 96px; }
   .bgp-name > h1 { font-size: 28px; }

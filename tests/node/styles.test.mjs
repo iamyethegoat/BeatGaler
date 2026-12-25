@@ -32,8 +32,9 @@ test('cada hoja de estilos la importa un solo módulo', () => {
 });
 
 test('la base va antes que cualquier otro módulo de cada página', () => {
-  const imports = (file) => [...text.get(file).matchAll(/^import\s+(?:[^"']*\sfrom\s+)?["'](\.[^"']+)["']/gm)].map((match) => match[1]);
+  const imports = (file) => [...readFileSync(file, 'utf8').matchAll(/^import\s+(?:[^"']*\sfrom\s+)?["'](\.[^"']+)["']/gm)].map((match) => match[1]);
   expect(imports('src/main.tsx')[0]).toBe('./design-system/base');
+  for (const page of ['folders', 'gallery', 'phonePlayer']) expect(imports(`tests/visual/${page}.tsx`)[0]).toBe('../../src/design-system/base');
   expect(imports('src/share/main.tsx').slice(0, 2)).toEqual(['../design-system/tokens.css', '../design-system/system.css']);
 });
 

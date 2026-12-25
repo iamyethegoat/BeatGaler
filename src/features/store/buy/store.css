@@ -47,7 +47,7 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bgb-pay-head { align-self: stretch; display: flex; align-items: center; gap: 12px; min-height: 36px; padding-right: 48px; }
 .bgb-pay-head > h3 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.6px; line-height: 1.1; }
 .bgb-pay-head > strong { font-size: 26px; font-weight: 600; letter-spacing: -.6px; line-height: 1.1; color: var(--bg-green); }
-.bgb-back, .bgb-narrow { display: none; }
+.bg-btn.bgb-back, .bgb-narrow { display: none; }
 .bgb-gist { margin: 0; font-size: 14px; line-height: 1.6; color: var(--bg-text-2); }
 .bgb-link { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--bg-text-1); text-decoration: underline;
   text-underline-offset: 3px; cursor: pointer; }
@@ -82,7 +82,7 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
   .bgb-pay { padding: 0; }
   .bgb-pay-head { gap: 8px; }
   .bgb-pay-head > :is(h3, strong) { font-size: 22px; letter-spacing: -.4px; }
-  .bgb-back { display: inline-flex; margin-left: -8px; }
+  .bg-btn.bgb-back { display: inline-flex; margin-left: -8px; }
   .bgb-narrow { display: block; }
   .bgb-pay > form { margin-top: 4px; }
   .bgb-pay[data-reading] { height: calc(100dvh - 90px); max-height: none; }
