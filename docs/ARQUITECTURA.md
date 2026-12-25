@@ -58,7 +58,7 @@ Cómo está hecho hoy. [Glosario](GLOSSARY.md) · [decisiones](adr/) · [desplie
 | Polar | `polar-config` (entorno), `polar-prices` (precio de cada plan), `polar` (cliente), `provider-records` (lo que dice), `provider-actions` (lo que se le pide) |
 | Comprar | `checkout-persistent` (un intento a la vez, sin pagar dos veces), `checkout-request` |
 | Saber qué se pagó | `webhook-durable` (bandeja de avisos), `order-projection`, `reconciliation` (relee Polar por si faltó un aviso) |
-| La suscripción | `subscription-store` (la única que escribe suscripciones y clientes), `lifecycle` (cambios de plan, cancelaciones, vencimientos) |
+| La suscripción | `subscription-store` (la única que escribe suscripciones y clientes), `lifecycle` (qué hace cada aviso de suscripción: plan, estado y gracia por impago) |
 
 ### Catálogo (`cloud-server/catalog/`)
 
