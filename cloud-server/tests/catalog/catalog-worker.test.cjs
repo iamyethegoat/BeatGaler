@@ -247,6 +247,46 @@ test('verificación sin documento del proveedor: no se registra (VERIFY_INCONCLU
   assert.equal(f.log.some((l) => l[0] === 'verify'), false);
 });
 
+// ---------- Con la página cerrada, el proceso del catálogo termina la subida solo ----------
+test('si el commit no llegó a encolarse tras la última verificación, el reintento lo encola; con partes por verificar, no', async () => {
+  for (const kind of ['TRANSFER_VERIFY', 'TRANSFER_RECONCILE']) {
+    const f = fakeOps({ jobs: [job('v', kind, { partKey: 'm0' })] });
+    const part = { part_key: 'm0', dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}', declared_size: '10', operation_status: 'DISPATCHED' };
+    if (kind === 'TRANSFER_RECONCILE') Object.assign(part, { dispatch_state: 'DISPATCHED', receipt_json: null });
+    f.setPart('top-1', 'm0', part);
+    const { enqueueJob, recordVerification } = f.ops;
+    f.ops.recordVerification = async (a) => { Object.assign(part, { dispatch_state: 'VERIFIED', operation_status: 'READY' }); return recordVerification(a); };
+    f.ops.enqueueJob = async () => { throw new Error('la base se cortó'); };
+    const provider = [];
+    const transport = { async verifyMessage() { provider.push('verify'); return { size: 10, documentId: '1' }; },
+      async searchByRandomId() { provider.push('search'); return [{ messageId: 1, documentId: '1', size: 10 }]; }, async proveUniqueMatch() { return true; } };
+    const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport, owner: 'w1' });
+    assert.equal((await w.runOnce())[0].outcome, 'retry');
+    const asked = provider.length;
+    f.ops.enqueueJob = enqueueJob;
+    assert.equal((await w.runOnce())[0].outcome, 'done');
+    assert.equal(provider.length, asked, 'lo verificado no se vuelve a pedir al proveedor');
+    assert.deepEqual((await w.runOnce()).map((r) => [r.jobId, r.outcome]), [['job-commit-top-1', 'done']]);
+    const g = fakeOps({ jobs: [job('v', kind, { partKey: 'm0' })] });
+    g.setPart('top-1', 'm0', { ...part, operation_status: 'DISPATCHED' });
+    assert.equal((await createCatalogWorker({ pool: g.pool, operations: g.ops, transport, owner: 'w1' }).runOnce())[0].outcome, 'done');
+    assert.equal(g.jobs.length, 1);
+  }
+});
+
+test('un commit con la base caída insiste cerca de un día; un rechazo definitivo se para al momento', async () => {
+  let error = Object.assign(new Error('db down'), { code: 'CATALOG_UNAVAILABLE' });
+  const f = fakeOps({ jobs: [job('c', 'TRANSFER_COMMIT')], commit: () => { throw error; } });
+  const w = createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1' });
+  for (let i = 1; i < OUTAGE_ATTEMPTS; i++) { await w.runOnce(); assert.equal(f.jobs[0].state, 'QUEUED'); }
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'BLOCKED');
+  Object.assign(f.jobs[0], { state: 'QUEUED', attempts: 0 });
+  error = Object.assign(new Error('v'), { code: 'VERSION_CONFLICT' });
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'BLOCKED');
+});
+
 // ---------- Ola 6 · S8: instalación de la operación de un colaborador ----------
 test('S8 el commit de una operación delegada usa el actor y el permiso persistidos y no recurre al dueño; apagado, ni consulta ni colaborador', async () => {
   for (const [cowork, delegated] of [[true, true], [true, false], [false, true]]) {

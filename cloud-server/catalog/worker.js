@@ -33,10 +33,11 @@ const isTransient = (error) => {
   if (error && typeof error.code === 'string' && /^(42|23|BG)/.test(error.code)) return false;
   return true;
 };
-// Una caída del proveedor o de la base durante la verificación, o un commit que espera esa verificación, pasa sola: se insiste cerca de un
-// día (esperas de hasta 15 min) en vez de los 8 intentos de los demás fallos.
+// Una caída del proveedor o de la base pasa sola, y con la página cerrada nadie más va a terminar la subida: su verificación y su commit
+// insisten cerca de un día (esperas de hasta 15 min) en vez de los 8 intentos de los demás fallos. Después, BLOCKED: lo avisa stuck-watch.js
+// y el operador lo retoma (moderation retry job). Ninguno de los dos envía nada.
 const OUTAGE_ATTEMPTS = 100;
-const outlastsOutage = (job, error) => error?.code === 'NOT_READY' || (job.kind === 'TRANSFER_VERIFY' && !(error instanceof WorkerJobError));
+const outlastsOutage = (job, error) => job.kind === 'TRANSFER_COMMIT' || (job.kind === 'TRANSFER_VERIFY' && !(error instanceof WorkerJobError));
 const retryAfterOf = (error) => Number(error?.retryAfterMs || error?.retry_after_ms || (error?.seconds ? error.seconds * 1000 : 0)) || 0;
 
 function createCatalogWorker({ pool, operations, queries = null, commands = null, transport = null, purge = null, owner = `worker-${crypto.randomBytes(4).toString('hex')}`, options = {}, log = () => {}, now = () => Date.now(), setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout } = {}) {
@@ -56,7 +57,9 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     return { userId, era: r.rows[0].era, epoch: r.rows[0].epoch };
   }
   async function partIdentity(userId, operationId, partKey) {
-    const r = await pool.query(`SELECT p.part_key, p.random_id, p.sender_id, p.chat_id, p.declared_size::text AS declared_size, p.declared_sha256, p.dispatch_state, p.receipt_json, p.provider_message_id::text AS message_id
+    const r = await pool.query(`SELECT p.part_key, p.random_id, p.sender_id, p.chat_id, p.declared_size::text AS declared_size, p.declared_sha256, p.dispatch_state, p.receipt_json,
+        p.provider_message_id::text AS message_id,
+        (SELECT o.status FROM catalog_transfer_operations o WHERE o.user_id = p.user_id AND o.operation_id = p.operation_id) AS operation_status
       FROM catalog_operation_parts p WHERE p.user_id = $1 AND p.operation_id = $2 AND p.part_key = $3`, [userId, operationId, partKey]);
     if (!r.rows.length) throw new WorkerJobError('PART_MISSING', 'part not found', { transient: false });
     return r.rows[0];
@@ -76,6 +79,12 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     await enqueueOnce({ userId: job.userId, kind: 'TRANSFER_COMMIT', operationId: job.operationId, payload: { reason }, jobId });
     await operations.wakeJob({ jobId });
   }
+  // La parte se verificó en un intento que no llegó a terminar. Si era la última, su commit pudo quedarse sin encolar: con la página cerrada
+  // nadie más lo pediría y la subida quedaría a medias.
+  async function alreadyVerified(job, part) {
+    if (part.operation_status === 'READY') await commitNow(job, 'READY');
+    return { skipped: 'ALREADY_VERIFIED' };
+  }
   // Un paso largo sigue en un job nuevo `${root}-cN` (acotado a 64); QUERY_SET_BUILD no lleva operación.
   function continueLater(kind, job, payload = job.payload) {
     const continuation = (job.payload.continuation || 0) + 1;
@@ -90,7 +99,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       if (!transport || typeof transport.verifyMessage !== 'function') throw new WorkerJobError('TRANSPORT_UNAVAILABLE', 'no transport gateway configured', { transient: true, retryAfterMs: 30_000 });
       const partKey = job.payload.partKey;
       const part = await partIdentity(job.userId, job.operationId, partKey);
-      if (part.dispatch_state === 'VERIFIED') return { skipped: 'ALREADY_VERIFIED' };
+      if (part.dispatch_state === 'VERIFIED') return alreadyVerified(job, part);
       if (part.dispatch_state !== 'RECEIPT') throw new WorkerJobError('NO_RECEIPT', 'part has no receipt yet', { transient: true, retryAfterMs: 5000 });
       const receipt = JSON.parse(part.receipt_json);
       const evidence = await remote(job.userId, () => transport.verifyMessage({ chatId: part.chat_id, messageId: Number(receipt.messageId), documentId: receipt.documentId ?? null, randomId: part.random_id, senderId: part.sender_id, declaredSize: Number(part.declared_size), declaredSha256: part.declared_sha256, operationId: job.operationId, partKey }));
@@ -124,7 +133,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
       if (!transport || typeof transport.searchByRandomId !== 'function') throw new WorkerJobError('TRANSPORT_UNAVAILABLE', 'no transport gateway configured', { transient: true, retryAfterMs: 30_000 });
       const partKey = job.payload.partKey;
       const part = await partIdentity(job.userId, job.operationId, partKey);
-      if (part.dispatch_state === 'VERIFIED') return { skipped: 'ALREADY_VERIFIED' };
+      if (part.dispatch_state === 'VERIFIED') return alreadyVerified(job, part);
       let found;
       try {
         found = await remote(job.userId, () => transport.searchByRandomId({ chatId: part.chat_id, senderId: part.sender_id, randomId: part.random_id,
