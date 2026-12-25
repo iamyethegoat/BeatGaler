@@ -129,6 +129,12 @@ export BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED=true
 export BEATGALER_CATALOG_DIRECT_PREWARM_BOTS=1
 # Eliminación física: SIN journal configurado ningún delete puede ejecutarse (C9). No se habilita aquí.
 
+# Vuelta atrás: esta release ya no lee estas banderas, pero la anterior no arranca sin ellas, y el rollback manual solo cambia
+# el enlace `current`, no este script. Se borran cuando la release anterior tampoco las lea (el segundo despliegue).
+export BEATGALER_POSTGRES_ENABLED=true BEATGALER_CONTROL_PLANE_AUTHORITY=postgres
+export BEATGALER_CATALOG_NATIVE_ENABLED=true BEATGALER_CATALOG_PREFIX_PACKS_ENABLED=true
+[ "$ROLE" != worker ] || export BEATGALER_CATALOG_WORKER_ENABLED=true
+
 cd "$RELEASE"
 case "$ROLE" in
   cloud)  exec node cloud-server/server.js ;;
