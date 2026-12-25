@@ -38,7 +38,7 @@ function fakePool({ owners = [], rows = [], sharedCount = '0' } = {}) {
   return { statements, client, connect: async () => client, query: client.query };
 }
 const lastList = (pool) => pool.statements.filter((s) => /FROM catalog_beats b WHERE|pick AS/.test(s.sql)).at(-1);
-const make = (pool, opts = {}) => queries.createCatalogQueries({ pool, authority: authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' }),
+const make = (pool, opts = {}) => queries.createCatalogQueries({ pool, authority: authority.createCatalogAuthority({ pool }),
   cursorKeys: KEYS, ...opts });
 
 test('parseListRequest: shared solo existe con Cowork; sin él, la petición y su hash son los de siempre', () => {

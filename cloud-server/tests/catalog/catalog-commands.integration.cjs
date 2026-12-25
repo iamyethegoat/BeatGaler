@@ -19,7 +19,6 @@ const { CatalogQueryError } = require('../../catalog/cursor.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
@@ -35,7 +34,7 @@ async function withDb(fn, { max = 8 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const mk = (pool, catalogConfig) => ({ cmd: commands.createCatalogCommands({ pool, authority: auth(pool), catalogConfig }), q: queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: KEYS }) });
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
@@ -152,6 +151,8 @@ async function seedBeats(pool, lib, beats, { state = 'ACTIVE' } = {}) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 const gen = (n, f = () => ({})) => Array.from({ length: n }, (_, i) => ({ id: `b${String(i).padStart(4, '0')}`, name: `Beat ${i}`, bpm: '120', key: 'Cm', rating: i % 5, tags: [i % 2 ? 'odd' : 'even', 'all'], ...f(i) }));
+const catalogEvents = async (pool, userId) => (await pool.query(`SELECT event_seq::text AS seq, revision::text AS revision, kind,
+  beat_id AS "beatId", version::text AS version FROM catalog_events WHERE user_id = $1 ORDER BY event_seq`, [userId])).rows;
 const libRow = async (pool, uid) => (await pool.query('SELECT revision::text AS revision, active_count::int AS active, trash_count::int AS trash FROM catalog_libraries WHERE user_id = $1', [uid])).rows[0];
 // Invariante de contadores y proyecciones: contadores = filas; facetas = grupos; grupos = tags distintos por beat.
 async function assertConsistent(pool, lib) {
@@ -193,8 +194,7 @@ test('PATCH: versión, idempotencia (replay / mismatch), no-op sin versión ni r
   assert.deepEqual([page.totalMatched, page.items[0].id, page.revision], [1, 'b0001', '2']);
   const facets = (await q.listFacets({ userId: lib.userId, query: {} })).items.map((f) => [f.key, f.count]);
   assert.deepEqual(facets, [['all', 3], ['even', 2], ['odd', 0].filter(() => false).length ? [] : ['trap', 1]].filter((x) => x.length), 'facetas recalculadas: all 3, even 2, trap 1 (odd desaparece)');
-  const ch = await cmd.listChanges({ userId: lib.userId, query: { after: '0' } });
-  assert.deepEqual(ch.events.map((e) => [e.kind, e.beatId, e.version, e.revision]), [['BEAT_PATCHED', 'b0001', '2', '2']]);
+  assert.deepEqual((await catalogEvents(pool, lib.userId)).map((e) => [e.kind, e.beatId, e.version, e.revision]), [['BEAT_PATCHED', 'b0001', '2', '2']]);
   // beat ajeno/inexistente → 404; patch inválido con detalle → 400; TRASH no editable → 409
   await assert.rejects(cmd.patchBeat({ ...hdr, beatId: 'nope', idempotencyKey: key(), expectedVersion: '1', patch: { name: 'x' } }), (e) => e.code === 'NOT_FOUND');
   await assert.rejects(cmd.patchBeat({ ...hdr, beatId: 'b0000', idempotencyKey: key(), expectedVersion: '1', patch: { tags: ['Bad Tag;'] } }), (e) => e.code === 'INPUT_INVALID' && e.detail.errors[0].field === 'tags[0]');
@@ -209,7 +209,7 @@ test('PATCH: versión, idempotencia (replay / mismatch), no-op sin versión ni r
   const ratingReplay = await cmd.patchBeat(ratingOnly);
   assert.deepEqual([ratingReplay.replay, ratingReplay.revision, ratingReplay.operationId], [true, rating.revision, rating.operationId]);
   assert.deepEqual((await q.listFacets({ userId: lib.userId, query: {} })).items, facetsBeforeRating);
-  const events = (await cmd.listChanges({ userId: lib.userId, query: { after: '0' } })).events;
+  const events = await catalogEvents(pool, lib.userId);
   assert.deepEqual(events.filter((event) => event.seq === rating.eventSeq).map((event) => [event.kind, event.beatId, event.version]),
     [['BEAT_PATCHED', 'b0001', '3']]);
   await assertConsistent(pool, lib);
@@ -462,16 +462,9 @@ test('rename global r4 §6: preview ACTIVE/TRASH, operación por lotes sobre amb
   const c = await cmd.cancelOperation({ ...hdr, operationId: bop.operationId });
   assert.deepEqual([c.status, c.progress.cancelled], ['CANCELLED', 10]);
   assert.deepEqual(await libRow(pool, lib.userId), { revision: (await libRow(pool, lib.userId)).revision, active: 111, trash: 9 });
-  // feed: eventos en orden, cursor next, límite 240 y RESYNC fuera de retención simulada
-  const ch = await cmd.listChanges({ userId: lib.userId, query: { after: '0' } });
-  assert.ok(ch.events.length >= 90 && ch.events[0].kind === 'BEAT_TRASHED' && ch.events.some((e) => e.kind === 'TAGS_RENAMED') && ch.events.some((e) => e.kind === 'OPERATION_STATUS'));
-  const seqs = ch.events.map((e) => Number(e.seq)); assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));
-  const tail = await cmd.listChanges({ userId: lib.userId, query: { after: ch.next } });
-  assert.deepEqual([tail.events.length, tail.hasMore, tail.next], [0, false, ch.next]);
-  await assert.rejects(cmd.listChanges({ userId: lib.userId, query: { after: String(Number(ch.latest) + 5) } }), (e) => e.detail.reason === 'AFTER_AHEAD');
-  await pool.query('UPDATE catalog_events SET event_seq = event_seq + 20000 WHERE user_id = $1', [lib.userId]);
-  await assert.rejects(cmd.listChanges({ userId: lib.userId, query: { after: '0' } }), (e) => e.code === 'RESYNC_REQUIRED' && e.status === 410);
-  await pool.query('UPDATE catalog_events SET event_seq = event_seq - 20000 WHERE user_id = $1', [lib.userId]);
+  // cada cambio deja su evento durable
+  const events = await catalogEvents(pool, lib.userId);
+  assert.ok(events.length >= 90 && events[0].kind === 'BEAT_TRASHED' && events.some((e) => e.kind === 'TAGS_RENAMED') && events.some((e) => e.kind === 'OPERATION_STATUS'));
   await assertConsistent(pool, lib);
 }));
 

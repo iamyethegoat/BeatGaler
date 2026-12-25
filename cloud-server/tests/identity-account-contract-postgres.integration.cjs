@@ -167,6 +167,8 @@ function fixture(oauth) {
     installationOwner: async installationId => (await q(
       'SELECT user_id FROM account_installations WHERE installation_id = $1', [installationId])).rows[0]?.user_id ?? null,
     vaults: createIdentityVaults({ pool: state.pool, transactions: createIdentityTransactions({ pool: state.pool }) }),
+    notices: async userId => (await q('SELECT type, details FROM account_notices WHERE user_id = $1 ORDER BY created_at, id',
+      [userId])).rows,
     capabilityStatus: async hash => (await q('SELECT status FROM direct_capabilities WHERE capability_hash = $1', [hash]))
       .rows[0]?.status ?? null,
     ageSession: async (sessionHash, { startedMsAgo, expiresInMs }) => {

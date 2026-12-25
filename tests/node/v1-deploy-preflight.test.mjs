@@ -4,12 +4,10 @@ import { assessProductionEnv, assessStatic } from '../../scripts/v1-deploy-prefl
 
 const production = {
   NODE_ENV: 'production', BEATGALER_DEPLOYMENT_ENV: 'production',
-  BEATGALER_POSTGRES_ENABLED: 'true', BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres',
   BEATGALER_POSTGRES_SSL_MODE: 'require', BEATGALER_SECRET_ENVELOPE_PROVIDER: 'aws-secrets-manager',
   BEATGALER_DIRECT_TRANSPORT: 'true', BEATGALER_DIRECT_REQUIRED: 'true',
   BILLING_PROVIDER_ENVIRONMENT: 'production', BEATGALER_HTTP_REQUEST_TIMEOUT_MS: '1800000',
   BEATGALER_HTTP_SOCKET_TIMEOUT_MS: '1800000', BEATGALER_SOURCE_SHA: 'a'.repeat(40),
-  BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256: 'b'.repeat(64),
   BILLING_WEB_ORIGIN: 'https://beatgaler.com',
   BEATGALER_OAUTH_PUBLIC_BASE: 'https://api.beatgaler.com',
   BEATGALER_ALLOWED_ORIGINS: 'https://beatgaler.com',

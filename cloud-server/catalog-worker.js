@@ -1,11 +1,10 @@
 'use strict';
-// T10 — Runner separado del worker del catálogo (TAREAS §T10.1). DESHABILITADO por defecto: exige BEATGALER_CATALOG_WORKER_ENABLED=true,
-// control-plane postgres, BEATGALER_CATALOG_NATIVE_ENABLED=true y activación nativa. Sin gateway (BEATGALER_CATALOG_GATEWAY_ENABLED) solo
+// Runner separado del worker del catálogo: exige PostgreSQL, un Cloud vivo y la activación. Sin gateway (BEATGALER_CATALOG_GATEWAY_ENABLED) solo
 // ejecuta jobs SQL (conjuntos, lotes bulk, commits); los de verificación/reconciliación quedan en reintento acotado.
 // SIGTERM/SIGINT: deja de reclamar, termina los handlers en curso y sale; leases y checkpoints quedan durables (no borra jobs).
 require('dotenv').config({ quiet: true });
 const { getRuntimeEnv } = require('./runtime-env');
-const { readCatalogConfig, WORKER_FLAG } = require('./catalog/config');
+const { readCatalogConfig } = require('./catalog/config');
 const { openPostgresPools } = require('./postgres-bootstrap');
 const { postgresConfig } = require('./postgres-runtime-config');
 const { assembleWorkerCatalog } = require('./catalog-assembly');
@@ -26,7 +25,6 @@ async function requireWorkerAuthority(pool, { exactSchema = assertExactSchema, l
 async function main() {
   const env = getRuntimeEnv();
   const config = readCatalogConfig(env);
-  if (!config.workerEnabled) { console.log(`[catalog-worker] disabled (${WORKER_FLAG} != true)`); return 0; }
   assertAccountAuthorityConfig(env);
   const postgres = postgresConfig(env);
   const { pool } = await openPostgresPools({ env, enableExternalWait: false });
@@ -37,9 +35,7 @@ async function main() {
     throw error;
   }
   const ctx = Object.freeze({ pool, config, postgres });
-  const catalog = await assembleWorkerCatalog({ ctx, env });
-  if (!catalog) return 2;
-  const { worker, gatewayRuntime, mediaGateway } = catalog;
+  const { worker, gatewayRuntime, mediaGateway } = await assembleWorkerCatalog({ ctx, env });
   let shuttingDown = false;
   const shutdown = async (signal, code = 0) => {
     if (shuttingDown) return; shuttingDown = true;
@@ -55,10 +51,9 @@ async function main() {
   worker.start();
   console.log(`[catalog-worker] started owner=${worker.owner} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} claimMax=${worker.options.claimMax} lease=${worker.options.leaseMs}ms concurrency=${worker.options.globalConcurrency}/${worker.options.perLibraryConcurrency}`);
   setInterval(() => { worker.health().then((h) => console.log('[catalog-worker] health', JSON.stringify(h))).catch((error) => recordError('catalog-worker', error)); }, config.workerHealthMs).unref();
-  return null;
 }
 
 if (require.main === module) {
-  main().then((code) => { if (code !== null && code !== undefined) process.exit(code); }).catch((error) => { console.error('[catalog-worker] fatal', error?.message || error); process.exit(1); });
+  main().catch((error) => { console.error('[catalog-worker] fatal', error?.message || error); process.exit(1); });
 }
-module.exports = { WORKER_FLAG, main, requireWorkerAuthority };
+module.exports = { main, requireWorkerAuthority };

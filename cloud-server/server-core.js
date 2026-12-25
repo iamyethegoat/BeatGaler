@@ -14,9 +14,6 @@ const http = require("http");
 const net = require("net");
 const dns = require("dns").promises;
 
-const directTransport = require("./direct-transport-control");
-
-const { CODE_POLICY, publicPlanCatalog } = require("./plans");
 const accessRuntime = require("./access-runtime");
 const webBillingRuntime = require("./billing-web-runtime");
 const webCheckoutRuntime = require("./billing-web-checkout-runtime");
@@ -26,9 +23,8 @@ const { createPortalHandlers } = require("./billing-web-portal-route");
 const { actorOf } = require("./identity-authority");
 const webhookRuntime = require("./billing-webhook-runtime");
 const { installPolarWebhookRoute } = require("./billing-webhook-route");
-const { createPlanCatalogHandler } = require("./billing-plan-catalog-route");
 const { createPlanMeHandler } = require("./access-consumer-handlers");
-const { requestSession, sendSessionUnavailable, sessionVault } = require("./session-authority");
+const { requestSession } = require("./session-authority");
 const { mountAccountModules } = require("./account-modules-mount");
 
 const PORT = process.env.PORT || 4000;
@@ -69,7 +65,7 @@ app.use((req, res, next) => {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, OPTIONS");
   if (req.method === "OPTIONS") return res.status(204).end();
   next();
@@ -90,32 +86,13 @@ app.use(express.json({ limit: "256kb" }));
 // T16: rondas, medios, purge y transferencias montados; sin gateway real responden 503 TRANSFER_UNAVAILABLE / jobs en reintento (fail-closed).
 require('./catalog-boot').mountCatalog(app, (req, res) => authenticatedUser(req, res), cloudBoot.catalog);
 
-const eventStreams = require("./cloud-event-streams").createEventStreams({ sessions, authenticatedInstallation, safeRequestId });
-app.post("/events/ticket", eventStreams.issueTicket);
-app.get("/events", eventStreams.open);
-
 // The user of the request: only the session the resolver accepted names it. Nothing else of the account is kept here.
 function sessionUser(req) {
   const session = requestSession(req);
   return session ? { id: String(session.userId) } : null;
 }
 
-// The vault that PostgreSQL returned together with the request's session, or null.
-function requestVault(req) {
-  return sessionVault(requestSession(req)?.record);
-}
-
-// ── Security boundary v1 ────────────────────────────────────────────────────
-// The browser/Desktop may REQUEST an operation, but only the backend decides
-// whether the signed-in account owns the installation and may access its data.
-const SAFE_ID_RE = /^[A-Za-z0-9._:-]{1,160}$/;
-
-function safeRequestId(value, field = "id") {
-  const text = String(value || "").trim();
-  if (!SAFE_ID_RE.test(text)) throw Object.assign(new Error(`${field} is invalid.`), { status: 400 });
-  return text;
-}
-
+// The browser may REQUEST an operation, but only the backend decides whether the signed-in account may access its data.
 function authenticatedUser(req, res) {
   const user = sessionUser(req);
   if (!user) {
@@ -124,34 +101,6 @@ function authenticatedUser(req, res) {
   }
   return user;
 }
-
-function authenticatedInstallation(req, res) {
-  const user = authenticatedUser(req, res);
-  if (!user) return null;
-  let installationId;
-  try {
-    installationId = safeRequestId(
-      req.body?.beatgalerUserId || req.query?.beatgalerUserId || req.headers["x-beatgaler-installation-id"],
-      "installationId",
-    );
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-    return null;
-  }
-  // The query that resolved the session also checked that its user owns its installation. No other one is authorized.
-  const { installation_id: own, installation_linked_at: linkedAt } = requestSession(req).record;
-  if (installationId !== own || !linkedAt) {
-    res.status(403).json({ error: "This installation is not authorized for the signed-in account." });
-    return null;
-  }
-  return { user, linkedAt, beatgalerUserId: installationId };
-}
-
-// ── BeatGaler account authentication ─────────────────────────────────────
-// Ola 2: storage is the shared drawers, not a MASTER group per account, so the health has no storage mode.
-app.get("/auth/health", (_req, res) => {
-  res.json({ ok: true, account_auth: true });
-});
 
 function privateOrLocalIp(address) {
   const value = String(address || "").toLowerCase();
@@ -299,14 +248,11 @@ async function fetchRemoteImageDataUrl(rawUrl, redirectsLeft = 3, pageResolveLef
   });
 }
 
-app.get("/plans/catalog", createPlanCatalogHandler({
-  usesPostgresAccess: accessRuntime.usesPostgresAccess,
-  webPlanCatalog: () => webBillingRuntime.planCatalog().map(plan => ({
-    ...plan, checkout_available: plan.checkout_available && webCheckoutRuntime.status().ready,
-  })),
-  legacyPlanCatalog: publicPlanCatalog,
-  codePolicy: CODE_POLICY,
-}));
+app.get("/plans/catalog", (_req, res) => {
+  const checkoutReady = webCheckoutRuntime.status().ready;
+  const plans = webBillingRuntime.planCatalog();
+  res.json({ ok: true, plans: plans.map(plan => ({ ...plan, checkout_available: plan.checkout_available && checkoutReady })) });
+});
 
 // /billing/beta/*: redeeming a beta link, and the owner's links (the plan tells the Web who the owner is).
 const betaRoutes = require("./beta-testers").mountBetaRoutes(app, { getUser: sessionUser, service: accessRuntime.beta });
@@ -314,7 +260,6 @@ app.get("/plans/me", createPlanMeHandler({ getUser: sessionUser, resolveUserPlan
 
 const webCheckoutHandlers = createCheckoutHandlers({ getUser: sessionUser, getActor: actorOf, currentCheckout: webCheckoutRuntime.current });
 app.post("/billing/checkout", webCheckoutHandlers.create);
-app.get("/billing/checkout/:requestId", webCheckoutHandlers.get);
 const webPortalHandlers = createPortalHandlers({ getUser: sessionUser, getActor: actorOf, currentPortal: webPortalRuntime.current });
 app.get("/billing/portal/availability", webPortalHandlers.availability);
 app.post("/billing/portal", webPortalHandlers.create);
@@ -330,101 +275,6 @@ app.post("/image/fetch", async (req, res) => {
     res.json({ ok: true, data_url: dataUrl });
   } catch (error) {
     res.status(400).json({ error: `Could not import internet image: ${error?.message || error}` });
-  }
-});
-
-// ── Fase 6/7: BeatGaler pide iniciar la conexión ──
-app.post("/telegram/connect/start", (req, res) => {
-  const auth = authenticatedInstallation(req, res);
-  if (!auth) return;
-  // Telegram identity linking is no longer part of the product architecture. The account's vault is its storage anchor.
-  if (requestVault(req)) {
-    return res.json({ connected: true, storage_ready: true, manager_only: true });
-  }
-  return res.status(409).json({ error: "Sign in to BeatGaler to prepare private cloud storage." });
-});
-
-// Runtime Telegram transport health. A LOCAL Bot API process can keep answering
-// getChat/getMe from its own state after the PC loses Internet, so those calls
-// are not enough to decide whether BeatGaler is truly online. Probe Telegram's
-// public edge first, then (for linked accounts) verify the local Bot API too.
-// Only an in-flight probe is shared; we deliberately do not cache a positive
-// result across app restarts/Wi-Fi changes.
-let telegramReachabilityProbe = { pending: null };
-
-function telegramPublicEdgeReachable(timeoutMs = 1800) {
-  if (telegramReachabilityProbe.pending) return telegramReachabilityProbe.pending;
-  telegramReachabilityProbe.pending = new Promise(resolve => {
-    let settled = false;
-    const finish = value => {
-      if (settled) return;
-      settled = true;
-      telegramReachabilityProbe.pending = null;
-      resolve(value === true);
-    };
-    const req = https.request({
-      hostname: "api.telegram.org",
-      port: 443,
-      path: "/",
-      method: "HEAD",
-      timeout: timeoutMs,
-      headers: { "User-Agent": "BeatGaler-Connectivity-Probe/1" },
-    }, response => {
-      response.resume();
-      // Any HTTP response proves DNS/TLS/route reachability to Telegram.
-      finish(true);
-    });
-    req.on("timeout", () => { req.destroy(); finish(false); });
-    req.on("error", () => finish(false));
-    req.end();
-  });
-  return telegramReachabilityProbe.pending;
-}
-
-async function telegramTransportReachable() {
-  // 001BeatGaler is manager-only and is intentionally not a vault member, so
-  // reachability must not be tested through that bot. The Direct session start
-  // performs the authoritative MASTER + transport-bot vault check.
-  return telegramPublicEdgeReachable();
-}
-
-// ── Fase 9: BeatGaler pregunta cada pocos segundos si ya se conectó ──
-app.get("/telegram/connect/status", async (req, res) => {
-  const auth = authenticatedInstallation(req, res);
-  if (!auth) return;
-  const { linkedAt } = auth;
-  let user;
-  // The account's name comes from the authority (P9-B profile of the request's own session), never from a local copy.
-  try { ({ user } = await sessions.accounts.profile(actorOf(req))); } catch (error) { return sendSessionUnavailable(res, error); }
-  const vault = requestVault(req);
-  const reachable = await telegramTransportReachable();
-  return res.json({
-    connected: true,
-    reachable,
-    telegram_username: user.username,
-    beatgaler_account_id: user.id,
-    beatgaler_username: user.username,
-    connected_at: linkedAt.getTime(),
-    storage_ready: !!vault,
-    storage_chat_title: vault?.title || user.username,
-  });
-});
-
-// ── Direct transport pool: operator diagnostic (admin key, or loopback outside production) ──
-app.get("/transport/status", (req, res) => {
-  const configuredKey = String(process.env.BEATGALER_ADMIN_KEY || "");
-  const suppliedKey = String(req.headers["x-beatgaler-admin-key"] || "");
-  const remote = String(req.socket?.remoteAddress || "");
-  const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
-  const adminMatch = configuredKey && suppliedKey && configuredKey.length === suppliedKey.length && crypto.timingSafeEqual(Buffer.from(configuredKey), Buffer.from(suppliedKey));
-  if (!adminMatch && !(process.env.NODE_ENV !== "production" && loopback)) {
-    return res.status(404).json({ error: "Not available." });
-  }
-  try {
-    const pool = directTransport.poolStatus();
-    res.json({ ok: true, direct: pool.configured, bots: pool.bots });
-  } catch (_error) {
-    res.status(503).json({ ok: false, direct: false, error: "Cloud transport status is unavailable." });
   }
 });
 

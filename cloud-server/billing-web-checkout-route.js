@@ -49,18 +49,7 @@ function createCheckoutHandlers({ getUser, getActor, currentCheckout }) {
     } catch (error) { return checkoutError(res, error); }
   }
 
-  async function get(req, res) {
-    const user = getUser(req);
-    if (!user) return res.status(401).json({ error: 'Session expired. Sign in again.' });
-    const runtime = currentCheckout();
-    if (!runtime) return res.status(503).json({ error: 'Checkout is unavailable.', code: 'BILLING_CHECKOUT_UNAVAILABLE' });
-    try {
-      const checkout = await runtime.service.getRequest({ userId: user.id, requestId: req.params.requestId });
-      return checkout ? res.json({ ok: true, checkout }) : res.status(404).json({ error: 'Checkout not found.' });
-    } catch (error) { return checkoutError(res, error); }
-  }
-
-  return Object.freeze({ create, get });
+  return Object.freeze({ create });
 }
 
 module.exports = { createCheckoutHandlers };

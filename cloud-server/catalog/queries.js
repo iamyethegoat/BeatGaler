@@ -651,18 +651,6 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
       return out;
     });
   }
-  async function activeFacets({ userId, keys = [] } = {}, scope = 'ACTIVE') {
-    if (!Array.isArray(keys) || keys.length > FACETS_LIMIT_MAX || keys.some((k) => typeof k !== 'string')) throw inputInvalid('FACET_KEYS');
-    if (!STATES.includes(scope)) throw inputInvalid('ENUM', { param: 'scope' });
-    const owners = mixOn && scope === 'ACTIVE' ? await loadOwners(userId) : [];
-    return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
-      const rows = (owners.length
-        ? await client.query(`${gallery.mergedFacetsSql('$4')} SELECT f.norm_key, f.rep_label, f.rep_beat_id, f.beat_count::text AS beat_count FROM merged f WHERE f.norm_key = ANY($5::text[])`,
-          [uid, lib.active_generation_id, scope, owners, [...new Set(keys)]])
-        : await client.query('SELECT f.norm_key, f.rep_label, f.rep_beat_id, f.beat_count::text AS beat_count FROM catalog_facets f WHERE f.user_id = $1 AND f.generation_id = $2 AND f.scope = $3 AND f.norm_key = ANY($4::text[])', [uid, lib.active_generation_id, scope, [...new Set(keys)]])).rows;
-      return { items: rows.map(facetDto), missing: keys.filter((k) => !rows.some((r) => r.norm_key === k)), revision: lib.revision };
-    });
-  }
 
   // ---------- Conjuntos de consulta (C12-r4 §3; V02-B paso 5). Escrituras breves; sin scheduling (T10). ----------
   const SET_SQL = `SELECT s.set_id, s.generation_id, s.authority_era::text AS authority_era, s.authority_epoch::text AS authority_epoch, s.scope, s.predicate_json, s.predicate_hash,
@@ -785,7 +773,7 @@ function createCatalogQueries({ pool = null, authority = null, env, catalogConfi
   }
 
   return Object.freeze({
-    signer, keySource: keyring.source, parseListRequest, parseFacetsRequest, filterHashOf, listBeats, getBeat, listBeatFiles, resolveLegacyNavigation, listFacets, activeFacets,
+    signer, keySource: keyring.source, parseListRequest, parseFacetsRequest, filterHashOf, listBeats, getBeat, listBeatFiles, resolveLegacyNavigation, listFacets,
     createQuerySet, stepQuerySet, getQuerySet, cancelQuerySet: (a) => transitionQuerySet({ ...a, to: 'CANCELLED' }), releaseQuerySet: (a) => transitionQuerySet({ ...a, to: 'RELEASED' }),
     limits: LIMITS,
   });

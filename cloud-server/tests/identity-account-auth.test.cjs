@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { sha256String } = require('../auth-helpers');
 const {
   createIdentityAccountAuth, loginCandidate, emailCandidate, tokenCandidate, requireProof, requireSession,
-  permitSensitive, spendRecoveryCode, oauthSnapshot, requireOAuthEpoch, requirePublicOAuthProof, listNotices,
+  permitSensitive, spendRecoveryCode, oauthSnapshot, requireOAuthEpoch, requirePublicOAuthProof,
 } = require('../identity-account-auth');
 const { EXPORTED_ACCOUNT_FIELDS } = require('../account-projection');
 const { createDeliveryPreparer, createDeliveryProcessor } = require('../identity-account-delivery');
@@ -390,16 +390,7 @@ test('deletion removes all auth tables, cancels mail and retains signup and vaul
   after.done();
 });
 
-test('notices are read with S alone, without locking U', async () => {
-  const f = fixture();
-  const rows = [{ id: 'n1', type: 'email_verified', details: {}, created_at: date }];
-  const result = await f.run([readSession,
-    [/^SELECT id, type, details, created_at FROM account_notices WHERE user_id = \$1/, rows, [userId]]],
-  tx => listNotices(tx, actor));
-  assert.deepEqual(result, [{ ...rows[0], created_at: date }]);
-});
-
-// Crosses P2-A and P2-C: the payload auth encrypts must be the one the worker claims.
+// What auth encrypts must be exactly what the delivery worker claims.
 test('every account mail prepared by auth is claimed by the delivery worker after real decryption', async () => {
   const key = Buffer.alloc(32, 5);
   const expiresAt = new Date(date);

@@ -18,7 +18,7 @@ La operación individual se ejecuta desde `cloud-server`:
 npm run billing:reconcile -- --user-id <ID-interno-BeatGaler>
 ```
 
-La CLI lee `cloud-server/.env` sin imprimirlo. Exige PostgreSQL habilitado, autoridad `postgres`, marcador de cutover `READY` con el snapshot configurado y preflight de ambos mappings Polar. El usuario debe existir en `users`. No admite Product, Price, Customer ni Subscription IDs como autoridad, y no crea checkouts ni expone una ruta HTTP. Esta herramienta requiere acceso operativo al host y sus credenciales.
+La CLI lee `cloud-server/.env` sin imprimirlo. Exige PostgreSQL habilitado, autoridad `postgres` y preflight de ambos mappings Polar. El usuario debe existir en `users`. No admite Product, Price, Customer ni Subscription IDs como autoridad, y no crea checkouts ni expone una ruta HTTP. Esta herramienta requiere acceso operativo al host y sus credenciales.
 
 Exit 0 significa reconciliación inequívoca; 2 indica excepción durable sin repair; 1 indica fallo. El resultado publicado contiene sólo estado, reason y planes antes/después. La auditoría y la exception queue conservan snapshots allowlisted, sin URLs de checkout, raw webhook, secretos ni payloads completos del proveedor. Una reconciliación posterior inequívoca marca las excepciones del usuario/proveedor/entorno como `RESOLVED`.
 

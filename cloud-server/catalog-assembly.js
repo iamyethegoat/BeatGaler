@@ -118,7 +118,7 @@ function membershipMonitorOperator({ pool, log }) {
 
 // keyring: el anillo de claves del servidor (server.js lo resuelve una vez con resolveSecretEnvelopeKeyring). Obligatorio con la autoridad.
 // ownerNameOf: userId → nombre público | null (identity-authority.publicName); la página pública de packs y enlaces lo muestra.
-async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, keyring = null, ownerNameOf, sendMail = null }) {
+async function assembleServerCatalog({ ctx, env, onGatewayConfigured, keyring = null, ownerNameOf, sendMail = null }) {
   const { pool, config: catalogConfig } = ctx;
   const { directEnabled: directFlag, journalDir, reusedBotRiskAccepted, directPrewarmBots: maxBots } = catalogConfig;
   const catalogPlayback = require('./catalog/playback');
@@ -128,16 +128,15 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   const catalogPublisherPresets = require('./catalog/publisher-presets');
   const catalogPublishPermits = require('./catalog/publish-permits');
 
-  // T05-N: la autoridad solo se monta con el plano PostgreSQL.
-  const authority = cutover.authority === 'postgres' && pool
-    ? createCatalogAuthority({ pool, catalogConfig, controlPlaneAuthority: cutover.authority }) : null;
+  // Sin pool (solo en pruebas, con la autoridad de cuentas en memoria) no hay catálogo.
+  const authority = pool ? createCatalogAuthority({ pool }) : null;
   const config = authority ? { pool, authority } : null;
   const fileKeys = authority ? require('./catalog/file-keys').createFileKeys({ keyring }) : null;
   const { queries, commands, operations } = configureCatalogServices(config, catalogConfig, fileKeys);
 
   // Owner-authorized reduced-fencing rollout: distinct from a G2 PASS.
   if (reusedBotRiskAccepted) {
-    if (!pool || !authority || !authority.config.nativeEnabled) {
+    if (!authority) {
       throw new Error('STOP-GATE: reused bot risk acceptance requires an enabled native PostgreSQL authority');
     }
     const activation = (await pool.query('SELECT transport_bot_ids, direct_token_exposure FROM catalog_native_activation')).rows;
@@ -163,7 +162,7 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
   // Ola 2: los arriendos de bots de los cajones (solo con Direct B; sin ellos, sesiones, tickets y MAIN responden 503 DRAWERS_NOT_READY).
   const drawers = directFlag && authority ? createDrawers({ pool, log: console.warn }) : null;
   // E75: el gateway solo comprueba el mensaje publicado por el navegador.
-  const prefixPacks = catalogPrefixPacks.buildPrefixPacks(catalogConfig.prefixPacksEnabled && authority ? {
+  const prefixPacks = catalogPrefixPacks.buildPrefixPacks(authority ? {
     pool, authority, gateway: mediaGateway, drawers: drawers && { ...DRAWER_SQL, leaseForTicket: drawers.leaseForTicket }, fileKeys, log: console.warn,
   } : null);
   const publisherPresets = catalogPublisherPresets.buildPublisherPresets(authority ? { pool, authority } : null);
@@ -218,7 +217,7 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
     }, 3000);
     if (typeof timer.unref === 'function') timer.unref();
   }
-  console.log(`[catalog] native=${authority ? (authority.config.nativeEnabled ? 'enabled' : 'flag-off') : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'} social=${social ? 'on' : 'off'} history=${history ? 'on' : 'off'} cowork=${cowork ? 'on' : 'off'} looks=${looks ? 'on' : 'off'}${store ? ` store=${store.paymentsConfigured ? 'on' : 'no-payments'}` : ''}`);
+  console.log(`[catalog] native=${authority ? 'enabled' : 'not-mounted'} cursor-keys=${queries ? queries.keySource : 'n/a'} gateway=${mediaGateway ? 'bot-router(lazy)' : 'none'} journal=${journalDir ? 'file' : 'none'} drawers=${drawers ? 'on' : 'off'} doors=${doors ? 'on' : 'off'} share=${doors?.sharePublic ? 'on' : 'off'} social=${social ? 'on' : 'off'} history=${history ? 'on' : 'off'} cowork=${cowork ? 'on' : 'off'} looks=${looks ? 'on' : 'off'}${store ? ` store=${store.paymentsConfigured ? 'on' : 'no-payments'}` : ''}`);
   return { authority, queries, commands, operations, playback, media, purge, prefixPacks, publisherPresets, publishPermits, direct, drawers, doors, publicSide, social, copies, history, cowork, stopMembershipMonitor, stopInboxSweep, looks, store };
 }
 
@@ -226,12 +225,7 @@ async function assembleServerCatalog({ ctx, env, cutover, onGatewayConfigured, k
 // schema and the live Cloud before calling this; here only the catalog is assembled. Ola 2: no keyring (fileKeys null).
 async function assembleWorkerCatalog({ ctx, env }) {
   const { pool, config: catalogConfig } = ctx;
-  const authority = pool ? createCatalogAuthority({ pool, catalogConfig, controlPlaneAuthority: 'postgres' }) : null;
-  if (!authority || !authority.config.nativeEnabled) {
-    console.error('[catalog-worker] refused: native catalog flag is off');
-    await pool.end();
-    return null;
-  }
+  const authority = createCatalogAuthority({ pool });
   await authority.availability();
   accessRuntime.configure({ pool });
   const config = { pool, authority };

@@ -7,7 +7,6 @@ const express = require("express");
 const { prepareCloudBoot, prepareCloudCatalog } = require("./cloud-boot");
 const { createGuardContext } = require("./account-route-guards");
 const { assertProductionStateDir } = require("./state-dir");
-const { installHttpContainment } = require("./http-containment");
 const { resolveSecretEnvelopeKeyring } = require("./secret-envelope-provider");
 const { createAccountEmailNotifier } = require("./account-email-provider");
 const { createModerationMail } = require("./moderation-mail");
@@ -45,7 +44,7 @@ installSecurityHeaders(guardContext);
 
 async function start(boot) {
   const env = getRuntimeEnv();
-  // E5 · P10: PostgreSQL is the ONLY account authority. `json` (or PostgreSQL disabled) stops here, before any pool,
+  // E5 · P10: PostgreSQL is the ONLY account authority. Without DATABASE_URL it stops here, before any pool,
   // migration or listener exists.
   authorityBoot.assertAccountAuthorityConfig(env);
   assertProductionStateDir(env);
@@ -64,7 +63,7 @@ async function start(boot) {
   let singleCloudGuard = null;
   let stopping = false;
 
-  // cloud-authority-boot.js: exclusion → lock + epoch → schema and P7 preflight → migrate (0047) → exact schema and
+  // cloud-authority-boot.js: exclusion → lock + epoch → schema → migrate → exact schema and
   // tombstones → compose the PostgreSQL account authority. Only a test may inject the P8-A memory authority, explicitly
   // (takeAccountAuthorityBoot refuses it in production).
   const runtime = guardContext.entries.runtime;
@@ -105,7 +104,6 @@ async function start(boot) {
       console.error('[control-plane] STOP-ENV CLOUD_AUTHORITY_LOCK_LOST');
       void boot.stop('CLOUD_AUTHORITY_LOCK_LOST');
     },
-    log: message => console.log(message),
   });
   const identity = booted.authority;
   pool = booted.pool ?? null;
@@ -142,13 +140,11 @@ async function start(boot) {
     alert: portAlerts.alert,
   });
   installProductiveTempAuthBoundary(guardContext);
-  // Direct containment of the core routes that act for an installation, on the session the resolver accepted.
-  installHttpContainment(guardContext);
   prepareCloudBoot({ guards: guardContext, identity, account });
 
   const catalogContext = Object.freeze({ pool, config: readCatalogConfig(env), postgres: pgConfig });
   const { stopMembershipMonitor, stopInboxSweep, ...catalogServices } = await assembleServerCatalog({
-    ctx: catalogContext, env, cutover: Object.freeze({ authority: 'postgres' }), keyring, ownerNameOf: identity.publicName, sendMail: typeof mailNotifier === 'function' ? mailNotifier : null,
+    ctx: catalogContext, env, keyring, ownerNameOf: identity.publicName, sendMail: typeof mailNotifier === 'function' ? mailNotifier : null,
     onGatewayConfigured: (gateway) => { catalogGatewayRuntime = gateway; },
   });
   // The drawer membership monitor and the hourly Inbox sweep stop before PostgreSQL closes (beforeClose).

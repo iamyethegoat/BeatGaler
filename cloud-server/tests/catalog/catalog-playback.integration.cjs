@@ -34,7 +34,6 @@ const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegr
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 db.validateAdminTarget();
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 const LARGE_N = Number(process.env.CATALOG_T14_LARGE_N || 20_000);
 let seq = 0; let keyN = 0;
@@ -54,7 +53,7 @@ async function withDb(fn, { max = 10 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 function modules(pool, { server = createFakeTelegramServer(), rng = crypto.randomBytes, grantTtlMs = 600_000, fileKeys = testFileKeys() } = {}) {
   const a = auth(pool);
@@ -117,6 +116,9 @@ async function drawAll(playback, hdr, roundId, startSeq = 0) {
   const out = []; let sequence = String(startSeq);
   for (;;) { const r = await playback.nextInRound({ ...hdr, roundId, sequence, idempotencyKey: key() }); sequence = r.sequence; if (r.beatId === null) return { out, sequence, final: r }; out.push(r.beatId); }
 }
+const roundRow = async (pool, userId, roundId) => (await pool.query(`SELECT r.status, r.remaining::int AS remaining, r.sequence::text AS sequence,
+  (SELECT count(*)::int FROM catalog_round_consumed c WHERE c.user_id = r.user_id AND c.round_id = r.round_id) AS "consumedCount"
+  FROM catalog_playback_rounds r WHERE r.user_id = $1 AND r.round_id = $2`, [userId, roundId])).rows[0];
 const mappingRows = async (pool, uid, roundId) => (await pool.query('SELECT count(*)::int AS n FROM catalog_round_mapping WHERE user_id = $1 AND round_id = $2', [uid, roundId])).rows[0].n;
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `código esperado ${code}, recibido ${e.code}: ${e.message}`); return extra(e); });
 
@@ -135,7 +137,7 @@ test('rondas N=0/1/2/240: cada miembro exactamente una vez, remaining exacto, ro
     assert.deepEqual([...out].sort(), expected, `N=${n}: cada miembro una vez`);
     assert.deepEqual([final.roundComplete, final.remaining, final.beatId], [true, 0, null]);
     assert.equal(await mappingRows(pool, lib.userId, r0.roundId), 0);
-    assert.equal((await playback.getRound({ userId: lib.userId, roundId: r0.roundId })).status, 'COMPLETE');
+    assert.equal((await roundRow(pool, lib.userId, r0.roundId)).status, 'COMPLETE');
     const again = await playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence: final.sequence, idempotencyKey: key() });
     assert.deepEqual([again.beatId, again.roundComplete], [null, true]);
     if (n <= 1) assert.equal(rngCalls, 0, 'N≤1: nunca se llama al RNG'); else assert.ok(rngCalls >= out.length - 1, 'un sorteo por avance (salvo m=1)');
@@ -154,7 +156,7 @@ test('idempotencia y CAS: replay devuelve el mismo beat sin consumir otro; seque
   const results = await Promise.allSettled(Array.from({ length: 5 }, () => playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence: '1', idempotencyKey: key() })));
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1, 'el lock de ronda serializa: una sola respuesta aplica');
   assert.ok(results.filter((r) => r.status === 'rejected').every((r) => r.reason.code === 'SEQUENCE_MISMATCH'));
-  const round = await playback.getRound({ userId: lib.userId, roundId: r0.roundId });
+  const round = await roundRow(pool, lib.userId, r0.roundId);
   assert.deepEqual([round.remaining, round.sequence, round.consumedCount], [38, '2', 2]);
   // consume explícito de un miembro no sorteado
   const drawn = new Set([a.beatId, results.find((r) => r.status === 'fulfilled').value.beatId]);
@@ -189,7 +191,7 @@ test('equivalencia SQL ↔ modelo puro con RNG inyectado (N=12): misma secuencia
   for (let i = 0; i < 300; i++) { const r = await m2.playback.nextInRound({ ...h2, roundId: r2.roundId, sequence: s2, idempotencyKey: key() }); s2 = r.sequence; assert.ok(!seen.has(r.beatId)); seen.add(r.beatId); }
   const ms = Date.now() - t0;
   assert.equal(seen.size, 300); assert.ok((await mappingRows(pool, big.userId, r2.roundId)) <= 300);
-  assert.equal((await m2.playback.getRound({ userId: big.userId, roundId: r2.roundId })).remaining, LARGE_N - 300);
+  assert.equal((await roundRow(pool, big.userId, r2.roundId)).remaining, LARGE_N - 300);
   console.log(`# LAB/CI métrica inicial (no SLO): ${LARGE_N} miembros, 300 avances en ${ms} ms (${(ms / 300).toFixed(1)} ms/avance)`);
 }));
 
@@ -201,7 +203,7 @@ test('revisión externa → ROUND_STALE (sin mezclar revisiones); ronda nueva so
   for (let i = 0; i < 300; i++) { const r = await playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence, idempotencyKey: key() }); sequence = r.sequence; first.push(r.beatId); }
   await cmd.patchBeat({ ...hdr, idempotencyKey: key(), beatId: 'b0499', expectedVersion: '1', patch: { name: 'Edited remote' } });
   await rejects(playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence, idempotencyKey: key() }), 'ROUND_STALE');
-  assert.equal((await playback.getRound({ userId: lib.userId, roundId: r0.roundId })).status, 'STALE');
+  assert.equal((await roundRow(pool, lib.userId, r0.roundId)).status, 'STALE');
   const set2 = await readySet(q, lib);
   assert.notEqual(set2.setId, set.setId);
   const r1 = await playback.startRound({ ...hdr, setId: set2.setId, consumerId: 'c1', fromRoundId: r0.roundId });

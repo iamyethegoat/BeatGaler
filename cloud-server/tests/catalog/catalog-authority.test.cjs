@@ -6,7 +6,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const authority = require('../../catalog/authority.js');
 
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const ACTIVATION_ROW = { environment_id: 'lab', run_id: 'r1', transport_bot_ids: '["Bot20"]', direct_token_exposure: 'FRESH_BOTS', activated_at: new Date() };
 
 // Pool falso: responde por patrón y registra toda sentencia que escriba.
@@ -33,20 +32,11 @@ const eligibleVault = () => ({ id: 'v1', user_id: 'u1', catalog_native_eligible:
   t_library_project_uploads: false, t_library_legacy_project_copies: false, t_pin_authority: false, t_garbage_journal: false, t_index_observations: false,
   t_direct_operations_live: false, t_direct_capabilities_index: false });
 
-test('config: flag nativo por entorno; el flag de borrado de cuenta no se puede encender (§6.1)', () => {
-  assert.equal(authority.catalogNativeConfig({}).nativeEnabled, false);
-  assert.equal(authority.catalogNativeConfig(ENV_ON).nativeEnabled, true);
-  assert.throws(() => authority.catalogNativeConfig({ BEATGALER_ACCOUNT_DELETION_ENABLED: 'true' }), /cannot be enabled/);
-  assert.equal(authority.catalogNativeConfig({ BEATGALER_ACCOUNT_DELETION_ENABLED: 'false' }).accountDeletionEnabled, false);
-});
-
-test('disponibilidad: flag, authority postgres, pool y activación → 503 CATALOG_UNAVAILABLE sin efectos (§3.4.1, PASS 5)', async () => {
+test('disponibilidad: pool y activación → 503 CATALOG_UNAVAILABLE sin efectos (§3.4.1, PASS 5)', async () => {
   const cases = [
-    [{ pool: fakePool(), env: {}, controlPlaneAuthority: 'postgres' }, 'NATIVE_FLAG_DISABLED'],
-    [{ pool: fakePool(), env: ENV_ON, controlPlaneAuthority: 'json' }, 'CONTROL_PLANE_NOT_POSTGRES'],
-    [{ pool: null, env: ENV_ON, controlPlaneAuthority: 'postgres' }, 'POSTGRES_UNAVAILABLE'],
-    [{ pool: fakePool({ activation: null }), env: ENV_ON, controlPlaneAuthority: 'postgres' }, 'NOT_ACTIVATED'],
-    [{ pool: fakePool({ onQuery: (sql) => { if (/catalog_native_activation/.test(sql)) throw Object.assign(new Error('boom'), { code: '42P01' }); } }), env: ENV_ON, controlPlaneAuthority: 'postgres' }, 'SQL_ERROR'],
+    [{ pool: null }, 'POSTGRES_UNAVAILABLE'],
+    [{ pool: fakePool({ activation: null }) }, 'NOT_ACTIVATED'],
+    [{ pool: fakePool({ onQuery: (sql) => { if (/catalog_native_activation/.test(sql)) throw Object.assign(new Error('boom'), { code: '42P01' }); } }) }, 'SQL_ERROR'],
   ];
   for (const [opts, reason] of cases) {
     const a = authority.createCatalogAuthority(opts);
@@ -59,18 +49,18 @@ test('disponibilidad: flag, authority postgres, pool y activación → 503 CATAL
 
 test('resolveContext es de solo lectura y un error SQL nunca equivale a biblioteca vacía (§3.3, PASS 2)', async () => {
   const pool = fakePool({ vault: eligibleVault() });
-  const a = authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+  const a = authority.createCatalogAuthority({ pool });
   await assert.rejects(a.resolveContext({ userId: 'u1' }), (e) => e.code === 'LIBRARY_NOT_PROVISIONED' && e.status === 404);
   assert.ok(pool.statements.some((s) => /^BEGIN READ ONLY/.test(s)), 'lectura en transacción READ ONLY');
   assert.deepEqual(pool.writes(), []);
   const broken = fakePool({ onQuery: (sql) => { if (/FROM catalog_libraries/.test(sql)) throw Object.assign(new Error('timeout'), { code: '57014' }); } });
-  const b = authority.createCatalogAuthority({ pool: broken, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+  const b = authority.createCatalogAuthority({ pool: broken });
   await assert.rejects(b.resolveContext({ userId: 'u1' }), (e) => e.code === 'CATALOG_UNAVAILABLE' && e.detail.sqlstate === '57014');
   const legacy = fakePool({ library: { user_id: 'u1', authority: 'LEGACY' } });
-  await assert.rejects(authority.createCatalogAuthority({ pool: legacy, env: ENV_ON, controlPlaneAuthority: 'postgres' }).resolveContext({ userId: 'u1' }),
+  await assert.rejects(authority.createCatalogAuthority({ pool: legacy }).resolveContext({ userId: 'u1' }),
     (e) => e.code === 'LIBRARY_RESET_REQUIRED' && e.status === 409);
   const quarantinedPool = fakePool({ quarantined: true, vault: eligibleVault() });
-  await assert.rejects(authority.createCatalogAuthority({ pool: quarantinedPool, env: ENV_ON, controlPlaneAuthority: 'postgres' }).resolveContext({ userId: 'u1' }),
+  await assert.rejects(authority.createCatalogAuthority({ pool: quarantinedPool }).resolveContext({ userId: 'u1' }),
     (e) => e.code === 'VAULT_QUARANTINED' && e.status === 409);
   await assert.rejects(a.resolveContext({ userId: '' }), /CATALOG_TENANT_REQUIRED/);
 });
@@ -100,7 +90,7 @@ test('provision con pool falso: orden de escrituras §3.4.5 e idempotencia por f
     if (/^INSERT INTO catalog_libraries/.test(sql.trim())) { libraryRows = [libRow]; return { rows: [{ authority_era: 'era-1' }] }; }
     if (/^INSERT INTO catalog_generations/.test(sql.trim())) descriptor = JSON.parse(params[4]);
   } });
-  const a = authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres', randomUUID: () => 'x' });
+  const a = authority.createCatalogAuthority({ pool, randomUUID: () => 'x' });
   const first = await a.provisionLibrary({ userId: 'u1' });
   assert.equal(first.created, true);
   assert.equal(first.context.authority, 'POSTGRES');
@@ -130,33 +120,14 @@ test('stripDirectCredentials: la sesión serializada tras strip no contiene bot_
   assert.deepEqual(Object.keys(stripped), ['ok', 'mode', 'chat_id', 'generation']);
 });
 
-test('guardas §12: json + pool con activación/bibliotecas no arranca; re-cutover con activación se niega (PASS 13)', async () => {
-  const activated = { async query(sql) { return /catalog_native_activation\)::int/.test(sql) ? { rows: [{ activations: 1, libraries: 0 }] } : { rows: [{ environment_id: 'lab' }] }; } };
-  await assert.rejects(authority.assertNativeStartupCompatible({ pool: activated, authority: 'json' }), /CATALOG_NATIVE_STARTUP_REFUSED/);
-  const libs = { async query() { return { rows: [{ activations: 0, libraries: 2 }] }; } };
-  await assert.rejects(authority.assertNativeStartupCompatible({ pool: libs, authority: 'json' }), /CATALOG_NATIVE_STARTUP_REFUSED/);
-  const clean = { async query() { return { rows: [{ activations: 0, libraries: 0 }] }; } };
-  assert.deepEqual(await authority.assertNativeStartupCompatible({ pool: clean, authority: 'json' }), { checked: true, activations: 0, libraries: 0 });
-  assert.deepEqual(await authority.assertNativeStartupCompatible({ pool: activated, authority: 'postgres' }), { checked: false });
-  await assert.rejects(authority.assertNoNativeActivation(activated), /CATALOG_NATIVE_RECUTOVER_REFUSED/);
-  await authority.assertNoNativeActivation({ async query() { return { rows: [] }; } });
-  // stagePostgresCutover consulta la activación antes de cualquier escritura.
-  const { stagePostgresCutover } = require('../../postgres-cutover-preparation.js');
-  const statements = [];
-  const pool = { async query(sql) { statements.push(String(sql)); return /catalog_native_activation/.test(sql) ? { rows: [{ environment_id: 'lab' }] } : { rows: [] }; }, async connect() { throw new Error('no debe conectar'); } };
-  await assert.rejects(stagePostgresCutover(pool, { authRaw: JSON.stringify({ users: [], sessions: {} }), persistentRaw: JSON.stringify({}), cryptoConfig: { key: Buffer.alloc(32, 1), keyVersion: 1 } }),
-    /CATALOG_NATIVE_RECUTOVER_REFUSED/);
-  assert.equal(statements.filter((s) => /^(INSERT|UPDATE|DELETE)/i.test(s.trim())).length, 0);
-});
-
 test('Ola 2: la autoridad no tiene guarda de rebind; una biblioteca no cambia de chat porque no tiene ninguno', () => {
-  const a = authority.createCatalogAuthority({ pool: fakePool(), env: ENV_ON, controlPlaneAuthority: 'postgres' });
-  assert.deepEqual(Object.keys(a).sort(), ['availability', 'config', 'evaluateNativePredicate', 'provisionLibrary',
+  const a = authority.createCatalogAuthority({ pool: fakePool() });
+  assert.deepEqual(Object.keys(a).sort(), ['availability', 'evaluateNativePredicate', 'provisionLibrary',
     'requireLibraryForMutation', 'resolveContext']);
 });
 
 test('§6.1 deshabilitado: la autoridad no expone ninguna ruta de borrado de cuenta', async () => {
-  const a = authority.createCatalogAuthority({ pool: fakePool(), env: ENV_ON, controlPlaneAuthority: 'postgres' });
+  const a = authority.createCatalogAuthority({ pool: fakePool() });
   assert.deepEqual(Object.keys(a).filter((k) => /delet|purge|remove/i.test(k)), []);
   // Comportamiento: provisión completa y resolución no tocan jamás la tabla de borrados.
   const libRow = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '1', revision: '1',
@@ -167,23 +138,9 @@ test('§6.1 deshabilitado: la autoridad no expone ninguna ruta de borrado de cue
     if (/FROM catalog_libraries l\s+LEFT JOIN catalog_generations/.test(sql)) return { rows: libraryRows };
     if (/^INSERT INTO catalog_libraries/.test(sql.trim())) { libraryRows = [libRow]; return { rows: [{ authority_era: 'era-1' }] }; }
   } });
-  const live = authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres', randomUUID: () => 'x' });
+  const live = authority.createCatalogAuthority({ pool, randomUUID: () => 'x' });
   await live.provisionLibrary({ userId: 'u1' });
   await live.resolveContext({ userId: 'u1' });
   assert.ok(pool.writes().length >= 4, 'la provisión escribió');
   assert.equal(pool.statements.some((s) => /catalog_account_deletions/i.test(s)), false);
-});
-
-test('§6.1: el arranque de la autoridad rechaza habilitar borrado antes de usar el pool', (t) => {
-  const query = t.mock.fn();
-  const connect = t.mock.fn();
-  for (const flag of ['true', '1']) {
-    assert.throws(() => authority.createCatalogAuthority({
-      env: { ...ENV_ON, BEATGALER_ACCOUNT_DELETION_ENABLED: flag },
-      pool: { query, connect },
-      controlPlaneAuthority: 'postgres',
-    }), /BEATGALER_ACCOUNT_DELETION_ENABLED cannot be enabled/, flag);
-  }
-  assert.equal(query.mock.callCount(), 0);
-  assert.equal(connect.mock.callCount(), 0);
 });

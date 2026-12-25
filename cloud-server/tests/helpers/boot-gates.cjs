@@ -23,8 +23,6 @@ async function bootCloud(env = {}, { timeoutMs = 60_000, pgAllow = '', preloads:
   Object.assign(child_env, {
     TEMP: stateDir, TMP: stateDir,
     NODE_ENV: 'development',
-    BEATGALER_CONTROL_PLANE_AUTHORITY: 'json',
-    BEATGALER_POSTGRES_ENABLED: 'false',
     BEATGALER_STATE_DIR: stateDir,
     BEATGALER_DIRECT_TRANSPORT: 'false',
     TRANSPORT_BOTS_FILE: path.join(stateDir, 'no-pool.json'),

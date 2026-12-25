@@ -22,7 +22,7 @@ async function withDb(fn) {
     return await fn(pool);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const authorityOf = (pool) => authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+const authorityOf = (pool) => authority.createCatalogAuthority({ pool });
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);

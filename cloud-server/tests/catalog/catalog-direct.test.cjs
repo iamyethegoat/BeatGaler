@@ -45,7 +45,6 @@ test('rutas Direct B: sesión sin cabeceras X-Catalog; ticket/informe/recibo con
     async issueSendTicket(a) { calls.push(['ticket', a]); return { operationId: a.operationId, partKey: a.partKey, attempt: 1, randomId: '-1', caption: 'c', chatId: '-1001' }; },
     async reportSend(a) { calls.push(['report', a]); if (a.outcome === 'BAD') throw new CatalogQueryError('INPUT_INVALID', 400, 'bad', {}); return { state: a.outcome }; },
     async submitReceipt(a) { calls.push(['receipt', a]); return { operationId: a.operationId, upload: { state: 'RECEIPT' } }; },
-    async listAttempts(a) { calls.push(['attempts', a]); return { operationId: a.operationId, attempts: [] }; },
   };
   const mediaMod = { async issueAccess(a) { calls.push(['access', a]); return { fileId: a.fileId, parts: [] }; }, async confirmBytes(a) { calls.push(['bytes', a]); return { level: 'BYTES', bytesVerified: true }; } };
   const ops = new Proxy({}, { get: () => async () => ({}) });
@@ -68,8 +67,6 @@ test('rutas Direct B: sesión sin cabeceras X-Catalog; ticket/informe/recibo con
     assert.equal((await raw(port, 'POST', '/catalog/v1/operations/top-1/parts/m0/send-report', { headers: H, body: { attempt: 1, outcome: 'BAD' } })).body.code, 'INPUT_INVALID');
     r = await raw(port, 'PUT', '/catalog/v1/operations/top-1/parts/m0/direct-receipt', { headers: H, body: { attempt: 2, receipt: { messageId: 9, size: 3 } } });
     assert.deepEqual([r.status, calls.at(-1)[1].attempt, calls.at(-1)[1].receipt], [200, 2, { messageId: 9, size: 3 }]);
-    r = await raw(port, 'GET', '/catalog/v1/operations/top-1/attempts', { headers: J });
-    assert.deepEqual([r.status, calls.at(-1)], [200, ['attempts', { userId: 'u1', operationId: 'top-1' }]]);
     // E77: no existen rutas de bytes (capacidad, subida, PROJECT por Cloud ni medios por token): 501 explícito
     for (const [m, p] of [['POST', '/catalog/v1/operations/top-1/parts/m0/capability'], ['PUT', `/catalog/v1/transfer/upload/${'T'.repeat(43)}`], ['PUT', '/catalog/v1/operations/top-1/parts/PROJECT:0/project'], ['GET', `/catalog/v1/media/${'T'.repeat(43)}`]]) assert.equal((await raw(port, m, p, { headers: H })).status, 501, `${m} ${p}`);
     // lectura: el acceso solo autoriza y devuelve referencias; el parámetro ?direct ya no existe

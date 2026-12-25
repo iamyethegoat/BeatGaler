@@ -47,7 +47,7 @@ test('the running Cloud has no route, env switch or caller-selected plan to simu
 test('no module exposes a helper that can simulate plan changes', () => {
   // La ausencia del helper se mide en lo que los módulos exportan, no en su texto fuente.
   // El flag local de arranque (BEATGALER_DEV_PLAN_SWITCH) queda cubierto por el primer test: con el flag activo la ruta responde 404.
-  for (const mod of [require('../session-security'), require('../plans')]) {
+  for (const mod of [require('../session-security'), require('../access-runtime')]) {
     for (const name of Object.keys(mod)) assert.doesNotMatch(name, /dev.?switch|setBasePlanForUser/i, `export ${name}`);
     assert.equal(typeof mod.setBasePlanForUser, 'undefined');
   }

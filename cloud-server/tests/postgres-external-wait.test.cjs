@@ -18,7 +18,6 @@ const { createExternalWaitLock } = require('../postgres-external-wait');
 
 const provider = { provider: 'polar', environment: 'sandbox' };
 const env = {
-  BEATGALER_POSTGRES_ENABLED: 'true',
   DATABASE_URL: 'postgres://example.invalid/test',
   BEATGALER_POSTGRES_SSL_MODE: 'disable',
   BEATGALER_POSTGRES_EXTERNAL_WAIT_POOL_MAX: '1',
@@ -235,7 +234,7 @@ test('el worker continúa con las acciones y reintenta el inbox en el ciclo sigu
 // Arranca el server.js real con dobles hasta que falla o termina de arrancar. La configuración, la autoridad, el pool y el
 // puerto de sesiones son los del caso, y los adaptadores de sesiones son los reales. `events` registra lo que sigue a la
 // comprobación de producción. Nada detiene el arranque antes, así que si faltara o llegara tarde, se vería ahí.
-async function startServer(t, { nodeEnv, authority, postgres }) {
+async function startServer(t, { nodeEnv, databaseUrl = env.DATABASE_URL }) {
   const serverPath = require.resolve('../server');
   const bootstrapPath = require.resolve('../postgres-bootstrap');
   const constructed = [];
@@ -250,8 +249,7 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
     async end() { this.closed = true; }
   }
   const settings = {
-    ...env, NODE_ENV: nodeEnv, BEATGALER_POSTGRES_ENABLED: String(postgres), BEATGALER_POSTGRES_POOL_MAX: '2',
-    BEATGALER_CONTROL_PLANE_AUTHORITY: authority, BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256: 'a'.repeat(64),
+    ...env, NODE_ENV: nodeEnv, DATABASE_URL: databaseUrl, BEATGALER_POSTGRES_POOL_MAX: '2',
   };
   const configure = name => options => { configured.set(name, options); return { ready: true }; };
   const record = (name, result) => () => { events.push(name); return result; };
@@ -285,7 +283,6 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
     './cloud-boot': { prepareCloudBoot() {}, prepareCloudCatalog() {} },
     './catalog/config': { readCatalogConfig: () => ({}) },
     './catalog-assembly': {
-      prepareControlPlaneCutover: async () => ({ authority, identitySessions }),
       assembleServerCatalog: async ({ ctx }) => { configure('catalog')(ctx); return {}; },
     },
     './operations-runtime': { operationsRuntime: { recordCondition() {} } },
@@ -337,23 +334,15 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
   };
 }
 
-for (const [authority, postgres, code] of [
-  ['json', false, 'ACCOUNT_AUTHORITY_JSON_RETIRED'],
-  ['json', true, 'ACCOUNT_AUTHORITY_JSON_RETIRED'],
-  ['postgres', false, 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED'],
-]) {
-  test(`server.js rejects ${authority}/${postgres} before opening pools or listening`, async t => {
-    const { result, constructed, events } = await startServer(t, { nodeEnv: 'production', authority, postgres });
-    assert.match(result, new RegExp(code));
-    assert.deepEqual(constructed, []);
-    assert.deepEqual(events, []);
-  });
-}
+test('server.js rejects a missing DATABASE_URL before opening pools or listening', async t => {
+  const { result, constructed, events } = await startServer(t, { nodeEnv: 'production', databaseUrl: '' });
+  assert.match(result, /ACCOUNT_AUTHORITY_POSTGRES_REQUIRED/);
+  assert.deepEqual(constructed, []);
+  assert.deepEqual(events, []);
+});
 
 test('server.js entrega los dos pools distintos a sus consumidores y los cierra', async t => {
-  const { result, constructed, configured, events, shutdown } = await startServer(t, {
-    nodeEnv: 'production', authority: 'postgres', postgres: true,
-  });
+  const { result, constructed, configured, events, shutdown } = await startServer(t, { nodeEnv: 'production' });
   assert.equal(result, 'started');
   assert.equal(constructed.length, 2);
   const [principal, externalWaitPool] = constructed;

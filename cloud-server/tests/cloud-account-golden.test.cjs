@@ -21,13 +21,10 @@ const huge = { padding: 'x'.repeat(300 * 1024) };
 const sessionRoutes = {
   '/auth/session': { beatgalerUserId: installation },
   '/auth/account': {},
-  '/auth/lifecycle/status': {},
-  '/auth/security/notifications': {},
   '/auth/sessions': {},
   '/auth/sessions/revoke': { session_id: 'ses_unknown' },
   '/auth/sessions/revoke-all': {},
   '/auth/logout': {},
-  '/telegram/disconnect': { beatgalerUserId: installation },
   '/auth/password/change': { currentPassword: account.password, newPassword: 'replacement secret' },
   '/auth/mfa/setup': {},
   '/auth/mfa/enable': {},
@@ -50,8 +47,7 @@ const publicRoutes = {
 };
 // Every other POST: only the IP stage is checked here (its later stages need a signup cookie, a flow or a token).
 const otherPosts = ['/auth/signup/verify', '/auth/signup/resend', '/auth/signup/status', '/auth/password/reset/complete',
-  '/auth/oauth/start', '/auth/oauth/poll', '/auth/email/verification/request', '/auth/email/verification/confirm',
-  '/auth/email/change'];
+  '/auth/oauth/start', '/auth/oauth/poll', '/auth/email/verification/request', '/auth/email/verification/confirm'];
 
 const EXPECTED_INVENTORY = [
   ...Object.keys(sessionRoutes), ...Object.keys(publicRoutes), ...otherPosts,
@@ -155,11 +151,6 @@ test('golden §2.5 on the real server.js with the injected memory port', { timeo
     const account2 = await call('/auth/account', { body: {}, headers: live });
     assert.equal(account2.status, 200, account2.data);
     assert.equal(JSON.parse(account2.data).user.id, account.id);
-
-    // U3a: the Direct containment of server.js is mounted on the core routes. It names the installation from the
-    // session the resolver accepted (never from the body), so a ticket request without one is served for its own.
-    const ticket = await request('POST', '/events/ticket', { rawWeb: true, body: {}, headers: { ...web, ...live } });
-    assert.equal(ticket.status, 200, ticket.data);
   }, {
     prepare() {
       Object.assign(process.env, { BEATGALER_AUTH_RATE_IP_MAX: '100000', BEATGALER_AUTH_RATE_ACCOUNT_MAX: '100000',
@@ -168,19 +159,19 @@ test('golden §2.5 on the real server.js with the injected memory port', { timeo
   });
 });
 
-test('server.js refuses the json authority before anything listens', () => {
+test('server.js refuses to start without PostgreSQL before anything listens', () => {
   const cloudDir = path.resolve(__dirname, '..');
   const result = spawnSync(process.execPath, ['-e', [
     "require('express').application.listen = () => { console.log('LISTENED'); process.exit(3); };",
     "require('./server');",
   ].join('\n')], {
     cwd: cloudDir, encoding: 'utf8', timeout: 60_000,
-    env: { ...process.env, NODE_ENV: 'development', BEATGALER_CONTROL_PLANE_AUTHORITY: 'json',
-      BEATGALER_POSTGRES_ENABLED: 'false', BEATGALER_STATE_DIR: path.join(require('node:os').tmpdir(), 'bg-u1-json-refused') },
+    env: { ...process.env, NODE_ENV: 'development', DATABASE_URL: '',
+      BEATGALER_STATE_DIR: path.join(require('node:os').tmpdir(), 'bg-u1-postgres-required') },
   });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.doesNotMatch(result.stdout, /LISTENED/);
-  assert.match(result.stderr, /ACCOUNT_AUTHORITY_JSON_RETIRED/);
+  assert.match(result.stderr, /ACCOUNT_AUTHORITY_POSTGRES_REQUIRED/);
 });
 
 test('the memory authority cannot be injected in production', () => {

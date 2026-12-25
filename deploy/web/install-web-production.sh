@@ -164,8 +164,8 @@ wait_web_tls_fingerprint "$WEB_HOST" "$EXPECTED_TLS_FINGERPRINT" 10000 0.25
 
 curl --noproxy '*' --fail --silent --show-error --resolve "$WEB_HOST:443:127.0.0.1" "https://$WEB_HOST/web-health" | grep -Fxq "ok"
 curl --noproxy '*' --fail --silent --show-error --resolve "$WEB_HOST:443:127.0.0.1" "https://$WEB_HOST/.well-known/source-sha.txt" | grep -Fxq "$EXPECTED_SOURCE_SHA"
-curl --noproxy '*' --fail --silent --show-error --resolve "$WEB_HOST:443:127.0.0.1" "https://$WEB_HOST/beatgaler-api/auth/health" \
-  | grep -Eq '"account_auth"[[:space:]]*:[[:space:]]*true'
+curl --noproxy '*' --fail --silent --show-error --resolve "$WEB_HOST:443:127.0.0.1" "https://$WEB_HOST/beatgaler-api/healthz" \
+  | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'
 
 SECURITY_HEADERS="$(mktemp)"
 SECURITY_BODY="$(mktemp)"

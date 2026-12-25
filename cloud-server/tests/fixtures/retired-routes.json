@@ -9,7 +9,7 @@
       "content-security-policy": "default-src 'none'",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -25,7 +25,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -41,7 +41,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -57,7 +57,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": [
@@ -74,7 +74,7 @@
       "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -89,7 +89,7 @@
       "cache-control": "no-store",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -105,7 +105,7 @@
       "pragma": "no-cache",
       "access-control-allow-origin": "http://127.0.0.1",
       "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Project-Operation, X-BeatGaler-Project-Session, X-BeatGaler-Project-Generation, X-BeatGaler-Project-Beat, X-BeatGaler-Project-Kind, X-BeatGaler-Project-Thread, X-BeatGaler-Share, X-BeatGaler-Client",
+      "access-control-allow-headers": "Content-Type, Authorization, Idempotency-Key, If-Match, If-None-Match, X-Catalog-Era, X-Catalog-Epoch, X-BeatGaler-Installation-Id, X-BeatGaler-CSRF, X-BeatGaler-Share, X-BeatGaler-Client",
       "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "vary": "Origin",
       "set-cookie": false
@@ -180,25 +180,38 @@
     "GET /beats/delete-topics-batch": [[404,"p01","html:2b6f499a40ab6f404923ec5a2aec8e41d50b6dcd910a5db41179ddb379337e1b"],[404,"p01","html:2b6f499a40ab6f404923ec5a2aec8e41d50b6dcd910a5db41179ddb379337e1b"]],
     "POST /beats/delete-topics-batch": [[404,"p01","html:599786e0ce0d4dff6ccd27bdd83607b6f09587e742bf51d082b5f12eaa015260"],[404,"p01","html:599786e0ce0d4dff6ccd27bdd83607b6f09587e742bf51d082b5f12eaa015260"]],
     "POST /auth/oauth/:provider/callback": [[404,"p02","html:f17ef5a96c6cd3faddbd32fe3e8716a89108e3496a536cfb1f94b260d671f00e"],[404,"p02","html:f17ef5a96c6cd3faddbd32fe3e8716a89108e3496a536cfb1f94b260d671f00e"]],
-    "POST /telegram/connect/status": [[404,"p01","html:c35fd88458c9a8150edd9d3aea1a0b6dc8c6db80da28b68d839b0940f22b31fc"],[404,"p01","html:c35fd88458c9a8150edd9d3aea1a0b6dc8c6db80da28b68d839b0940f22b31fc"]]
+    "POST /telegram/connect/status": [[404,"p01","html:c35fd88458c9a8150edd9d3aea1a0b6dc8c6db80da28b68d839b0940f22b31fc"],[404,"p01","html:c35fd88458c9a8150edd9d3aea1a0b6dc8c6db80da28b68d839b0940f22b31fc"]],
+    "POST /events/ticket": [[404,"p01","html:a1fbfa0991cf027ad9423dd1f38df36365b88edbb5c0e4cc518e4f41415189e1"],[404,"p01","html:a1fbfa0991cf027ad9423dd1f38df36365b88edbb5c0e4cc518e4f41415189e1"]],
+    "POST /telegram/connect/start": [[404,"p01","html:acc80a1ca8f83c21d00e2857b0203eea6c3581e38e20d9b16bb43b3f1623bddd"],[404,"p01","html:acc80a1ca8f83c21d00e2857b0203eea6c3581e38e20d9b16bb43b3f1623bddd"]],
+    "POST /telegram/disconnect": [[404,"p01","html:eee9099b65e25e1c7e8d27b0f769525d135a6bb2c864a9e81a7933a549905192"],[404,"p01","html:eee9099b65e25e1c7e8d27b0f769525d135a6bb2c864a9e81a7933a549905192"]],
+    "GET /auth/lifecycle/status": [[404,"p02","html:6323113f53975a568f475e5084084ea22a1295647641d050d2eb505572daeafd"],[404,"p02","html:6323113f53975a568f475e5084084ea22a1295647641d050d2eb505572daeafd"]],
+    "POST /auth/lifecycle/status": [[404,"p02","html:2c3788927b9f091f5799efd26a6aa36a03d26ab401197bfda4ceed6a0cfbd89f"],[404,"p02","html:2c3788927b9f091f5799efd26a6aa36a03d26ab401197bfda4ceed6a0cfbd89f"]],
+    "GET /auth/security/notifications": [[404,"p02","html:18a5a108dffe42746d479799f3ea2b32382ea0bfd2ded6e7cca42f7b4f0d68df"],[404,"p02","html:18a5a108dffe42746d479799f3ea2b32382ea0bfd2ded6e7cca42f7b4f0d68df"]],
+    "POST /auth/security/notifications": [[404,"p02","html:784b3827a1e8963ab425a8536f6da9089dcae0ad454b6bf35c4f2f53ceacc562"],[404,"p02","html:784b3827a1e8963ab425a8536f6da9089dcae0ad454b6bf35c4f2f53ceacc562"]],
+    "GET /auth/email/change": [[404,"p02","html:b868edce3e4175b6217bc1558aacc47811c9ef92d594e555bd90f06c2308bd44"],[404,"p02","html:b868edce3e4175b6217bc1558aacc47811c9ef92d594e555bd90f06c2308bd44"]],
+    "POST /auth/email/change": [[404,"p02","html:ca3866edb085c7df7bca14399f17d4b5bf94811ccd41fe4867651a4a52b05dbc"],[404,"p02","html:ca3866edb085c7df7bca14399f17d4b5bf94811ccd41fe4867651a4a52b05dbc"]],
+    "GET /telegram/connect/status": [[404,"p01","html:3a943d01d0d8f7756f4883548488f116fd7440b741ca6fced7e8b687a15f6bd4"],[404,"p01","html:3a943d01d0d8f7756f4883548488f116fd7440b741ca6fced7e8b687a15f6bd4"]],
+    "GET /auth/health": [[404,"p02","html:eec753b0272e99b0f75fef6796d68a867db2e0a3675a7b0878174ecbece64036"],[404,"p02","html:eec753b0272e99b0f75fef6796d68a867db2e0a3675a7b0878174ecbece64036"]],
+    "POST /auth/health": [[404,"p02","html:bdc8a1d2f9ccba5165e4b815c80484446d465dabd35a1ec78053bd7dba0e93be"],[404,"p02","html:bdc8a1d2f9ccba5165e4b815c80484446d465dabd35a1ec78053bd7dba0e93be"]],
+    "GET /transport/status": [[404,"p02","html:e2aabcc43f94d35f49fe631c74e5eea3e3384e6d10f9e083c2124d145043167b"],[404,"p02","html:e2aabcc43f94d35f49fe631c74e5eea3e3384e6d10f9e083c2124d145043167b"]],
+    "POST /transport/status": [[404,"p02","html:25169f5e1bb280340cb4fbf2d84f469f7dc68a986624cf7d07edc3cbe0e3b1b1"],[404,"p02","html:25169f5e1bb280340cb4fbf2d84f469f7dc68a986624cf7d07edc3cbe0e3b1b1"]],
+    "GET /events": [[404,"p01","html:ccb307591c9f2b248debb72279743149446bd82c23b2a0b206ac205811d79983"],[404,"p01","html:ccb307591c9f2b248debb72279743149446bd82c23b2a0b206ac205811d79983"]],
+    "POST /events": [[404,"p01","html:e63cdd89d78bfcd5e72675e6d0409e3ee7ce8db463152f0583654a70bceb2806"],[404,"p01","html:e63cdd89d78bfcd5e72675e6d0409e3ee7ce8db463152f0583654a70bceb2806"]],
+    "GET /billing/checkout/:requestId": [[404,"p01","html:a302092710ff2f00d13f8b68dbaaf65fd61127837401a731ca92ede81b6d2bc6"],[404,"p01","html:a302092710ff2f00d13f8b68dbaaf65fd61127837401a731ca92ede81b6d2bc6"]],
+    "POST /billing/checkout/:requestId": [[404,"p01","html:922e6f4aade91dc1c0efd0f89f078ce8f95b773760cbd765e7ee7f472d914359"],[404,"p01","html:922e6f4aade91dc1c0efd0f89f078ce8f95b773760cbd765e7ee7f472d914359"]]
   },
   "live": {
     "POST /auth/register": [[400,"p04",{"code":"string","error":"string"}],[401,"p04",{"code":"string","error":"string"}]],
-    "POST /auth/login": [[200,"p05",{"csrf_token":"string","ok":"boolean","session_transport":"string","user":{"email":"string","email_delivery_configured":"boolean","email_verified":"boolean","email_verified_at":"string","has_password":"boolean","id":"string","mfa_enabled":"boolean","mfa_recovery_remaining":"number","official_username":"boolean","plan":{"access_source":"string","base_plan_id":"string","effective_plan_id":"string","effective_until":"null","entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"label":"string","quotas":{"max_active_devices":"number","max_beats":"number","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","max_simultaneous_sessions":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"},"referral":{"reward_days":"number","reward_plan_id":"string","rewarded_referrals_per_month":"number"}},"providers":{"google":{"connected":"boolean"},"x":{"connected":"boolean"}},"retention_policy_configured":"boolean","storage_ready":"boolean","username":"string","username_source":"string"}}],[401,"p04",{"code":"string","error":"string"}]],
-    "POST /auth/session": [[401,"p04",{"code":"string","error":"string"}],[200,"p05",{"csrf_token":"string","installation_id":"string","ok":"boolean","session_transport":"string","user":{"email":"string","email_delivery_configured":"boolean","email_verified":"boolean","email_verified_at":"string","has_password":"boolean","id":"string","mfa_enabled":"boolean","mfa_recovery_remaining":"number","official_username":"boolean","plan":{"access_source":"string","base_plan_id":"string","effective_plan_id":"string","effective_until":"null","entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"label":"string","quotas":{"max_active_devices":"number","max_beats":"number","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","max_simultaneous_sessions":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"},"referral":{"reward_days":"number","reward_plan_id":"string","rewarded_referrals_per_month":"number"}},"providers":{"google":{"connected":"boolean"},"x":{"connected":"boolean"}},"retention_policy_configured":"boolean","storage_ready":"boolean","username":"string","username_source":"string"}}]],
+    "POST /auth/login": [[200,"p05",{"csrf_token":"string","ok":"boolean","session_transport":"string","user":{"email":"string","email_delivery_configured":"boolean","email_verified":"boolean","email_verified_at":"string","has_password":"boolean","id":"string","mfa_enabled":"boolean","mfa_recovery_remaining":"number","official_username":"boolean","plan":{"access":{"accessSources":[{"mode":"string","planId":"string","source":"null","type":"string","validUntil":"null"}],"billing":{"cancelAtPeriodEnd":"boolean","currentPeriodEnd":"null","endedAt":"null","graceUntil":"null","interval":"null","nextInterval":"null","nextPlanEffectiveAt":"null","nextPlanId":"null","paidThrough":"null","pastDueAt":"null","providerStatus":"string"},"capabilities":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"commercialAccessPlanId":"null","commercialAccessState":"string","commercialPlanId":"string","effectivePlanId":"string","label":"string","nextRecalculationAt":"null","quotas":{"max_beats":"number","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"}},"access_source":"string","base_plan_id":"string","effective_plan_id":"string","effective_until":"null","entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"initial_checkout_allowed":"boolean","label":"string","quotas":{"max_beats":"number","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"}},"providers":{"google":{"connected":"boolean"},"x":{"connected":"boolean"}},"retention_policy_configured":"boolean","storage_ready":"boolean","username":"string","username_source":"string"}}],[401,"p04",{"code":"string","error":"string"}]],
+    "POST /auth/session": [[401,"p04",{"code":"string","error":"string"}],[200,"p05",{"csrf_token":"string","installation_id":"string","ok":"boolean","session_transport":"string","user":{"email":"string","email_delivery_configured":"boolean","email_verified":"boolean","email_verified_at":"string","has_password":"boolean","id":"string","mfa_enabled":"boolean","mfa_recovery_remaining":"number","official_username":"boolean","plan":{"access":{"accessSources":[{"mode":"string","planId":"string","source":"null","type":"string","validUntil":"null"}],"billing":{"cancelAtPeriodEnd":"boolean","currentPeriodEnd":"null","endedAt":"null","graceUntil":"null","interval":"null","nextInterval":"null","nextPlanEffectiveAt":"null","nextPlanId":"null","paidThrough":"null","pastDueAt":"null","providerStatus":"string"},"capabilities":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"commercialAccessPlanId":"null","commercialAccessState":"string","commercialPlanId":"string","effectivePlanId":"string","label":"string","nextRecalculationAt":"null","quotas":{"max_beats":"number","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"}},"access_source":"string","base_plan_id":"string","effective_plan_id":"string","effective_until":"null","entitlements":{"bulk_youtube_upload":"string","early_access":"boolean","upload_project":"boolean"},"initial_checkout_allowed":"boolean","label":"string","quotas":{"max_beats":"number","max_project_zip_bytes":"number","max_quick_pack_beats":"number","max_quick_packs":"number","youtube_uploads_per_day":"number","youtube_uploads_per_month":"number"}},"providers":{"google":{"connected":"boolean"},"x":{"connected":"boolean"}},"retention_policy_configured":"boolean","storage_ready":"boolean","username":"string","username_source":"string"}}]],
     "POST /auth/oauth/start": [[403,"p04",{"code":"string","error":"string"}],[403,"p04",{"code":"string","error":"string"}]],
     "POST /auth/oauth/poll": [[403,"p04",{"code":"string","error":"string"}],[403,"p04",{"code":"string","error":"string"}]],
     "POST /auth/logout": [[401,"p04",{"code":"string","error":"string"}],[200,"p05",{"ok":"boolean"}]],
-    "POST /events/ticket": [[401,"p06",{"error":"string"}],[200,"p06",{"expires_in_ms":"number","ok":"boolean","ticket":"string"}]],
-    "POST /telegram/connect/start": [[401,"p06",{"error":"string"}],[200,"p06",{"connected":"boolean","manager_only":"boolean","storage_ready":"boolean"}]],
-    "POST /telegram/disconnect": [[401,"p06",{"code":"string","error":"string"}],[200,"p08",{"ok":"boolean"}]],
-    "GET /auth/oauth/:provider/callback": [[400,"p09","html:dc5b5ed6a2c57e416dd384ffd478453e072012767b07491683b1195a2cc75d08"],[400,"p09","html:dc5b5ed6a2c57e416dd384ffd478453e072012767b07491683b1195a2cc75d08"]],
-    "GET /telegram/connect/status": [[401,"p06",{"error":"string"}],[403,"p06",{"error":"string"}]]
+    "GET /auth/oauth/:provider/callback": [[400,"p09","html:dc5b5ed6a2c57e416dd384ffd478453e072012767b07491683b1195a2cc75d08"],[400,"p09","html:dc5b5ed6a2c57e416dd384ffd478453e072012767b07491683b1195a2cc75d08"]]
   },
   "controls": {
-    "GET /auth/health": [[200,"p04",{"account_auth":"boolean","ok":"boolean"}],[200,"p04",{"account_auth":"boolean","ok":"boolean"}]],
-    "GET /transport/status": [[200,"p04",{"bots":[],"direct":"boolean","ok":"boolean"}],[200,"p04",{"bots":[],"direct":"boolean","ok":"boolean"}]],
     "GET /catalog/v1/context": [[503,"p08",{"code":"string","detail":{"reason":"string"},"error":"string"}],[503,"p08",{"code":"string","detail":{"reason":"string"},"error":"string"}]],
-    "POST /auth/sessions": [[401,"p04",{"code":"string","error":"string"}],[200,"p04",{"ok":"boolean","sessions":[{"client_name":"null","created_at":"string","current":"boolean","expires_at":"string","id":"string","last_seen_at":"string"}]}]]
+    "POST /auth/sessions": [[401,"p04",{"code":"string","error":"string"}],[200,"p04",{"ok":"boolean","sessions":[{"client_name":"null","created_at":"string","current":"boolean","expires_at":"string","id":"string","last_seen_at":"string"}]}]],
+    "GET /plans/catalog": [[200,"p06",{"ok":"boolean","plans":[{"checkout_available":"boolean","entitlements":{"early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","price":{"amount_minor":"number","currency":"string","interval":"null","offer_id":"null"},"prices":[],"quotas":{"max_beats":"number","max_project_zip_bytes":"number","max_quick_packs":"number","youtube_uploads_per_month":"number"}},{"checkout_available":"boolean","entitlements":{"early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","price":{"amount_minor":"number","currency":"string","interval":"string","offer_id":"string"},"prices":[{"amount_minor":"number","currency":"string","interval":"string","offer_id":"string"}],"quotas":{"max_beats":"null","max_project_zip_bytes":"number","max_quick_packs":"number","youtube_uploads_per_month":"null"}},{"checkout_available":"boolean","entitlements":{"early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","price":{"amount_minor":"number","currency":"string","interval":"string","offer_id":"string"},"prices":[{"amount_minor":"number","currency":"string","interval":"string","offer_id":"string"}],"quotas":{"max_beats":"number","max_project_zip_bytes":"number","max_quick_packs":"number","youtube_uploads_per_month":"number"}}]}],[200,"p06",{"ok":"boolean","plans":[{"checkout_available":"boolean","entitlements":{"early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","price":{"amount_minor":"number","currency":"string","interval":"null","offer_id":"null"},"prices":[],"quotas":{"max_beats":"number","max_project_zip_bytes":"number","max_quick_packs":"number","youtube_uploads_per_month":"number"}},{"checkout_available":"boolean","entitlements":{"early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","price":{"amount_minor":"number","currency":"string","interval":"string","offer_id":"string"},"prices":[{"amount_minor":"number","currency":"string","interval":"string","offer_id":"string"}],"quotas":{"max_beats":"null","max_project_zip_bytes":"number","max_quick_packs":"number","youtube_uploads_per_month":"null"}},{"checkout_available":"boolean","entitlements":{"early_access":"boolean","upload_project":"boolean"},"id":"string","label":"string","price":{"amount_minor":"number","currency":"string","interval":"string","offer_id":"string"},"prices":[{"amount_minor":"number","currency":"string","interval":"string","offer_id":"string"}],"quotas":{"max_beats":"number","max_project_zip_bytes":"number","max_quick_packs":"number","youtube_uploads_per_month":"number"}}]}]]
   }
 }

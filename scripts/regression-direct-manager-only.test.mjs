@@ -59,8 +59,8 @@ const mutations = [
   ['retired legacy route mounted outside server-core', 'cloud-server/cloud-account-composition.js',
     "'use strict';", "'use strict';\nfunction legacy(router) { router.post('/transport/session/start', () => {}); }",
     /Retired legacy route \/transport\/session\/start was registered again in cloud-server\/cloud-account-composition\.js/],
-  ['second Direct control instance in the server','cloud-server/server-core.js',
-    'const directTransport = require("./direct-transport-control");', 'const directTransport = require("./direct-transport-control");\nconst extraControl = directTransport.createDirectTransportControl({});', /server-core\.js references createDirectTransportControl/],
+  ['second Direct control instance in the server', 'cloud-server/server-core.js',
+    'const accessRuntime = require("./access-runtime");', 'const accessRuntime = require("./access-runtime");\nconst extraControl = require("./direct-transport-control").createDirectTransportControl({});', /server-core\.js references createDirectTransportControl/],
   ['second Direct control instance inside its module', 'cloud-server/direct-transport-control.js',
     'const { poolStatus, catalogTransport } = createDirectTransportControl();', 'createDirectTransportControl({});\nconst { poolStatus, catalogTransport } = createDirectTransportControl();', /Expected exactly one call createDirectTransportControl/],
 ];

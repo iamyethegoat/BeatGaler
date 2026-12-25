@@ -5,12 +5,12 @@ const {
   activeDiscount,
   POLAR_API_VERSION,
   POLAR_SDK_VERSION,
-  PolarSandboxConfigError,
-  PolarSandboxAdapterError,
+  PolarConfigError,
+  PolarAdapterError,
   readPolarSandboxConfig,
   createPinnedSandboxClient,
   createPolarSandboxAdapter,
-} = require('../billing-polar-sandbox');
+} = require('../billing-polar');
 
 function env() {
   return {
@@ -84,10 +84,10 @@ test('sandbox config uses sandbox-only credential names and requires both monthl
   const config = readPolarSandboxConfig(env());
   assert.equal(config.environment, 'sandbox');
   assert.equal(config.providerMappings.paid_entry_monthly_v1.productId, 'prod_paid');
-  assert.throws(() => readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_ACCESS_TOKEN: '' }), PolarSandboxConfigError);
+  assert.throws(() => readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_ACCESS_TOKEN: '' }), PolarConfigError);
   assert.equal(readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_WEBHOOK_SECRET: '' }).webhookSecret, null);
   assert.equal(readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_ORGANIZATION_ID: '' }).organizationId, null);
-  assert.throws(() => readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_HIGHEST_PAID_MONTHLY_PRICE_ID: '' }), PolarSandboxConfigError);
+  assert.throws(() => readPolarSandboxConfig({ ...env(), POLAR_SANDBOX_HIGHEST_PAID_MONTHLY_PRICE_ID: '' }), PolarConfigError);
 });
 
 test('checkout resolves Polar product server-side and never grants access from redirect', async () => {
@@ -133,7 +133,7 @@ test('checkout fails closed when Polar sandbox price no longer matches BeatGaler
       successUrl: 'https://app.example.com/billing/success',
       returnUrl: 'https://app.example.com/settings',
     }),
-    error => error instanceof PolarSandboxConfigError && error.code === 'POLAR_SANDBOX_PROVIDER_MAPPING_MISMATCH',
+    error => error instanceof PolarConfigError && error.code === 'POLAR_SANDBOX_PROVIDER_MAPPING_MISMATCH',
   );
   assert.equal(calls.checkout, undefined);
 });
@@ -266,7 +266,7 @@ test('invalid webhook signature is fail-closed', async () => {
   });
   await assert.rejects(
     () => a.verifyWebhook({ rawBody: '{}', headers: { 'webhook-id':'x','webhook-timestamp':'1','webhook-signature':'x' } }),
-    error => error instanceof PolarSandboxAdapterError && error.code === 'POLAR_SANDBOX_WEBHOOK_INVALID',
+    error => error instanceof PolarAdapterError && error.code === 'POLAR_SANDBOX_WEBHOOK_INVALID',
   );
 });
 

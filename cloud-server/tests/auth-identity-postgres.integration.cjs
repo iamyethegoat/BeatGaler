@@ -5,9 +5,6 @@ const crypto = require('node:crypto');
 const { Pool } = require('pg');
 const { applyMigrations } = require('../postgres-migrations');
 const { emailHash, statusForUser } = require('../email-verification-authority');
-const { importLegacyEmailVerifications } = require('../scripts/import-legacy-email-verifications.cjs');
-const { loadIdentityRows } = require('../scripts/auth-identity-preflight.cjs');
-const { analyzeIdentityPreflight } = require('../auth-identity-preflight');
 
 function databaseUrl(base, database) {
   const url = new URL(base);
@@ -48,23 +45,6 @@ async function main() {
     assert.equal(await verified(), false);
     assert.equal((await poolA.query("SELECT count(*)::int AS n FROM user_email_verifications WHERE user_id='usr_x_a'")).rows[0].n, 0,
       'the email change trigger must invalidate the old verification row');
-
-    const legacyState = { email_verified: {
-      usr_x_a: { email_hash: emailHash('changed-again@example.com'), verified_at: '2026-10-21T12:00:00Z' },
-    }, password_overrides: { usr_x_a: { passwordHash: 'test-only' } } };
-    let report = analyzeIdentityPreflight({ ...await loadIdentityRows(poolB), lifecycleState: legacyState });
-    assert.equal(report.blockers.some(row => row.code === 'PASSWORD_EMAIL_UNVERIFIED' && row.user_ids[0] === 'usr_x_a'), true,
-      'legacy JSON alone cannot satisfy the PostgreSQL preflight');
-    const dryRun = await importLegacyEmailVerifications(poolA, legacyState, { dryRun: true });
-    assert.equal(dryRun.IMPORTED, 0);
-    assert.equal((await poolA.query("SELECT count(*)::int AS n FROM user_email_verifications WHERE user_id='usr_x_a'")).rows[0].n, 0);
-    const imported = await importLegacyEmailVerifications(poolA, legacyState);
-    assert.equal(imported.IMPORTED, 1);
-    assert.equal((await importLegacyEmailVerifications(poolA, legacyState)).IMPORTED, 0);
-    report = analyzeIdentityPreflight({ ...await loadIdentityRows(poolB),
-      lifecycleState: { password_overrides: legacyState.password_overrides } });
-    assert.equal(report.blockers.some(row => row.code === 'PASSWORD_EMAIL_UNVERIFIED' && row.user_ids[0] === 'usr_x_a'), false,
-      'the PostgreSQL row must satisfy the preflight without legacy JSON');
     console.log('auth identity PostgreSQL integration: PASS');
   } finally {
     if (poolA) await poolA.end();

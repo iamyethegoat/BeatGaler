@@ -3,7 +3,7 @@
 #   bash scripts/aws/server.sh env                         banderas y avisos de /etc/beatgaler-production.env (sin secretos)
 #   bash scripts/aws/server.sh set CLAVE=valor [...]       escribe o cambia esas claves (solo BEATGALER_*; sin secretos)
 #   bash scripts/aws/server.sh restart                     reinicia Cloud y worker (leen las banderas al arrancar)
-#   bash scripts/aws/server.sh start <orden> [opciones]    beatgaler-start como ec2-user: native inspect …, looks sync …, drawers status …
+#   bash scripts/aws/server.sh start <orden> [opciones]    beatgaler-start como ec2-user: native readiness …, looks sync …, drawers status …
 #   bash scripts/aws/server.sh backup                      snapshot manual de RDS galer-cloud-prod (antes de cada deploy); espera a que esté lista
 # Requiere AWS CLI con sesión válida, como scripts/aws/deploy.sh. Cada orden espera su resultado y lo imprime.
 set -euo pipefail

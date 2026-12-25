@@ -12,7 +12,6 @@ const authority = require('../../catalog/authority.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 const BOTS = '["Bot20","Bot21"]';
 
@@ -51,7 +50,7 @@ const snapshot = async (pool) => (await pool.query(`SELECT md5(coalesce(string_a
   UNION ALL SELECT 'P' || vault_id || index_message_id::text FROM vault_index_pointers
   UNION ALL SELECT 'D' || capability_hash || status FROM direct_capabilities) x`)).rows[0].d;
 const count = async (pool, table) => Number((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n);
-const auth = (pool, overrides = {}) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres', ...overrides });
+const auth = (pool, overrides = {}) => authority.createCatalogAuthority({ pool, ...overrides });
 
 test('PASS 1+2: vault elegible sin chat, GET /context nunca escribe y 20 provisiones concurrentes crean una sola biblioteca sin chat', () => withDb(async (pool, h) => {
   await activate(pool);
@@ -146,9 +145,8 @@ test('PASS 3+4+5: no elegibles → RESET_REQUIRED con 0 escrituras; LEGACY → R
   assert.equal(await one(pool, "UPDATE catalog_libraries SET authority='LEGACY', active_generation_id=NULL WHERE user_id='owner'"), 'BGA05');
   assert.equal(await one(pool, "UPDATE catalog_libraries SET migration_state='SHADOW' WHERE user_id='owner'"), 'BGA05');
   assert.equal(await one(pool, "UPDATE catalog_libraries SET authority_epoch=0 WHERE user_id='owner'"), 'BGA05', 'la época nunca decrece (guarda nativa antes del CHECK de 0026)');
-  // PASS 5: sin flag, sin activación → 503 y 0 efectos.
+  // PASS 5: sin activación → 503 y 0 efectos.
   const before = await snapshot(pool);
-  await assert.rejects(authority.createCatalogAuthority({ pool, env: {}, controlPlaneAuthority: 'postgres' }).provisionLibrary({ userId: nb }), (e) => e.status === 503);
   await pool.query('DELETE FROM catalog_native_activation');
   await assert.rejects(a.provisionLibrary({ userId: nb }), (e) => e.status === 503 && e.detail.reason === 'NOT_ACTIVATED');
   assert.equal(await snapshot(pool), before);
@@ -245,7 +243,7 @@ test('PASS 10+7c: trigger de rebind, cuarentena abierta y ventana de rebind en l
   await auth(pool).provisionLibrary({ userId: u });
   // Una biblioteca anterior a la Ola 2 conserva su chat CURRENT (la provisión actual ya no lo registra). La autoridad no tiene
   // guarda de rebind ni hay CLI que abra la ventana: solo quedan las reglas de 0027/0034 en la base.
-  assert.equal(authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' }).assertVaultRebindAllowed, undefined);
+  assert.equal(authority.createCatalogAuthority({ pool }).assertVaultRebindAllowed, undefined);
   await pool.query("INSERT INTO catalog_library_chats(provider,chat_id,user_id,vault_id,state) VALUES ('telegram','-8001','rb','v-rb','CURRENT')");
   await pool.query("INSERT INTO catalog_media_objects(user_id,object_id,provider,chat_id,message_id,status) VALUES ('rb','m1','telegram','-8001',10,'PRESENT')");
   // Trigger de respaldo: UPDATE directo del chat, id o user_id → BGR03 con DETAIL user_id.
@@ -330,17 +328,8 @@ test('PASS 11+12: reglas DB §7 en generaciones nativas; era/época ausente o vi
   } finally { c2.release(); }
 }));
 
-test('PASS 13: json + pool con activación no arranca; re-cutover JSON→PG con activación se niega sin escribir', () => withDb(async (pool) => {
-  assert.deepEqual(await authority.assertNativeStartupCompatible({ pool, authority: 'json' }), { checked: true, activations: 0, libraries: 0 });
+test('PASS 13: la activación es única por entorno', () => withDb(async (pool) => {
   await activate(pool);
-  await assert.rejects(authority.assertNativeStartupCompatible({ pool, authority: 'json' }), /CATALOG_NATIVE_STARTUP_REFUSED/);
-  await assert.rejects(authority.assertNoNativeActivation(pool), /CATALOG_NATIVE_RECUTOVER_REFUSED/);
-  const { stagePostgresCutover } = require('../../postgres-cutover-preparation.js');
-  const before = await snapshot(pool);
-  await assert.rejects(stagePostgresCutover(pool, { authRaw: JSON.stringify({ users: [{ id: 'z', storageChatId: '-1' }], sessions: {} }), persistentRaw: JSON.stringify({}), cryptoConfig: { key: Buffer.alloc(32, 1), keyVersion: 1 } }),
-    /CATALOG_NATIVE_RECUTOVER_REFUSED/);
-  assert.equal(await snapshot(pool), before);
-  assert.equal(await count(pool, 'users'), 0);
   // La activación es idempotente por environment_id y única por entorno.
   assert.equal(await one(pool, `INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('other','r',$1,'ROTATED',$2,'[]')`, [BOTS, H]), '23505');
 }));

@@ -1,8 +1,8 @@
 {
   "schema": "beatgaler.catalog-api-manifest",
-  "version": 25,
+  "version": 26,
   "task": "T06/T07/T09/T10/T12/T14/T15/T16/T17/E70/E75/E77/P-4b/Ola2/Ola3/Ola4/Ola5/Ola6",
-  "date": "2026-12-19",
+  "date": "2026-12-25",
   "note": "Manifiesto tipado de /catalog/v1 (CONTRATO C5 + C12-r4 + NATIVO r2.1 §3.3 + V02-A). status: delivered = implementado y probado en T06; contract = forma fijada aquí, implementación adscrita a la tarea indicada (responde 501 NOT_IMPLEMENTED hasta entonces, nunca un éxito ficticio). Ningún endpoint de metadata toca Telegram; en T12 los bytes de una parte pasan por el gateway del servidor (§8.6) mediante una capacidad opaca: el cliente nunca recibe chat, message_id, random_id ni credenciales. Encargo T12 con fakes: T11 sigue NO PASS y G2 NOT_PROVEN. E70 (Direct B Web): el plano de datos del navegador va directo a Telegram (BEATGALER_CATALOG_DIRECT_ENABLED, apagado por defecto); el cliente Web recibe chat/message_id/random_id SOLO por estas rutas, nunca bot_token/api_hash/clave permanente. G2 sigue NOT_PROVEN.",
   "prefix": "/catalog/v1",
   "auth": "Cloud bearer existente (server-side). El tenant es users.id; installationId/chatId/vault del cliente nunca eligen propietario.",
@@ -307,18 +307,6 @@
       "cowork": "Ola 6 · galería mixta (solo con Cowork; apagada → sin sharedFacet). En scope=ACTIVE los contadores suman los tags de los beats compartidos conmigo (mi etiqueta y representante se conservan; una clave solo compartida toma la del compartido); sharedFacet = {key:'SHARED', label:'Shared', count, fixed:true}: la pseudo-faceta fija del tag bar (no se quita ni se renombra), con count = compartidos visibles (también 0) y filtro shared=only en /beats. En scope=TRASH, sharedFacet null."
     },
     {
-      "method": "GET",
-      "path": "/facets/active",
-      "status": "delivered",
-      "task": "T06",
-      "query": {
-        "key": "repetible (norm_key)",
-        "scope": "ACTIVE|TRASH"
-      },
-      "response": "{items[], missing[], revision}",
-      "cowork": "Ola 6: con Cowork y scope=ACTIVE, los contadores incluyen los beats compartidos conmigo, como en /facets."
-    },
-    {
       "method": "POST",
       "path": "/query-sets",
       "status": "delivered",
@@ -458,19 +446,6 @@
       "notes": "random_id int64 + cajón (chat) + partKey + tamaños en claro y cifrado + hash declarado persistidos antes de cualquier envío; el bot remitente lo ata el ticket (arriendo de la sesión). Sin anillo de claves del servidor → 503. El cliente nunca recibe token. PURGE (C9, E81): intención durable; fase de catálogo (solo SQL): cada beat TRASH pasa a PURGED (tombstone, cuota liberada una vez) junto con su manifiesto de limpieza; OPAQUE u operación en vuelo → sigue en la papelera (BLOCKED con motivo). Limpieza física en segundo plano, independiente: journal externo antes de cada delete, ausencia probada con lector autorizado; resultado por objeto DELETED / conservado (SHARED/RETENTION) / diferido (RESTORE_HOLD/CLEANUP_DISABLED/JOURNAL/TRANSPORT) / REJECTED / UNCERTAIN (solo se reconcilia consultando, nunca se reenvía a ciegas). Cleanup real apagado (T24)."
     },
     {
-      "method": "PUT",
-      "path": "/operations/:id/parts/:partKey/receipt",
-      "status": "delivered",
-      "task": "T09 (verificación del proveedor: T11 gateway/T10 worker)",
-      "body": "{messageId, documentId?, size, senderId?, chatId?}",
-      "response": "operation (parte en RECEIPT, operación VERIFYING)",
-      "errors": [
-        "409 RECEIPT_CONFLICT (recibo distinto, tamaño, sender o chat ajenos)",
-        "409 OPERATION_TRANSITION_INVALID"
-      ],
-      "notes": "recibo candidato ≠ VERIFIED; mismo recibo → replay"
-    },
-    {
       "method": "POST",
       "path": "/operations/:id/commit",
       "status": "delivered",
@@ -562,20 +537,6 @@
       "notes": "play directo / cola: retira el miembro de los candidatos por el inverso; un consumido no se descuenta dos veces."
     },
     {
-      "method": "GET",
-      "path": "/changes",
-      "status": "delivered",
-      "task": "T07",
-      "query": {
-        "after": "event_seq (0 = desde el inicio)"
-      },
-      "response": "{events[<=240 {seq, revision, kind, beatId, version, operationId, payload, at}], next, hasMore, latest, revision, epoch, authorityEra, generationId}",
-      "errors": [
-        "400 INPUT_INVALID (after > latest)",
-        "410 RESYNC_REQUIRED (fuera de retención: 10.000 eventos)"
-      ]
-    },
-    {
       "method": "POST",
       "path": "/files/:fileId/access",
       "status": "delivered",
@@ -613,19 +574,6 @@
       ]
     },
     {
-      "method": "POST",
-      "path": "/operations/:id/resume",
-      "status": "delivered",
-      "task": "T07",
-      "body": "{revision (explícita; actual para reanudar desde CONFLICT)}",
-      "response": "200 operation RUNNING {resumed:true}; fuera de CONFLICT, si existe el job de reanudación de esa revisión, usuario y operación, 200 operation actual {resumed:true,replay:true} sin escrituras ni otro job",
-      "errors": [
-        "400 INPUT_INVALID (id o revisión inválidos, o id del job de reanudación >64 caracteres)",
-        "409 OPERATION_TRANSITION_INVALID",
-        "409 REVISION_MISMATCH"
-      ]
-    },
-    {
       "method": "module",
       "path": "commands.stepOperation({userId,era,epoch,operationId,batch<=50})",
       "status": "delivered",
@@ -644,14 +592,6 @@
       ]
     },
     {
-      "method": "POST",
-      "path": "/operations/:id/parts/:partKey/dispatch",
-      "status": "delivered",
-      "task": "T09 (lo invoca el gateway T11, no el cliente)",
-      "response": "{operationId, partKey, randomId}",
-      "notes": "marca DISPATCHED antes del envío real; un cancel posterior es RECONCILE"
-    },
-    {
       "method": "module",
       "path": "operations.recordVerification({userId, operationId, partKey, evidence{size, sha256?}, lease?})",
       "status": "delivered",
@@ -665,34 +605,11 @@
       "task": "T09 (primitivas C8); bucle del worker en T10"
     },
     {
-      "method": "GET",
-      "path": "/operations/:id/attempts",
-      "status": "delivered",
-      "task": "T12",
-      "response": "{operationId, attempts[{partKey, attempt, status, outcome, issuedAt, resolvedAt}]}",
-      "notes": "E77: intentos de envio Direct B por parte (sin ticket ni hash). Un intento incierto queda pendiente de reconciliacion; no se reenvia (C7.8)."
-    },
-    {
-      "method": "POST",
-      "path": "/playback/rounds/:id/rebuild",
-      "status": "delivered",
-      "task": "T14",
-      "response": "{roundId, status, remaining, processed, scanned}",
-      "notes": "Un lote ≤240 de la reconstrucción; el servidor ya itera hasta 64 lotes al crear la ronda."
-    },
-    {
       "method": "POST",
       "path": "/playback/rounds/:id/release",
       "status": "delivered",
       "task": "T14",
       "response": "round RELEASED (libera el lease SHUFFLE del conjunto)"
-    },
-    {
-      "method": "GET",
-      "path": "/playback/rounds/:id",
-      "status": "delivered",
-      "task": "T14",
-      "response": "round + consumedCount"
     },
     {
       "method": "GET",
@@ -719,20 +636,6 @@
       "errors": [
         "409 PURGE_IN_FLIGHT (objetos a mitad de borrado: esperar su confirmación)"
       ]
-    },
-    {
-      "method": "POST",
-      "path": "/library/restore-hold/release",
-      "status": "delivered",
-      "task": "T15",
-      "headers": "X-Catalog-Era, X-Catalog-Epoch",
-      "response": "{restoreHold false, journalEntries}",
-      "errors": [
-        "409 CLEANUP_DISABLED (aprobación del propietario, T24)",
-        "409 RESTORE_HOLD_PENDING {unresolved[], count} (el journal externo tiene borrados que SQL no refleja: reconciliar)",
-        "503 JOURNAL_UNAVAILABLE"
-      ],
-      "notes": "NATIVO §7: restore_hold nace true y solo se libera con el journal externo reconciliado y cleanup aprobado."
     },
     {
       "status": "delivered",
@@ -954,63 +857,16 @@
       "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
       "body": "{beatIds[1..20], toUserIds[1..10]}",
       "response": "201 {door, recipients, beatCount, replay}",
-      "errors": ["400 INPUT_INVALID", "404 NOT_FOUND", "409 NOT_FRIENDS", "409 COPY_NOT_SHAREABLE", "409 IDEMPOTENCY_MISMATCH", "428 PRECONDITION_REQUIRED", "429 RATE_LIMITED"],
-      "notes": "Solo amigos. 50 envíos al día."
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/doors",
-      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch",
-      "body": "{kind, mode, beatIds[]?, startsAt?, expiresAt?}",
-      "response": "201 {door{doorId, kind, mode, state, version, startsAt, expiresAt, createdAt, revokedAt}, beatCount, replay, doorToken?}",
       "errors": [
         "400 INPUT_INVALID",
+        "404 NOT_FOUND",
+        "409 NOT_FRIENDS",
+        "409 COPY_NOT_SHAREABLE",
         "409 IDEMPOTENCY_MISMATCH",
-        "428 PRECONDITION_REQUIRED"
+        "428 PRECONDITION_REQUIRED",
+        "429 RATE_LIMITED"
       ],
-      "notes": "Sin If-Match: la puerta aún no tiene versión. doorToken (LINK/PACK): lo crea el servidor y solo viaja en la respuesta que crea la puerta; se guarda su sha256 y una repetición no lo trae."
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/doors/:doorId/members",
-      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión de la puerta)",
-      "body": "{memberUserId}",
-      "response": "200 {door, member{memberUserId, state ACTIVE}, changed, replay}",
-      "errors": [
-        "404 NOT_FOUND",
-        "409 VERSION_CONFLICT",
-        "428 PRECONDITION_REQUIRED (sin If-Match o sin cabeceras de escritura)"
-      ]
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/doors/:doorId/members/:memberUserId/revoke",
-      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión de la puerta)",
-      "response": "200 {door, member{memberUserId, state REVOKED}, changed, replay}",
-      "errors": [
-        "404 NOT_FOUND",
-        "409 VERSION_CONFLICT",
-        "428 PRECONDITION_REQUIRED"
-      ]
-    },
-    {
-      "status": "delivered",
-      "task": "Ola 2 (puertas, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
-      "method": "POST",
-      "path": "/doors/:doorId/revoke",
-      "headers": "Idempotency-Key, X-Catalog-Era, X-Catalog-Epoch, If-Match (versión de la puerta)",
-      "response": "200 {door, changed, replay}",
-      "errors": [
-        "404 NOT_FOUND",
-        "409 VERSION_CONFLICT",
-        "428 PRECONDITION_REQUIRED"
-      ]
+      "notes": "Solo amigos. 50 envíos al día."
     },
     {
       "status": "delivered",
@@ -1990,12 +1846,12 @@
   "v02a_decisions": {
     "Q1_sets": "Recurso propio POST /query-sets (no creación implícita): permite reuso por (owner, generación, predicado, revisión), un BUILDING por biblioteca, leases por consumidor y cancel/release explícitos. Los pasos (≤240, orden manual) son función de módulo; T10 añade scheduling, recuperación y limpieza ≤240 filas/transacción.",
     "Q2_selection": "Selección server-side ligada a un conjunto READY: defaultSelected + includes/excludes + rangos inclusivos de slots; CAS por selectionVersion e idempotencyKey; precedencia de la última operación confirmada; revisión externa → status CONFLICT y comandos deshabilitados; cambio de filtros invalida. Implementación T07 (tablas de selección en migración de T07).",
-    "Q3_facets": "Keyset (count DESC, rep_label ICU und, norm_key binario) con cursor kind=facets; activos por identidad en /facets/active. Entregado en T06 sobre catalog_facets (T03/T07 mantienen agregados en la misma transacción).",
+    "Q3_facets": "Keyset (count DESC, rep_label ICU und, norm_key binario) con cursor kind=facets. Entregado en T06 sobre catalog_facets (T03/T07 mantienen agregados en la misma transacción).",
     "Q4_musical": "Comandos next/previous/consume con sequence CAS e idempotencyKey; resultado persistido en la misma transacción que el swap; ronda nueva por filtros, reconstrucción por revisión preservando consumidos por ID. Implementación T14.",
     "Q5_reanchor": "Por defecto stale (409 CURSOR_STALE → recarga del primer bloque conservando filtros). No se reancla por ID en T06: exigiría COUNT/posición por revisión nueva cuyo coste solo T20 puede justificar con EXPLAIN; si T20 lo demuestra, se añade `anchorBeatId` como extensión compatible, sin endpoint nuevo."
   },
   "writeHeaders": "Idempotency-Key (1–128 [A-Za-z0-9_.:-]), X-Catalog-Era, X-Catalog-Epoch obligatorias en escrituras → 428 PRECONDITION_REQUIRED si faltan; era/época distintas → 409 CATALOG_ERA_MISMATCH / CATALOG_EPOCH_STALE; misma clave con otro contenido → 409 IDEMPOTENCY_MISMATCH; misma clave y contenido → resultado persistido (replay:true).",
-  "worker": "T10: `cloud-server/catalog-worker.js` (apagado salvo BEATGALER_CATALOG_WORKER_ENABLED=true + postgres + flag nativo + activación). Jobs encolados en la misma transacción que su causa: QUERY_SET_BUILD (createQuerySet), OPERATION_STEP (bulk create/resume), TRANSFER_VERIFY (recibo), TRANSFER_COMMIT (commit 202 o READY), TRANSFER_RECONCILE (cancel tras despacho). Claim ≤10 SKIP LOCKED, lease 60 s/generación, 2 global / 1 por biblioteca, backoff ≤15 min, 8 transitorios → BLOCKED; dispatch incierto → RECONCILE sin reenvío; health {backlog, oldestAgeMs, blocked, leased, running}.",
+  "worker": "T10: `cloud-server/catalog-worker.js` (exige PostgreSQL, un Cloud vivo y la activación). Jobs encolados en la misma transacción que su causa: QUERY_SET_BUILD (createQuerySet), OPERATION_STEP (bulk create/resume), TRANSFER_VERIFY (recibo), TRANSFER_COMMIT (commit 202 o READY), TRANSFER_RECONCILE (cancel tras despacho). Claim ≤10 SKIP LOCKED, lease 60 s/generación, 2 global / 1 por biblioteca, backoff ≤15 min, 8 transitorios → BLOCKED; dispatch incierto → RECONCILE sin reenvío; health {backlog, oldestAgeMs, blocked, leased, running}.",
   "transfer": {
     "task": "T12",
     "evidenceLevels": {
@@ -2025,18 +1881,14 @@
   },
   "session": {
     "task": "T16",
-    "layer2": "con BEATGALER_CATALOG_NATIVE_ENABLED=true, POST /transport/session/start de un dueño con fila de catálogo exige body.protocol = \"catalog-v1\" (410 LEGACY_CLIENT_UNSUPPORTED antes de Direct/Telegram); la respuesta catalog-v1 lleva catalog{protocol, authority_era, authority_epoch} y nunca bot_token/api_id/api_hash",
-    "flagOff": "interruptor no destructivo: la capa 2 no actúa, la capa 1 (410 en entradas C10) y la capa 0 (triggers 0027) siguen",
+    "layer2": "POST /transport/session/start de un dueño con fila de catálogo exige body.protocol = \"catalog-v1\" (410 LEGACY_CLIENT_UNSUPPORTED antes de Direct/Telegram); la respuesta catalog-v1 lleva catalog{protocol, authority_era, authority_epoch} y nunca bot_token/api_id/api_hash",
     "forwardGuard": "el arranque se niega con CATALOG_SCHEMA_AHEAD si schema_migrations tiene versiones desconocidas (NATIVO §11)",
     "mounted": "routes /catalog/v1 con operations, transport, playback, media y purge; sin BEATGALER_CATALOG_GATEWAY_ENABLED → 503 TRANSFER_UNAVAILABLE y jobs en reintento (fail-closed); con el flag, enrutador por chat→bot (catalog-gateway-runtime.js, sesiones perezosas) y, en producción, STOP-GATE salvo BEATGALER_CATALOG_G2_APPROVED=true (G2 NOT_PROVEN)"
   },
   "cli": {
-    "task": "T17",
-    "entry": "node cloud-server/scripts/catalog-native.cjs --database-url <url> <inspect|activate|reset|allow-bots> [--manifest f] [--apply]",
-    "dryRun": "activate/reset/allow-bots solo leen sin --apply (BEGIN READ ONLY); inspect es solo lectura y exige rol sin UPDATE salvo --allow-write-role",
-    "activate": "única fila catalog_native_activation con precondiciones §3.1/§5.0 en SQL (cutover READY, JSON-compat = SQL, 0 cuarentena, inventario = inspect aprobado, sin R12, rol antiguo NOLOGIN con 0 backends, bots listos, instancias paradas); idempotente por environment_id+manifest_sha256",
-    "reset": "biblioteca POSTGRES con generación reset-<uuid> origin RESET, era nueva y época +1, sin chat (sus archivos van a los cajones); exige hash de inventario bajo lock y 0 operaciones legacy en vuelo; capacidades Direct revocadas; no registra ni retira chats; nunca vacía una biblioteca nativa (LIBRARY_ALREADY_NATIVE) ni borra filas legacy, medios o INDEX",
-    "allowBots": "amplía transport_bot_ids de la activación existente (mismo environment_id) con bots registrados en transport_bots sin cuarentena ni rotación pendiente; solo añade al final, sin reordenar ni quitar; todo presente → no-op ALREADY_ALLOWED; manifest_sha256 de activate intacto; constancia en audit_events (catalog_native.allow_bots)"
+    "entry": "node cloud-server/operator/catalog-cli.js --database-url <url> <readiness|allow-bots> [--manifest f] [--apply]",
+    "readiness": "solo lectura: si la base admite el historial y Cowork (CLEAR | REVIEW | NOT_MIGRATED)",
+    "allowBots": "amplía transport_bot_ids de la activación existente (mismo environment_id) con bots registrados en transport_bots sin cuarentena ni rotación pendiente; solo añade al final, sin reordenar ni quitar; todo presente → no-op ALREADY_ALLOWED; constancia en audit_events (catalog_native.allow_bots)"
   },
   "public": {
     "task": "Ola 4",

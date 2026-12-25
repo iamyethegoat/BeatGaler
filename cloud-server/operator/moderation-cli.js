@@ -3,7 +3,7 @@
 // catalog/moderation.js (createModerationDesk). Simulación por defecto, como drawers-cli: sin --apply no escribe nada; con --apply enseña el
 // plan y pide escribir el id del objeto. Proceso aparte: nunca corre dentro del servicio Cloud. Solo PostgreSQL (los avisos quedan en
 // moderation_mail_outbox y los envía el Cloud), salvo store-close, que además lee la orden en PayPal.
-const { parseArgs, NativeCliError } = require('../catalog/native-cli');
+const { OperatorError, usage, stop, parseArgs } = require('./cli-args');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createModerationDesk } = require('../catalog/moderation');
 const { salesByCountry, storeIssues } = require('../store/store');
@@ -45,8 +45,6 @@ Comandos:
 
 Reincidencia: pendiente de política (D7); esta herramienta no la aplica.`;
 
-const usage = (message) => new NativeCliError('USAGE', 'USAGE', message);
-const stop = (kind, code, message, detail = {}) => new NativeCliError(code, kind, message, detail);
 const flag = (flags, key) => {
   const value = flags[key];
   if (typeof value !== 'string' || !value.trim()) throw usage(`--${key} is required`);
@@ -113,7 +111,7 @@ function createModerationCli({ pool, confirm, createDesk = createModerationDesk,
     return { exitCode: 0, result: { command, mode: 'apply', result } };
   }
   function describeError(error) {
-    if (error instanceof NativeCliError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
+    if (error instanceof OperatorError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
     if (error instanceof CatalogQueryError) return { stop: 'STOP-DATA', code: error.code, message: error.message, detail: error.detail || {}, exit_code: 3 };
     return { stop: 'ERROR', code: error && typeof error.code === 'string' ? error.code : 'UNEXPECTED', message: String(error && error.message ? error.message : error), detail: {}, exit_code: 4 };
   }

@@ -6,7 +6,7 @@
 //
 //   sessions (createSessionAuthority) · security (createSessionSecurityRuntime) · durable + memory quotas ·
 //   one public delivery window · provePassword/factorProof/clearExpiredSetups of the same P2-B instance ·
-//   ensureVault (A) / ensureProviderVault (B) over one vault storage (cloud-storage-composition.js, SQL only) · OAuth adapters · notifyRevoked.
+//   ensureVault (A) / ensureProviderVault (B) over one vault storage (cloud-storage-composition.js, SQL only) · OAuth adapters.
 //
 // The routers are mounted with routerModule (account-modules-mount.js), each with its inventory of guards in order
 // (inventario-C.md of A and B), before any app-wide parser or session resolver. The mail worker of B starts only after
@@ -46,13 +46,10 @@ const ENTRY_GUARDS = Object.freeze({
   'POST /auth/login': [PUBLIC, 'Web', PARSED],
   'POST /auth/session': ['IPd > IPm > A > S! > CSRF exempt', 'Web', PARSED],
   'POST /auth/account': [ENTRY, PARSED],
-  'POST /auth/lifecycle/status': [ENTRY, PARSED],
-  'POST /auth/security/notifications': [ENTRY, PARSED],
   'POST /auth/sessions': [ENTRY, PARSED],
   'POST /auth/sessions/revoke': [ENTRY, 'JSON16 > B > Od > Om'],
   'POST /auth/sessions/revoke-all': [ENTRY, PARSED],
   'POST /auth/logout': [ENTRY, PARSED],
-  'POST /telegram/disconnect': [ENTRY, PARSED],
   'POST /auth/password/change': [`${ENTRY} (reauth header)`, 'Web', PARSED],
   'POST /auth/password/reset/request': [PUBLIC, PARSED],
   'POST /auth/password/reset/complete': [PUBLIC, PARSED],
@@ -76,7 +73,6 @@ const OAUTH_GUARDS = Object.freeze({
 const EMAIL_GUARDS = Object.freeze({
   'POST /auth/email/verification/request': ['I > A > S? > CSRF > P256 > B > Q'],
   'POST /auth/email/verification/confirm': ['I > A > P256 > B > Q (anonymous)'],
-  'POST /auth/email/change': ['I > A > 409 retired'],
   'POST /auth/email/change/start': ['I > A+R > S! > CSRF > P16 > B > Q'],
   'POST /auth/email/change/resend': ['I > A > S! > CSRF > P16 > B > Q'],
   'POST /auth/email/change/confirm': ['I > A > S! > CSRF > P16 > B > Q'],
@@ -264,7 +260,7 @@ function createAccountComposition({
     csrfCookie: text('csrfCookie', 512, req => parseCookies(req)[CSRF_COOKIE] ?? ''),
   });
   const common = { express, ipQuota, sessionGuard, csrfGuard, parseJson, bodyGuards, credentialFields, clearSession,
-    accounts, notifyRevoked: userId => sessions.notifyRevoked(userId) };
+    accounts };
 
   const { origin, base } = oauthOrigin(env, production);
   const configs = providerConfigs(env, base);

@@ -287,29 +287,3 @@ test('POST /catalog/v1/direct/session: arriendo de la sesión web, bootstrap y v
   assert.deepEqual(stopped, { status: 200, body: { released: true } });
   assert.deepEqual(leases.at(-1), ['release', { userId: 'u1', webSessionHash: HASH, sessionId: SID }]);
 });
-
-test('GET /transport/status publica la identidad del pool y omite incluso las credenciales anidadas de su fixture', async () => {
-  const { withCloud } = require('./helpers/composition-cloud.cjs');
-  let files;
-  await withCloud(async (app) => {
-    process.env.BEATGALER_DIRECT_TRANSPORT = 'true';
-    const status = (remoteAddress) => observeRoute(app, 'get', '/transport/status', { socket: { remoteAddress } });
-    assert.deepEqual(await status('192.0.2.1'), { status: 404, body: { error: 'Not available.' } });
-    const response = await status('127.0.0.1');
-    assert.equal(response.status, 200);
-    assertPublic(response.body);
-    assert.deepEqual(Object.keys(response.body).sort(), ['bots', 'direct', 'ok']);
-    assert.deepEqual([response.body.ok, response.body.direct], [true, true]);
-    assert.deepEqual(response.body.bots.map(bot => [bot.id, bot.credential_version]), [['first', 1], [botId, 7]]);
-    files.setPool([]);
-    const invalid = await status('127.0.0.1');
-    assert.deepEqual(invalid, { status: 503, body: { ok: false, direct: false, error: 'Cloud transport status is unavailable.' } });
-    assertPublic(invalid.body);
-  }, {
-    inMemory: true,
-    prepare(dir) {
-      files = seed(dir);
-      Object.assign(process.env, files.env);
-    },
-  });
-});

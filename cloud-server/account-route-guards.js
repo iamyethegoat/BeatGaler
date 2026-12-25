@@ -5,14 +5,11 @@
 // (E5 · P10, unión 2). The session resolver is mounted explicitly too (server-core), after those routers.
 const { wrapRuntimeUse } = require('./runtime-operability');
 const { wrapSecurityHeadersUse } = require('./security-headers');
-const { wrapHttpContainmentPost, wrapHttpContainmentGet } = require('./http-containment');
 
 // Each guard delegates to the entries installed before it, ending at the original Express method.
 const ROUTE_GUARD_TABLE = Object.freeze([
   { id: 'runtime-operability', method: 'use', wrap: wrapRuntimeUse },
   { id: 'security-headers', method: 'use', wrap: wrapSecurityHeadersUse },
-  { id: 'http-containment', method: 'post', wrap: wrapHttpContainmentPost },
-  { id: 'http-containment', method: 'get', wrap: wrapHttpContainmentGet },
 ]);
 
 // Per-instance guard state: install* write entries, wraps read them lazily at registration time.

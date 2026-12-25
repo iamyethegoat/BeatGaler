@@ -83,12 +83,12 @@ Las funciones opcionales se encienden en `/etc/beatgaler-production.env`, igual 
 | `BEATGALER_STORE_ENABLED` | Tienda | [APERTURA.md](../plans/tienda/APERTURA.md) |
 
 Desde el PC (Git Bash), sin entrar a la instancia: `bash scripts/aws/server.sh backup` (snapshot manual de RDS, antes de cada deploy), `bash scripts/aws/server.sh env` (ver banderas), `set CLAVE=valor …` (cambiarlas;
-guarda una copia del archivo antes), `restart` y `start <orden>` (`beatgaler-start` como ec2-user, p. ej. `start native inspect --environment <entorno> --allow-write-role`).
+guarda una copia del archivo antes), `restart` y `start <orden>` (`beatgaler-start` como ec2-user, p. ej. `start native readiness --environment <entorno> --allow-write-role`).
 
 ### Antes de encender historial o Cowork
 
 1. Migrar (0090–0093) y **reiniciar Cloud y worker**: los dos guardan en memoria `access_door_kinds` la primera vez que lo leen y no ven el tipo `COWORK` hasta reiniciar.
-2. Ejecutar `beatgaler-start native inspect --environment <entorno> --allow-write-role` (solo lectura) y revisar la sección `ola6` hasta que diga `CLEAR`:
+2. Ejecutar `beatgaler-start native readiness --environment <entorno> --allow-write-role` (solo lectura) y revisar la sección `ola6` hasta que diga `CLEAR`:
    - `legacy_cowork_doors`: puertas `COWORK` sin permiso en `catalog_cowork`. Revisarlas con el propietario antes de encender.
    - `history_not_intact`: archivos vigentes que no pasan la comprobación de historial. Con el historial encendido, editar ese beat falla con `BGN04` hasta reparar el archivo.
    - `delegated_in_flight`: operaciones de un colaborador sin terminar. Esperar a que terminen o cancelarlas; con Cowork apagado, cancelar las cierra (`FAILED`, `COWORK_CLOSED`).

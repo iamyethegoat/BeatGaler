@@ -10,7 +10,7 @@
 
 **Consecuencias.**
 - Escalar a varios procesos (blue/green, balanceador) exige antes M7.5 núcleo y la lectura por fila por diseño; hasta entonces un segundo Cloud no llega a estar listo.
-- SQL de identidad fuera del Cloud (SQL manual, `native-cli`) con el Cloud vivo no se ve hasta reiniciar.
+- SQL de identidad fuera del Cloud (SQL manual) con el Cloud vivo no se ve hasta reiniciar.
 - Antes de desplegar la guarda hay que confirmar por lectura en el host (A5) que corre un solo Cloud y que la base no la comparte otro entorno; si hubiera dos, la guarda tumbaría uno.
 - X87/X110 quedan acotadas, no cerradas. Sin probar: número real de procesos en el host, pérdida del lock con RDS y latencia de detección de cortes silenciosos.
 

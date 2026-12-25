@@ -17,7 +17,6 @@ const { DRAWER_CHAT, seedDrawer, testDrawers, testFileKeys, testKeyring, withTes
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
@@ -34,7 +33,7 @@ async function withDb(fn, { max = 8 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 // `raw`: el servicio sin el doble de pruebas (las pruebas de claves mandan sus propias claves y atan el bot a mano).
 function mk(pool, maxBeats = null, { catalogConfig, fileKeys = testFileKeys() } = {}) {
   const access = { maxBeats };

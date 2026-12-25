@@ -20,7 +20,6 @@ const { createCatalogWorker } = require('../../catalog/worker.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
@@ -37,7 +36,7 @@ async function withDb(fn, { max = 10 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 function modules(pool, maxBeats = null) {
   const a = auth(pool);
   return {

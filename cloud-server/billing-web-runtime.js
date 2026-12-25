@@ -1,7 +1,7 @@
 'use strict';
 
 const { getRuntimeEnv, requiredEnv } = require('./runtime-env');
-const { BILLING_V1_ACCESS_CATALOG } = require('./plan-definitions');
+const { PLAN_DEFINITIONS } = require('./plan-definitions');
 const { createCommercialCatalog, getCheckoutReadyOffer } = require('./billing-commercial-catalog');
 const {
   REQUIRED_OFFERS,
@@ -10,7 +10,7 @@ const {
   readPolarProductionConfig,
   createSandboxCommercialCatalog,
   createProductionCommercialCatalog,
-} = require('./billing-polar-sandbox');
+} = require('./billing-polar');
 const { createPolarLifecycleAdapter } = require('./billing-polar-lifecycle-adapter');
 
 /** How long a yearly price read from Polar is shown before it is read again (a price changed in Polar shows after this). */
@@ -37,7 +37,7 @@ const publicPrice = (offer, currency) => ({
 // price is known. `price` is the monthly one, kept for pages loaded before yearly billing existed. `priced(offer)` gives the
 // offer with the amount sold now, or null when it is not on sale.
 function publicPlanCatalog(catalog, priced) {
-  return Object.values(BILLING_V1_ACCESS_CATALOG).map(plan => {
+  return Object.values(PLAN_DEFINITIONS).map(plan => {
     const offers = [...REQUIRED_OFFERS, ...OPTIONAL_OFFERS].map(id => catalog.offers[id])
       .filter(offer => offer && offer.planId === plan.id).map(priced).filter(Boolean)
       .sort((a, b) => (a.interval === 'month' ? 0 : 1) - (b.interval === 'month' ? 0 : 1));

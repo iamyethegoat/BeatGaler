@@ -8,7 +8,7 @@ const {
   awsSecretsManagerEnvelopeKeyring,
   resolveSecretEnvelopeKeyring,
 } = require('../secret-envelope-provider');
-const { encryptionCallbacks } = require('../postgres-control-plane-runtime');
+const { decryptSecretFromStorage, encryptSecretForStorage } = require('../secret-envelope');
 
 const key7 = Buffer.alloc(32, 7);
 const key8 = Buffer.alloc(32, 8);
@@ -88,16 +88,21 @@ assert.throws(() => parseAwsEnvelopeKeyringSecret(JSON.stringify({
   assert.deepEqual(keyring.resolveKey(7), key7);
   assert.deepEqual(keyring.encryptKey, key8);
 
-  const callbacks = encryptionCallbacks(keyring);
-  const oldCiphertext = require('../secret-envelope').encryptSecretForStorage('old-secret', {
+  const aad = 'provider:google:u1:access';
+  const decrypt = stored => decryptSecretFromStorage(stored, { aad, resolveKey: keyring.resolveKey });
+  const oldCiphertext = encryptSecretForStorage('old-secret', {
     key: key7,
     keyVersion: 7,
-    aad: 'provider:google:u1:access',
+    aad,
   });
-  assert.equal(callbacks.decrypt(oldCiphertext, { aad: 'provider:google:u1:access' }), 'old-secret');
-  const fresh = callbacks.encrypt('new-secret', { aad: 'provider:google:u1:access' });
+  assert.equal(decrypt(oldCiphertext), 'old-secret');
+  const fresh = encryptSecretForStorage('new-secret', {
+    key: keyring.encryptKey,
+    keyVersion: keyring.activeKeyVersion,
+    aad,
+  });
   assert.equal(fresh.keyVersion, 8);
-  assert.equal(callbacks.decrypt(fresh, { aad: 'provider:google:u1:access' }), 'new-secret');
+  assert.equal(decrypt(fresh), 'new-secret');
 
   await assert.rejects(() => awsSecretsManagerEnvelopeKeyring({
     NODE_ENV: 'production',

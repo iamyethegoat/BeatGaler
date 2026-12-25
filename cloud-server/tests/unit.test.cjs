@@ -16,34 +16,6 @@ function test(name, fn) {
 
 let passed = 0;
 
-const plans = require('../plans.js');
-passed += test('unknown plan id cannot become an entitlement escalation', () => {
-  const user = { planState: { basePlanId: 'admin_ultra', grants: [] } };
-  const state = plans.publicPlanState(user, 1_000_000);
-  assert.equal(state.effective_plan_id, 'free');
-  assert.equal(state.entitlements.upload_project, false);
-}) ? 1 : 0;
-
-passed += test('new account starts Free without an automatic welcome grant', () => {
-  const user = {};
-  plans.ensurePlanState(user, { newAccount: true, now: 1_000_000 });
-  const state = plans.publicPlanState(user, 1_000_001);
-  assert.equal(state.base_plan_id, 'free');
-  assert.equal(state.effective_plan_id, 'free');
-  assert.equal(state.access_source, 'base_plan');
-  assert.deepEqual(user.planState.grants, []);
-}) ? 1 : 0;
-
-passed += test('expired temporary grant cannot override base plan', () => {
-  const user = { planState: { basePlanId: 'free', grants: [{ planId: 'highest_paid', source: 'test', startsAt: 1, expiresAt: 100 }] } };
-  assert.equal(plans.publicPlanState(user, 101).effective_plan_id, 'free');
-}) ? 1 : 0;
-
-passed += test('lower temporary grant cannot downgrade a higher base plan', () => {
-  const user = { planState: { basePlanId: 'highest_paid', grants: [{ planId: 'paid_entry', source: 'test', startsAt: 1, expiresAt: 9999 }] } };
-  assert.equal(plans.publicPlanState(user, 100).effective_plan_id, 'highest_paid');
-}) ? 1 : 0;
-
 const { createGuardContext } = require('../account-route-guards');
 const { installProductiveTempAuthBoundary, stripPermanentSecrets, transformSession } = require('../productive-temp-auth-boundary.js');
 

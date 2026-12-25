@@ -4,7 +4,7 @@
 // Pure configuration/domain module only: it does not call a billing provider,
 // mutate subscriptions, grant access, or touch transport/runtime wiring.
 
-const { BILLING_V1_ACCESS_CATALOG } = require('./plan-definitions');
+const { PLAN_DEFINITIONS } = require('./plan-definitions');
 
 const BILLING_CURRENCY = 'usd';
 const BILLING_PROVIDER = 'polar';
@@ -13,7 +13,7 @@ const BILLING_INTERVALS = Object.freeze(['month', 'year']);
 
 // Monthly offers carry their amount here and Polar's price must equal it. Yearly offers (`priceFromProvider`) take their
 // amount from their Polar product's one active USD price, so the owner changes it in Polar alone (a discount today, another
-// price tomorrow). They are on sale where their Polar product is configured (billing-polar-sandbox.js).
+// price tomorrow). They are on sale where their Polar product is configured (billing-polar.js).
 const OFFER_DEFINITIONS = Object.freeze({
   paid_entry_monthly_v1: Object.freeze({
     id: 'paid_entry_monthly_v1',
@@ -84,7 +84,7 @@ function validateOfferDefinition(offer) {
   if (!offer || typeof offer !== 'object') {
     throw new BillingCatalogConfigError('Offer definition is required.');
   }
-  if (!BILLING_V1_ACCESS_CATALOG[offer.planId] || offer.planId === 'free') {
+  if (!PLAN_DEFINITIONS[offer.planId] || offer.planId === 'free') {
     throw new BillingCatalogConfigError(`Offer ${offer.id} maps to an unknown or non-purchasable plan.`);
   }
   if (!BILLING_INTERVALS.includes(offer.interval)) {

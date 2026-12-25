@@ -33,7 +33,7 @@ if (!DATABASE_URL) throw new Error('DATABASE_URL (a throwaway database from run-
 const pool = new Pool({ connectionString: DATABASE_URL, max: 8 });
 const ON = { looksEnabled: true };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-const auth = () => authorityMod.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+const auth = () => authorityMod.createCatalogAuthority({ pool });
 const looks = createLooks({ pool });
 let seq = 0; let k = 0;
 const hdr = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch, idempotencyKey: `k-${++k}` });

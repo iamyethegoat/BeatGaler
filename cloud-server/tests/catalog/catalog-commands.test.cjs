@@ -26,7 +26,7 @@ function fakePool({ lib = null, onQuery = null } = {}) {
 }
 const LIB = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '1', revision: '5', active_generation_id: 'native-g',
   active_count: '3', trash_count: '0', purging_count: '0', pending_count: '0', cleanup_enabled: false, restore_hold: true, generation_origin: 'NATIVE', generation_status: 'ACTIVE' };
-const make = (pool, options = {}) => commands.createCatalogCommands({ pool, authority: authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' }), ...options });
+const make = (pool, options = {}) => commands.createCatalogCommands({ pool, authority: authority.createCatalogAuthority({ pool }), ...options });
 const H = { era: 'era-1', epoch: '1', idempotencyKey: 'k-1' };
 
 test('PATCH Cowork sin cambios persiste el resultado por actor y comprueba acceso antes de repetir', async () => {
@@ -47,7 +47,7 @@ test('PATCH Cowork sin cambios persiste el resultado por actor y comprueba acces
     }
     if (/^(INSERT|UPDATE|DELETE)/.test(sql)) assert.fail('el no-op solo guarda su resultado');
   } });
-  const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const a = authority.createCatalogAuthority({ pool });
   const { createLibraryTx } = require('../../catalog/library-tx');
   let active = true;
   const edits = createCoworkEdits({
@@ -79,7 +79,7 @@ test('PATCH Cowork a un nombre ocupado: NAME_TAKEN sin el beat del dueño que lo
     if (sql.startsWith('SELECT beat_id FROM catalog_beats')) return { rows: [{ beat_id: 'owner-secret' }] };
     if (/^(INSERT|UPDATE|DELETE)/.test(sql)) assert.fail('un nombre ocupado no escribe');
   } });
-  const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const a = authority.createCatalogAuthority({ pool });
   const { createLibraryTx } = require('../../catalog/library-tx');
   const edits = createCoworkEdits({
     pool, libraryTx: createLibraryTx({ pool, authority: a, variant: 'cowork-edits' }),
@@ -278,7 +278,6 @@ test('precondiciones antes de la transacción: patch inválido, versión, lote >
   await assert.rejects(c.createOperation({ userId: 'u1', ...H, kind: 'BULK_PATCH', selectionId: 'sel-1', selectionVersion: '0', patch: {} }), (e) => e.detail.reason === 'PATCH', 'sin tagsOp y sin campos: sigue requiriendo un patch no vacío');
   await assert.rejects(c.createOperation({ userId: 'u1', ...H, kind: 'BULK_TRASH', selectionId: 'sel-1', selectionVersion: '0', tagsOp: { op: 'add', tags: ['a'] } }), (e) => e.detail.reason === 'BULK_TAGS_OP', 'tagsOp solo aplica a BULK_PATCH');
   await assert.rejects(c.applySelectionOp({ userId: 'u1', ...H, selectionId: 'sel-1', selectionVersion: '0', op: { kind: 'INCLUDE_IDS', beatIds: [] } }), (e) => e.detail.reason === 'SELECTION_IDS');
-  await assert.rejects(c.listChanges({ userId: 'u1', query: { after: '-1' } }), (e) => e.detail.reason === 'AFTER');
   assert.equal(pool.statements.length, 0, 'ninguna sentencia SQL antes de validar');
   // Clave de idempotencia inválida se detecta dentro de la transacción, antes de cualquier escritura
   await assert.rejects(c.patchBeat({ userId: 'u1', beatId: 'b1', era: 'era-1', epoch: '1', idempotencyKey: 'bad key!', expectedVersion: '1', patch: { name: 'x' } }), (e) => e.detail.reason === 'IDEMPOTENCY_KEY');

@@ -1,11 +1,10 @@
 'use strict';
 
-function definePlan({ capabilities, quotas, jsonQuotas, ...plan }) {
+function definePlan({ capabilities, quotas, ...plan }) {
   return Object.freeze({
     ...plan,
     capabilities: Object.freeze(capabilities),
     quotas: Object.freeze(quotas),
-    jsonQuotas: Object.freeze(jsonQuotas),
   });
 }
 
@@ -29,8 +28,6 @@ const PLAN_DEFINITIONS = Object.freeze({
       max_quick_packs: 3,
       max_quick_pack_beats: 20,
     },
-    // Legacy JSON response fields. The runtime does not enforce these limits.
-    jsonQuotas: { max_active_devices: 2, max_simultaneous_sessions: 1 },
   }),
   paid_entry: definePlan({
     id: 'paid_entry',
@@ -49,7 +46,6 @@ const PLAN_DEFINITIONS = Object.freeze({
       max_quick_packs: 20,
       max_quick_pack_beats: 100,
     },
-    jsonQuotas: { max_active_devices: 3, max_simultaneous_sessions: 2 },
   }),
   highest_paid: definePlan({
     id: 'highest_paid',
@@ -69,13 +65,8 @@ const PLAN_DEFINITIONS = Object.freeze({
       max_quick_packs: 50,
       max_quick_pack_beats: 500,
     },
-    jsonQuotas: { max_active_devices: null, max_simultaneous_sessions: 2 },
   }),
 });
-
-const BILLING_V1_ACCESS_CATALOG = Object.freeze(Object.fromEntries(
-  Object.entries(PLAN_DEFINITIONS).map(([id, { jsonQuotas, ...plan }]) => [id, Object.freeze(plan)]),
-));
 
 // Tope de uso razonable para una cuota comercial sin límite: ningún productor real lo alcanza y evita usar una cuenta como almacén masivo.
 const FAIR_USE_MAX_BEATS = 5000;
@@ -87,5 +78,6 @@ const FAIR_USE_QUICK_PACKS = 50;
 const FAIR_USE_QUICK_PACK_BEATS = 500;
 
 module.exports = {
-  PLAN_DEFINITIONS, BILLING_V1_ACCESS_CATALOG, FAIR_USE_MAX_BEATS, FAIR_USE_YOUTUBE_PER_DAY, FAIR_USE_YOUTUBE_PER_MONTH, FAIR_USE_QUICK_PACKS, FAIR_USE_QUICK_PACK_BEATS,
+  PLAN_DEFINITIONS, FAIR_USE_MAX_BEATS, FAIR_USE_YOUTUBE_PER_DAY, FAIR_USE_YOUTUBE_PER_MONTH, FAIR_USE_QUICK_PACKS,
+  FAIR_USE_QUICK_PACK_BEATS,
 };

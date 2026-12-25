@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
-const { readPolarProductionConfig } = require('../cloud-server/billing-polar-sandbox.js');
+const { readPolarProductionConfig } = require('../cloud-server/billing-polar.js');
 const { alertRoute } = require('../cloud-server/operations-observability.js');
 const SHA = /^[0-9a-f]{40}$/;
 const alertConditions = [
@@ -48,8 +48,6 @@ export function assessProductionEnv(env = process.env, expectedSourceSha = null)
   };
   equal('NODE_ENV', 'production');
   equal('BEATGALER_DEPLOYMENT_ENV', 'production');
-  equal('BEATGALER_POSTGRES_ENABLED', 'true');
-  equal('BEATGALER_CONTROL_PLANE_AUTHORITY', 'postgres');
   equal('BEATGALER_POSTGRES_SSL_MODE', 'require');
   equal('BEATGALER_SECRET_ENVELOPE_PROVIDER', 'aws-secrets-manager');
   equal('BEATGALER_DIRECT_TRANSPORT', 'true');
@@ -106,17 +104,15 @@ export function assessProductionEnv(env = process.env, expectedSourceSha = null)
 export function assessStatic(sourceRoot = root) {
   const read = path => readFileSync(join(sourceRoot, path), 'utf8');
   const checks = {
-    webNginx: /location = \/beatgaler-api\/transport\/project\/upload/.test(read('deploy/web/beatgaler.com.conf')) &&
-      /proxy_request_buffering off/.test(read('deploy/web/beatgaler.com.conf')) &&
-      /client_max_body_size 2g/.test(read('deploy/web/beatgaler.com.conf')),
+    webNginx: /location \/beatgaler-api\/ \{\s+proxy_pass http:\/\/127\.0\.0\.1:4000\/;/.test(read('deploy/web/beatgaler.com.conf')),
     webShaMarker: /source-sha\.txt/.test(read('deploy/web/install-web-production.sh')),
     cloudRuntime: /BEATGALER_DEPLOYMENT_ENV/.test(read('cloud-server/runtime-operability.js')) &&
       /\/readyz/.test(read('cloud-server/runtime-operability.js')),
-    // E6 (X80-C): PostgreSQL is the only account authority; json is refused before anything listens.
-    cloudAccountAuthority: /ACCOUNT_AUTHORITY_JSON_RETIRED/.test(read('cloud-server/cloud-authority-boot.js')) &&
+    // PostgreSQL is the only account authority; without it nothing listens.
+    cloudAccountAuthority: /ACCOUNT_AUTHORITY_POSTGRES_REQUIRED/.test(read('cloud-server/cloud-authority-boot.js')) &&
       /assertAccountAuthorityConfig/.test(read('cloud-server/server.js')) &&
       /resolveSecretEnvelopeKeyring/.test(read('cloud-server/server.js')),
-    productionPolar: /POLAR_PRODUCTION_/.test(read('cloud-server/billing-polar-sandbox.js')),
+    productionPolar: /POLAR_PRODUCTION_/.test(read('cloud-server/billing-polar.js')),
     portalRoute: /\/billing\/portal/.test(read('cloud-server/server-core.js')),
     migration0018: existsSync(join(sourceRoot, 'cloud-server/migrations/0018_library_trash_purge.sql')),
     noMachineLanLog: !/192\.168\.86\.98/.test(read('cloud-server/server-core.js')),

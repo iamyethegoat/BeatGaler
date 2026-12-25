@@ -141,7 +141,7 @@ test('the manifest lists exactly these Ola 6 routes', () => {
   const norm = (p) => p.split('?')[0].replace(G, ':grantId').replace(H, ':historyId').replace('/top-1', '/:id').replace('/parts/m0', '/parts/:partKey')
     .replace(":grantId/beats/b1", ":grantId/beats/:beatId").replace('/beats/b1/history', '/beats/:id/history').replace('/beats/b1', '/beats/:beatId').replace('/files/MASTER', '/files/:slotKey');
   assert.deepEqual(ROUTES.map(([m, p]) => `${m} ${norm(p)}`).sort(), listed);
-  assert.equal(catalogManifest.version, 25);
+  assert.equal(catalogManifest.version, 26);
 });
 
 test('the manifest documents the mixed gallery (Ola 6): shared=only, owner/grant, totalShared and the SHARED pseudo-facet', () => {
@@ -158,7 +158,6 @@ test('the manifest documents the mixed gallery (Ola 6): shared=only, owner/grant
   const facets = of('GET', '/facets');
   assert.match(facets.response, /sharedFacet\?}$/);
   assert.ok(facets.cowork.includes("{key:'SHARED', label:'Shared', count, fixed:true}"));
-  assert.ok(of('GET', '/facets/active').cowork);
   // Decisión del propietario (2026-12-19): solo carpetas; la carpeta compartida abierta es shared=only&grant=.
   assert.match(beats.query.grant, /shared=only/);
   for (const path of ['/cowork/invites', '/cowork/links']) assert.ok(of('POST', path).errors.some((e) => e.includes('SCOPE_FOLDER_ONLY')), path);

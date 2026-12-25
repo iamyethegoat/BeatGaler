@@ -1,13 +1,13 @@
 'use strict';
 
 // P5 · Plan access: the one place that answers what a user's plan allows (Account, /plans, catalog quotas, PROJECT).
-// PostgreSQL (subscription projection + grants) is the authority; without a pool only the legacy JSON projection answers.
+// PostgreSQL (subscription projection + grants) is the authority; without a pool (accounts in
+// memory, tests only) nobody has subscription nor grants: everyone is on Free.
 
 const { resolveBillingAccess } = require('./billing-access-resolver');
 const {
   FAIR_USE_MAX_BEATS, FAIR_USE_YOUTUBE_PER_DAY, FAIR_USE_YOUTUBE_PER_MONTH, FAIR_USE_QUICK_PACKS, FAIR_USE_QUICK_PACK_BEATS,
 } = require('./plan-definitions');
-const { publicPlanState } = require('./plans');
 const { betaDates, createBetaService } = require('./beta-testers');
 const { getRuntimeEnv } = require('./runtime-env');
 
@@ -95,18 +95,19 @@ function projectAllowance(access) {
   return { maxBytes };
 }
 
+const NO_ROWS = Object.freeze({ query: async () => ({ rows: [] }) });
+
 function createAccessRuntime({ pool = null, now = Date.now, env = {} } = {}) {
-  const db = typeof pool?.query === 'function' ? pool : null;
+  const db = typeof pool?.query === 'function' ? pool : NO_ROWS;
   function load(user) {
     const userId = String(user?.id || '').trim();
     if (!userId) throw new Error('Access requires an authenticated user.');
     return readUserAccess(db, userId, now);
   }
   async function resolveUserAccess(user) {
-    return db ? (await load(user)).access : null;
+    return (await load(user)).access;
   }
   async function resolveUserPlan(user) {
-    if (!db) return publicPlanState(user); // JSON-only legacy development mode.
     const { subscription, grants, access } = await load(user);
     const initialCheckoutAllowed = !subscription?.provider_subscription_id ||
       (subscription.ended_at && new Date(subscription.ended_at).getTime() <= now());
@@ -115,9 +116,8 @@ function createAccessRuntime({ pool = null, now = Date.now, env = {} } = {}) {
     return { ...publicPlanFromAccess(access, Boolean(initialCheckoutAllowed)), ...(beta ? { beta } : {}) };
   }
   return Object.freeze({
-    usesPostgres: Boolean(db),
     // Beta links and their redemption (beta-testers.js) live with the plan grants they create; null without PostgreSQL.
-    beta: db && typeof db.connect === 'function' ? createBetaService({ pool: db, env, now }) : null,
+    beta: typeof db.connect === 'function' ? createBetaService({ pool: db, env, now }) : null,
     resolveUserAccess,
     resolveUserPlan,
     catalogAccess: async userId => catalogLimits(await resolveUserAccess({ id: userId })),
@@ -135,7 +135,6 @@ module.exports = {
   createAccessRuntime,
   configure: ({ pool = null } = {}) => { runtime = createAccessRuntime({ pool, env: getRuntimeEnv() }); },
   beta: () => runtime.beta,
-  usesPostgresAccess: () => runtime.usesPostgres,
   resolveUserAccess: user => runtime.resolveUserAccess(user),
   resolveUserPlan: user => runtime.resolveUserPlan(user),
   catalogAccess: userId => runtime.catalogAccess(userId),

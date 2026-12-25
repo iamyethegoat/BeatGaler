@@ -49,9 +49,7 @@ Cómo está hecho hoy. [Glosario](GLOSSARY.md) · [decisiones](adr/) · [desplie
 | Foto de perfil por capas | `looks/` | `/looks/v1` |
 | Tienda | `store/` | `/store/v1`, `/webhooks/stripe-connect`, `/webhooks/paypal` |
 | Transporte Telegram | `direct-transport-control.js`, `catalog-gateway-runtime.js`, `catalog-telegram-transport.js`, `drawer-operator.js`, `master-storage*.js` | — |
-| Herramientas de operador | `operator/`, `scripts/`, `catalog/native-cli.js` | — |
-
-Las utilidades del corte JSON → PostgreSQL ya hecho (`legacy-*.js`, `cutover-snapshot-bundle.js`, `postgres-cutover-preparation.js`, `postgres-control-plane-runtime.js`) no intervienen en el arranque.
+| Herramientas de operador | `operator/`, `scripts/` | — |
 
 ### Catálogo (`cloud-server/catalog/`)
 

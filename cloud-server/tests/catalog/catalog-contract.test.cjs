@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const mig = require('../../postgres-migrations.js');
+const { assertInitialSchemaContract } = require('../helpers/schema-contract.cjs');
 const contract = require('../../catalog/contract.js');
 
 const all = mig.listMigrations();
@@ -93,7 +94,7 @@ test('0026 (T03), 0027 (T05-N) y 0028 (T06) son las migraciones del catálogo y 
     '0028_catalog_queries.sql',
   ];
   for (const name of expected) assert.ok(named.has(name), name);
-  mig.assertInitialSchemaContract(all);
+  assertInitialSchemaContract(all);
 });
 
 test('el guard rechaza desviaciones del contrato del catálogo', () => {
@@ -105,8 +106,8 @@ test('el guard rechaza desviaciones del contrato del catálogo', () => {
     'sin FK a vault': core.sql.replace('FOREIGN KEY (user_id, vault_id) REFERENCES vaults(user_id, id)', 'FOREIGN KEY (vault_id) REFERENCES vaults(id)'),
     'tabla ausente': core.sql.replace('CREATE TABLE catalog_part_locations (', 'CREATE TABLE catalog_part_locs ('),
   };
-  for (const [label, sql] of Object.entries(cases)) assert.throws(() => mig.assertInitialSchemaContract(withCore(sql)), /catalog/i, label);
-  assert.throws(() => mig.assertInitialSchemaContract(withCore(`${core.sql}\nCREATE TABLE beats (id text);`)), /Forbidden authority/, 'beats sigue prohibido');
+  for (const [label, sql] of Object.entries(cases)) assert.throws(() => assertInitialSchemaContract(withCore(sql)), /catalog/i, label);
+  assert.throws(() => assertInitialSchemaContract(withCore(`${core.sql}\nCREATE TABLE beats (id text);`)), /Forbidden authority/, 'beats sigue prohibido');
 });
 
 test('catalog/ no importa transporte ni red', () => {
@@ -156,9 +157,7 @@ test('catalog/ no importa transporte ni red', () => {
     if (f === 'operations.js') allowed.push('./queue'); // despertar un trabajo que espera (wake)
     if (f === 'operations.js') allowed.push('./cowork-access', './cowork'); // Ola 6 S8: permiso del colaborador (SQL y decisión pura) y su deduplicación por actor; puertas y bloqueos sociales inyectados
     if (f === 'saved-copies.js') allowed.push('./doors', './door-store', './media', './operations'); // Ola 5 S6b: regla pura y hechos de puertas, fila de acceso, rango/ruta del IMPORT; Inbox inyectado; sin transporte ni red
-    if (f === 'native-cli.js') allowed.push('fs', '../legacy-import-executor'); // T17: manifiestos en disco y el id determinista de vault del importador (R12)
-    if (f === 'backup.js') allowed.push('fs', 'path'); // T19-N: almacén de backups en disco local (fake/laboratorio); journal, gateway y proveedor inyectados
-    if (f === 'backup.js') allowed.push('./queue', './operations'); // Ola 6 S9: el restore cierra las operaciones delegadas en vuelo; de ./operations solo la regla SQL de posible envío (C7.8) y encola su reconciliación por ./queue
+    if (f === 'restore.js') allowed.push('./queue', './operations'); // Ola 6 S9: el restore cierra las operaciones delegadas en vuelo; de ./operations solo la regla SQL de posible envío (C7.8) y encola su reconciliación por ./queue
     if (f === 'routes.js') allowed.push('express', './public-routes'); // Ola 4 S8: las rutas de la Ola 4 se montan sobre el mismo router
     if (f === 'share-public.js') allowed.push('./share-limits', './door-tokens'); // Ola 3 S3: límites en memoria y forma/hash del token; acceso y arriendos inyectados
     if (f === 'share-routes.js') allowed.push('express', './share-limits'); // Ola 3 S3: el HTTP público /share/v1, sin sesión
@@ -183,8 +182,7 @@ test('ausencia de lecturas de process.env en los consumidores del catálogo', ()
   }
 });
 
-// Guarda de TEXTO (no de comportamiento): el archivo de 0084 solo sirve para volver atrás. Ningún módulo del servidor lo nombra, salvo la lista
-// de tablas del contrato y un comentario del backup (lo copia por el prefijo catalog_, sin nombrarlo en SQL).
+// Guarda de TEXTO (no de comportamiento): el archivo de 0084 solo sirve para volver atrás. Ningún módulo del servidor lo nombra.
 test('0084: ningún módulo del servidor lee catalog_access_0084_archive', () => {
   const cloud = path.resolve(__dirname, '..', '..');
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -192,7 +190,7 @@ test('0084: ningún módulo del servidor lee catalog_access_0084_archive', () =>
     return e.isFile() && /\.[cm]?js$/.test(e.name) ? [path.join(dir, e.name)] : [];
   });
   const naming = walk(cloud).filter((f) => fs.readFileSync(f, 'utf8').includes('catalog_access_0084_archive')).map((f) => path.relative(cloud, f));
-  assert.deepEqual(naming.sort(), [path.join('catalog', 'backup.js'), 'postgres-migrations.js']);
+  assert.deepEqual(naming, []);
 });
 
 test('beatIdIssues coincide con D-06: el largo se mide en UTF-16, también con caracteres astrales', () => {

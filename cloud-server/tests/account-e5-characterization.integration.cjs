@@ -34,9 +34,8 @@ const { randomBytes } = require('node:crypto');
 const { once } = require('node:events');
 const http = require('node:http');
 const test = require('node:test');
-const { markVerifiedEmail } = require('../email-verification-authority');
 const { emailKey } = require('../identity-keys');
-const { login, password, seedAccount, settledDeliveries, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
+const { login, markVerifiedEmail, password, seedAccount, settledDeliveries, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 const { json, startOAuth, until } = require('./helpers/identity-clouds.cjs');
 
 // Barreras: sin una pausa que coincida, cada paso continúa al momento.
@@ -203,7 +202,7 @@ test('H6: un cambio de clave detenido en su KDF no deshace un reset que terminó
     // Con el email verificado, el cambio de clave no pide permiso (protectPasswordChange).
     async seed(pool) {
       const victim = await seedAccount(pool, 'e5-h6', 305);
-      await markVerifiedEmail(pool, victim.id, victim.email, { verifiedAt: new Date().toISOString() });
+      await markVerifiedEmail(pool, victim.id, victim.email);
       return victim;
     },
   });

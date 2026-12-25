@@ -506,7 +506,7 @@ function createDrawerOperator({ pool, master = null, log = () => {}, now = () =>
       ...plan,
       retired: seen.ids.filter((id) => byId.get(id) && byId.get(id).quarantined),
       notInPool: rows.filter((r) => !inPool.has(r.id) && !r.quarantined).map((r) => r.id),
-      // Sin estar en la lista de la activación nativa un bot nunca es elegible: se añade con `native-cli allow-bots`.
+      // Sin estar en la lista de la activación nativa un bot nunca es elegible: se añade con `catalog-cli allow-bots`.
       notAllowed: allowed ? seen.ids.filter((id) => !allowed.has(id)) : [],
     };
   }

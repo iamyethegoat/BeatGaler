@@ -45,11 +45,10 @@ async function checkStartup() {
   try {
     const { address, port } = server.address();
     assert.equal(address, '0.0.0.0');
-    const response = await fetch(`http://127.0.0.1:${port}/auth/health`, { signal: AbortSignal.timeout(5000) });
+    const response = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(5000) });
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.ok, true);
-    assert.equal(body.account_auth, true);
   } finally {
     server.close();
   }

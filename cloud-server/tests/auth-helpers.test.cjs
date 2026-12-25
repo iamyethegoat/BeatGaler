@@ -3,7 +3,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
-  ACCOUNTS_FILE_NAME,
   normalizeEmail,
   validEmailAsProvided,
   bearerTokenOptionalRequest,
@@ -74,8 +73,4 @@ test('sha256Bytes acepta bytes sin coerción y siempre devuelve hex', () => {
   assert.equal(sha256Bytes(''), emptyHash);
   assert.equal(sha256Bytes(Buffer.from([0xff, 0x00]), 'base64'), binaryHash);
   assert.throws(() => sha256Bytes(0), { code: 'ERR_INVALID_ARG_TYPE' });
-});
-
-test('ACCOUNTS_FILE_NAME conserva el nombre del archivo heredado que leen las herramientas de cutover', () => {
-  assert.equal(ACCOUNTS_FILE_NAME, 'accounts-data.json');
 });

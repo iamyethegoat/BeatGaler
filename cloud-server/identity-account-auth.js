@@ -139,14 +139,6 @@ async function addNotice(tx, { id, userId, type, details = {} }) {
     SELECT id FROM account_notices WHERE user_id = $1 ORDER BY created_at DESC, id DESC OFFSET 100)`, [userId]);
 }
 
-// A read: S without locking U, so it never competes with the FOR SHARE admissions of §8.
-async function listNotices(tx, actor) {
-  await requireSession(tx, actor);
-  const { rows } = await tx.query(`SELECT id, type, details, created_at FROM account_notices WHERE user_id = $1
-    ORDER BY created_at DESC, id DESC LIMIT 50`, [actor.userId]);
-  return rows.map(row => ({ ...row, created_at: new Date(row.created_at).toISOString() }));
-}
-
 const EMAIL_CHANGE_LIMIT = 5;
 const EMAIL_CHANGE_COOLDOWN_MS = 60_000;
 const NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -569,4 +561,4 @@ function createIdentityAccountAuth({ prepareDelivery, enqueue, cancelDeliveries,
 }
 
 module.exports = { createIdentityAccountAuth, loginCandidate, emailCandidate, tokenCandidate, resetCandidate, sameHash, lockUser, requireProof, requireSession,
-  permitSensitive, spendRecoveryCode, requireOAuthEpoch, oauthSnapshot, requirePublicOAuthProof, addNotice, listNotices };
+  permitSensitive, spendRecoveryCode, requireOAuthEpoch, oauthSnapshot, requirePublicOAuthProof, addNotice };

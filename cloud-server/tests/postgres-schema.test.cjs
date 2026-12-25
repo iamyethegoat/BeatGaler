@@ -4,7 +4,8 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { listMigrations, assertInitialSchemaContract } = require('../postgres-migrations.js');
+const { listMigrations } = require('../postgres-migrations.js');
+const { assertInitialSchemaContract } = require('./helpers/schema-contract.cjs');
 
 const migrations = assertInitialSchemaContract();
 assert(migrations.length >= 1);

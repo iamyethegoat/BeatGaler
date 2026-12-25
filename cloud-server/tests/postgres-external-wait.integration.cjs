@@ -48,7 +48,7 @@ async function beforeDeadline(work, message, ms = 2000) {
 test('aislamiento y serialización de las esperas externas con PostgreSQL efímero', async t => {
   const { url } = runnerDatabase();
   const env = {
-    DATABASE_URL: url, BEATGALER_POSTGRES_ENABLED: 'true', BEATGALER_POSTGRES_SSL_MODE: 'disable',
+    DATABASE_URL: url, BEATGALER_POSTGRES_SSL_MODE: 'disable',
     BEATGALER_POSTGRES_POOL_MAX: '2', BEATGALER_POSTGRES_EXTERNAL_WAIT_POOL_MAX: String(waitMax),
     BEATGALER_POSTGRES_CONNECT_TIMEOUT_MS: '1000',
   };

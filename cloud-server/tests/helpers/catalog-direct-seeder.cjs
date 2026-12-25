@@ -31,7 +31,7 @@ function createDirectSeeder({ pool, authority, operations, browser, resolveProje
     const body = await direct.submitReceipt({ ...hdr, operationId: t.operationId, partKey: t.partKey, attempt: t.attempt, receipt: { messageId: sent.messageId, documentId: sent.documentId ?? null, size: sent.size, senderId: sent.senderId, chatId: sent.chatId } });
     return { status: 200, body, sent };
   }
-  return Object.freeze({ direct, issueUploadCapability, uploadPart, listAttempts: (a) => direct.listAttempts(a) });
+  return Object.freeze({ direct, issueUploadCapability, uploadPart });
 }
 
 module.exports = { createDirectSeeder };

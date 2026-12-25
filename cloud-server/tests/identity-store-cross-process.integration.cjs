@@ -7,7 +7,6 @@ const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const test = require('node:test');
 const { hashPassword } = require('../password-kdf');
-const { COMPAT_STATE_KEY, replacePersistentSnapshot } = require('../postgres-control-plane-runtime');
 const { login, password, sessionHashes, settledDeliveries, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 const { seedAccount } = require('./helpers/u4b-postgres.cjs');
 
@@ -24,8 +23,9 @@ test('X108: dos Cloud guardan instalaciones distintas de la misma cuenta sin per
       beatTopics: { 'legacy-installation:beat': { topicId: 42 } },
       linkedAccounts: { [installationA]: { beatgalerAccountId: 'usr_legacy_owner' } },
     };
-    await replacePersistentSnapshot(pool, legacy);
-    const stored = async () => (await pool.query('SELECT payload, updated_at FROM runtime_compat_state WHERE state_key = $1', [COMPAT_STATE_KEY])).rows;
+    await pool.query(`INSERT INTO runtime_compat_state(state_key, payload, updated_at)
+      VALUES ('legacy-cloud-data-v1', $1::jsonb, now())`, [JSON.stringify(legacy)]);
+    const stored = async () => (await pool.query('SELECT payload, updated_at FROM runtime_compat_state')).rows;
     const links = async () => (await pool.query(`SELECT installation_id, user_id, linked_at FROM account_installations
       WHERE user_id = $1 ORDER BY installation_id`, [account.id])).rows;
     const before = await stored();
@@ -95,7 +95,7 @@ test('X87: el cambio de correo en B revoca la sesión en A y A acepta el nuevo c
     const b = await start('b');
     const tokenA = await signIn(a, account);
     const tokenB = await signIn(b, account);
-    assert.equal((await a.post('lifecycle/status', {}, tokenA)).email_verified, false);
+    assert.equal((await a.post('account', {}, tokenA)).user.email_verified, false);
     const proof = await reauthenticate(b, tokenB);
     await b.post('email/change/start', { email, reauthToken: proof }, tokenB, 202);
     await settledDeliveries(pool);
@@ -108,17 +108,17 @@ test('X87: el cambio de correo en B revoca la sesión en A y A acepta el nuevo c
     await settledDeliveries(pool);
     assert.equal(allMail().filter(mail => mail.kind === 'email_changed_notice' && mail.to === account.email).length, 1);
     const newTokenB = await signIn(b, account, { email });
-    assert.equal((await b.post('lifecycle/status', {}, newTokenB)).email_verified, true);
+    assert.equal((await b.post('account', {}, newTokenB)).user.email_verified, true);
 
-    assert.equal((await a.post('lifecycle/status', {}, tokenA, 401)).code, 'SESSION_INVALID');
+    assert.equal((await a.post('account', {}, tokenA, 401)).code, 'SESSION_INVALID');
     await rejectsLogin(a, account);
     const liveToken = await signIn(a, account, { email });
-    assert.equal((await a.post('lifecycle/status', {}, liveToken)).email_verified, true);
+    assert.equal((await a.post('account', {}, liveToken)).user.email_verified, true);
     await a.stop();
     const restarted = await start('a');
     await rejectsLogin(restarted, account);
     const newTokenA = await signIn(restarted, account, { email });
-    assert.equal((await restarted.post('lifecycle/status', {}, newTokenA)).email_verified, true);
+    assert.equal((await restarted.post('account', {}, newTokenA)).user.email_verified, true);
   }, { characterizeMultipleClouds: true });
 });
 
@@ -129,12 +129,12 @@ test('X87: el borrado de cuenta en B revoca la sesión que A ya conocía', async
     const b = await start('b');
     const tokenA = await signIn(a, account);
     const tokenB = await signIn(b, account);
-    assert.equal((await a.post('lifecycle/status', {}, tokenA)).ok, true);
+    assert.equal((await a.post('account', {}, tokenA)).ok, true);
     const proof = await reauthenticate(b, tokenB);
     const deleted = await b.post('account/delete', { reauthToken: proof }, tokenB);
     assert.equal(deleted.deleted, true);
 
-    assert.equal((await a.post('lifecycle/status', {}, tokenA, 401)).code, 'SESSION_INVALID');
+    assert.equal((await a.post('account', {}, tokenA, 401)).code, 'SESSION_INVALID');
     assert.deepEqual(await sessionHashes(pool, account), []);
   }, { characterizeMultipleClouds: true });
 });
@@ -182,8 +182,8 @@ test('E2: A ve las sesiones de A y B al instante y tras reiniciar', async () => 
     const b = await start('b');
     const tokenA = await signIn(a, account);
     const tokenB = await signIn(b, account);
-    assert.equal((await a.post('lifecycle/status', {}, tokenA)).ok, true);
-    assert.equal((await a.post('lifecycle/status', {}, tokenB)).ok, true);
+    assert.equal((await a.post('account', {}, tokenA)).ok, true);
+    assert.equal((await a.post('account', {}, tokenB)).ok, true);
     assert.deepEqual(await sessionHashes(pool, account), [sha256(tokenA), sha256(tokenB)].sort());
 
     await a.stop();
@@ -192,6 +192,6 @@ test('E2: A ve las sesiones de A y B al instante y tras reiniciar', async () => 
       const resumed = await restarted.post('session', { beatgalerUserId: account.installation }, token);
       assert.equal(resumed.user.id, account.id);
     }
-    assert.equal((await b.post('lifecycle/status', {}, tokenB)).ok, true);
+    assert.equal((await b.post('account', {}, tokenB)).ok, true);
   }, { characterizeMultipleClouds: true });
 });

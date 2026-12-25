@@ -122,7 +122,9 @@ const registeredCoreRoutes = ['get', 'post', 'put', 'patch', 'delete']
   .map(call => call.arguments[0])
   .filter(arg => arg && ts.isStringLiteralLike(arg))
   .map(arg => arg.text);
-if (registeredCoreRoutes.length < 10) fail('server-core route inventory is unexpectedly small; the AST guard no longer sees route registrations.');
+for (const live of ['/plans/catalog', '/plans/me', '/billing/checkout', '/billing/portal']) {
+  if (!registeredCoreRoutes.includes(live)) fail(`The AST guard no longer sees the live server-core route ${live}.`);
+}
 const retiredRoutes = ['/library/upsert', '/library/get', '/transport/session/start', '/transport/session/activate', '/transport/session/heartbeat', '/transport/session/stop', '/transport/operation/begin', '/transport/operation/end', '/transport/operation/renew', '/transport/index/commit'];
 for (const route of retiredRoutes) {
   if (registeredCoreRoutes.includes(route)) fail(`Retired legacy route ${route} was registered again in server-core.`);

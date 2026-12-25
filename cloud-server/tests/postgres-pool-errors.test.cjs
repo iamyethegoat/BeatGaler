@@ -23,7 +23,6 @@ class OfflinePool extends Pool {
 
 function createTestPool(t) {
   const pool = createPostgresPool(OfflinePool, {
-    BEATGALER_POSTGRES_ENABLED: 'true',
     BEATGALER_POSTGRES_POOL_MAX: '1',
     DATABASE_URL: connectionString,
   });

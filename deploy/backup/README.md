@@ -17,7 +17,7 @@
 
 - `scripts/backup/pg-backup.sh` — `pg_dump -Fc`, SHA-256, manifiesto (versión, migraciones, recuentos, checksum de filas), cifrado AES-256-CBC (PBKDF2 600 000) con frase de archivo, subida (`file://` o `s3://` con SSE-KMS), retención local.
 - `scripts/backup/pg-restore.sh` — descarga, verifica hash del cifrado/manifiesto/volcado, descifra, `pg_restore --list`, crea una base **nueva** (el nombre debe contener `restore`; nunca sobrescribe), restaura, verifica contra el manifiesto y aplica `ANALYZE`.
-- `scripts/backup/adopt-restored.cjs` — postura HELD sobre la base restaurada (`backup.js › adoptRestoredDatabase`).
+- `scripts/backup/adopt-restored.cjs` — postura HELD sobre la base restaurada (`catalog/restore.js › adoptRestoredDatabase`).
 - `scripts/backup/pg-drill.sh` — simulacro completo en el LAB (incluye corrupción, frase errónea, destino existente, retención).
 - `deploy/backup/backup-bucket.cfn.json` — bucket S3 (versionado, Object Lock GOVERNANCE, SSE-KMS con rotación, bloqueo de acceso público, solo TLS, lifecycle de retención), clave KMS y dos políticas IAM mínimas: **escritor** (solo `PutObject`, sin leer ni borrar) y **lector** (solo `Get`/`List`).
 

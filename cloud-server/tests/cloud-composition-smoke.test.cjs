@@ -11,8 +11,6 @@ const loginBody = {
 };
 const requests = {
   'GET /auth/oauth/:provider/callback': { url: '/auth/oauth/google/callback' },
-  'GET /billing/checkout/:requestId': { url: '/billing/checkout/composition-request' },
-  'GET /events': { url: `/events?beatgalerUserId=${account.beatgalerUserId}&ticket=missing-ticket` },
   'POST /auth/login': { body: loginBody },
   'POST /auth/register': {
     body: {
@@ -28,8 +26,8 @@ const ignoresBearer = new Set([
   '/auth/login', '/auth/register', '/auth/signup/verify', '/auth/signup/resend',
   '/auth/signup/status', '/webhooks/polar',
 ]);
-// Se observan al final y en este orden: desvincular el vault (A, X80-C) cambia lo que ven las rutas de instalación.
-const sessionEnding = ['POST /telegram/disconnect', 'POST /auth/sessions/revoke-all', 'POST /auth/logout'];
+// Terminan la sesión: se observan al final.
+const sessionEnding = ['POST /auth/sessions/revoke-all', 'POST /auth/logout'];
 const fallback = 'GET /catalog/v1/context';
 const relevantHeaders = [
   'content-type', 'x-content-type-options', 'x-frame-options', 'referrer-policy',

@@ -231,8 +231,6 @@ test('shared=only, facetas y SHARED: lo compartido solo, contadores sumados y la
   const rest = await q.listFacets({ userId: me.userId, query: { limit: '2', cursor: paged.nextCursor } });
   assert.deepEqual([...paged.items, ...rest.items].map((f) => f.key), facets.items.map((f) => f.key));
   assert.deepEqual((await q.listFacets({ userId: me.userId, query: { q: 'dr' } })).items.map((f) => [f.key, f.count]), [['drill', 1]]);
-  const active = await q.activeFacets({ userId: me.userId, keys: ['trap', 'drill', 'secret'] });
-  assert.deepEqual([active.items.map((f) => [f.key, f.count]).sort(), active.missing], [[['drill', 1], ['trap', 5]], ['secret']]);
   const trashFacets = await q.listFacets({ userId: me.userId, query: { scope: 'TRASH' } });
   assert.deepEqual([trashFacets.items, trashFacets.sharedFacet], [[], null]);
   // El dueño no ve lo mío en su galería (lo compartido es de un lado).

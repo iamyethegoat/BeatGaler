@@ -33,8 +33,7 @@ async function withDb(fn, { max = 10 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const authOn = (pool) => authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
-const authOff = (pool) => authority.createCatalogAuthority({ pool, env: {}, controlPlaneAuthority: 'postgres' });
+const authOn = (pool) => authority.createCatalogAuthority({ pool });
 async function user(pool, { native = true } = {}) {
   const id = `u${++seq}`; const chat = `-100${seq}`;
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
@@ -48,18 +47,12 @@ async function user(pool, { native = true } = {}) {
 }
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `código esperado ${code}, recibido ${e.code}: ${e.message}`); return extra(e); });
 
-test('flag apagado → API nativa 503 NATIVE_FLAG_DISABLED sin tocar datos; flag encendido → contexto nativo o RESET_REQUIRED sin crear biblioteca', () => withDb(async (pool) => {
+test('contexto nativo o RESET_REQUIRED sin crear biblioteca', () => withDb(async (pool) => {
   const native = await user(pool); const reset = await user(pool, { native: false });
   // RESET_REQUIRED: vault con historial legacy (no elegible: index_bootstrap_pending=false por defecto y ledger legacy presente) y sin fila de catálogo.
   // 0027 prohíbe filas LEGACY en un entorno nativo: el "reinicio requerido" lo declara la provisión nativa, no una fila.
   await pool.query("INSERT INTO library_quota_state(user_id, index_message_id, index_sha256) VALUES ($1, 77, $2)", [reset.userId, H]);
-  const off = authOff(pool);
-  await rejects(off.availability(), 'CATALOG_UNAVAILABLE', (e) => e.detail.reason === 'NATIVE_FLAG_DISABLED');
-  const before = (await pool.query('SELECT revision::text AS r, active_count::text AS a FROM catalog_libraries WHERE user_id = $1', [native.userId])).rows[0];
-  await rejects(queries.createCatalogQueries({ pool, authority: off, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] }).listBeats({ userId: native.userId, query: {} }), 'CATALOG_UNAVAILABLE');
-  await rejects(off.resolveContext({ userId: reset.userId }), 'CATALOG_UNAVAILABLE');
-  assert.deepEqual((await pool.query('SELECT revision::text AS r, active_count::text AS a FROM catalog_libraries WHERE user_id = $1', [native.userId])).rows[0], before);
-  // flag encendido: nativa lista; el vault no elegible se declara RESET_REQUIRED en la provisión (nunca LEGACY silencioso ni fila creada)
+  // Nativa lista; el vault no elegible se declara RESET_REQUIRED en la provisión (nunca LEGACY silencioso ni fila creada).
   const on = authOn(pool);
   assert.equal((await on.resolveContext({ userId: native.userId })).authority, 'POSTGRES');
   await rejects(on.resolveContext({ userId: reset.userId }), 'LIBRARY_RESET_REQUIRED'); // la lectura ya declara el reinicio requerido (sin crear nada)

@@ -20,7 +20,6 @@ const { emailHash } = require('../../email-verification-authority.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
@@ -36,7 +35,7 @@ async function withDb(fn) {
     return await fn(pool);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 // Doble de profiles.resolveHandle (contrato §2.2): null si no existe o tiene una retirada PROFILE activa.
 const profiles = {
   async resolveHandle(queryable, handle) {

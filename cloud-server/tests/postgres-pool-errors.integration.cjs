@@ -39,7 +39,6 @@ for (const scenario of ['inactivo', 'prestado', 'consulta activa', 'transacción
   test(`el pool se recupera tras terminar un backend con cliente en estado ${scenario}`, async () => {
     const { url } = runnerDatabase();
     const pool = createPostgresPool(Pool, {
-      BEATGALER_POSTGRES_ENABLED: 'true',
       BEATGALER_POSTGRES_SSL_MODE: 'disable',
       BEATGALER_POSTGRES_POOL_MAX: '1',
       DATABASE_URL: url,

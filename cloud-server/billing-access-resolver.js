@@ -4,7 +4,7 @@
 // Pure domain module only: no database, provider, Auth, transport or clock I/O.
 // Callers must provide the server instant explicitly through `now`.
 
-const { BILLING_V1_ACCESS_CATALOG } = require('./plan-definitions');
+const { PLAN_DEFINITIONS } = require('./plan-definitions');
 const { OFFER_DEFINITIONS } = require('./billing-commercial-catalog');
 
 class BillingAccessInputError extends Error {
@@ -223,7 +223,7 @@ function resolveBillingAccess({
   subscription = null,
   grants = [],
   now,
-  catalog = BILLING_V1_ACCESS_CATALOG,
+  catalog = PLAN_DEFINITIONS,
 } = {}) {
   validateCatalog(catalog);
   const instant = timestamp(now, 'now', { required: true });

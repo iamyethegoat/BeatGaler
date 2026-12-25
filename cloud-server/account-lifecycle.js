@@ -24,9 +24,9 @@ function retentionPolicy(value) {
 }
 
 // deps: los comunes de los routers B (express, ipQuota, sessionGuard, csrfGuard, parseJson, bodyGuards,
-// credentialFields, clearSession), `accounts` (P9-B), `retentionDays`, `notifyRevoked(userId)` y `randomBytes`.
+// credentialFields, clearSession), `accounts` (P9-B), `retentionDays` y `randomBytes`.
 function createAccountLifecycleRoutes(deps) {
-  const { express, accounts, notifyRevoked = () => {}, randomBytes = size => crypto.randomBytes(size) } = deps;
+  const { express, accounts, randomBytes = size => crypto.randomBytes(size) } = deps;
   if (typeof accounts?.exportAccount !== 'function' || typeof accounts?.deleteAccount !== 'function') {
     throw new TypeError('createAccountLifecycleRoutes: accounts.exportAccount and accounts.deleteAccount are required.');
   }
@@ -41,13 +41,7 @@ function createAccountLifecycleRoutes(deps) {
 
   route('/auth/account/delete', async (req, res) => {
     const actor = actorWithPermit(req);
-    let deleted;
-    try {
-      deleted = await accounts.deleteAccount({ actor, receiptId: receipt('delete'), retentionDays });
-    } finally {
-      // Un acuse perdido también puede haber cerrado sesiones: los flujos SSE vuelven a comprobar la suya.
-      notifyRevoked(actor.userId);
-    }
+    const deleted = await accounts.deleteAccount({ actor, receiptId: receipt('delete'), retentionDays });
     deps.clearSession(req, res);
     const body = deleted.receipt?.retention_days === 0
       ? { ...deleted, receipt: { ...deleted.receipt, recoverable_tombstone: false } } : deleted;

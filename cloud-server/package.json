@@ -6,8 +6,6 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "test:containment": "node ../scripts/regression-http-containment.mjs",
-    "preflight:auth-identity": "node scripts/auth-identity-preflight.cjs",
-    "import:legacy-email-verifications": "node scripts/import-legacy-email-verifications.cjs",
     "smoke:aws-secret-provider": "node scripts/aws-secret-provider-smoke.cjs",
     "preflight:web-billing": "node scripts/web-billing-preflight.cjs",
     "billing:reconcile": "node scripts/billing-reconcile-user.cjs"

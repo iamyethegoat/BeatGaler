@@ -26,7 +26,6 @@ const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget(); // sin destino aprobado el archivo falla, no se salta
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 let seq = 0; let keyN = 0;
@@ -42,7 +41,7 @@ async function withDb(fn) {
     return await fn(pool);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 // Un share-store como lo montará el ensamblado; otro proceso = otra instancia con el mismo anillo.
 function sharesOf(pool, plan = 'free') {
   const libraryTx = createLibraryTx({ pool, authority: auth(pool), variant: 'shares' });

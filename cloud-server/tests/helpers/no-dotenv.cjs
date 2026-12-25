@@ -1,7 +1,7 @@
 'use strict';
 // Precarga para procesos de prueba (scripts/run-cloud-tests.mjs): `dotenv` nunca lee archivos .env.
 // Motivo: algunos módulos importados por tests cargan `cloud-server/.env` por ruta explícita al evaluarse
-// (p. ej. scripts/auth-identity-preflight.cjs); en un checkout de desarrollo ese archivo contiene credenciales reales.
+// (p. ej. scripts/billing-reconcile-user.cjs); en un checkout de desarrollo ese archivo contiene credenciales reales.
 // Ningún test necesita dotenv: su entorno lo construye el runner por allowlist.
 const path = require('path');
 

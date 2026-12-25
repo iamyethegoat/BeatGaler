@@ -314,17 +314,8 @@ function createCatalogDirect({ pool = null, authority = null, operations = null,
     return { ...dto, upload };
   }
 
-  // ---------- GET /operations/:id/attempts ----------
-  // Estado de intentos por parte (sin ticket ni hash): el cliente ve si hay un envío incierto pendiente de reconciliación.
-  async function listAttempts({ userId, operationId } = {}) {
-    const uid = requireUserId(userId);
-    if (typeof operationId !== 'string' || !ID_RE.test(operationId)) throw inputInvalid('OPERATION_ID');
-    const q = await journal('SELECT part_key, attempt, status, outcome, issued_at, resolved_at FROM catalog_transfer_capabilities WHERE user_id = $1 AND operation_id = $2 ORDER BY part_key, attempt', [uid, operationId]);
-    return { operationId, attempts: q.rows.map((a) => ({ partKey: a.part_key, attempt: a.attempt, status: a.status, outcome: a.outcome, issuedAt: a.issued_at, resolvedAt: a.resolved_at })) };
-  }
-
   return Object.freeze({
-    startSession, stopSession, prewarm, issueSendTicket: (h) => issueSendTicket(h), reportSend: (h) => reportSend(h), submitReceipt: (h) => submitReceipt(h), listAttempts, metrics, SESSION_PROTOCOL, TICKET_TTL_MS,
+    startSession, stopSession, prewarm, issueSendTicket: (h) => issueSendTicket(h), reportSend: (h) => reportSend(h), submitReceipt: (h) => submitReceipt(h), metrics, SESSION_PROTOCOL, TICKET_TTL_MS,
     cowork: coworkOps ? Object.freeze({ issueSendTicket: (h) => issueSendTicket(h, true), reportSend: (h) => reportSend(h, true), submitReceipt: (h) => submitReceipt(h, true) }) : null,
   });
 }

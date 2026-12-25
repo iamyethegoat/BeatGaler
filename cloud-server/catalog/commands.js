@@ -34,8 +34,6 @@ const BODY_METADATA_BYTES = 64 * 1024;
 const BODY_BATCH_BYTES = 256 * 1024;
 const TRASH_RETENTION_DAYS = 14;
 const RANK_STEP = 1000n;
-const EVENTS_PAGE_MAX = 240;
-const EVENTS_RETENTION = 10000;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const BULK_KINDS = Object.freeze(['BULK_PATCH', 'BULK_TRASH', 'BULK_RESTORE']);
 const PRIVACIES = Object.freeze(['PRIVATE', 'PUBLIC']);
@@ -727,28 +725,12 @@ function createCatalogCommands({ pool = null, authority = null, catalogConfig = 
     });
   }
 
-  // ---------- GET /catalog/v1/changes?after= (feed durable C5) ----------
-  async function listChanges({ userId, query = {} } = {}) {
-    const after = query.after;
-    if (typeof after !== 'string' || !/^(0|[1-9][0-9]{0,17})$/.test(after)) throw inputInvalid('AFTER');
-    return libraryTx.read(userId, async ({ client, ctx: lib, uid }) => {
-      const bounds = (await client.query('SELECT coalesce(min(event_seq), 0)::text AS lo, coalesce(max(event_seq), 0)::text AS hi FROM catalog_events WHERE user_id = $1', [uid])).rows[0];
-      const hi = BigInt(bounds.hi); const a = BigInt(after);
-      if (a > hi) throw inputInvalid('AFTER_AHEAD', { latest: bounds.hi });
-      if (hi - a > BigInt(EVENTS_RETENTION) || (a > 0n && a < BigInt(bounds.lo) - 1n)) throw new CatalogQueryError('RESYNC_REQUIRED', 410, 'feed cursor is outside the retention window: reload the visible pages', { latest: bounds.hi });
-      const rows = (await client.query('SELECT event_seq::text AS seq, revision::text AS revision, kind, beat_id, version::text AS version, operation_id, payload_json, created_at FROM catalog_events WHERE user_id = $1 AND event_seq > $2::bigint ORDER BY event_seq LIMIT $3', [uid, after, EVENTS_PAGE_MAX + 1])).rows;
-      const page = rows.slice(0, EVENTS_PAGE_MAX);
-      return { events: page.map((e) => ({ seq: e.seq, revision: e.revision, kind: e.kind, beatId: e.beat_id, version: e.version, operationId: e.operation_id, payload: JSON.parse(e.payload_json), at: e.created_at })),
-        next: page.length ? page[page.length - 1].seq : after, hasMore: rows.length > EVENTS_PAGE_MAX, latest: bounds.hi, revision: lib.revision, epoch: lib.authority_epoch, authorityEra: lib.authority_era, generationId: lib.active_generation_id };
-    });
-  }
-
   return Object.freeze({
-    patchBeat, trashBeats, restoreBeats, createSelection, applySelectionOp, getSelection, releaseSelection, previewTagRename, createOperation, stepOperation, getOperation, cancelOperation, resumeOperation, listChanges,
-    limits: Object.freeze({ BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES, TRASH_RETENTION_DAYS, EVENTS_PAGE_MAX, EVENTS_RETENTION }),
+    patchBeat, trashBeats, restoreBeats, createSelection, applySelectionOp, getSelection, releaseSelection, previewTagRename, createOperation, stepOperation, getOperation, cancelOperation, resumeOperation,
+    limits: Object.freeze({ BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES, TRASH_RETENTION_DAYS }),
   });
 }
 
 function buildCatalogCommands(options = null) { return options && options.pool && options.authority ? createCatalogCommands(options) : null; }
 
-module.exports = { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES, TRASH_RETENTION_DAYS, EVENTS_PAGE_MAX, EVENTS_RETENTION, BULK_KINDS, applyPatchToDoc, docChanged, addTagsToDoc, removeTagsFromDoc, normKeysOf, selectedBeatIdsInTx, patchBeatInTx, createCatalogCommands, buildCatalogCommands };
+module.exports = { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES, TRASH_RETENTION_DAYS, BULK_KINDS, applyPatchToDoc, docChanged, addTagsToDoc, removeTagsFromDoc, normKeysOf, selectedBeatIdsInTx, patchBeatInTx, createCatalogCommands, buildCatalogCommands };

@@ -263,7 +263,7 @@ function createDirectTransportControl({
     return String(replacement);
   }
 
-  // Operator diagnostic (GET /transport/status): public pool identity only, never a token.
+  // Public pool identity only (drawer-operator.js), never a token.
   function poolStatus() {
     if (!fs.existsSync(POOL_FILE)) return { configured: false, bots: [] };
     const pool = loadPool();
