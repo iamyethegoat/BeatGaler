@@ -1,4 +1,4 @@
-// X4 — los grupos de useCatalogGalleryScope no cambian la identidad de sus miembros: un re-render sin cambios conserva las funciones
+// Los grupos de useCatalogGalleryScope no cambian la identidad de sus miembros: un re-render sin cambios conserva las funciones
 // estables (los consumidores memoizan sobre ellas, p. ej. las BeatCards y los atajos).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountEditHarness, type EditHarness } from "../helpers/catalogEditHarness";
