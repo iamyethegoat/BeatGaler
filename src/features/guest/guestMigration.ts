@@ -73,7 +73,7 @@ async function migrate({ box, accountId, importBeat, onLanded, onFailed, newKey 
         const resume = { idempotencyKey: beat.idempotencyKey, guest: true, keys: beat.fileKeys ?? undefined, persistKeys: async (keys: SlotKey[]) => { await box.update(id, { fileKeys: keys }); } };
         const outcome = await importBeat({ beat: { ...beat.meta, tags: [...beat.meta.tags], image_base64: beat.meta.image_base64 || null }, files: filesOf(beat, beat.file), resume });
         if (outcome.status === "committed") { result.imported.push(beat.meta.name); await box.remove(beat.id); done = true; onLanded?.(beat.id, outcome.beatId ?? null); }
-        else if (outcome.status === "conflict" && outcome.error?.code === "NAME_TAKEN") again = { meta: { ...beat.meta, name: renamed(beat.meta.name) }, ...newImport() };
+        else if (outcome.status === "failed" && outcome.error?.code === "NAME_TAKEN") again = { meta: { ...beat.meta, name: renamed(beat.meta.name) }, ...newImport() };
         // The import ended without a beat: the next one is a new operation.
         else if (outcome.status === "failed" || outcome.status === "canceled") again = newImport();
         else break;

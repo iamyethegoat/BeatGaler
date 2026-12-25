@@ -13,7 +13,7 @@ import { CatalogApiError, type CatalogBeatDto } from "./catalogApi";
 import { dataUrlToFile } from "./catalogFileKinds";
 import { assertBeatNameWithinLimit } from "./catalogCommandsApi";
 import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type CatalogCopyTarget, type CatalogBeatSharing, type CatalogMetadataPatch, type CatalogPublisherPresets, type CatalogPurgeOperation, type CatalogVersionedItem } from "./catalogCommandsApi";
-import { newSlotKey, sealContent, type CatalogTransfer, type CommitResult, type PartCipher, type SlotKey, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
+import { newSlotKey, rejectionOf, sealContent, type CatalogTransfer, type CommitResult, type PartCipher, type SlotKey, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
 import { fileKeyToText } from "./catalogFileCipher";
 
 type MutationStage = "preparing" | "master" | "wav" | "stems" | "artwork" | "project" | "library";
@@ -287,7 +287,7 @@ export function createCatalogMutations(options: CatalogMutationsOptions) {
     // Si terminó sin beat (o quedó en manos de la reconciliación), aquí no hay nada que enviar: se devuelve tal cual.
     if (resume && (op.status === "FAILED" || op.status === "CANCELED" || op.status === "CONFLICT" || op.status === "BLOCKED" || op.status === "RECONCILE")) {
       if (op.status === "FAILED" || op.status === "CANCELED") forgetOperation(op.operationId);
-      return outcomeOf({ status: op.status, operation: op, error: null }, op.operationId, beatId);
+      return outcomeOf({ status: op.status, operation: op, error: rejectionOf(op) }, op.operationId, beatId);
     }
     // Lo ya recibido no se vuelve a enviar; del resto decide el servidor (C7.8: una parte de envío incierto no se reenvía a ciegas).
     const received = new Set(resume ? op.parts.filter((part) => part.dispatchState === "RECEIPT" || part.dispatchState === "VERIFIED").map((part) => part.partKey) : []);

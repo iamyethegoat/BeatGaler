@@ -87,6 +87,10 @@ export interface PartCipher { key: CryptoKey; keyId: string; partIndex: number; 
 export type UploadPartResult = { state: "RECEIPT"; attempt: number; operation: TransferOperationDto } | { state: "UNCERTAIN"; attempt: number; operation: TransferOperationDto | null };
 export type CommitResult = { status: "COMMITTED"; operation: TransferOperationDto } | { status: "CONFLICT" | "BLOCKED" | "CANCELED" | "FAILED" | "RECONCILE"; operation: TransferOperationDto; error: CatalogApiError | null } | { status: "TIMEOUT"; operation: TransferOperationDto | null };
 
+/** Why an operation ended FAILED, as the server wrote it down: the answer to the commit may have gone to its worker, not to this page. */
+export const rejectionOf = (op: TransferOperationDto): CatalogApiError | null =>
+  op.status === "FAILED" && op.lastError ? new CatalogApiError(409, op.lastError, "The server did not accept this upload.", { operationId: op.operationId }) : null;
+
 export interface CatalogTransferOptions {
   fetchImpl?: typeof fetch;
   baseUrl?: () => string;
@@ -269,7 +273,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
     const started = Date.now();
     const terminal = (op: TransferOperationDto, error: CatalogApiError | null): CommitResult | null => {
       if (op.status === "COMMITTED") return { status: "COMMITTED", operation: op };
-      if (!INFLIGHT.has(op.status)) return { status: op.status as "CONFLICT" | "BLOCKED" | "CANCELED" | "FAILED" | "RECONCILE", operation: op, error };
+      if (!INFLIGHT.has(op.status)) return { status: op.status as "CONFLICT" | "BLOCKED" | "CANCELED" | "FAILED" | "RECONCILE", operation: op, error: error && error.code !== "OPERATION_TRANSITION_INVALID" ? error : rejectionOf(op) ?? error };
       return null;
     };
     const postCommit = async () => (await request<TransferOperationDto>("POST", operationPath(operationId, "/commit"), { signal })).body;

@@ -42,7 +42,7 @@ const IMPORT_NO_FILE_NOTICE = errorNotice("The file for this beat could not be f
 
 export function importFailureMessage(error: unknown): string {
   const e = error as { code?: unknown; detail?: { max?: unknown; used?: unknown; max_bytes?: unknown; name?: unknown }; message?: unknown } | null;
-  if (e?.code === "NAME_TAKEN") return `A beat named "${String(e.detail?.name ?? "")}" already exists. Change the name to continue.`;
+  if (e?.code === "NAME_TAKEN") return `A beat ${e.detail?.name ? `named "${String(e.detail.name)}"` : "with this name"} already exists. Change the name to continue.`;
   if (e?.code === "QUOTA_EXCEEDED") return `You've reached your plan's beat limit${e.detail?.max != null ? ` (${String(e.detail.used ?? "?")} of ${String(e.detail.max)})` : ""}.`;
   if (e?.code === "TRANSFER_UNAVAILABLE") return "File storage isn't available right now. The beat was not saved.";
   if (e?.code === "PROJECT_TOO_LARGE") return "The PROJECT file is larger than your plan allows.";

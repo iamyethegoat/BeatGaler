@@ -188,6 +188,12 @@ describe("migración del invitado: decisiones", () => {
     expect(await migrateGuestBeats({ ...base, accountId: "acc-1", importBeat })).toEqual({ imported: ["Vanta 2"], waiting: 0, limit: false });
     expect(importBeat.mock.calls.map(([input]) => [input.beat.name, input.resume.idempotencyKey, input.resume.guest])).toEqual([["Vanta", "id-2", true], ["Vanta 2", "key-3", true]]);
   });
+  it("nombre repetido que el servidor descubre al terminar la subida: también entra con otro nombre", async () => {
+    const base = await ready();
+    const taken = { status: "failed", operationId: "op", beatId: "b", operation: null, retained: true, error: new CatalogApiError(409, "NAME_TAKEN", "taken") } as TransferOutcome;
+    const importBeat = vi.fn<GuestMigrationPorts["importBeat"]>().mockResolvedValueOnce(taken).mockResolvedValueOnce(committed);
+    expect(await migrateGuestBeats({ ...base, accountId: "acc-1", importBeat })).toEqual({ imported: ["Vanta 2"], waiting: 0, limit: false });
+  });
   it("una operación terminada sin beat se repite con clave nueva y claves de archivo nuevas; una incierta espera con las mismas", async () => {
     const base = await ready();
     const failed = { status: "failed", operationId: "op", beatId: "b", operation: null, retained: true, error: null } as TransferOutcome;

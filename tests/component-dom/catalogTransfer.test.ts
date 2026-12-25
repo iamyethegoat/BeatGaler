@@ -108,5 +108,12 @@ describe("catalogTransfer", () => {
     const r4 = await mk(f4.fetchImpl, { maxPollMs: 0 }).commit("top-1");
     expect(r4.status).toBe("TIMEOUT");
   });
+
+  it("commit: si el worker lo rechazó antes, llega el motivo que guardó el servidor, no un fallo sin nombre", async () => {
+    const failed = { status: 200, body: op("FAILED", { lastError: "NAME_TAKEN" }) };
+    const waiting = fakeFetch((c) => (c.method === "POST" ? { status: 202, body: op("VERIFYING") } : failed));
+    const late = fakeFetch((c) => (c.method === "POST" ? { status: 409, body: { error: "x", code: "OPERATION_TRANSITION_INVALID", detail: { status: "FAILED" } } } : failed));
+    for (const f of [waiting, late]) expect(await mk(f.fetchImpl).commit("top-1")).toMatchObject({ status: "FAILED", error: { code: "NAME_TAKEN" } });
+  });
 });
 

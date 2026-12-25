@@ -38,6 +38,8 @@ if [ ! -f "$NEW/RELEASE_SHA" ]; then
   else
     (cd "$NEW.partial/cloud-server" && npm ci --omit=dev --no-audit --no-fund); log "npm ci completado"
   fi
+  # `telegram` abre con require un paquete que es solo ESM: hace falta Node ≥ 22.12. Se ve aquí, con la release actual aún en marcha.
+  (cd "$NEW.partial/cloud-server" && node -e 'require("telegram")') || { echo "STOP: Node $(node --version) no abre los paquetes de esta release. No se ha cambiado nada" >&2; exit 10; }
   echo "$SHA" > "$NEW.partial/RELEASE_SHA"
   chown -R ec2-user:ec2-user "$NEW.partial"; mv "$NEW.partial" "$NEW"
 fi

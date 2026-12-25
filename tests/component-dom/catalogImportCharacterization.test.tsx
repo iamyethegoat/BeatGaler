@@ -174,7 +174,7 @@ describe("I3 · resultado incierto / bloqueado / agotado: NUNCA se reenvía a ci
 // ============================================================================================================
 describe("I4 · rechazo / error del Cloud", () => {
   it("rechazos al CREAR la operación (cuota, nombre repetido, transporte): el error se muestra en la revisión abierta, sin subir nada, sin liberar, sin refresco", async () => {
-    const cases: Array<[string, string]> = [["QUOTA_EXCEEDED", "You've reached your plan's beat limit."], ["NAME_TAKEN", "A beat named \"\" already exists. Change the name to continue."], ["TRANSFER_UNAVAILABLE", "File storage isn't available right now. The beat was not saved."]];
+    const cases: Array<[string, string]> = [["QUOTA_EXCEEDED", "You've reached your plan's beat limit."], ["NAME_TAKEN", "A beat with this name already exists. Change the name to continue."], ["TRANSFER_UNAVAILABLE", "File storage isn't available right now. The beat was not saved."]];
     for (const [code, text] of cases) {
       h = await mountEditHarness(); const b = await addForReview("Rechazado"); const m = h.mark(); const r0 = h.refreshes();
       h.server.setFailure({ route: /\/operations$/, status: 409, code });
