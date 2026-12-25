@@ -6,7 +6,8 @@ const http = require('http');
 const express = require('express');
 const { createCatalogRouter } = require('../../catalog/routes.js');
 const { CatalogQueryError } = require('../../catalog/cursor.js');
-const { createCatalogDirect, SESSION_PROTOCOL } = require('../../catalog/direct.js');
+const { createCatalogDirect } = require('../../catalog/direct.js');
+const { SESSION_PROTOCOL } = require('../../catalog/direct-session.js');
 const { plainSql } = require('../helpers/plain-sql.cjs');
 
 function listen(router) { const app = express(); app.use(express.json()); app.use(router); return new Promise((resolve) => { const server = http.createServer(app); server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })); }); }

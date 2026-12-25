@@ -128,7 +128,7 @@ test('catalog/ no importa transporte ni red', () => {
   // Encolar va por la transacción o por los trabajos de operations; del gateway solo se leen la identidad y la marca de los paquetes.
   const usersOf = {
     './queue': ['library-tx.js', 'jobs.js', 'transfer-cancel.js', 'restore.js'],
-    './transport-gateway': ['prefix-packs.js', 'direct.js'],
+    './transport-gateway': ['prefix-packs.js', 'direct-tickets.js'],
   };
   const files = fs.readdirSync(dir).filter((x) => x.endsWith('.js'));
   for (const f of files) {
