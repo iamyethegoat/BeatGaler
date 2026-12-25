@@ -1,8 +1,6 @@
 'use strict';
 
-// E5 FASE2 punto 4. Pure helpers the PostgreSQL account authority needs, moved here before their old modules
-// (pending-signup-runtime, signup-activation-coordinator, legacy-import-executor) are retired.
-// The old modules re-export these same functions, so every value stays byte-identical.
+// Pure helpers of the PostgreSQL account authority. Their values are stored in the database: they never change.
 
 const crypto = require('node:crypto');
 
@@ -18,7 +16,7 @@ function stableUserId(signupId) {
   return `usr_${crypto.createHash('sha256').update(`signup\0${value}`).digest('hex').slice(0, 24)}`;
 }
 
-// Deterministic row ID from its natural key (legacy-import-executor).
+// Deterministic row ID from its natural key.
 function deterministicId(prefix, ...parts) {
   const hash = crypto.createHash('sha256').update(parts.map(value => String(value ?? '')).join('\0')).digest('hex').slice(0, 24);
   return `${prefix}_${hash}`;

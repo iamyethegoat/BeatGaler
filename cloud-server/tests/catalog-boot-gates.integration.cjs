@@ -2,7 +2,7 @@
 
 // Caracterización (M4.1a) de las compuertas de arranque G-a/G-c/G-d/G-e contra PostgreSQL EFÍMERO (solo lo ejecuta CI:
 // `node scripts/run-cloud-tests.mjs --integration`, que crea la base, fija DATABASE_URL y verifica el centinela de la instancia).
-// Arranca el server.js REAL en un proceso hijo con autoridad PostgreSQL (marca de cutover READY sembrada) y observa cómo termina el arranque.
+// Arranca el server.js REAL en un proceso hijo con autoridad PostgreSQL y observa cómo termina el arranque.
 // G-c/G-d: el arranque con autoridad nativa SIN gateway y SIN journal deja `gateway=none journal=none`; el comportamiento de purge/transferencias
 // con gateway=null / journal=null lo cubren catalog-purge.integration.cjs (JOURNAL_UNAVAILABLE) y catalog-transport-gateway.test.cjs (módulos).
 const test = require('node:test');
@@ -19,7 +19,6 @@ const PG_ALLOW = process.env.BEATGALER_TEST_PG_ALLOW || '';
 assert.ok(DATABASE_URL && PG_ALLOW, 'Requiere la base efímera del runner (DATABASE_URL y BEATGALER_TEST_PG_ALLOW).');
 assert.ok(['127.0.0.1', 'localhost', '::1', '[::1]'].includes(new URL(DATABASE_URL).hostname), 'Solo PostgreSQL efímero en loopback.');
 
-const SNAPSHOT = crypto.createHash('sha256').update('boot-gates-snapshot').digest('hex');
 const MANIFEST = crypto.createHash('sha256').update('boot-gates-manifest').digest('hex');
 const PG_ENV = {
   BEATGALER_POSTGRES_ENABLED: 'true',
@@ -28,7 +27,6 @@ const PG_ENV = {
   BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres',
   // E5: la autoridad de cuentas exige la pimienta del alta (valor de prueba inventado, 32+ bytes).
   BEATGALER_SIGNUP_PEPPER: 'test-only-signup-pepper-0123456789abcdef',
-  BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256: SNAPSHOT,
   BEATGALER_SECRET_ENVELOPE_KEY_B64: Buffer.alloc(32, 7).toString('base64'),
 };
 const NATIVE = { ...PG_ENV, BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
@@ -54,8 +52,6 @@ function assertRefused(r, message) {
 test.before(async () => {
   pool = new Pool({ connectionString: DATABASE_URL, max: 2, ssl: false });
   await applyMigrations(pool);
-  await pool.query(`INSERT INTO control_plane_cutovers(id, snapshot_sha256, state) VALUES ('legacy-json-v1', $1, 'READY')
-    ON CONFLICT (id) DO UPDATE SET snapshot_sha256 = EXCLUDED.snapshot_sha256, state = 'READY'`, [SNAPSHOT]);
 });
 test.after(async () => { await pool?.end(); });
 

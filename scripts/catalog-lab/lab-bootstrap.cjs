@@ -1,7 +1,7 @@
 'use strict';
-// LAB navegador: base PostgreSQL EFÍMERA en el clúster propio del LAB (127.0.0.1:LAB_PG_PORT), migraciones reales, cutover vacío verificado
-// (control-plane postgres), activación nativa 'v09-lab', usuario A (con biblioteca provisionada) y usuario B (biblioteca vacía, para
-// C12-V-AUTH). Ola 2: los vaults nacen sin chat; los archivos van al cajón compartido del LAB (familia A, cajón OPEN) y su único miembro
+// LAB navegador: base PostgreSQL EFÍMERA en el clúster propio del LAB (127.0.0.1:LAB_PG_PORT), migraciones reales,
+// activación nativa 'v09-lab', usuario A (con biblioteca provisionada) y usuario B (biblioteca vacía, para C12-V-AUTH).
+// Los vaults nacen sin chat; los archivos van al cajón compartido del LAB (familia A, cajón OPEN) y su único miembro
 // es el bot fake 'Bot20'. Escribe lab.env.json (credenciales ALEATORIAS del LAB, en tmp/, nunca versionado).
 // No toca el clúster 18/main, Telegram, AWS ni datos reales.
 const fs = require('node:fs');
@@ -11,11 +11,8 @@ const L = require('./lab-env.cjs');
 const R = path.join(L.ROOT, 'cloud-server') + '/';
 const { Pool, Client } = require(R + 'node_modules/pg');
 const { applyMigrations } = require(R + 'postgres-migrations');
-const { stagePostgresCutover, commitStagedPostgresCutover } = require(R + 'postgres-cutover-preparation');
-const { normalizeSecretKeyring } = require(R + 'secret-keyring');
-const { developmentEnvelopeKeyConfig } = require(R + 'secret-envelope-provider');
 const { hashPassword } = require(R + 'password-kdf');
-const { deterministicId } = require(R + 'legacy-import-executor');
+const { deterministicId } = require(R + 'identity-primitives');
 const authority = require(R + 'catalog/authority');
 
 const ADMIN = { host: '127.0.0.1', port: L.PORTS.pg, user: 'catalog_lab_admin', database: 'catalog_lab_sentinel' };
@@ -49,11 +46,6 @@ async function main() {
   const pool = new Pool({ ...dbConfig, max: 4 });
   try {
     await applyMigrations(pool);
-    const cryptoConfig = normalizeSecretKeyring(developmentEnvelopeKeyConfig(env));
-    const authRaw = '{"users":[],"sessions":{}}\n';
-    const persistentRaw = '{"linkedAccounts":{},"uploadedFiles":{},"beatTopics":{},"pendingTopicDeletes":{},"messageRedirects":{}}\n';
-    const staged = await stagePostgresCutover(pool, { authRaw, persistentRaw, cryptoConfig, externalBundleSha256: null });
-    await commitStagedPostgresCutover(pool, { expectedSnapshotSha256: staged.snapshot.manifest_sha256, currentAuthRaw: authRaw, currentPersistentRaw: persistentRaw });
     // Cajón del LAB: el chat FAKE con Bot20 como miembro ACTIVE de su familia (cajón OPEN).
     // LAB real (M1): el cajón es un CANAL de MASTER. Sin LAB_REAL_DRAWER_CHAT no hay cajón: lo crea drawers-cli (create-drawer, una vez);
     // con él, el canal ya creado se registra PROVISIONING y sin miembros: drawers-cli add-bots + open-drawer lo dejan OPEN. El bot nace sin
@@ -106,14 +98,14 @@ async function main() {
     const out = {
       ports: L.PORTS, seedN: L.SEED_N, db: dbConfig,
       databaseUrl: `postgresql://${encodeURIComponent(dbConfig.user)}:${encodeURIComponent(dbConfig.password)}@${dbConfig.host}:${dbConfig.port}/${dbConfig.database}`,
-      env: { ...env, BEATGALER_POSTGRES_ENABLED: 'true', BEATGALER_POSTGRES_SSL_MODE: 'disable', BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres', BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256: staged.snapshot.manifest_sha256,
+      env: { ...env, BEATGALER_POSTGRES_ENABLED: 'true', BEATGALER_POSTGRES_SSL_MODE: 'disable', BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres',
         BILLING_PROVIDER_ENVIRONMENT: 'sandbox', PORT: String(L.PORTS.cloud), BEATGALER_DIRECT_TRANSPORT: 'false', BEATGALER_DIRECT_REQUIRED: 'false', BEATGALER_PUBLIC_REGISTRATION: '0', BEATGALER_PENDING_SIGNUP_ENABLED: '0',
         BEATGALER_CATALOG_NATIVE_ENABLED: 'true', DIRECT_DIAGNOSTICS_DIR: diag.replace(/\\/g, '/'), BEATGALER_PROJECT_UPLOAD_TEMP_DIR: tmpUp.replace(/\\/g, '/') + '/' },
       account: { ...A, vaultId, chatId, drawerId, context: ctx }, accountB: B,
       createdAt: new Date().toISOString(),
     };
     fs.writeFileSync(L.CFG_FILE, JSON.stringify(out, null, 2));
-    console.log(JSON.stringify({ db: dbConfig.database, userId: A.userId, userB: B.userId, era: ctx && ctx.authority_era, epoch: ctx && ctx.authority_epoch, cutover: staged.snapshot.manifest_sha256.slice(0, 12) }));
+    console.log(JSON.stringify({ db: dbConfig.database, userId: A.userId, userB: B.userId, era: ctx && ctx.authority_era, epoch: ctx && ctx.authority_epoch }));
   } catch (e) {
     await pool.end().catch(() => {});
     await dropDb(dbConfig).catch(() => {});

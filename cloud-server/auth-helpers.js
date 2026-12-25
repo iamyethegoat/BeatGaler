@@ -2,9 +2,6 @@
 
 const crypto = require('node:crypto');
 
-// The legacy accounts file that the cutover tools still read (cutover-snapshot-bundle, postgres-cutover-preparation).
-const ACCOUNTS_FILE_NAME = 'accounts-data.json';
-
 function normalizeEmail(value) {
   return String(value || '').trim().toLowerCase();
 }
@@ -28,7 +25,6 @@ function sha256Bytes(value) {
 }
 
 module.exports = {
-  ACCOUNTS_FILE_NAME,
   normalizeEmail,
   validEmailAsProvided,
   bearerTokenOptionalRequest,

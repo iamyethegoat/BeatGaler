@@ -130,7 +130,7 @@ test('stripDirectCredentials: la sesión serializada tras strip no contiene bot_
   assert.deepEqual(Object.keys(stripped), ['ok', 'mode', 'chat_id', 'generation']);
 });
 
-test('guardas §12: json + pool con activación/bibliotecas no arranca; re-cutover con activación se niega (PASS 13)', async () => {
+test('guardas §12: json + pool con activación/bibliotecas no arranca (PASS 13)', async () => {
   const activated = { async query(sql) { return /catalog_native_activation\)::int/.test(sql) ? { rows: [{ activations: 1, libraries: 0 }] } : { rows: [{ environment_id: 'lab' }] }; } };
   await assert.rejects(authority.assertNativeStartupCompatible({ pool: activated, authority: 'json' }), /CATALOG_NATIVE_STARTUP_REFUSED/);
   const libs = { async query() { return { rows: [{ activations: 0, libraries: 2 }] }; } };
@@ -138,15 +138,6 @@ test('guardas §12: json + pool con activación/bibliotecas no arranca; re-cutov
   const clean = { async query() { return { rows: [{ activations: 0, libraries: 0 }] }; } };
   assert.deepEqual(await authority.assertNativeStartupCompatible({ pool: clean, authority: 'json' }), { checked: true, activations: 0, libraries: 0 });
   assert.deepEqual(await authority.assertNativeStartupCompatible({ pool: activated, authority: 'postgres' }), { checked: false });
-  await assert.rejects(authority.assertNoNativeActivation(activated), /CATALOG_NATIVE_RECUTOVER_REFUSED/);
-  await authority.assertNoNativeActivation({ async query() { return { rows: [] }; } });
-  // stagePostgresCutover consulta la activación antes de cualquier escritura.
-  const { stagePostgresCutover } = require('../../postgres-cutover-preparation.js');
-  const statements = [];
-  const pool = { async query(sql) { statements.push(String(sql)); return /catalog_native_activation/.test(sql) ? { rows: [{ environment_id: 'lab' }] } : { rows: [] }; }, async connect() { throw new Error('no debe conectar'); } };
-  await assert.rejects(stagePostgresCutover(pool, { authRaw: JSON.stringify({ users: [], sessions: {} }), persistentRaw: JSON.stringify({}), cryptoConfig: { key: Buffer.alloc(32, 1), keyVersion: 1 } }),
-    /CATALOG_NATIVE_RECUTOVER_REFUSED/);
-  assert.equal(statements.filter((s) => /^(INSERT|UPDATE|DELETE)/i.test(s.trim())).length, 0);
 });
 
 test('Ola 2: la autoridad no tiene guarda de rebind; una biblioteca no cambia de chat porque no tiene ninguno', () => {

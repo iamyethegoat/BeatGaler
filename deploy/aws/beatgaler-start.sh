@@ -107,7 +107,6 @@ export BEATGALER_AWS_SECRET_ENVELOPE_ID="beatgaler/prod/control-plane-envelope"
 export BEATGALER_SECRET_ENVELOPE_PROVIDER="aws-secrets-manager"
 export BEATGALER_POSTGRES_ENABLED="true"
 export BEATGALER_CONTROL_PLANE_AUTHORITY="postgres"
-# BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256 viene de /etc/beatgaler-production.env (depende de la base de cada cuenta AWS).
 export BEATGALER_POSTGRES_SSL_MODE="require"
 export NODE_EXTRA_CA_CERTS="/home/ec2-user/rds-global-bundle.pem"
 

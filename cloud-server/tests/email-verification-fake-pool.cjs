@@ -1,6 +1,6 @@
 'use strict';
 
-const { normalizeEmail } = require('../email-verification-authority');
+const { normalizeEmail } = require('../auth-helpers');
 
 function createEmailVerificationFakePool(initialUsers = []) {
   const users = new Map(initialUsers.map(user => [String(user.id), { ...user }]));

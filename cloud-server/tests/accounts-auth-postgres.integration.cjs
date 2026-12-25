@@ -46,7 +46,6 @@ test('M7.1e: login, sesión y cuenta con revocación PostgreSQL desde otro proce
 });
 
 test('M7.1e: cambio escalonado de email con reenvío, rotación del código y revocación', async () => {
-  // La base es por archivo. Este caso vuelve a usar el marcador de cutover del anterior.
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'pg-email', 2);
     const cloud = await start('email');

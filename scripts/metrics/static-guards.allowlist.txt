@@ -1,7 +1,6 @@
 # D-M8-3-METRICA10.md y M8.3-INVENTARIO.md. Una ruta por archivo de prueba.
 # Incluye casos estáticos conservados en pruebas mixtas y guardas provisionales del inventario.
 cloud-server/tests/account-lifecycle-request-guard.test.cjs
-cloud-server/tests/auth-identity-preflight.test.cjs
 cloud-server/tests/billing-polar-daily.test.cjs
 cloud-server/tests/catalog/catalog-backup-secrets.static.test.cjs
 cloud-server/tests/catalog/catalog-contract.test.cjs

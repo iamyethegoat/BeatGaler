@@ -288,19 +288,8 @@ async function assertNativeStartupCompatible({ pool, authority } = {}) {
   return { checked: true, activations: Number(row.activations), libraries: Number(row.libraries) };
 }
 
-// §12.3: el re-cutover JSON→PG se niega con activación (un snapshot viejo no puede reinsertar vaults como elegibles).
-async function assertNoNativeActivation(pool, action = 'control-plane cutover') {
-  if (!pool || typeof pool.query !== 'function') throw new Error('PostgreSQL pool is required.');
-  const r = await pool.query('SELECT environment_id FROM catalog_native_activation');
-  if (r.rows.length) {
-    const error = new Error(`CATALOG_NATIVE_RECUTOVER_REFUSED: ${action} is refused: environment ${r.rows[0].environment_id} is natively activated.`);
-    error.code = 'CATALOG_NATIVE_RECUTOVER_REFUSED';
-    throw error;
-  }
-}
-
 module.exports = {
   NATIVE_FLAG_ENV, ACCOUNT_DELETION_FLAG_ENV, DIRECT_CREDENTIAL_KEYS, SQLSTATE,
   CatalogAuthorityError, catalogNativeConfig, createCatalogAuthority, evaluateNativePredicate, canonicalJson, sha256Hex, assertNotQuarantined,
-  stripDirectCredentials, stripDirectPublicJson, containsDirectCredentials, assertNativeStartupCompatible, assertNoNativeActivation,
+  stripDirectCredentials, stripDirectPublicJson, containsDirectCredentials, assertNativeStartupCompatible,
 };

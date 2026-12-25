@@ -7,7 +7,6 @@ const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const test = require('node:test');
 const { hashPassword } = require('../password-kdf');
-const { COMPAT_STATE_KEY, replacePersistentSnapshot } = require('../postgres-control-plane-runtime');
 const { login, password, sessionHashes, settledDeliveries, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 const { seedAccount } = require('./helpers/u4b-postgres.cjs');
 
@@ -24,8 +23,9 @@ test('X108: dos Cloud guardan instalaciones distintas de la misma cuenta sin per
       beatTopics: { 'legacy-installation:beat': { topicId: 42 } },
       linkedAccounts: { [installationA]: { beatgalerAccountId: 'usr_legacy_owner' } },
     };
-    await replacePersistentSnapshot(pool, legacy);
-    const stored = async () => (await pool.query('SELECT payload, updated_at FROM runtime_compat_state WHERE state_key = $1', [COMPAT_STATE_KEY])).rows;
+    await pool.query(`INSERT INTO runtime_compat_state(state_key, payload, updated_at)
+      VALUES ('legacy-cloud-data-v1', $1::jsonb, now())`, [JSON.stringify(legacy)]);
+    const stored = async () => (await pool.query('SELECT payload, updated_at FROM runtime_compat_state')).rows;
     const links = async () => (await pool.query(`SELECT installation_id, user_id, linked_at FROM account_installations
       WHERE user_id = $1 ORDER BY installation_id`, [account.id])).rows;
     const before = await stored();

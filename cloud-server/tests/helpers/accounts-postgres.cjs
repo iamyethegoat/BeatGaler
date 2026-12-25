@@ -11,12 +11,12 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { Pool } = require('pg');
 const { applyMigrations } = require('../../postgres-migrations');
 const { hashPassword, PASSWORD_HASH_ALGORITHM } = require('../../password-kdf');
+const { emailHash } = require('../../email-verification-authority');
 
 const { webHeaders, webAnswer } = require('./web-client.cjs');
 
 const password = 'accounts-postgres-fixture-password';
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const snapshot = sha256('accounts-postgres-test-snapshot');
 // U1: OAuth solo acepta el Host exacto de BEATGALER_OAUTH_PUBLIC_BASE (sin él, toda ruta OAuth falla cerrada).
 const oauthBase = 'https://beatgaler.test';
 
@@ -44,6 +44,11 @@ async function seedAccount(pool, name, number) {
   await pool.query(`INSERT INTO vaults(id,user_id,telegram_chat_id,title) VALUES($1,$2,$3,'Vault de prueba')`,
     [`vault_${name}`, account.id, `-1000000000${number}`]);
   return account;
+}
+
+async function markVerifiedEmail(pool, userId, email, verifiedAt = new Date()) {
+  await pool.query(`INSERT INTO user_email_verifications(user_id, email_hash, verified_at) VALUES ($1, $2, $3)`,
+    [userId, emailHash(email), verifiedAt]);
 }
 
 function readMail(stateDir) {
@@ -80,7 +85,7 @@ async function withAccountsPostgres(exercise, { characterizeMultipleClouds = fal
       NODE_ENV: 'development', DATABASE_URL: url, BEATGALER_TEST_PG_ALLOW: allow, CATALOG_NET_POLICY: 'loopback',
       BEATGALER_POSTGRES_ENABLED: 'true', BEATGALER_POSTGRES_SSL_MODE: 'disable', BEATGALER_POSTGRES_POOL_MAX: String(poolMax),
       BEATGALER_SHUTDOWN_GRACE_MS: '1000',
-      BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres', BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256: snapshot,
+      BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres',
       BEATGALER_SECRET_ENVELOPE_KEY_B64: Buffer.alloc(32, 7).toString('base64'),
       BEATGALER_SIGNUP_PEPPER: 'accounts-postgres-test-pepper-0123456789abcdef',
       BEATGALER_STATE_DIR: stateDir, BEATGALER_DIRECT_TRANSPORT: 'false',
@@ -209,8 +214,6 @@ async function withAccountsPostgres(exercise, { characterizeMultipleClouds = fal
 
   try {
     await applyMigrations(pool);
-    await pool.query(`INSERT INTO control_plane_cutovers(id,snapshot_sha256,state) VALUES('legacy-json-v1',$1,'READY')
-      ON CONFLICT (id) DO NOTHING`, [snapshot]);
     await exercise({ pool, start, launch, allMail });
     await delay(200); // stderr del último aviso
     for (const { name, takeAlerts } of launched) assert.deepEqual(takeAlerts(), [], `avisos del puerto en ${name}`);
@@ -236,4 +239,4 @@ async function sessionHashes(pool, account) {
   return rows.map(row => row.session_key_hash);
 }
 
-module.exports = { login, password, runnerDatabase, seedAccount, sessionHashes, settledDeliveries, sha256, signIn, withAccountsPostgres };
+module.exports = { login, markVerifiedEmail, password, runnerDatabase, seedAccount, sessionHashes, settledDeliveries, sha256, signIn, withAccountsPostgres };

@@ -45,8 +45,6 @@ jobs:
           node --check cloud-server/pending-signup-runtime.js
           node --check cloud-server/pending-signup-service.js
           node --check cloud-server/pending-signup-boundary.js
-          node --check cloud-server/auth-identity-preflight.js
-          node --check cloud-server/scripts/auth-identity-preflight.cjs
           node --check cloud-server/account-lifecycle.js
           node --check cloud-server/cloud-account-composition.js
           node --check cloud-server/cloud-authority-boot.js
@@ -55,7 +53,6 @@ jobs:
           node --check cloud-server/master-storage.js
           node --check cloud-server/server.js
           node --check cloud-server/tests/auth-public-registration-hardening.test.cjs
-          node --check cloud-server/tests/auth-identity-preflight.test.cjs
           node --check cloud-server/tests/pending-signup-safety.test.mjs
           node --check cloud-server/tests/signup-activation-safety.test.cjs
           node --check cloud-server/tests/sensitive-auth-containment.test.cjs
@@ -107,7 +104,7 @@ jobs:
           node-version-file: .node-version
       - name: Install locked cloud-server graph
         run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
-      - name: Verify first-email migration, email verification invalidation and legacy import in PostgreSQL
+      - name: Verify first-email migration and email verification invalidation in PostgreSQL
         run: node cloud-server/tests/auth-identity-postgres.integration.cjs
       # Each integration file owns its database, as in scripts/run-cloud-tests.mjs.
       - name: Create a separate disposable database for the activation file

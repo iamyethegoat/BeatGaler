@@ -7,7 +7,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
-const { deterministicId } = require('../legacy-import-executor');
+const { deterministicId } = require('../identity-primitives');
 const { password, seedAccount, sessionHashes, settledDeliveries, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 const { oauthCookie, webAnswer } = require('./helpers/web-client.cjs');
 

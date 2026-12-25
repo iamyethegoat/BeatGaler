@@ -72,7 +72,7 @@ const TOKEN_KINDS = new Set(['email_verification', 'password_reset', 'reauth']);
 const TOKEN_METHODS = new Set(['password', 'password+totp', 'password+recovery', 'oauth:google', 'oauth:x']);
 const HASH = /^[0-9a-f]{64}$/;
 
-// Same rule as the name keys (§3.2) and `auth-identity-preflight.js`: trim, every leading @, lowercase.
+// Same rule as the name keys (§3.2): trim, every leading @, lowercase.
 function normalizeName(value) {
   return String(value || '').trim().replace(/^@+/, '').toLowerCase();
 }

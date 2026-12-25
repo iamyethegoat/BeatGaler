@@ -330,17 +330,10 @@ test('PASS 11+12: reglas DB §7 en generaciones nativas; era/época ausente o vi
   } finally { c2.release(); }
 }));
 
-test('PASS 13: json + pool con activación no arranca; re-cutover JSON→PG con activación se niega sin escribir', () => withDb(async (pool) => {
+test('PASS 13: json + pool con activación no arranca; la activación es única por entorno', () => withDb(async (pool) => {
   assert.deepEqual(await authority.assertNativeStartupCompatible({ pool, authority: 'json' }), { checked: true, activations: 0, libraries: 0 });
   await activate(pool);
   await assert.rejects(authority.assertNativeStartupCompatible({ pool, authority: 'json' }), /CATALOG_NATIVE_STARTUP_REFUSED/);
-  await assert.rejects(authority.assertNoNativeActivation(pool), /CATALOG_NATIVE_RECUTOVER_REFUSED/);
-  const { stagePostgresCutover } = require('../../postgres-cutover-preparation.js');
-  const before = await snapshot(pool);
-  await assert.rejects(stagePostgresCutover(pool, { authRaw: JSON.stringify({ users: [{ id: 'z', storageChatId: '-1' }], sessions: {} }), persistentRaw: JSON.stringify({}), cryptoConfig: { key: Buffer.alloc(32, 1), keyVersion: 1 } }),
-    /CATALOG_NATIVE_RECUTOVER_REFUSED/);
-  assert.equal(await snapshot(pool), before);
-  assert.equal(await count(pool, 'users'), 0);
   // La activación es idempotente por environment_id y única por entorno.
   assert.equal(await one(pool, `INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('other','r',$1,'ROTATED',$2,'[]')`, [BOTS, H]), '23505');
 }));

@@ -7,9 +7,8 @@ const path = require('node:path');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { hashPassword, PASSWORD_HASH_ALGORITHM } = require('../password-kdf');
-const { markVerifiedEmail } = require('../email-verification-authority');
 const { decryptSecretFromStorage } = require('../secret-envelope');
-const { password, seedAccount, sessionHashes, sha256, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
+const { markVerifiedEmail, password, seedAccount, sessionHashes, sha256, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 const { webAnswer } = require('./helpers/web-client.cjs');
 
 const worker = 'identity-golden.worker.cjs';
@@ -151,7 +150,7 @@ async function reauth(cloud, headers, secret = password) {
   return result.reauth_token;
 }
 
-test('M7.5n-n0 · login, restauración, contraseña, MFA, correo heredado y logout', async () => {
+test('M7.5n-n0 · login, restauración, contraseña, MFA y logout', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'golden-credentials', 51);
     await markVerifiedEmail(pool, account.id, account.email);
@@ -182,13 +181,6 @@ test('M7.5n-n0 · login, restauración, contraseña, MFA, correo heredado y logo
 
     const post = (route, body = {}, headers = restored.headers) => cloud.request(route, { body, headers });
     const before = await userRow(pool, account.id);
-    const rejectedEmail = await post('email/change', { email: 'legacy-golden@example.test', confirmEmail: 'legacy-golden@example.test' });
-    assert.deepEqual(json(rejectedEmail, 409), {
-      error: 'Email changes require confirmation of the new address. Use the staged email-change flow.',
-      code: 'EMAIL_CHANGE_STAGED_REQUIRED',
-    });
-    assert.deepEqual(await userRow(pool, account.id), before);
-
     const setup = json(await post('mfa/setup'), 200);
     keys(setup, 'ok secret otpauth_url');
     assert.equal(setup.ok, true);

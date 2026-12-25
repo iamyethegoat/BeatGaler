@@ -4,7 +4,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { analyzeAccountPreflight, PREFLIGHT_CODES } = require('../identity-account-preflight');
-const { analyzeIdentityPreflight } = require('../auth-identity-preflight');
 const { stableUserId } = require('../signup-activation-coordinator');
 
 const NOW = Date.parse('2026-12-02T12:00:00.000Z');
@@ -192,15 +191,15 @@ test('JavaScript normalization over every row: Unicode spaces, tabs, repeated @ 
   assert.deepEqual(analyzeAccountPreflight(tail).blockers.map(b => b.code).sort(), ['EMAIL_COLLISION', 'EMAIL_NOT_CANONICAL']);
 });
 
-test('the name rule matches the public API of auth-identity-preflight.js', () => {
+test('two names collide when they are equal after trimming, dropping every leading @ and lowercasing', () => {
+  const canonical = name => name.trim().replace(/^@+/, '').toLowerCase();
   const names = ['alice', ' Alice', '@alice', '@@ALICE ', '\t@alice', '　alice', '@ alice', 'al ice', 'ålice', 'ALİCE', 'bob'];
   for (const left of names) {
     for (const right of names) {
       const users = [{ id: 'u1', username: left, email: null }, { id: 'u2', username: right, email: null }];
-      const current = analyzeIdentityPreflight({ users }).blockers.some(b => b.code === 'USERNAME_CASEFOLD_COLLISION');
       const snapshot = { ...base(), users: users.map(user => ({ ...user, password_hash: null })), signups: [], ledger: [], outbox: [] };
       const mine = analyzeAccountPreflight(snapshot).blockers.some(b => b.code === 'NAME_COLLISION');
-      assert.equal(mine, current, `${JSON.stringify(left)} / ${JSON.stringify(right)}`);
+      assert.equal(mine, canonical(left) === canonical(right), `${JSON.stringify(left)} / ${JSON.stringify(right)}`);
     }
   }
 });

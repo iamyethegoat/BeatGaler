@@ -274,7 +274,7 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
   }
   const settings = {
     ...env, NODE_ENV: nodeEnv, BEATGALER_POSTGRES_ENABLED: String(postgres), BEATGALER_POSTGRES_POOL_MAX: '2',
-    BEATGALER_CONTROL_PLANE_AUTHORITY: authority, BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256: 'a'.repeat(64),
+    BEATGALER_CONTROL_PLANE_AUTHORITY: authority,
   };
   const configure = name => options => { configured.set(name, options); return { ready: true }; };
   const record = (name, result) => () => { events.push(name); return result; };
