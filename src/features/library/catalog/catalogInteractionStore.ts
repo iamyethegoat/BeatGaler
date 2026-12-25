@@ -238,7 +238,8 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
       await sleep(pollIntervalMs); assertAccount(gen);
     }
   }
-  async function startBulk(kind: Exclude<CatalogBulkKind, "TAG_RENAME">, patch?: CatalogMetadataPatch, tagsOp?: CatalogBulkTagsOp, sharing?: CatalogBeatSharing): Promise<BulkState> {
+  /** `onAccepted`: el servidor ya tiene la operación; lo que sigue es esperar a que la termine. */
+  async function startBulk(kind: Exclude<CatalogBulkKind, "TAG_RENAME">, patch?: CatalogMetadataPatch, tagsOp?: CatalogBulkTagsOp, sharing?: CatalogBeatSharing, onAccepted?: () => void): Promise<BulkState> {
     const gen = generation;
     const { selectionId, selectionVersion } = requireCommandsEnabled();
     if (kind === "BULK_PATCH" && !sharing && !tagsOp && (!patch || Object.keys(patch).length === 0)) throw new CatalogApiError(400, "INPUT_INVALID", "There are no changes to apply.", { reason: "EMPTY_PATCH" });
@@ -246,6 +247,7 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     const stillSelected = () => snapshot.selection.selectionId === selectionId; // no, si mientras tanto se limpió o se empezó otra
     if (stillSelected()) setSelection({ status: "frozen" });
     set({ bulk: bulkOf(op) });
+    onAccepted?.();
     const final = await pollBulk(op.operationId, gen);
     // la selección fue consumida por la operación: el servidor la dejó FROZEN; la UI vuelve a «sin selección» tras el reporte
     if (stillSelected()) setSelection({ ...emptySelection() });
@@ -350,7 +352,8 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
   }
   function clearSelection() { void interactionStore.clearSelection(); }
   function finishSelection() { setSelectMode(false); void interactionStore.clearSelection(); }
-  function applyBulkUpdate(updates: Partial<Beat>, options?: { tagsMode?: "add" | "replace" | "remove"; privacy?: CatalogBeatSharing["privacy"] }) {
+  /** Se cumple cuando el servidor acepta el cambio (la ventana ya puede cerrarse) y falla si no lo acepta (lo escrito sigue en ella). */
+  function applyBulkUpdate(updates: Partial<Beat>, options?: { tagsMode?: "add" | "replace" | "remove"; privacy?: CatalogBeatSharing["privacy"] }): Promise<void> {
     // r4 T16/V09: "añadir"/"quitar" tags en lote es BULK_PATCH con tagsOp (add/remove), nunca un reemplazo del set; "reemplazar"
     // sigue siendo un patch.tags normal (ya validado por el servidor, un solo lote con reporte).
     const tagsMode = updates.tags && options?.tagsMode ? options.tagsMode : null;
@@ -363,14 +366,18 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
     if (updates.tags && tagsMode === "replace") patch.tags = [...updates.tags];
     const tagsOp = updates.tags && (tagsMode === "add" || tagsMode === "remove") ? { op: tagsMode, tags: [...updates.tags] } : undefined;
     const sharing = options?.privacy ? { privacy: options.privacy } : undefined;
-    void interactionStore.startBulk("BULK_PATCH", patch, tagsOp, sharing).then((r) => {
-      const report = bulkNotice("Bulk edit", r);
-      setNotice(sharing && r.report.notExecuted > 0 && report
-        ? errorNotice(report.text + " Visibility is set by the folder for beats in folders.")
-        : report);
-      setSelectMode(false);
-      refreshAfterMutation();
-    }).catch((e) => setNotice(errorNotice(String(e?.message ?? e))));
+    return new Promise((resolve, reject) => {
+      let accepted = false;
+      const onAccepted = () => { accepted = true; resolve(); };
+      void interactionStore.startBulk("BULK_PATCH", patch, tagsOp, sharing, onAccepted).then((r) => {
+        const report = bulkNotice("Bulk edit", r);
+        setNotice(sharing && r.report.notExecuted > 0 && report
+          ? errorNotice(report.text + " Visibility is set by the folder for beats in folders.")
+          : report);
+        setSelectMode(false);
+        refreshAfterMutation();
+      }).catch((e) => { if (accepted) setNotice(errorNotice(String(e?.message ?? e))); else reject(e); });
+    });
   }
   function handleRemoveBulk() {
     void interactionStore.startBulk("BULK_TRASH").then((r) => {

@@ -130,13 +130,28 @@ it("envía ordinal y query global, mantiene tagsOp del lote y refresca un renomb
   selection.toggleSelection(beat, true);
   expect(store.toggle).toHaveBeenCalledExactlyOnceWith(dto.id, { shiftKey: true, ordinal: 42, query });
   selection.applyBulkUpdate({ tags: ["nuevo"], rating: 0 }, { tagsMode: "add" });
-  expect(store.startBulk).toHaveBeenCalledExactlyOnceWith("BULK_PATCH", { rating: 0 }, { op: "add", tags: ["nuevo"] }, undefined);
+  expect(store.startBulk).toHaveBeenCalledExactlyOnceWith("BULK_PATCH", { rating: 0 }, { op: "add", tags: ["nuevo"] }, undefined, expect.any(Function));
   selection.handleRemoveBulk();
   expect(store.startBulk).toHaveBeenLastCalledWith("BULK_TRASH");
   selection.confirmTagRename();
   await vi.waitFor(() => expect(refreshAfterMutation).toHaveBeenCalledTimes(3));
   expect(setNotice.mock.calls).toEqual([[successNotice("Bulk edit: 2/2 confirmed.")], [successNotice("Moved to trash: 2/2 confirmed.")], [successNotice("Tag renamed: 2 beats.")]]);
   expect(store.closeRename).toHaveBeenCalledOnce();
+});
+
+it("el cambio en grupo que el servidor no acepta vuelve a quien lo escribió; aceptado, no se espera a que termine", async () => {
+  let finish!: (result: unknown) => void;
+  const startBulk = vi.fn()
+    .mockRejectedValueOnce(new Error("Your library changed"))
+    .mockImplementationOnce((_kind, _patch, _tags, _sharing, onAccepted: () => void) => { onAccepted(); return new Promise((resolve) => { finish = resolve; }); });
+  const setNotice = vi.fn(), refreshAfterMutation = vi.fn();
+  const selection = createGallerySelection({ store: { startBulk } as never, query: { filters, sort: "manual", revision: "7" }, ordinalOf: () => 0, setSelectMode: vi.fn(), setNotice, refreshAfterMutation });
+  await expect(selection.applyBulkUpdate({ rating: 3 })).rejects.toThrow("Your library changed");
+  expect(setNotice).not.toHaveBeenCalled();
+  await selection.applyBulkUpdate({ rating: 3 });
+  expect(refreshAfterMutation).not.toHaveBeenCalled();
+  finish({ report: { completed: true, confirmed: 2, total: 2 }, status: "COMPLETED" });
+  await vi.waitFor(() => expect(setNotice).toHaveBeenCalledExactlyOnceWith(successNotice("Bulk edit: 2/2 confirmed.")));
 });
 
 it("pausa el beat activo, usa versión y archivo de la tarjeta y consume el índice de cola", async () => {

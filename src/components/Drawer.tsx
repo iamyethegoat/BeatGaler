@@ -291,8 +291,8 @@ export default function Drawer({
       try {
         await onWebSave({ kind: "bulk", updates, options });
         onClose();
-      } catch (e: any) {
-        setError(String(e));
+      } catch (cause) { // not accepted: what was written stays here
+        setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
         setSaving(false);
       }
