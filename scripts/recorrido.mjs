@@ -136,25 +136,27 @@ async function upload(at, file) {
   await at.waitFor(() => at.exists('input[type="file"]'), 'el selector de archivo');
   await at.ex(() => { for (const input of document.querySelectorAll('input[type="file"]')) input.style.display = 'block'; });
   await at.browser.$('input[type="file"]').addValue(file);
-  // El nombre y la portada salen del propio archivo: guardar antes de leerlos sería otra prueba.
-  await at.waitFor(() => at.ex((name) => [...document.querySelectorAll('input')].some((input) => input.value === name), BEAT), 'el nombre leído del MP3');
+  // El nombre sale del archivo y la portada, de su etiqueta: guardar antes de leerla sería otra prueba.
+  await at.waitFor(() => at.ex((name) => [...document.querySelectorAll('input')].some((input) => input.value === name), BEAT), 'el nombre del archivo');
+  await at.waitFor(() => at.ex(showsCover, 'img', COVER), 'la portada leída del MP3');
   await at.shot('2-revision');
   await at.press('Save and finish');
   await at.waitFor(async () => (await at.exists(CARD)) && !(await at.exists('[data-pending-import], .bg-card-busy[data-state="busy"]')), 'el beat guardado', 120_000);
 }
 
-/** La tarjeta enseña NUESTRA portada: se lee el color del centro de la imagen, no solo que exista. */
-async function coverIsSeen(at) {
-  await at.waitFor(() => at.exists(CARD), 'la tarjeta del beat', 90_000);
-  await at.waitFor(() => at.ex((selector, color) => {
-    const image = document.querySelector(selector)?.querySelector('img');
-    if (!image?.complete || !image.naturalWidth) return false;
-    const canvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
-    const paint = canvas.getContext('2d');
+/** En la página: alguna imagen de `selector` es NUESTRA portada. Se lee su color, no solo que haya una imagen. */
+function showsCover(selector, color) {
+  return [...document.querySelectorAll(selector)].filter((image) => image.complete && image.naturalWidth).some((image) => {
+    const paint = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
     paint.drawImage(image, 0, 0, 1, 1);
     const pixel = paint.getImageData(0, 0, 1, 1).data;
     return color.every((value, i) => Math.abs(value - pixel[i]) < 16);
-  }, CARD, COVER), 'la portada del MP3 en la tarjeta');
+  });
+}
+
+async function coverIsSeen(at) {
+  await at.waitFor(() => at.exists(CARD), 'la tarjeta del beat', 90_000);
+  await at.waitFor(() => at.ex(showsCover, `${CARD} img`, COVER), 'la portada del MP3 en la tarjeta');
 }
 
 /** Suena NUESTRO audio: el reproductor avanza y la nota más fuerte es la del tono subido. */
@@ -243,7 +245,7 @@ async function journey(device, file) {
 const devices = Object.keys(DEVICES).filter((device) => !values.solo || values.solo === device);
 if (!devices.length) { console.error('--solo admite 1280 o 390.'); process.exit(2); }
 fs.mkdirSync(OUT, { recursive: true });
-const file = path.join(OUT, 'subida.mp3');
+const file = path.join(OUT, `${BEAT}.mp3`);
 fs.writeFileSync(file, mp3WithCover(20));
 
 const app = startApp();
