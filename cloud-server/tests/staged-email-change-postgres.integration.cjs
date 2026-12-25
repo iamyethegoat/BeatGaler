@@ -12,7 +12,7 @@ const { createPostgresAccounts } = require('../identity-accounts');
 const { createAccountEmailRoutes } = require('../account-email-routes');
 const { startAccountMailWorker } = require('../account-mail-worker');
 const { runnerDatabase } = require('./helpers/accounts-postgres.cjs');
-const { listen, testGuards } = require('./helpers/account-b-http.cjs');
+const { listen, testGuards } = require('./helpers/account-http.cjs');
 
 test('X77: HTTP staged change counts each refusal and never certifies the wrong address', { timeout: 30_000 }, async t => {
   const { url } = runnerDatabase();

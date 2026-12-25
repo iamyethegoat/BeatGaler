@@ -12,7 +12,7 @@
 //      ningún cliente del pool queda prestado ni en espera, ni sesión de PG abierta en transacción.
 //   3) un usuario normal con 3 pestañas durante 10 minutos simulados (ventanas de los límites ×0,1) más un OAuth de 60 s
 //      reales, con los límites por defecto: ningún 429.
-// Imprime la tabla (también en <tmp>/corte-accounts-load.txt) y falla si se incumple un umbral.
+// Imprime la tabla (también en <tmp>/accounts-load.txt) y falla si se incumple un umbral.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -241,7 +241,7 @@ test('R1 · carga de cuentas con el pool de producción: lo público y otras cue
     await withAccountsPostgres(async ({ pool, start }) => {
       const load = await seed(pool, Array.from({ length: 40 }, (_, i) => `load${i}`), 10);
       const [reader, victim, frozen, hung] = await seed(pool, ['reader', 'victim', 'frozen', 'hung'], 60);
-      const cloud = await start('load', { worker: 'corte-load.worker.cjs', poolMax: POOL_MAX,
+      const cloud = await start('load', { worker: 'accounts-load.worker.cjs', poolMax: POOL_MAX,
         env: { ...CLOUD_ENV, ...UNLIMITED, DATABASE_URL: proxy.url } });
       const { port } = cloud;
       const readerSession = await signIn(port, reader, '10.9.9.9');
@@ -334,7 +334,7 @@ test('R1 · carga de cuentas con el pool de producción: lo público y otras cue
     // 3) uso normal de la Web con los límites por defecto, a velocidad ×10 (ventanas de 6 s y 60 s)
     await withAccountsPostgres(async ({ pool, start }) => {
       const [user] = await seed(pool, ['normal'], 70);
-      const cloud = await start('normal', { worker: 'corte-load.worker.cjs', poolMax: POOL_MAX, env: { ...CLOUD_ENV,
+      const cloud = await start('normal', { worker: 'accounts-load.worker.cjs', poolMax: POOL_MAX, env: { ...CLOUD_ENV,
         BEATGALER_AUTH_DURABLE_WINDOW_MS: '6000', BEATGALER_AUTH_SEND_WINDOW_MS: '60000', BEATGALER_AUTH_RATE_WINDOW_MS: '6000' } });
       const { port } = cloud;
       const rec = recorder();
@@ -387,7 +387,7 @@ test('R1 · carga de cuentas con el pool de producción: lo público y otras cue
     agent.destroy();
     const text = table();
     console.log(text);
-    try { fs.writeFileSync(path.join(os.tmpdir(), 'corte-accounts-load.txt'), `${text}\n`); } catch {}
+    try { fs.writeFileSync(path.join(os.tmpdir(), 'accounts-load.txt'), `${text}\n`); } catch {}
   }
   assert.deepEqual(failures, [], table());
 });

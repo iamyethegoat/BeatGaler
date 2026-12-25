@@ -68,11 +68,11 @@ Decisión técnica en [ADR-0008](adr/0008-amigos-inbox-copias-guardadas.md). Tod
 
 ## Plano de control y arranque del Cloud
 
-- **Plano de control** — Identidad, sesiones, cuentas, derechos y facturación del Cloud, distinto del catálogo. Desde E6 lo sirve el puerto de cuentas P9-B (`cloud-server/identity-authority.js`, `identity-accounts.js`) con un comando SQL por mutación; `postgres-control-plane-runtime.js` solo conserva utilidades históricas de staging/restauración.
+- **Plano de control** — Identidad, sesiones, cuentas, derechos y facturación del Cloud, distinto del catálogo. Lo sirve el puerto de cuentas (`cloud-server/identity-authority.js`, `identity-accounts.js`) con un comando SQL por mutación; `postgres-control-plane-runtime.js` solo conserva utilidades históricas de staging/restauración.
 - **Autoridad del plano de control** — PostgreSQL, única: `BEATGALER_CONTROL_PLANE_AUTHORITY=postgres` obligatorio; `json` se rechaza antes de escuchar (`ACCOUNT_AUTHORITY_JSON_RETIRED`, `cloud-server/cloud-authority-boot.js`; ADR-0002). El puerto de memoria P8-A solo se inyecta en pruebas.
 - **Cutover** — (Histórico, retirado del arranque en E6.) Preparación JSON→PostgreSQL con marcador `control_plane_cutovers` y `BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256`; el Cloud ya no lo exige. Quedan las utilidades de staging/restauración en `postgres-control-plane-runtime.js` y `cutover-snapshot-bundle.js`.
 - **Almacén de identidad (identity-store)** — (Retirado en E6.) Índice en memoria de usuarios y sesiones por proceso. Hoy cada petición lee su fila en PostgreSQL por el puerto P9-B; no hay copia en memoria ni archivo de cuentas en `STATE_DIR`.
-- **Alta pendiente** — Registro de cuentas que se completa tras verificación y se monta siempre desde `server.js`; sustituye al alta clásica de `server-core.js`, que ya no se alcanza en producción (`cloud-server/pending-signup-boundary.js`, `cloud-server/pending-signup-service.js`).
+- **Alta pendiente** — Registro de cuentas que se completa tras verificación y se monta siempre desde `server.js`; sustituye al alta clásica de `server-core.js`, que ya no se alcanza en producción (`cloud-server/account-entry-routes.js`, `cloud-server/identity-signups.js`, `cloud-server/identity-signup-activation.js`).
 - **Contexto de arranque (cloud-boot)** — Traspaso explícito por instancia de `server.js` a `server-core.js`: guardas de rutas y servicios del catálogo, consumido una sola vez; en producción su ausencia o la de una de las 11 entradas exigidas detiene el arranque (`cloud-server/cloud-boot.js`; ADR-0003).
 - **Guarda de proceso único** — Advisory lock de PostgreSQL (clave `0x424753434c4f5544`) que impide dos procesos Cloud sobre la misma autoridad (`cloud-server/single-cloud-guard.js`; ADR-0004).
 

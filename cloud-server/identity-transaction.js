@@ -88,7 +88,7 @@ async function acquire(pool, budget) {
 
 // A statement outside any transaction under the executor's rule. One deadline includes acquiring the
 // client; past it the client is destroyed, never returned with its statement pending. Without it a hung connection keeps
-// the request and its pool client forever (measured by corte-accounts-load.integration.cjs).
+// the request and its pool client forever (measured by accounts-load.integration.cjs).
 function deadlineQuery(pool, timeoutMs = 5000) {
   return (...args) => withDeadline(timeoutMs, async budget => {
     // As pool.query, a failure to connect reaches the caller as it is (its sqlState decides the answer and the alert);

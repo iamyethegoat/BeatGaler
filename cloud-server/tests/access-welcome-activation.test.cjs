@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createAccountEmailRoutes } = require('../account-email-routes');
 const { failure } = require('../identity-command');
-const { listen, testGuards } = require('./helpers/account-b-http.cjs');
+const { listen, testGuards } = require('./helpers/account-http.cjs');
 
 test('verification retries a failed authority command and rejects replay', async t => {
   const pending = new Set(['verification-fixture']);

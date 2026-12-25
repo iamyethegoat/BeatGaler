@@ -85,7 +85,7 @@ function targetIdentity(req, runtime) {
   } catch {}
   const body = req.accountInput ?? req.body ?? {};
   // The routers publish the installation as `installationId`. `provider` is never a target: every anonymous OAuth start
-  // shares it, so 20 starts in ten minutes would close Google or X sign-in to everyone (see corte-accounts-load.integration.cjs).
+  // shares it, so 20 starts in ten minutes would close Google or X sign-in to everyone (see accounts-load.integration.cjs).
   const values = [body.email, body.identifier, body.username, body.beatgalerUserId, body.installationId, body.flowId];
   const value = values.map(normalized).find(Boolean);
   // A field that is not text, when none is, shares one key: its attempts count there and by IP.
@@ -222,7 +222,7 @@ function createDurableAuthAbuseControls({ pool, runtime = null, env = requiredEn
 // At most `max` requests of one target (the key of its quota: account, email or signup) go past this
 // stage at once; the others wait here, in memory and without a PostgreSQL client, up to `queueMs` and then get 503.
 // One account whose rows are locked or whose connections hang then holds at most `max` clients of the pool, and the
-// rest of the accounts keep theirs (corte-accounts-load.integration.cjs).
+// rest of the accounts keep theirs (accounts-load.integration.cjs).
 function withTargetConcurrency(controls, { runtime = null, max = 3, queueMs = 2000, queueMax = 64 } = {}) {
   const lanes = new Map();
   function busy(res) {

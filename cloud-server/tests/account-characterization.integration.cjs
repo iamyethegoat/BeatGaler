@@ -3,7 +3,7 @@
 // E5 · P1 con PostgreSQL efímero: H1, H2, H4, H6 y H7 y los cerrojos asesores de §3.2 tal como ocurren HOY, con server.js real
 // y barreras (sin esperas fijas). Los cerrojos se observan en pg_locks y pg_stat_activity (solo lectura).
 // Cada aserción que P10 debe invertir lleva «P10 INVIERTE (§…)». H8, H9, H10 y H11 quedan declarados en
-// account-e5-characterization.test.cjs. Solo con scripts/run-cloud-tests.mjs --integration y su centinela.
+// account-characterization.test.cjs. Solo con scripts/run-cloud-tests.mjs --integration y su centinela.
 //
 // El mismo archivo es el proceso del Cloud cuando recibe --e5-worker: añade una barrera a las del arnés
 // (helpers/identity-installations.worker.cjs) y después carga ese worker, que arranca server.js.
@@ -82,7 +82,7 @@ function withCloud(exercise, { seed = async () => null } = {}) {
     const seeded = await seed(pool);
     const barriers = await startBarriers();
     try {
-      const cloud = await start('e5', { worker: '../account-e5-characterization.integration.cjs',
+      const cloud = await start('e5', { worker: '../account-characterization.integration.cjs',
         args: [`--barrier=${barriers.port}`, '--e5-worker'] });
       cloud.call = (method, path, { token, body, headers, signal } = {}) => cloud.request(path.slice('/auth/'.length), {
         method, body, signal, headers: { ...headers, ...(token && { authorization: 'Bearer ' + token }) },

@@ -1,6 +1,6 @@
 'use strict';
 
-// X80-C corte · R1 «agotamiento del pool» (defectos hallados por corte-accounts-load.integration.cjs, escenarios 2a-2c):
+// X80-C corte · R1 «agotamiento del pool» (defectos hallados por accounts-load.integration.cjs, escenarios 2a-2c):
 // - deadlineQuery: una lectura fuera de transacción tiene el plazo del ejecutor, incluida la adquisición; al vencer, el
 //   cliente se destruye (release con error) y nunca vuelve al pool con la consulta pendiente.
 // - withTargetConcurrency: como mucho `max` peticiones del mismo objetivo de cuota pasan a la vez; las demás esperan sin

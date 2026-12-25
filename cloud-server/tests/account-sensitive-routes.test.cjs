@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createMemoryFixture } = require('./helpers/identity-memory.cjs');
-const { listen, testGuards } = require('./helpers/account-b-http.cjs');
+const { listen, testGuards } = require('./helpers/account-http.cjs');
 const { createAccountMfaRoutes } = require('../account-mfa-routes');
 const { createAccountEmailRoutes } = require('../account-email-routes');
 const { createPublicDeliveryWindow } = require('../identity-account-delivery');

@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { login, password, sessionHashes, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
-const { seedAccount } = require('./helpers/u4b-postgres.cjs');
+const { seedAccount } = require('./helpers/identity-postgres.cjs');
 
 test('M7.4-char: sesión vencida en PostgreSQL: PostgreSQL decide antes y después de reiniciar', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {

@@ -1,7 +1,7 @@
 'use strict';
 
 // server.js real (accounts-postgres.worker.cjs) que además responde por IPC `{ stats: true }` con el estado de sus pools
-// de pg: total, inactivos, en espera y máximo de cada `application_name`. Solo lo usa corte-accounts-load.integration.cjs.
+// de pg: total, inactivos, en espera y máximo de cada `application_name`. Solo lo usa accounts-load.integration.cjs.
 const { Pool } = require('pg');
 
 const pools = new Set();

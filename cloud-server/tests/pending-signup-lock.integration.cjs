@@ -5,7 +5,7 @@ const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Client, Pool } = require('pg');
 const { runnerDatabase, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
-const { openAccounts } = require('./helpers/u4b-postgres.cjs');
+const { openAccounts } = require('./helpers/identity-postgres.cjs');
 
 // Todos los casos del archivo comparten la base: cada uno usa su propio correo.
 const signupInput = email => ({ email, usernameBase: 'lockfixture', password: 'lock-fixture-password', mailAllowed: true });
