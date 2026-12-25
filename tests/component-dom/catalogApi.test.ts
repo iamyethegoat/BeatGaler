@@ -57,7 +57,7 @@ describe("catalogApi", () => {
     }
   });
 
-  it("listBeats construye la query C5 (tags repetibles, cursor, edge, includeTotal) y mapea errores JSON a CatalogApiError; legacy valida el offset antes de la red", async () => {
+  it("listBeats construye la query (tags repetibles, cursor, edge, includeTotal) y mapea errores JSON a CatalogApiError; legacy valida el offset antes de la red", async () => {
     const f = fakeFetch({
       "/catalog/v1/beats?": (c) => (c.url.includes("cursor=stale") ? { status: 409, body: { error: "s", code: "CURSOR_STALE", detail: { current_revision: "9" } } } : { status: 200, body: { items: [], startOrdinal: 0 } }),
       "/catalog/v1/navigation/legacy": () => ({ status: 200, body: { items: [], resolution: "empty" } }),

@@ -206,7 +206,7 @@ describe("catalogQueryStore", () => {
     expect(residentIds(store)).toEqual(api.fake.sorted("rating").slice(240, 720));
   });
 
-  it("B01 en cliente: bgPage → resolver legacy → bloque + ancla; offsets 0/239/240/241/fuera de rango/>10.000", async () => {
+  it("en cliente: bgPage → resolver legacy → bloque + ancla; offsets 0/239/240/241/fuera de rango/>10.000", async () => {
     const api = createCatalogFakeApi({ n: 20_500 });
     const store = createCatalogQueryStore({ api, accountId: "A" });
     await store.resolve();
@@ -257,7 +257,7 @@ describe("catalogQueryStore", () => {
 });
 
 // Estado único de la Gallery: un cambio confirmado (beat nuevo, reemplazo, papelera…) actualiza los bloques residentes EN EL SITIO.
-describe("catalogQueryStore: actualización en el sitio (E79)", () => {
+describe("catalogQueryStore: actualización en el sitio", () => {
   const newBeat = (id: string, rating: number) => ({ id, name: `Nuevo ${id}`, bpm: "120", key: "Cm", tags: ["even"], rating, manualRank: -1, state: "ACTIVE" as const });
   const watch = (store: ReturnType<typeof createCatalogQueryStore>) => { const seen: Array<{ status: string; items: number; gen: number }> = []; store.subscribe(() => { const s = store.getSnapshot(); seen.push({ status: s.status, items: s.endOrdinal - s.firstOrdinal, gen: s.queryGeneration }); }); return seen; };
 

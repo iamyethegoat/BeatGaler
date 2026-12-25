@@ -71,7 +71,7 @@ let orderSeq = 0; // una clave de orden nunca se repite entre las nubes de una m
 const verify = (pool, userId) => pool.query('INSERT INTO user_email_verifications(user_id, email_hash, verified_at) VALUES ($1, $2, now())', [userId, emailHash(`${userId}@fake.invalid`)]);
 const ok = (r, status = 200) => { assert.equal(r.status, status, r.text); return r; };
 
-test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; lo privado y lo retirado dan el mismo 404; denuncia y apelación', () => withDb(async (pool) => {
+test('por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; lo privado y lo retirado dan el mismo 404; denuncia y apelación', () => withDb(async (pool) => {
   const O = await nativeLibrary(pool);
   const V = await nativeLibrary(pool);
   // Las 4 cifras del @ son las de la cuenta (las de su nombre de usuario): «purp4821».
@@ -207,7 +207,7 @@ test('S8 por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; 
   } finally { await c.close(); }
 }));
 
-test('S8 por HTTP: con las puertas apagadas el lado público no existe, aunque haya perfil y beats públicos en la base', () => withDb(async (pool) => {
+test('por HTTP: con las puertas apagadas el lado público no existe, aunque haya perfil y beats públicos en la base', () => withDb(async (pool) => {
   const O = await nativeLibrary(pool);
   await pool.query("UPDATE users SET username = 'purp#4821', username_source = 'beatgaler' WHERE id = $1", [O.userId]);
   const [b0] = await seedBeats(pool, O, 1);

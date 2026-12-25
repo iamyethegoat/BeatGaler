@@ -107,7 +107,7 @@ describe("an open link (connectShare)", () => {
   });
 });
 
-describe("share API client (§3.3)", () => {
+describe("share API client", () => {
   it("reads only /p/<token> and /l/<token>", () => {
     expect(parseSharePath(`/p/${TOKEN}`)).toEqual({ kind: "PACK", token: TOKEN });
     expect(parseSharePath(`/l/${TOKEN}/`)).toEqual({ kind: "LINK", token: TOKEN });

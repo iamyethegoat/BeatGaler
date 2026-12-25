@@ -5,7 +5,7 @@ const { account, withCloud } = require('./helpers/composition-cloud.cjs');
 
 const reset = '/auth/password/reset/request';
 
-test('N4 and X139: IP limits precede parsing, and malformed input spends no target or shared quota', async () => {
+test('IP limits precede parsing, and malformed input spends no target or shared quota', async () => {
   const events = [];
   const buckets = new Map();
   const quotaStore = {

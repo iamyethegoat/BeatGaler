@@ -20,7 +20,7 @@ const { createCatalogRouter } = require('../../catalog/routes.js');
 const { CatalogQueryError } = require('../../catalog/cursor.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 
-test('E81 reglas puras: beat (OPAQUE > operación en vuelo → sigue en la papelera) y objeto de limpieza (SHARED > RETENTION = conservado; RESTORE_HOLD > CLEANUP_DISABLED = diferido); sin motivos → null', () => {
+test('reglas puras: beat (OPAQUE > operación en vuelo → sigue en la papelera) y objeto de limpieza (SHARED > RETENTION = conservado; RESTORE_HOLD > CLEANUP_DISABLED = diferido); sin motivos → null', () => {
   assert.equal(purgeRules.evaluateBeatBlock({ opaque: true, pendingOperations: 1 }), 'OPAQUE_REFERENCE');
   assert.equal(purgeRules.evaluateBeatBlock({ pendingOperations: 1 }), 'PENDING_OPERATION');
   assert.equal(purgeRules.evaluateBeatBlock({}), null);
@@ -34,7 +34,7 @@ test('E81 reglas puras: beat (OPAQUE > operación en vuelo → sigue en la papel
   for (const r of ['OPAQUE_REFERENCE', 'PENDING_OPERATION', 'BEAT_STATE']) assert.ok(purgeRules.BLOCK_REASONS.includes(r));
 });
 
-test('E81 classifyProviderError: rechazo permanente/credencial → REJECTED; flood (sin efecto posible) → NOT_APPLIED; timeout/genérico/sin prueba → UNCERTAIN (nunca "ausente")', () => {
+test('classifyProviderError: rechazo permanente/credencial → REJECTED; flood (sin efecto posible) → NOT_APPLIED; timeout/genérico/sin prueba → UNCERTAIN (nunca "ausente")', () => {
   const ge = (code, kind, rpc, extra = {}) => new g.GatewayError(code, code, { classification: { kind, code: rpc, ...extra }, transient: kind !== 'PERMANENT' });
   assert.deepEqual(purgeRules.classifyProviderError(ge('DELETE_REJECTED_PERMANENT', 'PERMANENT', 'MESSAGE_DELETE_FORBIDDEN')), { outcome: 'REJECTED', transient: false, reason: 'MESSAGE_DELETE_FORBIDDEN' });
   assert.deepEqual(purgeRules.classifyProviderError(ge('CREDENTIAL_REVOKED', 'REVOKED', 'AUTH_KEY_UNREGISTERED')), { outcome: 'REJECTED', transient: false, reason: 'REVOKED' });

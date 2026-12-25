@@ -113,7 +113,7 @@ async function healthUrl(t) {
   return `http://${HOST}:${server.address().port}/healthz`;
 }
 
-test('X80 retirado: el COMMIT de A no retiene /healthz ni a otra cuenta; aplicado/no aplicado/huérfano por comando', { timeout: 90_000 }, async t => {
+test('retirado: el COMMIT de A no retiene /healthz ni a otra cuenta; aplicado/no aplicado/huérfano por comando', { timeout: 90_000 }, async t => {
   const { url } = runnerDatabase();
   const admin = poolOf(url, 4);
   t.after(() => admin.end());

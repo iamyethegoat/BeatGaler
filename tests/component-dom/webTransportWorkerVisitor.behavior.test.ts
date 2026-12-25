@@ -67,7 +67,7 @@ afterAll(unloadWorker);
 
 beforeEach(() => { setItem.mockClear(); });
 
-describe("visitor read-only session in the data Worker (Ola 3 W2)", () => {
+describe("visitor read-only session in the data Worker", () => {
   it("opens read-only: no peer hints from the browser, no drawer marked writable", () => {
     const init = bridge!.postMessage.mock.calls.map(([command]) => command).find(command => command.op === "initialize");
     expect(init).toMatchObject({ op: "initialize", readOnly: true });

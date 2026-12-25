@@ -32,7 +32,7 @@ const eligibleVault = () => ({ id: 'v1', user_id: 'u1', catalog_native_eligible:
   t_library_project_uploads: false, t_library_legacy_project_copies: false, t_pin_authority: false, t_garbage_journal: false, t_index_observations: false,
   t_direct_operations_live: false, t_direct_capabilities_index: false });
 
-test('disponibilidad: pool y activación → 503 CATALOG_UNAVAILABLE sin efectos (§3.4.1, PASS 5)', async () => {
+test('disponibilidad: pool y activación → 503 CATALOG_UNAVAILABLE sin efectos', async () => {
   const cases = [
     [{ pool: null }, 'POSTGRES_UNAVAILABLE'],
     [{ pool: fakePool({ activation: null }) }, 'NOT_ACTIVATED'],
@@ -47,7 +47,7 @@ test('disponibilidad: pool y activación → 503 CATALOG_UNAVAILABLE sin efectos
   }
 });
 
-test('resolveContext es de solo lectura y un error SQL nunca equivale a biblioteca vacía (§3.3, PASS 2)', async () => {
+test('resolveContext es de solo lectura y un error SQL nunca equivale a biblioteca vacía', async () => {
   const pool = fakePool({ vault: eligibleVault() });
   const a = authority.createCatalogAuthority({ pool });
   await assert.rejects(a.resolveContext({ userId: 'u1' }), (e) => e.code === 'LIBRARY_NOT_PROVISIONED' && e.status === 404);
@@ -65,7 +65,7 @@ test('resolveContext es de solo lectura y un error SQL nunca equivale a bibliote
   await assert.rejects(a.resolveContext({ userId: '' }), /CATALOG_TENANT_REQUIRED/);
 });
 
-test('predicado nativo: cada rastro legacy, marca ausente o bot fuera de lista → no elegible; un chat antiguo no cuenta (PASS 3)', () => {
+test('predicado nativo: cada rastro legacy, marca ausente o bot fuera de lista → no elegible; un chat antiguo no cuenta', () => {
   const activation = { transportBotIds: ['Bot20'] };
   assert.deepEqual(authority.evaluateNativePredicate(eligibleVault(), activation), { eligible: true, reasons: [] });
   assert.deepEqual(authority.evaluateNativePredicate(null, activation).reasons, ['NO_VAULT']);
@@ -79,7 +79,7 @@ test('predicado nativo: cada rastro legacy, marca ausente o bot fuera de lista �
   for (const t of traces) assert.deepEqual(authority.evaluateNativePredicate({ ...eligibleVault(), [t]: true }, activation).reasons, [`LEGACY_TRACE:${t.slice(2)}`]);
 });
 
-test('provision con pool falso: orden de escrituras §3.4.5 e idempotencia por fila existente', async () => {
+test('provision con pool falso: orden de escrituras e idempotencia por fila existente', async () => {
   const libRow = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '1', revision: '1',
     active_generation_id: 'native-x', active_count: '0', trash_count: '0', purging_count: '0', pending_count: '0', cleanup_enabled: false, restore_hold: true,
     generation_origin: 'NATIVE', generation_status: 'ACTIVE' };
@@ -112,7 +112,7 @@ test('provision con pool falso: orden de escrituras §3.4.5 e idempotencia por f
   assert.equal(pool.writes().length, before, 'la segunda provisión no escribe');
 });
 
-test('stripDirectCredentials: la sesión serializada tras strip no contiene bot_token, api_id ni api_hash (§8.5, PASS 7b)', () => {
+test('stripDirectCredentials: la sesión serializada tras strip no contiene bot_token, api_id ni api_hash', () => {
   const session = { ok: true, mode: 'telegram-direct-botapi-local', bot_token: '123:abc', telegram_api_id: 1, telegram_api_hash: 'h', chat_id: '-1001', generation: 2 };
   const stripped = authority.stripDirectCredentials(session);
   assert.equal(authority.containsDirectCredentials(JSON.stringify(session)), true);
@@ -120,13 +120,13 @@ test('stripDirectCredentials: la sesión serializada tras strip no contiene bot_
   assert.deepEqual(Object.keys(stripped), ['ok', 'mode', 'chat_id', 'generation']);
 });
 
-test('Ola 2: la autoridad no tiene guarda de rebind; una biblioteca no cambia de chat porque no tiene ninguno', () => {
+test('la autoridad no tiene guarda de rebind; una biblioteca no cambia de chat porque no tiene ninguno', () => {
   const a = authority.createCatalogAuthority({ pool: fakePool() });
   assert.deepEqual(Object.keys(a).sort(), ['availability', 'evaluateNativePredicate', 'provisionLibrary',
     'requireLibraryForMutation', 'resolveContext']);
 });
 
-test('§6.1 deshabilitado: la autoridad no expone ninguna ruta de borrado de cuenta', async () => {
+test('la autoridad no expone ninguna ruta de borrado de cuenta', async () => {
   const a = authority.createCatalogAuthority({ pool: fakePool() });
   assert.deepEqual(Object.keys(a).filter((k) => /delet|purge|remove/i.test(k)), []);
   // Comportamiento: provisión completa y resolución no tocan jamás la tabla de borrados.

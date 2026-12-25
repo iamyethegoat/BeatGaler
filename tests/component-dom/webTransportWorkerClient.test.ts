@@ -101,7 +101,7 @@ describe("Galer Cloud Web transport bootstrap deadlines", () => {
   });
 });
 
-describe("Galer Cloud Web transport invalidation publication (M10: comportamiento)", () => {
+describe("Galer Cloud Web transport invalidation publication", () => {
   let invalidated = 0;
   const onInvalidated = () => { invalidated += 1; };
 

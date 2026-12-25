@@ -118,7 +118,7 @@ async function beatHistory(pool, lib, beatId) {
   return { ...state, events };
 }
 
-test('F3-EQ-01 · PATCH y REPLACE materializan la misma metadata para el mismo beat', () => withDb(async (pool) => {
+test('PATCH y REPLACE materializan la misma metadata para el mismo beat', () => withDb(async (pool) => {
   const patchLib = await nativeLibrary(pool);
   const replaceLib = await nativeLibrary(pool);
   const beat = { id: 'b0001', name: 'Árbol', bpm: '95', key: 'F', tags: ['trap'], rating: 1, extra_field: 'keep' };
@@ -149,7 +149,7 @@ test('F3-EQ-01 · PATCH y REPLACE materializan la misma metadata para el mismo b
   assert.deepEqual(await tagProjections(pool, replaceLib, beat.id), patchedTags);
 }));
 
-test('F3-EQ-02 · REPLACE de rating conserva tags, grupos y facetas', () => withDb(async (pool) => {
+test('REPLACE de rating conserva tags, grupos y facetas', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const ops = mkOperations(pool);
   const { beatId } = await commitTransfer(ops, lib,
@@ -165,7 +165,7 @@ test('F3-EQ-02 · REPLACE de rating conserva tags, grupos y facetas', () => with
   assert.deepEqual(await tagProjections(pool, lib, beatId), before);
 }));
 
-test('F3-EQ-03 · REPLACE conserva campos omitidos y aplica crop: null; IMPORT completa defaults', () => withDb(async (pool) => {
+test('REPLACE conserva campos omitidos y aplica crop: null; IMPORT completa defaults', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const ops = mkOperations(pool);
   const crop = { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' };
@@ -189,7 +189,7 @@ test('F3-EQ-03 · REPLACE conserva campos omitidos y aplica crop: null; IMPORT c
     { id: added.beatId, name: 'Nuevo', bpm: '', key: '', tags: [], rating: 0, color: '', color2: '' });
 }));
 
-test('F3-EQ-03b · PATCH y REPLACE con crop: null borran el recorte con el mismo resultado', () => withDb(async (pool) => {
+test('PATCH y REPLACE con crop: null borran el recorte con el mismo resultado', () => withDb(async (pool) => {
   const patchLib = await nativeLibrary(pool);
   const replaceLib = await nativeLibrary(pool);
   const beat = { id: 'b0003', name: 'Recorte', bpm: '90', key: 'A', tags: ['trap'], rating: 2, image_crop: { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' }, extra_field: 'keep' };
@@ -207,7 +207,7 @@ test('F3-EQ-03b · PATCH y REPLACE con crop: null borran el recorte con el mismo
   assert.deepEqual(await tagProjections(pool, replaceLib, beat.id), await tagProjections(pool, patchLib, beat.id));
 }));
 
-test('F3-EQ-06 · PATCH idéntico es no-op y REPLACE con MASTER nuevo suma versión, revisión y evento', () => withDb(async (pool) => {
+test('PATCH idéntico es no-op y REPLACE con MASTER nuevo suma versión, revisión y evento', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const ops = mkOperations(pool);
   const metadata = { name: 'Base', bpm: '120', key: 'c#m', tags: ['dark'], rating: 3 };
@@ -240,7 +240,7 @@ test('F3-EQ-06 · PATCH idéntico es no-op y REPLACE con MASTER nuevo suma versi
   assert.notEqual(currentMaster[0].file_id, imported.installed[0].fileId);
 }));
 
-test('F3-EQ-08 · REPLACE con metadata omitida o nula solo cambia medios e historial', () => withDb(async (pool) => {
+test('REPLACE con metadata omitida o nula solo cambia medios e historial', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const ops = mkOperations(pool);
   const metadata = { name: 'Árbol', bpm: '95', key: 'F', tags: ['trap', 'dark'], rating: 3 };
@@ -271,7 +271,7 @@ test('F3-EQ-08 · REPLACE con metadata omitida o nula solo cambia medios e histo
   }
 }));
 
-test('F3-EQ-09 · REPLACE rechaza metadata vacía con 400 y admite null y omisión', () => withDb(async (pool) => {
+test('REPLACE rechaza metadata vacía con 400 y admite null y omisión', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const ops = mkOperations(pool);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
@@ -289,7 +289,7 @@ test('F3-EQ-09 · REPLACE rechaza metadata vacía con 400 y admite null y omisi�
   }
 }));
 
-test('F3-EQ-12 · PATCH obsoleto se rechaza y REPLACE obsoleto persiste el conflicto', () => withDb(async (pool) => {
+test('PATCH obsoleto se rechaza y REPLACE obsoleto persiste el conflicto', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const ops = mkOperations(pool);
   const cmd = mkCommands(pool);

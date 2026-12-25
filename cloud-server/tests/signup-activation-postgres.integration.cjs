@@ -42,7 +42,7 @@ async function assertDurable(pool, input, installationId) {
 
 const vaultRows = async (pool, id) => (await pool.query('SELECT telegram_chat_id FROM vaults WHERE user_id=$1', [id])).rows;
 
-test('P4: si el proceso muere tras crear el vault, la concesión sigue y el siguiente adopta ese vault sin crear otro', async () => {
+test('si el proceso muere tras crear el vault, la concesión sigue y el siguiente adopta ese vault sin crear otro', async () => {
   await withAccountsPostgres(async ({ pool }) => {
     const { accounts } = openAccounts(pool);
     const installationId = 'install_activation_crash';
@@ -69,7 +69,7 @@ test('P4: si el proceso muere tras crear el vault, la concesión sigue y el sigu
   });
 });
 
-test('P4: otro dueño y una activación concurrente quedan cercados; una sola sesión después de un cierre confirmado', async () => {
+test('otro dueño y una activación concurrente quedan cercados; una sola sesión después de un cierre confirmado', async () => {
   await withAccountsPostgres(async ({ pool }) => {
     const { url } = runnerDatabase();
     const rivalPool = new Pool({ connectionString: url, ssl: false, max: 2 });
@@ -118,7 +118,7 @@ test('P4: otro dueño y una activación concurrente quedan cercados; una sola se
   });
 });
 
-test('P4: recupera después de crear el vault y después de confirmar ACTIVE sin crear otro vault ni otra sesión', async () => {
+test('recupera después de crear el vault y después de confirmar ACTIVE sin crear otro vault ni otra sesión', async () => {
   await withAccountsPostgres(async ({ pool }) => {
     const { accounts } = openAccounts(pool);
     for (const [index, step] of ['afterCreate', 'afterFinish'].entries()) {

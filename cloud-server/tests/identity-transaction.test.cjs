@@ -120,7 +120,7 @@ test('límite de reintentos y SQLSTATE final', async () => {
   assert.equal(db.count('COMMIT'), 0);
 });
 
-test('maxAttempts limita los intentos del ejecutor cuando el llamador reintenta (§3.2)', async () => {
+test('maxAttempts limita los intentos del ejecutor cuando el llamador reintenta', async () => {
   const cause = sqlError('40P01');
   const db = fixture();
   await assert.rejects(db.run(() => { throw cause; }, { maxAttempts: 1 }), { code: '40P01', cause });

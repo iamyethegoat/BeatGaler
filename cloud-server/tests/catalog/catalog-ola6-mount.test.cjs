@@ -136,7 +136,7 @@ function fakes(calls, fail = () => null) {
   };
 }
 
-test('the manifest lists exactly these Ola 6 routes', () => {
+test('the manifest lists exactly the history and Cowork routes', () => {
   const listed = catalogManifest.endpoints.filter((e) => e.task.startsWith('Ola 6')).map((e) => `${e.method} ${e.path}`).sort();
   const norm = (p) => p.split('?')[0].replace(G, ':grantId').replace(H, ':historyId').replace('/top-1', '/:id').replace('/parts/m0', '/parts/:partKey')
     .replace(":grantId/beats/b1", ":grantId/beats/:beatId").replace('/beats/b1/history', '/beats/:id/history').replace('/beats/b1', '/beats/:beatId').replace('/files/MASTER', '/files/:slotKey');
@@ -144,7 +144,7 @@ test('the manifest lists exactly these Ola 6 routes', () => {
   assert.equal(catalogManifest.version, 26);
 });
 
-test('the manifest documents the mixed gallery (Ola 6): shared=only, owner/grant, totalShared and the SHARED pseudo-facet', () => {
+test('the manifest documents the mixed gallery: shared=only, owner/grant, totalShared and the SHARED pseudo-facet', () => {
   const of = (method, path) => catalogManifest.endpoints.find((e) => e.method === method && e.path === path);
   const beats = of('GET', '/beats');
   assert.match(beats.query.shared, /^only/);
@@ -164,7 +164,7 @@ test('the manifest documents the mixed gallery (Ola 6): shared=only, owner/grant
   assert.match(of('GET', '/cowork/folders').response, /owner \{userId, handle, displayName\}/);
 });
 
-test('flags off: every Ola 6 route answers 404 NOT_FOUND before headers or body, and /context announces neither', async () => {
+test('flags off: every history and Cowork route answers 404 NOT_FOUND before headers or body, and /context announces neither', async () => {
   const calls = [];
   const f = fakes(calls);
   for (const services of [

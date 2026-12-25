@@ -30,7 +30,7 @@ function harness() {
 const file = (n: number, type = "audio/mpeg") => new File([new Uint8Array(n)], `f${n}.bin`, { type });
 const meta = { bpm: "", key: "", tags: [], rating: 0, color: "#111", color2: "#222", image_base64: null };
 
-describe("E80 progreso real de subida", () => {
+describe("progreso real de subida", () => {
   it("avanza DENTRO de cada archivo con los bytes que informa Direct B (MP3 + PROJECT), monótono, sin saltar de 0 a 100", async () => {
     const h = harness(); const seen: Array<[string, number, number]> = [];
     const r = await h.mutations.importBeat({ beat: { name: "Grande", ...meta }, files: { master: file(4000), project: file(1000, "application/zip") }, onProgress: (p) => seen.push([p.stage, p.uploadedBytes, p.totalBytes]) });
@@ -61,7 +61,7 @@ describe("E80 progreso real de subida", () => {
   });
 });
 
-describe("E80 almacenamiento local (Settings)", () => {
+describe("almacenamiento local (Settings)", () => {
   const page = (ids: string[]): CatalogPage => ({ items: ids.map((id) => ({ id, version: "1", name: id, tags: [], rating: 0 })), startOrdinal: 0, nextCursor: null, previousCursor: null, resumeCursor: "r", revision: "1", totalMatched: ids.length, totalLibrary: ids.length } as unknown as CatalogPage);
   const sha = (c: string) => c.repeat(64);
   it("uso por cuenta y limpieza solo de la cuenta activa; nada de red; las otras cuentas quedan intactas", async () => {
@@ -87,7 +87,7 @@ describe("E80 almacenamiento local (Settings)", () => {
   });
 });
 
-describe("E80 carátula", () => {
+describe("carátula", () => {
   it("portada pendiente: fondo de portada (sin fondo procedural ni iniciales); sin portada: fondo procedural; fallo de portada → «sin portada»", () => {
     const dto = { id: "b1", version: "1", name: "Dark Trap", tags: [], rating: 0, artwork: { fileId: "f1", revision: "r1" } } as never;
     const pending = beatFromCatalogDetail(dto, null);

@@ -174,7 +174,7 @@ test('the SES sender mails the signup code as main did (NNN-NNN) and never sends
   assert.equal(sent.length, 2);
 });
 
-test('H5 (corte R1): a refused SES send reaches the composed alert limiter with its own code', async t => {
+test('a refused SES send reaches the composed alert limiter with its own code', async t => {
   const { createPortAlerts } = require('../identity-port-alerts');
   const f = fixture();
   const logged = [];

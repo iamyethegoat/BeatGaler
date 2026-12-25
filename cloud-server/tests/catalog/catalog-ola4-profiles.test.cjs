@@ -16,7 +16,7 @@ const closedTx = { read: () => assert.fail('no transaction expected'), mutate: (
 const closedPool = { connect: () => assert.fail('no connection expected') };
 const signer = createCursorSigner({ keys: [{ kid: 'k1', secret: crypto.randomBytes(32) }] });
 
-test('S2: forma del @, normalización, reservadas', () => {
+test('forma del @, normalización, reservadas', () => {
   for (const [raw, h] of [['purp4821', 'purp4821'], ['  @Purp_4821 ', 'purp_4821'], ['a.b_c', 'a.b_c'], ['_x_', '_x_'], ['x'.repeat(20), 'x'.repeat(20)]]) {
     assert.equal(rules.normalizeHandle(raw), h, raw);
   }
@@ -27,7 +27,7 @@ test('S2: forma del @, normalización, reservadas', () => {
   assert.equal(rules.isReserved('purp4821'), false);
 });
 
-test('S2: el @ real solo viene de X; el resto lleva nombre + 4 cifras', () => {
+test('el @ real solo viene de X; el resto lleva nombre + 4 cifras', () => {
   const x = { username: 'Purp', usernameSource: 'x' };
   const google = { username: 'purp#4821', usernameSource: 'beatgaler' };
   assert.equal(rules.xHandleOf(x), 'purp');
@@ -47,7 +47,7 @@ test('S2: el @ real solo viene de X; el resto lleva nombre + 4 cifras', () => {
   assert.equal(rules.withDigits('purp', 7), 'purp0007');
 });
 
-test('S2: putMine y checkHandle rechazan la entrada antes de abrir la transacción', async () => {
+test('putMine y checkHandle rechazan la entrada antes de abrir la transacción', async () => {
   const profiles = createProfiles({ libraryTx: closedTx, doorStore: { insertDoorInTx: async () => assert.fail('no door expected') } });
   const base = { userId: 'u1', era: '1', epoch: '1', idempotencyKey: 'k1' };
   await rejects(profiles.putMine({ ...base }), 'PRECONDITION_REQUIRED');
@@ -63,7 +63,7 @@ test('S2: putMine y checkHandle rechazan la entrada antes de abrir la transacci�
   assert.throws(() => createProfiles({ libraryTx: closedTx, doorStore: {} }), /insertDoorInTx/);
 });
 
-test('S2: las 4 cifras las asigna BeatGaler y son siempre las mismas; el @ solo cambia de nombre, y el de X no cambia', () => {
+test('las 4 cifras las asigna BeatGaler y son siempre las mismas; el @ solo cambia de nombre, y el de X no cambia', () => {
   const google = { username: 'purp#4821', usernameSource: 'beatgaler' };
   const x = { username: 'Purp', usernameSource: 'x' };
   assert.equal(rules.assignedDigits('u1', 'purp#4821'), 4821, 'las de su nombre de usuario');
@@ -111,7 +111,7 @@ function fakeAccount({ username, source = 'beatgaler', handle = null, taken = []
   return { state, profiles, put, check: (handle) => profiles.checkHandle({ userId: 'u1', handle }) };
 }
 
-test('S2 (servidor): un cambio de @ conserva las 4 cifras de la cuenta; otras cifras → 400 HANDLE_DIGITS y nada cambia', async () => {
+test('un cambio de @ conserva las 4 cifras de la cuenta; otras cifras → 400 HANDLE_DIGITS y nada cambia', async () => {
   const a = fakeAccount({ username: 'purp#4821', handle: 'purp4821' });
   await rejects(a.put({ handle: 'purp0001' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
   await rejects(a.put({ handle: 'mika9999' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
@@ -124,7 +124,7 @@ test('S2 (servidor): un cambio de @ conserva las 4 cifras de la cuenta; otras ci
   assert.equal((await a.put({ line: 'only the line' })).profile.handle, 'mika4821');
 });
 
-test('S2 (servidor): sin perfil todavía, las cifras son las asignadas a la cuenta (las de la sugerencia) y se respetan al crearlo', async () => {
+test('sin perfil todavía, las cifras son las asignadas a la cuenta (las de la sugerencia) y se respetan al crearlo', async () => {
   const a = fakeAccount({ username: 'purp#4821' });
   assert.equal((await a.profiles.getMine({ userId: 'u1' })).suggestion, 'purp4821');
   assert.equal((await a.profiles.getMine({ userId: 'u1' })).suggestion, 'purp4821', 'la misma cada vez: no es al azar');
@@ -141,7 +141,7 @@ test('S2 (servidor): sin perfil todavía, las cifras son las asignadas a la cuen
   assert.equal((await fakeAccount({ username: 'purp#4821' }).put({})).profile.handle, 'purp4821', 'sin pedir @: el asignado');
 });
 
-test('S2 (servidor): el @ que es el usuario de X no se cambia (400 HANDLE_LOCKED), con perfil o sin él', async () => {
+test('el @ que es el usuario de X no se cambia (400 HANDLE_LOCKED), con perfil o sin él', async () => {
   const x = fakeAccount({ username: 'Purp', source: 'x', handle: 'purp' });
   await rejects(x.put({ handle: 'other' }), 'INPUT_INVALID', 'HANDLE_LOCKED');
   await rejects(x.put({ handle: 'purp4821' }), 'INPUT_INVALID', 'HANDLE_LOCKED');
@@ -158,7 +158,7 @@ test('S2 (servidor): el @ que es el usuario de X no se cambia (400 HANDLE_LOCKED
   await rejects(later.put({ handle: 'old4821' }), 'INPUT_INVALID', 'HANDLE_LOCKED');
 });
 
-test('S5: límites, tag, ids y acceso en lote se validan antes de abrir nada', async () => {
+test('límites, tag, ids y acceso en lote se validan antes de abrir nada', async () => {
   const g = createPublicGallery({ pool: closedPool, libraryTx: closedTx, sharedMedia: { issueSharedAccessMany: () => assert.fail('no access expected') }, cursorSigner: signer });
   await rejects(g.beats({ handle: 'purp4821', limit: LIMITS.PAGE_MAX + 1 }), 'INPUT_INVALID', 'LIMIT');
   await rejects(g.beats({ handle: 'purp4821', limit: '0' }), 'INPUT_INVALID', 'LIMIT');
@@ -174,7 +174,7 @@ test('S5: límites, tag, ids y acceso en lote se validan antes de abrir nada', a
   for (const handle of ['a..b', 'gallery', '@login', null]) await rejects(g.profile({ handle }), 'NOT_FOUND');
 });
 
-test('S5: un cursor manipulado, de otra clave o de otro tipo → 400 antes de abrir nada', async () => {
+test('un cursor manipulado, de otra clave o de otro tipo → 400 antes de abrir nada', async () => {
   const g = createPublicGallery({ pool: closedPool, libraryTx: closedTx, sharedMedia: { issueSharedAccessMany: () => [] }, cursorSigner: signer });
   const good = signer.sign({ kind: 'pub-beats', p: `pf-${crypto.randomUUID()}`, limit: 60, b: ['2026-12-16T10:00:00.123456Z', 'b1'] });
   const [body, mac] = good.split('.');
@@ -187,12 +187,12 @@ test('S5: un cursor manipulado, de otra clave o de otro tipo → 400 antes de ab
   await rejects(g.beats({ handle: 'purp4821', cursor: signer.sign({ kind: 'beats', tenantId: 'u1' }) }), 'CURSOR_INVALID');
 });
 
-test('S5: el predicado solo admite alias simples (ningún llamador puede inyectar SQL por un alias)', () => {
+test('el predicado solo admite alias simples (ningún llamador puede inyectar SQL por un alias)', () => {
   assert.match(publicBeatSql('b', 's'), /s\.privacy = 'PUBLIC'/);
   for (const bad of ['b; DROP TABLE x', 'pv_b', 'B', '']) assert.throws(() => publicBeatSql(bad, 's'), /invalid SQL alias/);
 });
 
-test('S5: el DTO público nunca lleva estrellas (son personales), aunque el beat las tenga', async () => {
+test('el DTO público nunca lleva estrellas (son personales), aunque el beat las tenga', async () => {
   const profile = { user_id: 'owner', profile_id: 'profile', handle: 'purp4821' };
   const source = { name: 'Beat', published_key: '2026-12-16T10:00:00.123456Z' };
   const beats = [{ ...source, beat_id: 'b1', rating: 4 }, { ...source, beat_id: 'b2', rating: 0 }];
@@ -208,7 +208,7 @@ test('S5: el DTO público nunca lleva estrellas (son personales), aunque el beat
   assert.equal('rating' in (await gallery.beat({ handle: profile.handle, beatId: 'b1' })).beat, false);
 });
 
-test('S5: la página pública dice el plan del dueño (solo su nombre y si es beta tester), y nada de pagos', async () => {
+test('la página pública dice el plan del dueño (solo su nombre y si es beta tester), y nada de pagos', async () => {
   const { publicPlanTag } = require('../../access-runtime.js');
   const db = (subscription, grants) => ({ query: async (sql) => ({ rows: sql.includes('billing_subscription_state') ? (subscription ? [subscription] : []) : grants }) });
   assert.deepEqual(await publicPlanTag(db(null, []), 'u1'), { label: null, betaTester: false }, 'Free no se dice');

@@ -207,7 +207,7 @@ test('CLI: redacta tokens; la URL de PostgreSQL solo llega de forma explícita (
   }
 });
 
-test('CLI M2: sync-bots y retire-bot sin MASTER; add-bots --family; --confirm exacto aplica sin terminal y otro no', async () => {
+test('CLI: sync-bots y retire-bot sin MASTER; add-bots --family; --confirm exacto aplica sin terminal y otro no', async () => {
   const h = cliHarness();
   await h.cli.run(['sync-bots']);
   await h.cli.run(['retire-bot', '--bot', 'Bot21', '--reason', 'token expuesto']);

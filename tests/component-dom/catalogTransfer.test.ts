@@ -75,7 +75,7 @@ describe("catalogTransfer", () => {
     expect(Object.prototype.hasOwnProperty.call(crypto.subtle, "encrypt")).toBe(false);
   });
 
-  it("createOperation envía Idempotency-Key, era/época, CSRF y bearer; uploadPart sin puerto directo → DIRECT_UNAVAILABLE sin ninguna llamada (E77: el Cloud no recibe bytes)", async () => {
+  it("createOperation envía Idempotency-Key, era/época, CSRF y bearer; uploadPart sin puerto directo → DIRECT_UNAVAILABLE sin ninguna llamada (el Cloud no recibe bytes)", async () => {
     const blob = new Blob([new TextEncoder().encode("abc")], { type: "audio/mpeg" });
     const f = fakeFetch((c) => (c.url.endsWith("/catalog/v1/operations") ? { status: 201, body: op("PREPARED", { created: true }) } : { status: 404, body: { code: "NOT_FOUND" } }));
     const t = mk(f.fetchImpl);

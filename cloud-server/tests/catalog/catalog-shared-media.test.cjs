@@ -112,7 +112,7 @@ test('grant through a LINK token: one owner read, key unwrapped after COMMIT, th
   assert.equal(w.shared.metrics.accesses, 1);
 });
 
-test('every deny or absence is the same 404, never unwraps, and the owner never comes through here (D4)', async () => {
+test('every deny or absence is the same 404, never unwraps, and the owner never comes through here', async () => {
   const past = NOW - HOUR; const future = NOW + HOUR;
   const cases = [
     ['private beat without doors', {}, {}],
@@ -255,7 +255,7 @@ test('media.loadAccessRow: una parte cifrada sin el documento que fijó la verif
   assert.deepEqual(row.problem, { code: 'ACCESS_DENIED', reason: 'PART_DOCUMENT_UNKNOWN', detail: { part_index: 1 } });
 });
 
-test('issueSharedAccessMany (Ola 3): one owner read, the token door alive or a whole 404; per item a grant or null; public cacheKey without the owner', async () => {
+test('issueSharedAccessMany: one owner read, the token door alive or a whole 404; per item a grant or null; public cacheKey without the owner', async () => {
   const rows = { MASTER: accessRow(), ARTWORK: accessRow({ slotKey: 'ARTWORK' }), 'FILES:0': accessRow({ slotKey: 'FILES:0' }) };
   const pack = door({ kind: 'PACK' });
   const w = world({ facts: { beat: beat(), doors: [pack] }, rows });
@@ -290,7 +290,7 @@ test('issueSharedAccessMany (Ola 3): one owner read, the token door alive or a w
     (e) => e.code === 'NOT_FOUND' && e.status === 404);
 });
 
-test('issueSharedAccessMany without a token (Ola 4, public profile): no token door to check; each item through the PROFILE door', async () => {
+test('issueSharedAccessMany without a token (public profile): no token door to check; each item through the PROFILE door', async () => {
   const rows = { MASTER: accessRow(), ARTWORK: accessRow({ slotKey: 'ARTWORK' }) };
   const profile = door({ doorId: 'door-p', kind: 'PROFILE', coversBeat: undefined, tokenHash: null });
   const items = [{ beatId: BEAT, slotKey: 'MASTER' }, { beatId: BEAT, slotKey: 'ARTWORK' }];

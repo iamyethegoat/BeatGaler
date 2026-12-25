@@ -153,7 +153,7 @@ describe("I3 · resultado incierto / bloqueado / agotado: NUNCA se reenvía a ci
     expect(err?.message).toBe(DUP_PENDING); expect(opCreates(m)).toEqual([]); expect(h.server.directSent).toHaveLength(sent); expect(tickets(m)).toEqual([]);
     expect(h.writes(m)).toEqual([]); expect(sc().imports.review?.beat.id).toBe("local_file_otro"); expect(fakeImporter.released).toEqual([b.id]); // el segundo archivo sigue retenido
   });
-  it("C7.8: la identidad de la operación está persistida ANTES de entregar el primer byte al Puerto Direct", async () => {
+  it("la identidad de la operación está persistida ANTES de entregar el primer byte al Puerto Direct", async () => {
     h = await mountEditHarness(); const b = await addForReview("Orden"); const seen: Array<{ pendingAtSend: string[] }> = [];
     const port = h.server.directPort; const orig = port.send.bind(port);
     port.send = (async (...a: Parameters<typeof orig>) => { seen.push({ pendingAtSend: h.services.mutations.pendingOperations().map((r) => `${r.kind}:${r.nameKey}`) }); return orig(...a); }) as typeof port.send;
@@ -232,7 +232,7 @@ describe("I5 · cancelación por el usuario", () => {
   });
 });
 
-describe("X118 · acciones de revisión en la Gallery Web", () => {
+describe("acciones de revisión en la Gallery Web", () => {
   async function clickButton(label: string) {
     const button = Array.from(h.host.querySelectorAll("button")).find((item) => item.textContent?.trim().startsWith(label));
     expect(button, label).toBeDefined();

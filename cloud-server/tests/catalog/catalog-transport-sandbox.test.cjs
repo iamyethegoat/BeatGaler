@@ -129,7 +129,7 @@ test('CLI: argumentos', () => {
   assert.throws(() => runner.parseArgs(['--boom']), (e) => e.code === 'STOP-ENV');
 });
 
-test('E3 (solo): ráfaga acotada hasta FLOOD_WAIT → rechazo sin efecto, espera, reintento con la misma identidad = 1 copia; limpieza solo del ledger', async () => {
+test('(solo): ráfaga acotada hasta FLOOD_WAIT → rechazo sin efecto, espera, reintento con la misma identidad = 1 copia; limpieza solo del ledger', async () => {
   const { deps, server } = fakeDeps({});
   const open = deps.openBot;
   let sends = 0;

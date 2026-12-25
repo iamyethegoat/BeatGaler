@@ -127,7 +127,7 @@ test('IMPORT completo: PREPARED (reserva, pending+1, random_id persistido antes 
   assert.equal(await legacyDigest(pool), legacyBefore, '0 bootstrap INDEX / 0 escrituras en tablas legacy');
 }));
 
-test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable; KEY_ID_TAKEN; el bot se ata en el ticket y queda fijado tras el envío; el commit instala la clave', () => withDb(async (pool) => {
+test('la operación nace sin bot en el cajón; clave preparada inmutable; KEY_ID_TAKEN; el bot se ata en el ticket y queda fijado tras el envío; el commit instala la clave', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const keys = testFileKeys(); const { raw: ops } = mk(pool, 10, { fileKeys: keys });
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
   const K1 = '3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d'; const RAW = crypto.randomBytes(32).toString('base64url');
@@ -195,7 +195,7 @@ test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable;
   assert.throws(() => elsewhere.unwrapFileKey({ keyId: K1, ownerId: lib.userId, wrappedKey: fileKey.wrappedKey, kekVersion: fileKey.kekVersion }), (e) => e.code === 'FILE_KEY_UNAVAILABLE');
 }));
 
-test('C9: enqueue autónomo persiste el job y rechaza la clave duplicada con 23505', () => withDb(async (pool) => {
+test('enqueue autónomo persiste el job y rechaza la clave duplicada con 23505', () => withDb(async (pool) => {
   const { userId } = await nativeLibrary(pool);
   const { ops } = mk(pool);
   const job = { userId, kind: 'TRANSFER_COMMIT', operationId: 'top-c9', payload: { z: true, a: 42 } };
@@ -208,7 +208,7 @@ test('C9: enqueue autónomo persiste el job y rechaza la clave duplicada con 235
     [{ job_id: jobId, user_id: userId, kind: job.kind, operation_id: job.operationId, payload: job.payload }]);
 }));
 
-test('C9: cancelar un envío incierto encola una reconciliación por parte, aun con claves largas de prefijo común', () => withDb(async (pool) => {
+test('cancelar un envío incierto encola una reconciliación por parte, aun con claves largas de prefijo común', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const { ops } = mk(pool);
   const partKeys = ['MASTER:0', 'MASTER:' + 'segment.'.repeat(6) + '1', 'MASTER:' + 'segment.'.repeat(6) + '2'];
@@ -407,7 +407,7 @@ test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; c
   await assert.rejects(ops.commitOperation({ ...hdr, operationId: op2.operationId }), (e) => e.code === 'CATALOG_EPOCH_STALE');
 }));
 
-test('Ola 6: archive once per commit, protect references, restore all slots and facets atomically', () => withDb(async (pool) => {
+test('archive once per commit, protect references, restore all slots and facets atomically', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const { userId, generationId, era, epoch } = lib;
   const catalogConfig = { historyEnabled: true };

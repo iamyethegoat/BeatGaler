@@ -233,7 +233,7 @@ test('login and password change use real asynchronous scrypt and persist the new
   assert.equal(stored.hash, crypto.scryptSync('new password', Buffer.from(stored.salt, 'hex'), 64).toString('hex'));
 });
 
-test('R2: every login denial keeps the public contract of main, and a username never reaches the account', async t => {
+test('every login denial keeps the public contract of main, and a username never reaches the account', async t => {
   const mfa = createIdentityAccountMfa({ keyring: { key: Buffer.alloc(32, 9), keyVersion: 1 } });
   const looked = [];
   const f = await fixture(t, { seedDerive: hashPassword, dependencies: { provePassword: mfa.provePassword, derivePassword: hashPassword } });

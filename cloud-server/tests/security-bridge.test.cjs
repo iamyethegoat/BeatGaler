@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { pgText, pgJson } = require('../identity-input');
 const { isStorableText } = require('../postgres-storable');
 
-test('P2-A y las instalaciones admiten los mismos caracteres en texto, claves y perfiles', () => {
+test('las cuentas y las instalaciones admiten los mismos caracteres en texto, claves y perfiles', () => {
   const opts = { field: 'fixture', max: 32 };
   for (const value of ['valid 😀', 'ñ', 'x\0y', 'x\ud800', '\udc00y']) {
     const accepts = value === 'valid 😀' || value === 'ñ';

@@ -24,7 +24,7 @@ const beatVersion = async (pool, lib, beatId) => (await pool.query('SELECT versi
 const profileRow = async (pool, lib) => (await pool.query('SELECT profile_id, handle, profile_door_id FROM catalog_public_profiles WHERE user_id = $1', [lib.userId])).rows[0] || null;
 const hold = (pool, lib, kind, id) => pool.query('INSERT INTO moderation_holds(hold_id, target_owner_id, target_kind, target_id) VALUES ($1, $2, $3, $4)', [`mh-${uuid()}`, lib.userId, kind, id]);
 
-test('S3 PATCH sharing: PUBLIC fija published_at y sube versión y revisión, crea el perfil una vez; sin efecto no sube nada; PRIVATE lo borra', () => withDb(async (pool) => {
+test('PATCH sharing: PUBLIC fija published_at y sube versión y revisión, crea el perfil una vez; sin efecto no sube nada; PRIVATE lo borra', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const cmd = cmdOf(pool);
   const [b0, b1] = await seedBeats(pool, lib, 2);
   const patch = async (beatId, body) => cmd.patchBeat({ ...hdr(lib), beatId, expectedVersion: await beatVersion(pool, lib, beatId), ...body });
@@ -76,7 +76,7 @@ test('S3 PATCH sharing: PUBLIC fija published_at y sube versión y revisión, cr
   await rejects(cmd.patchBeat({ ...hdr(lib), beatId: b0, expectedVersion: '1' }), 'INPUT_INVALID', 400); // ni patch ni sharing
 }));
 
-test('S3 la carpeta manda: cambiar la privacidad de un beat en carpeta → 409 FOLDER_CONTROLS_VISIBILITY; la papelera lo saca y lo deja PRIVATE', () => withDb(async (pool) => {
+test('la carpeta manda: cambiar la privacidad de un beat en carpeta → 409 FOLDER_CONTROLS_VISIBILITY; la papelera lo saca y lo deja PRIVATE', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const cmd = cmdOf(pool); const folders = foldersOf(pool);
   const [b0, b1, b2] = await seedBeats(pool, lib, 3);
   const f = (await folders.create({ ...hdr(lib), name: 'Live', beatIds: [b0, b1] })).folder;
@@ -99,7 +99,7 @@ test('S3 la carpeta manda: cambiar la privacidad de un beat en carpeta → 409 F
   assert.equal((await folders.list({ userId: lib.userId })).items.find((x) => x.folderId === pub.folderId).beatCount, 1);
 }));
 
-test('S3 BULK_PATCH con sharing sobre 120 beats en lotes de 50; los de una carpeta con otra visibilidad quedan NOT_EXECUTED', () => withDb(async (pool) => {
+test('BULK_PATCH con sharing sobre 120 beats en lotes de 50; los de una carpeta con otra visibilidad quedan NOT_EXECUTED', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const cmd = cmdOf(pool); const folders = foldersOf(pool);
   const q = queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: KEYS });
   const beats = await seedBeats(pool, lib, 120);
@@ -125,7 +125,7 @@ test('S3 BULK_PATCH con sharing sobre 120 beats en lotes de 50; los de una carpe
   assert.deepEqual(JSON.parse(ev.payload_json), { sharing: true });
 }));
 
-test('S3 loadFactsMany ≡ N × loadFacts sobre estados al azar; retiradas de beat (toda puerta), carpeta y perfil (solo PROFILE)', () => withDb(async (pool) => {
+test('loadFactsMany ≡ N × loadFacts sobre estados al azar; retiradas de beat (toda puerta), carpeta y perfil (solo PROFILE)', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool);
   const cmd = cmdOf(pool); const folders = foldersOf(pool);
   const libraryTx = createLibraryTx({ pool, authority: auth(pool), variant: 'doors' });
@@ -196,7 +196,7 @@ test('S3 loadFactsMany ≡ N × loadFacts sobre estados al azar; retiradas de be
   await assert.rejects(store.loadFactsMany(pool, { ownerId: A.userId, beatIds: Array.from({ length: FACTS_MANY_MAX + 1 }, (_, i) => `b${i}`) }), TypeError);
 }));
 
-test('S3 las órdenes de puertas publican SHARING_CHANGED sin subir la revisión; una repetición o una orden sin cambio, no', () => withDb(async (pool) => {
+test('las órdenes de puertas publican SHARING_CHANGED sin subir la revisión; una repetición o una orden sin cambio, no', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool);
   const [b0] = await seedBeats(pool, A, 1);
   const store = createDoorStore({ libraryTx: createLibraryTx({ pool, authority: auth(pool), variant: 'doors' }) });

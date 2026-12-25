@@ -18,7 +18,7 @@ function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}) {
   return { server, store, query, setAccount: (a: string) => { account = a; } };
 }
 
-describe("catalogInteractionStore (V07-A)", () => {
+describe("catalogInteractionStore", () => {
   it("Select All = count exacto del servidor (no windowItems); un seleccionado evictado sigue seleccionado; deseleccionar todo → count 0 sin enumerar IDs", async () => {
     const h = harness({ beats: fakeBeats(600), setReadyAfterPolls: 2 });
     const p = h.store.selectAll(h.query({ includeTags: ["even"] }));

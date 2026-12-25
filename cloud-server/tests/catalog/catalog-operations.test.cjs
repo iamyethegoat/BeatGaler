@@ -76,7 +76,7 @@ const sha = (c) => c.repeat(64);
 const keyOf = (slotKey, n = 1) => ({ slotKey, keyId: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, key: Buffer.alloc(32, n).toString('base64url'), plainSha256: sha('b') });
 const partOf = (slotKey, role, plainSize, extra = {}) => ({ slotKey, role, plainSize, size: cipherSizeOf(plainSize), sha256: sha('a'), ...extra });
 
-test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expectedVersion, PURGE → 400 PURGE_ROUTE (lo atiende catalog/purge.js desde T15), partes acotadas y sin duplicados; tamaños/hashes/roles estrictos', () => {
+test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expectedVersion, PURGE → 400 PURGE_ROUTE (lo atiende catalog/purge.js), partes acotadas y sin duplicados; tamaños/hashes/roles estrictos', () => {
   const master = partOf('MASTER', 'MASTER', 984, { partKey: 'm0', partIndex: 0, filename: 'beat.mp3', mime: 'audio/mpeg' });
   const keys = [keyOf('MASTER', 1)];
   const ok = transferIntent.validateIntent({ kind: 'IMPORT', parts: [master, partOf('ARTWORK', 'ARTWORK', 10)], keys: [keyOf('MASTER', 1), keyOf('ARTWORK', 2)], metadata: { name: 'New beat', tags: ['trap'], bpm: '120' } });
@@ -138,7 +138,7 @@ test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expecte
   assert.deepEqual(doc, { id: 'b-1', name: 'N', bpm: '', key: '', tags: ['a'], rating: 0, color: '', color2: '', image_crop: null });
 });
 
-test('backoff C8: exponencial con jitter, tope 15 min, Retry-After mayor manda; createCatalogOperations exige autoridad y resolver Access', () => {
+test('espera entre reintentos: exponencial con jitter, tope 15 min, Retry-After mayor manda; createCatalogOperations exige autoridad y resolver Access', () => {
   const fake = { pool: { connect: async () => ({ query: async () => ({ rows: [] }), release() {} }) }, authority: { availability: async () => ({}), requireLibraryForMutation: async () => ({}) }, resolveAccess: async () => ({ maxBeats: null }) };
   const o = ops.createCatalogOperations(fake);
   assert.equal(o.backoffMs(0, 0, () => 1), 1000); assert.equal(o.backoffMs(0, 0, () => 0), 500);
@@ -313,7 +313,7 @@ function coworkLab({ open = true, operation = {}, parts = [{}], rows = [], confi
   return { service, trace, op, sql, at, h: { userId: 'guest', grantId: GRANT, era: 'era-1', epoch: '1', operationId: 'top-1' } };
 }
 
-test('S8 Cowork apagado: sin API de colaborador; metadata.artwork solo vale con historial y en REPLACE', () => {
+test('Cowork apagado: sin API de colaborador; metadata.artwork solo vale con historial y en REPLACE', () => {
   const base = { pool: { connect: async () => assert.fail('sin SQL') }, authority: { requireLibraryForMutation() {} }, resolveAccess: async () => ({}) };
   const deps = { doorStore: {}, lockUsers() {} };
   const on = { historyEnabled: true, coworkEnabled: true };
@@ -331,7 +331,7 @@ test('S8 Cowork apagado: sin API de colaborador; metadata.artwork solo vale con 
   invalid(() => transferIntent.validateIntent({ ...replace({ artwork: null, name: 'N' }), kind: 'IMPORT' }, { artworkRemoval: true }), 'METADATA');
 });
 
-test('S8 el colaborador instala en la biblioteca del dueño: permiso comprobado antes de tocar la operación, autor en el historial, portada retirada y reemplazo en la misma versión', async () => {
+test('el colaborador instala en la biblioteca del dueño: permiso comprobado antes de tocar la operación, autor en el historial, portada retirada y reemplazo en la misma versión', async () => {
   const lab = coworkLab({ operation: { intent_json: JSON.stringify({ metadata: { name: 'New', artwork: null } }) },
     rows: [[/slot_key = 'ARTWORK'/, [{ file_id: 'f-art' }]], [/slot_key = \$4/, [{ file_id: 'f-old' }]]] });
   const r = await lab.service.cowork.commitOperation(lab.h);
@@ -361,7 +361,7 @@ test('S8 el colaborador instala en la biblioteca del dueño: permiso comprobado 
   assert.deepEqual(JSON.parse(none.sql(/WITH snapshots AS/)[0][1][2])[0].changed, { fields: [], slots: ['MASTER'] });
 });
 
-test('S8 permiso retirado: la operación se cierra sin publicar, lo que pudo enviarse va a reconciliación (sin reenvío) y el dueño no puede avanzarla', async () => {
+test('permiso retirado: la operación se cierra sin publicar, lo que pudo enviarse va a reconciliación (sin reenvío) y el dueño no puede avanzarla', async () => {
   const sent = [/c\.status <> 'FAILED'/, [{ part_key: 'm', dispatch_state: 'DISPATCHED' }, { part_key: 'w', dispatch_state: 'RECEIPT' }]];
   for (const call of ['commitOperation', 'getOperation', 'cancelOperation']) {
     const lab = coworkLab({ open: false, operation: { status: 'TRANSFERRING' }, rows: [sent] });
@@ -386,7 +386,7 @@ test('S8 permiso retirado: la operación se cierra sin publicar, lo que pudo env
   }
 });
 
-test('S9 Cowork apagado con operaciones delegadas en vuelo: el dueño las cierra (FAILED, COWORK_CLOSED) en vez de chocar con el trigger, y el worker reconcilia', async () => {
+test('Cowork apagado con operaciones delegadas en vuelo: el dueño las cierra (FAILED, COWORK_CLOSED) en vez de chocar con el trigger, y el worker reconcilia', async () => {
   const off = { historyEnabled: true, coworkEnabled: false };
   const owner = { userId: 'owner', era: 'era-1', epoch: '1', operationId: 'top-1' };
   const sent = [/c\.status <> 'FAILED'/, [{ part_key: 'm', dispatch_state: 'DISPATCHED' }, { part_key: 'w', dispatch_state: 'RECEIPT' }]];
@@ -418,7 +418,7 @@ test('S9 Cowork apagado con operaciones delegadas en vuelo: el dueño las cierra
   assert.equal(late.sql(/^UPDATE catalog_transfer_operations/).length, 0);
 });
 
-test('S8 worker: verifica y reconcilia una operación delegada solo con lease; un recibo tardío de una operación cerrada se registra sin reabrirla ni programar su commit', async () => {
+test('worker: verifica y reconcilia una operación delegada solo con lease; un recibo tardío de una operación cerrada se registra sin reabrirla ni programar su commit', async () => {
   const lease = { jobId: 'j1', owner: 'w', generation: '1' };
   const receipt = { messageId: 5, documentId: '5', size: 26, chatId: '-1' };
   const late = coworkLab({ operation: { status: 'FAILED' }, parts: [{ dispatch_state: 'DISPATCHED' }] });

@@ -60,7 +60,7 @@ test('contexto nativo o RESET_REQUIRED sin crear biblioteca', () => withDb(async
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_libraries WHERE user_id = $1', [reset.userId])).rows[0].n, 0, '0 escrituras');
 }));
 
-test('Telegram caído (verificador nulo): el Cloud no mueve bytes (E77) y sin verificador los jobs de verificación en reintento visible, metadata y mutaciones siguen; cuarentena aislada: solo esa biblioteca queda cerrada; reinicio del worker: lease vencido → otro worker termina y el viejo queda fenced', () => withDb(async (pool) => {
+test('Telegram caído (verificador nulo): el Cloud no mueve bytes y sin verificador los jobs de verificación en reintento visible, metadata y mutaciones siguen; cuarentena aislada: solo esa biblioteca queda cerrada; reinicio del worker: lease vencido → otro worker termina y el viejo queda fenced', () => withDb(async (pool) => {
   const a = authOn(pool); const libA = await user(pool); const libB = await user(pool);
   const ops = keyedOperations(operations, { pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
   const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });

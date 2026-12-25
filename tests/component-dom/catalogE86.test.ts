@@ -17,7 +17,7 @@ const tag = (v: 2 | 3 | 4, frames: Uint8Array[], { pad = 0, ext = false }: { pad
   return cat(latin1("ID3"), Uint8Array.of(v, 0, ext ? 0x40 : 0), ss(body.length), body);
 };
 
-describe("E86 escala POPM → estrellas (la del escritorio)", () => {
+describe("escala POPM → estrellas (la del escritorio)", () => {
   it("tramos 0 | 1–51 | 52–114 | 115–167 | 168–204 | ≥205", () => {
     expect([0, 1, 51, 52, 64, 114, 115, 128, 167, 168, 192, 196, 204, 205, 223, 255].map(starsFromPopmByte)).toEqual([0, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5]);
   });
@@ -29,7 +29,7 @@ describe("E86 escala POPM → estrellas (la del escritorio)", () => {
   });
 });
 
-describe("E86 lectura del POPM", () => {
+describe("lectura del POPM", () => {
   it("ID3v2.3 con el POPM del archivo real (email «BeatVault», 192) entre otros frames → 4", () => {
     const t = tag(3, [frame(3, "TBPM", cat(Uint8Array.of(0), latin1("159"))), frame(3, "POPM", popmBody("BeatVault", 192)), frame(3, "TCON", cat(Uint8Array.of(0), latin1("trap")))], { pad: 64 });
     expect(readId3Rating(t)).toBe(4);

@@ -25,7 +25,7 @@ describe("CatalogBeatCard / ProvisionalBeatCard", () => {
     expect(CatalogBeatCard).toBe(BeatCard);
   });
 
-  it("provisional (E83): el mismo DOM que BeatCard con sus props inertes explícitas", async () => {
+  it("provisional: el mismo DOM que BeatCard con sus props inertes explícitas", async () => {
     const a = (await mount(<BeatCard beat={beat} interactive={false} playbackInteractive={false} playing={false} selected={false} selectedCount={0} selectMode={false}
       onBulkEdit={fn} onBulkDelete={fn} onPlay={fn} onEdit={fn} onDelete={fn} onAddToQueue={fn} onCloudFiles={fn} onToggleSelect={fn} />)).innerHTML;
     await act(async () => { root!.unmount(); }); host!.remove(); root = null;

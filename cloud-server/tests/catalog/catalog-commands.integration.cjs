@@ -45,7 +45,7 @@ async function nativeLibrary(pool) {
   return { userId: id, generationId: ctx.generation_id, era: ctx.authority_era, epoch: ctx.authority_epoch };
 }
 
-test('C9: perfiles de transacción, contexto del usuario, locks y cuarentena antes del lock', () => withDb(async (pool) => {
+test('perfiles de transacción, contexto del usuario, locks y cuarentena antes del lock', () => withDb(async (pool) => {
   const own = await nativeLibrary(pool);
   const other = await nativeLibrary(pool);
   const make = (variant, opts = {}) => createLibraryTx({ pool, authority: auth(pool), variant, ...opts });
@@ -108,7 +108,7 @@ test('C9: perfiles de transacción, contexto del usuario, locks y cuarentena ant
   }
 }));
 
-test('C9: una lectura conserva su revisión mientras otra sesión publica una revisión nueva', () => withDb(async (pool) => {
+test('una lectura conserva su revisión mientras otra sesión publica una revisión nueva', () => withDb(async (pool) => {
   const { userId } = await nativeLibrary(pool);
   const tx = createLibraryTx({ pool, authority: auth(pool), variant: 'queries' });
   await tx.read(userId, async ({ ctx, client }) => {
@@ -118,7 +118,7 @@ test('C9: una lectura conserva su revisión mientras otra sesión publica una re
   assert.equal(await tx.read(userId, ({ ctx }) => ctx.revision), '2');
 }));
 
-test('C9: una excepción revierte la escritura y commit=true conserva la escritura en una mutación', () => withDb(async (pool) => {
+test('una excepción revierte la escritura y commit=true conserva la escritura en una mutación', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const tx = createLibraryTx({ pool, authority: auth(pool), variant: 'commands' });
   for (const [jobId, commit, count] of [['job-c9-rollback', 'true', 0], ['job-c9-commit', true, 1]]) {
@@ -415,7 +415,7 @@ test('bulk: operación congelada sobre selección, lotes de 50 con journal/check
   await assertConsistent(pool, lib);
 }));
 
-test('rename global r4 §6: preview ACTIVE/TRASH, operación por lotes sobre ambos scopes, fusión con tag existente, dedupe exacto, status/fechas/refs intactos, bulk trash/restore con NOT_EXECUTED → PARTIAL, feed /changes', () => withDb(async (pool) => {
+test('rename global: preview ACTIVE/TRASH, operación por lotes sobre ambos scopes, fusión con tag existente, dedupe exacto, status/fechas/refs intactos, bulk trash/restore con NOT_EXECUTED → PARTIAL, feed /changes', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const { cmd, q } = mk(pool, { historyEnabled: true });
   await seedBeats(pool, lib, gen(120, (i) => ({ tags: i % 3 === 0 ? ['Dark', 'dark', 'moody'] : i % 3 === 1 ? ['moody'] : [' dark '], artwork: { telegram_message_id: 1000 + i } })));
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const test = require('node:test');
 const { login, password, seedAccount, sessionHashes, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 
-test('M7.1e: login, sesión y cuenta con revocación PostgreSQL desde otro proceso', async () => {
+test('login, sesión y cuenta con revocación PostgreSQL desde otro proceso', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'pg-sessions', 1);
     const a = await start('a');
@@ -45,7 +45,7 @@ test('M7.1e: login, sesión y cuenta con revocación PostgreSQL desde otro proce
   }, { characterizeMultipleClouds: true });
 });
 
-test('M7.1e: cambio escalonado de email con reenvío, rotación del código y revocación', async () => {
+test('cambio escalonado de email con reenvío, rotación del código y revocación', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'pg-email', 2);
     const cloud = await start('email');
@@ -97,7 +97,7 @@ test('M7.1e: cambio escalonado de email con reenvío, rotación del código y re
   });
 });
 
-test('E2b: dos Cloud ven al instante emisión, logout y revoke-all; reinicio y lápida dependen de PostgreSQL', async () => {
+test('dos Cloud ven al instante emisión, logout y revoke-all; reinicio y lápida dependen de PostgreSQL', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'pg-e2b', 3);
     const deleted = await seedAccount(pool, 'pg-e2b-deleted', 4);

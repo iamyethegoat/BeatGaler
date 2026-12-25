@@ -62,7 +62,7 @@ afterEach(async () => {
   root = null; host = null;
 });
 
-describe("WebGalleryWorkspace tras T25 (catálogo PostgreSQL como única autoridad)", () => {
+describe("WebGalleryWorkspace: el catálogo PostgreSQL es la única autoridad", () => {
   it("resuelve la composición para la cuenta activa y muestra un estado de verificación mientras tanto", async () => {
     await render();
     expect(mocks.useLibraryComposition).toHaveBeenCalledWith({ accountId: "acc-1" });

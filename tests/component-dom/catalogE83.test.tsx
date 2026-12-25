@@ -30,7 +30,7 @@ function Fixture({ store, lead }: { store: CatalogQueryStore; lead: Array<{ id: 
   );
 }
 
-describe("E83 rejilla con tarjeta provisional", () => {
+describe("rejilla con tarjeta provisional", () => {
   it("la provisional es el primer hueco de la fila 0; las reales se desplazan UN hueco; al retirarla (llega la real) el reparto de filas es el mismo", async () => {
     const api = createCatalogFakeApi({ n: 40 });
     const store = createCatalogQueryStore({ api, accountId: "A" });
@@ -68,7 +68,7 @@ describe("E83 rejilla con tarjeta provisional", () => {
   });
 });
 
-describe("E83 estrellas", () => {
+describe("estrellas", () => {
   // Las estrellas de la tarjeta son las del sistema de diseño: cinco siempre; las vacías se atenúan (`data-off`, system.css) en vez de desaparecer.
   it("las cinco siempre visibles: llenas = rating real, vacías atenuadas; sin rating, las cinco vacías", () => {
     const host = document.createElement("div"); document.body.appendChild(host); const root = createRoot(host); roots.push(root);

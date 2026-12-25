@@ -42,7 +42,7 @@ function transportFor(files: Array<ReturnType<typeof file>>, sha = (part: number
 
 const item = (f: ReturnType<typeof file>): ShareAccessItem => ({ beatId: f.access.beatId, slot: f.access.slotKey as ShareSlot, access: f.access });
 
-describe("share media (Ola 3 W2)", () => {
+describe("share media", () => {
   it("serves the grants that came with open, batches the rest in one request and says when the link does not give one", async () => {
     const master = file("b1", "MASTER", [3 * P]);
     const cover2 = file("b2", "ARTWORK", [P]);

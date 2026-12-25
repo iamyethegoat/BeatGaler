@@ -85,7 +85,7 @@ async function assertNoComeback({ pool, allMail }, account, label, cloud) {
   assert.deepEqual((await pool.query('SELECT id FROM users WHERE lower(email)=lower($1)', [account.email])).rows, [{ id: account.id }], label + ' sin cuenta nueva');
 }
 
-test('X111: tras reiniciar (mismo directorio o host nuevo) la cuenta borrada sigue borrada en todas las entradas', async () => {
+test('tras reiniciar (mismo directorio o host nuevo) la cuenta borrada sigue borrada en todas las entradas', async () => {
   await withAccountsPostgres(async context => {
     const { pool, start } = context;
     const account = await seedWithGoogle(pool, 'tomb-restart', 61);
@@ -109,7 +109,7 @@ test('X111: tras reiniciar (mismo directorio o host nuevo) la cuenta borrada sig
   });
 });
 
-test('X111: dos procesos: A borra y B (que ya conocía la cuenta) la rechaza; lectura de lápida fallida ⇒ denegado', async () => {
+test('dos procesos: A borra y B (que ya conocía la cuenta) la rechaza; lectura de lápida fallida ⇒ denegado', async () => {
   await withAccountsPostgres(async context => {
     const { pool, start } = context;
     // La base es compartida por las pruebas del archivo: la identidad Google ya es de la cuenta de la primera.
@@ -140,7 +140,7 @@ test('X111: dos procesos: A borra y B (que ya conocía la cuenta) la rechaza; le
   }, { characterizeMultipleClouds: true }); // dos Cloud vivos a la vez: solo lo permite este arnés
 });
 
-test('X111: si el COMMIT de la lápida falla, el borrado responde error y la cuenta sigue viva', async () => {
+test('si el COMMIT de la lápida falla, el borrado responde error y la cuenta sigue viva', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'tomb-commit', 64);
     const cloud = await start('commit', { worker });

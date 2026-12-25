@@ -82,7 +82,7 @@ const hdrOf = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch });
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `expected ${code}, got ${e.code}: ${e.message}`); return extra(e); });
 const doorRow = async (pool, doorId) => (await pool.query('SELECT kind, mode, state, token_hash, token_kek_version, expires_at FROM access_doors WHERE door_id = $1', [doorId])).rows[0];
 
-test('S2 límites del plan Free: 3 packs vivos (apagado cuenta; caducado y borrado no), 20 beats por pack, y dos creaciones a la vez con 2 vivos → gana una', () => withDb(async (pool) => {
+test('límites del plan Free: 3 packs vivos (apagado cuenta; caducado y borrado no), 20 beats por pack, y dos creaciones a la vez con 2 vivos → gana una', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 25);
   const s = sharesOf(pool);
@@ -128,7 +128,7 @@ test('S2 límites del plan Free: 3 packs vivos (apagado cuenta; caducado y borra
   assert.equal((await s.summary({ userId: A.userId })).packs.length, 4, 'what the higher plan made keeps working');
 }));
 
-test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de result_json; pack ajeno → 404; PACK_TOO_SMALL', () => withDb(async (pool) => {
+test('idempotencia, If-Match, rutas derivadas y estables, token fuera de result_json; pack ajeno → 404; PACK_TOO_SMALL', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 6);
   await seedBeats(pool, B, 1);
@@ -210,7 +210,7 @@ test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de resu
   assert.deepEqual((await s.summary({ userId: A.userId })).packs, []);
 }));
 
-test('S2 enlace de un beat: uno para siempre, la descarga depende del beat; pedirlo otra vez lo enciende; PATCH con If-Match', () => withDb(async (pool) => {
+test('enlace de un beat: uno para siempre, la descarga depende del beat; pedirlo otra vez lo enciende; PATCH con If-Match', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 2);
   const s = sharesOf(pool);
@@ -236,7 +236,7 @@ test('S2 enlace de un beat: uno para siempre, la descarga depende del beat; pedi
   assert.deepEqual([both[0].link.linkId === both[1].link.linkId, both.map((x) => x.created).sort()], [true, [false, true]]);
 }));
 
-test('S2 pack desde una selección: los seleccionados de ese momento, en el orden del conjunto; la selección no cambia ni se congela', () => withDb(async (pool) => {
+test('pack desde una selección: los seleccionados de ese momento, en el orden del conjunto; la selección no cambia ni se congela', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 8);
   const s = sharesOf(pool);
@@ -267,7 +267,7 @@ test('S2 pack desde una selección: los seleccionados de ese momento, en el orde
   assert.equal((await cmd.getSelection({ userId: A.userId, selectionId: all.selectionId })).status, 'ACTIVE', 'a stale selection is reported, not marked');
 }));
 
-test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encendidas y vigentes, sin beats en la papelera', () => withDb(async (pool) => {
+test('resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encendidas y vigentes, sin beats en la papelera', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 7);
   const s = sharesOf(pool);

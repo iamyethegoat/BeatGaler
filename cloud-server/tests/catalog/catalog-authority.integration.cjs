@@ -52,7 +52,7 @@ const snapshot = async (pool) => (await pool.query(`SELECT md5(coalesce(string_a
 const count = async (pool, table) => Number((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n);
 const auth = (pool, overrides = {}) => authority.createCatalogAuthority({ pool, ...overrides });
 
-test('PASS 1+2: vault elegible sin chat, GET /context nunca escribe y 20 provisiones concurrentes crean una sola biblioteca sin chat', () => withDb(async (pool, h) => {
+test('vault elegible sin chat, GET /context nunca escribe y 20 provisiones concurrentes crean una sola biblioteca sin chat', () => withDb(async (pool, h) => {
   await activate(pool);
   const uid = await user(pool, 'u1', null, 'transport_bot_id=\'Bot20\'');
   assert.deepEqual((await pool.query('SELECT catalog_native_eligible, index_bootstrap_pending FROM vaults WHERE id=$1', ['v-u1'])).rows[0], { catalog_native_eligible: true, index_bootstrap_pending: false });
@@ -79,7 +79,7 @@ test('PASS 1+2: vault elegible sin chat, GET /context nunca escribe y 20 provisi
   assert.deepEqual([JSON.parse(g[0].descriptor_json).vault_id, JSON.parse(g[0].descriptor_json).chat_id], ['v-u1', null]);
   const lib = (await pool.query('SELECT authority, migration_state, authority_epoch, cleanup_enabled, restore_hold, active_count FROM catalog_libraries')).rows[0];
   assert.deepEqual(lib, { authority: 'POSTGRES', migration_state: 'IDLE', authority_epoch: '1', cleanup_enabled: false, restore_hold: true, active_count: '0' });
-  assert.equal(await count(pool, 'catalog_library_chats'), 0, 'Ola 2: ninguna fila de chat');
+  assert.equal(await count(pool, 'catalog_library_chats'), 0, 'sin chat propio: ninguna fila de chat');
   assert.equal((await pool.query('SELECT telegram_chat_id FROM vaults WHERE id=$1', ['v-u1'])).rows[0].telegram_chat_id, null);
   assert.deepEqual((await pool.query('SELECT status, revoke_reason FROM direct_capabilities')).rows, [{ status: 'REVOKED', revoke_reason: 'CATALOG_NATIVE' }]);
   assert.equal((await pool.query('SELECT index_bootstrap_pending FROM vaults WHERE id=$1', ['v-u1'])).rows[0].index_bootstrap_pending, false);
@@ -88,7 +88,7 @@ test('PASS 1+2: vault elegible sin chat, GET /context nunca escribe y 20 provisi
   assert.equal(await count(pool, 'catalog_account_deletions'), 0, '§6.1: nada crea filas de borrado');
 }));
 
-test('PASS 3+4+5: no elegibles → RESET_REQUIRED con 0 escrituras; LEGACY → RESET; LEGACY tras activación y POSTGRES→LEGACY rechazados en DB; 503 sin flag/activación', () => withDb(async (pool) => {
+test('no elegibles → RESET_REQUIRED con 0 escrituras; LEGACY → RESET; LEGACY tras activación y POSTGRES→LEGACY rechazados en DB; 503 sin flag/activación', () => withDb(async (pool) => {
   // Vault existente antes de la activación y re-upsertado después: la marca sigue en false.
   const old = await user(pool, 'old', '-1000');
   await activate(pool);
@@ -152,7 +152,7 @@ test('PASS 3+4+5: no elegibles → RESET_REQUIRED con 0 escrituras; LEGACY → R
   assert.equal(await snapshot(pool), before);
 }));
 
-test('PASS 4 (LEGACY staging) + regresión T03/T04 por construcción: una fila LEGACY sin activación sigue libre; con fila LEGACY el contexto es RESET_REQUIRED', () => withDb(async (pool) => {
+test('una fila LEGACY sin activación sigue libre; con fila LEGACY el contexto es RESET_REQUIRED', () => withDb(async (pool) => {
   const u = await user(pool, 'leg', '-4001');
   await pool.query("INSERT INTO catalog_libraries(user_id, vault_id) VALUES ('leg','v-leg')");
   await pool.query("INSERT INTO catalog_generations(user_id, generation_id, snapshot_id) VALUES ('leg','g1','s1')");
@@ -174,7 +174,7 @@ test('PASS 4 (LEGACY staging) + regresión T03/T04 por construcción: una fila L
   assert.equal(await count(pool, 'catalog_generations'), 0);
 }));
 
-test('PASS 6: capa 0: cada tabla legacy rechaza escrituras (BGL01) para un usuario POSTGRES nativo; pin authority también', () => withDb(async (pool) => {
+test('capa 0: cada tabla legacy rechaza escrituras (BGL01) para un usuario POSTGRES nativo; pin authority también', () => withDb(async (pool) => {
   await activate(pool);
   const u = await user(pool, 'n', '-5001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [u]);
   const legacy = await user(pool, 'l', '-5002');
@@ -207,7 +207,7 @@ test('PASS 6: capa 0: cada tabla legacy rechaza escrituras (BGL01) para un usuar
 }));
 
 
-test('PASS 9+7d: cascadas y TRUNCATE rechazados; DELETE users sin §6.1 autorizado se rechaza; con GUC+MEDIA_DELETED pasa', () => withDb(async (pool) => {
+test('cascadas y TRUNCATE rechazados; DELETE users sin autorización se rechaza; con GUC+MEDIA_DELETED pasa', () => withDb(async (pool) => {
   await activate(pool);
   const u = await user(pool, 'cas', '-7001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [u]);
   await auth(pool).provisionLibrary({ userId: u });
@@ -236,7 +236,7 @@ test('PASS 9+7d: cascadas y TRUNCATE rechazados; DELETE users sin §6.1 autoriza
   assert.equal(await count(pool, 'catalog_account_deletions'), 1, 'la evidencia mínima se conserva');
 }));
 
-test('PASS 10+7c: trigger de rebind, cuarentena abierta y ventana de rebind en la base con el chat anterior RETIRED (biblioteca anterior a la Ola 2)', () => withDb(async (pool) => {
+test('trigger de rebind, cuarentena abierta y ventana de rebind en la base con el chat anterior RETIRED (biblioteca anterior a los cajones)', () => withDb(async (pool) => {
   await activate(pool);
   const u = await user(pool, 'rb', '-8001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [u]);
   const other = await user(pool, 'plain', '-8002');
@@ -278,7 +278,7 @@ test('PASS 10+7c: trigger de rebind, cuarentena abierta y ventana de rebind en l
   assert.deepEqual(['chat_id' in ctx, ctx.authority_epoch], [false, '2']);
 }));
 
-test('PASS 11+12: reglas DB §7 en generaciones nativas; era/época ausente o vieja, tenant ajeno y cambio entre check y commit', () => withDb(async (pool) => {
+test('reglas de la base en generaciones nativas; era/época ausente o vieja, tenant ajeno y cambio entre check y commit', () => withDb(async (pool) => {
   await activate(pool);
   const u = await user(pool, 'rules', '-9001'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [u]);
   const u2 = await user(pool, 'rules2', '-9002'); await pool.query('UPDATE vaults SET index_bootstrap_pending=true WHERE user_id=$1', [u2]);
@@ -328,7 +328,7 @@ test('PASS 11+12: reglas DB §7 en generaciones nativas; era/época ausente o vi
   } finally { c2.release(); }
 }));
 
-test('PASS 13: la activación es única por entorno', () => withDb(async (pool) => {
+test('la activación es única por entorno', () => withDb(async (pool) => {
   await activate(pool);
   // La activación es idempotente por environment_id y única por entorno.
   assert.equal(await one(pool, `INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('other','r',$1,'ROTATED',$2,'[]')`, [BOTS, H]), '23505');

@@ -76,7 +76,7 @@ async function openDrawer(ids: string[], props: Partial<React.ComponentProps<typ
   };
 }
 
-describe("M3.2b · guardar desde el Drawer Web", () => {
+describe("guardar desde el Drawer Web", () => {
   it.each(["add", "remove"] as const)("lote %s: aplica el modo elegido en una operación", async (mode) => {
     h = await mountFor("success");
     const d = await openDrawer(["g0", "g1"], {
@@ -244,7 +244,7 @@ describe("S2 · guardado en lote del Drawer (varios beats seleccionados)", () =>
     expect(h.scope().notice?.text ?? null).toBe("Bulk edit: 2/2 confirmed."); expect(h.refreshes() - r0).toBeGreaterThanOrEqual(1); expect(d.onClose).toHaveBeenCalledOnce();
     expect(h.server.beats.get("g0")!.tags).toContain("rock"); expect(h.server.beats.get("g1")!.tags).toContain("rock");
   });
-  it("X06 · desde la interfaz del Drawer el tag escrito con mayúsculas llega en minúsculas tanto en lote como individual", async () => {
+  it("desde la interfaz del Drawer el tag escrito con mayúsculas llega en minúsculas tanto en lote como individual", async () => {
     h = await mountFor("success");
     const bulk = await openDrawer(["g0", "g1"]); await bulk.addTag("Rock"); const m = h.mark(); await bulk.save();
     expect(h.writes(m).find((r) => r.path === "/catalog/v1/operations")!.body.tagsOp.tags).toEqual(["rock"]);
@@ -253,7 +253,7 @@ describe("S2 · guardado en lote del Drawer (varios beats seleccionados)", () =>
   });
   // FALLO CONOCIDO. Por debajo del Drawer las dos vías NO coinciden: el lote normaliza a minúsculas en el cliente
   // (Drawer.tsx, rama isBulk) pero el lote en sí envía lo que recibe, y el guardado individual tampoco normaliza.
-  it("X06 · por debajo del Drawer: el lote y el guardado individual envían los tags tal cual, sin pasar a minúsculas", async () => {
+  it("por debajo del Drawer: el lote y el guardado individual envían los tags tal cual, sin pasar a minúsculas", async () => {
     h = await mountFor("success"); const sc = h.scope(); const beat = sc.toBeat(h.dto("g0"));
     await h.drive(sc.editor.saveWebDrawer({ kind: "edit", original: beat, updated: { ...beat, tags: ["Rock"] }, files: {}, artworkRemoved: false, onProgress: () => {} })!);
     expect(h.writes()[h.writes().length - 1].body.patch.tags).toEqual(["Rock"]);
@@ -301,7 +301,7 @@ describe("S3 · reemplazar audio soltando un archivo sobre la tarjeta", () => {
   });
   // FALLO CONOCIDO. «Pendiente» (incierto/bloqueado/agotado): el aviso dice que se actualizará si se recibió, pero la tarjeta
   // termina como NO completada y la biblioteca NO se refresca (el Drawer y la importación sí refrescan en pendiente).
-  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("X04 · %s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
+  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("%s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
     h = await mountFor(kind); arm(kind, "g0"); const r0 = h.refreshes();
     await h.drive(h.scope().editor.replaceAudioByDrop("g0", mp3()), 1500, 500);
     expect(h.scope().notice?.text ?? null).toBe(PEND); expect(h.busy).toEqual([{ beatId: "g0", active: true, success: false }, { beatId: "g0", active: false, success: false }]);
@@ -353,7 +353,7 @@ describe("S4 · reemplazar portada soltando una imagen sobre la tarjeta", () => 
     expect(h.busy).toEqual([{ beatId: "g0", active: true, success: false }, { beatId: "g0", active: false, success: false }]);
   });
   // FALLO CONOCIDO (misma regla que S3: pendiente ⇒ tarjeta no completada y sin refresco).
-  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("X04 · %s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
+  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("%s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
     h = await mountFor(kind); arm(kind, "g0"); const r0 = h.refreshes();
     await h.drive(h.scope().editor.replaceArtworkByDrop("g0", src(png())), 1500, 500);
     expect(h.scope().notice?.text ?? null).toBe(PEND); expect(h.busy.at(-1)).toEqual({ beatId: "g0", active: false, success: false }); expect(h.refreshes() - r0).toBe(0); expect(h.server.directSent).toHaveLength(1);

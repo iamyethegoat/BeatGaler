@@ -203,7 +203,7 @@ describe("catalogTransfer Direct B", () => {
   });
 });
 
-describe("catalogTransfer Direct B: arriendo y bytes cifrados (Ola 2)", () => {
+describe("catalogTransfer Direct B: arriendo y bytes cifrados", () => {
   it("cada ticket nombra el arriendo vigente: tras un rechazo y un relevo de bot, el siguiente ticket lleva la sesión nueva y el envío su bot", async () => {
     let lease = { sessionId: "ds-1", transportId: "Bot20" }; let tickets = 0; let sends = 0;
     const s = server((c) => (c.url.endsWith("/send-ticket") ? { status: 201, body: TICKET(++tickets, { botId: (c.body as { sessionId: string }).sessionId === "ds-2" ? "Bot31" : "Bot20" }) } : c.url.endsWith("/send-report") ? { status: 200, body: { state: "UPLOAD_FAILED" } } : { status: 200, body: OP() }));
@@ -447,7 +447,7 @@ import { createCatalogServices } from "../../src/features/library/catalog/catalo
 const deferred = <T,>() => { let resolve!: (v: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; };
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-describe("E73/E77 Direct B: espera acotada, preconexión y error claro sin respaldo por Cloud", () => {
+describe("Direct B: espera acotada, preconexión y error claro sin respaldo por Cloud", () => {
   it("puerto: la espera acotada devuelve false sin marcar fallo ni cancelar la apertura; al terminar, la MISMA sesión queda lista (un solo bind)", async () => {
     const gate = deferred<void>(); let binds = 0; const rt = fakeRuntime();
     const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi({ bind: async () => { binds++; await gate.promise; return fakeSession; } }), readyTimeoutMs: 5000 });
@@ -532,7 +532,7 @@ describe("E73/E77 Direct B: espera acotada, preconexión y error claro sin respa
 // ---------- La renovación de la clave temporal nunca corta una transferencia ----------
 import { createCatalogControlApi } from "../../src/features/library/catalog/catalogDirectPort";
 
-describe("E77/E78 Direct B: renovación de clave y transferencias", () => {
+describe("Direct B: renovación de clave y transferencias", () => {
   const soon = (seconds: number) => ({ ...(fakeSession as Record<string, unknown>), temp_auth: { ...(fakeSession as { temp_auth: Record<string, unknown> }).temp_auth, expires_at: Math.floor(Date.now() / 1000) + seconds } }) as never;
 
   it("latido: con un envío pequeño (no reanudable) en curso la renovación se aplaza; sin él y cerca de caducar, se renueva (las transferencias largas la soportan)", async () => {
@@ -551,7 +551,7 @@ describe("E77/E78 Direct B: renovación de clave y transferencias", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("E78 lectura reanudable: un bloque que falla (corte o sustitución del cliente por renovación de clave) se repite y la lectura continúa donde iba", async () => {
+  it("lectura reanudable: un bloque que falla (corte o sustitución del cliente por renovación de clave) se repite y la lectura continúa donde iba", async () => {
     let calls = 0; const offsets: number[] = [];
     const rt = fakeRuntime({ catalogRead: async (i) => { calls++; offsets.push(i.offset); if (calls === 1) throw new Error("Client is closed"); return { buffer: served(PART, i), totalBytes: PART.length, ...(i.hash?.final ? { sha256: part.sha256 } : {}) }; } });
     const port = createCatalogDirectPort({ enabled: () => true, runtime: () => rt, api: fakeApi() });
@@ -581,7 +581,7 @@ describe("Direct B al salir de la página", () => {
     return { live, api };
   }
 
-  it("F6: nueve recargas seguidas de la Gallery abren sesión las nueve veces; cada salida suelta su arriendo y no queda ninguno vivo", async () => {
+  it("nueve recargas seguidas de la Gallery abren sesión las nueve veces; cada salida suelta su arriendo y no queda ninguno vivo", async () => {
     const target = new EventTarget(); vi.stubGlobal("window", target);
     try {
       const server = leaseServer();

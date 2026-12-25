@@ -320,7 +320,7 @@ test('subida masiva: mientras avanza no espera la pausa entera, y nunca pasa de 
 });
 
 // ---------- instalación de la operación de un colaborador ----------
-test('S8 el commit de una operación delegada usa el actor y el permiso persistidos y no recurre al dueño; apagado, ni consulta ni colaborador', async () => {
+test('el commit de una operación delegada usa el actor y el permiso persistidos y no recurre al dueño; apagado, ni consulta ni colaborador', async () => {
   for (const [cowork, delegated] of [[true, true], [true, false], [false, true]]) {
     const f = fakeOps({ jobs: [job('commit', 'TRANSFER_COMMIT', { actorId: 'intruder', grantId: 'other' })] });
     const asked = []; const seen = [];

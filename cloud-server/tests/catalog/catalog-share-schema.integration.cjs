@@ -15,7 +15,7 @@ const { DOOR_KINDS } = require('../../catalog/doors.js');
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget(); // sin destino aprobado el archivo falla, no se salta
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
-const OLA3 = ['0060', '0061'];
+const SHARE_MIGRATIONS = ['0060', '0061'];
 
 async function withDb(fn, { upTo = null } = {}) {
   const h = await db.createCatalogTestDb();
@@ -159,7 +159,7 @@ test('semilla de access_door_kinds = DOOR_KINDS tras todas las migraciones', () 
   assert.equal(await one(pool, "INSERT INTO access_door_kinds(kind, priority, scope, restricted_only, needs_token, introduced_in) VALUES ('GIFT', 5, 'ITEMS', true, false, '0099')"), '23502');
 }));
 
-test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums registrados, repetición sin cambios y checksum alterado → error', () => withDb(async (pool) => {
+test('runner: 0060 y 0061 sobre una base anterior con datos; checksums registrados, repetición sin cambios y checksum alterado → error', () => withDb(async (pool) => {
   // The fixture predates 0084. Preserve both sharing rows and the original token door.
   await pool.query("INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy, downloadable) VALUES ('u1', 'a', 'PUBLIC', false), ('u1', 'b', 'PRIVATE', true)");
   await pool.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode, rights, token_hash) VALUES ('u1', $1, 'LINK', 'OPEN', 'LISTEN', $2)", [doorId(1), sha('t')]);
@@ -169,7 +169,7 @@ test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums regist
     VALUES ('ds-00000000-0000-4000-8000-000000000001', 'u1', $1, 'Bot20', 'A', 'ACTIVE', now() + interval '10 minutes')`, ['a'.repeat(64)]);
   const all = mig.listMigrations();
   const up = await mig.applyMigrations(pool);
-  assert.deepEqual(up.applied, all.map((m) => m.version).filter((v) => v > '0055'), 'sube todo lo de después de la Ola 2, sin saltos');
+  assert.deepEqual(up.applied, all.map((m) => m.version).filter((v) => v > '0055'), 'sube todo lo de después de la 0055, sin saltos');
   assert.deepEqual((await pool.query("SELECT beat_id, privacy FROM catalog_beat_sharing WHERE owner_user_id = 'u1' ORDER BY beat_id")).rows,
     [{ beat_id: 'a', privacy: 'PUBLIC' }, { beat_id: 'b', privacy: 'PRIVATE' }]);
   assert.deepEqual(await archived(pool), [
@@ -177,13 +177,13 @@ test('runner: 0060 y 0061 sobre una base de la Ola 2 con datos; checksums regist
     { source_table: 'catalog_beat_sharing', owner_user_id: 'u1', item_id: 'a', column_name: 'downloadable', value: 'false' },
     { source_table: 'catalog_beat_sharing', owner_user_id: 'u1', item_id: 'b', column_name: 'downloadable', value: 'true' },
   ], '0084 keeps the old download choices in its archive');
-  assert.deepEqual(up.applied.slice(0, OLA3.length), OLA3);
+  assert.deepEqual(up.applied.slice(0, SHARE_MIGRATIONS.length), SHARE_MIGRATIONS);
   assert.deepEqual((await pool.query('SELECT state, token_kek_version FROM access_doors')).rows, [{ state: 'ACTIVE', token_kek_version: null }], 'NOT VALID: la puerta de antes se queda');
   assert.equal(await setDoor(pool, 1, 'token_kek_version = 1'), 'OK', 'una puerta de antes puede recibir su primera versión de clave');
   assert.equal(await setDoor(pool, 1, 'token_kek_version = 2'), 'BGN04');
   assert.deepEqual((await pool.query('SELECT principal, door_id, origin_hash FROM direct_session_leases')).rows, [{ principal: 'USER', door_id: null, origin_hash: null }]);
-  const recorded = (await pool.query('SELECT version, checksum_sha256 FROM schema_migrations WHERE version = ANY($1::text[]) ORDER BY version', [OLA3])).rows;
-  assert.deepEqual(recorded, all.filter((m) => OLA3.includes(m.version)).map((m) => ({ version: m.version, checksum_sha256: m.checksumSha256 })));
+  const recorded = (await pool.query('SELECT version, checksum_sha256 FROM schema_migrations WHERE version = ANY($1::text[]) ORDER BY version', [SHARE_MIGRATIONS])).rows;
+  assert.deepEqual(recorded, all.filter((m) => SHARE_MIGRATIONS.includes(m.version)).map((m) => ({ version: m.version, checksum_sha256: m.checksumSha256 })));
   assert.deepEqual((await mig.applyMigrations(pool)).applied, [], 'repetir no aplica nada');
   await pool.query("UPDATE schema_migrations SET checksum_sha256 = $1 WHERE version = '0061'", [sha('edited')]);
   await assert.rejects(mig.applyMigrations(pool), /0061 checksum mismatch/);

@@ -15,7 +15,7 @@ const mods = (pool) => {
 
 // ---------- migraciones ----------
 
-test('S1: 0070–0073 sobre una base en 0055 con datos; una fila PUBLIC previa recibe published_at', () => withDb(async (pool) => {
+test('0070–0073 sobre una base en 0055 con datos; una fila PUBLIC previa recibe published_at', () => withDb(async (pool) => {
   const all = mig.listMigrations();
   const upTo55 = all.filter((m) => m.version <= '0055');
   // La base vacía ya se probó al crearla con todas; aquí la cadena se aplica en dos tramos sobre una base con un beat compartido.
@@ -36,7 +36,7 @@ test('S1: 0070–0073 sobre una base en 0055 con datos; una fila PUBLIC previa r
   assert.equal((await pool.query('SELECT to_regclass($1) IS NULL AS gone', ['catalog_folder_items'])).rows[0].gone, true, 'sin tabla de pertenencia: un beat, una carpeta');
 }));
 
-test('S1: published_at lo pone la base (PUBLIC → ahora, sigue PUBLIC → igual, PRIVATE → null) y el CHECK lo exige aunque falte el trigger', () => withDb(async (pool) => {
+test('published_at lo pone la base (PUBLIC → ahora, sigue PUBLIC → igual, PRIVATE → null) y el CHECK lo exige aunque falte el trigger', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); await seedBeats(pool, lib, 1);
   await rawSharing(pool, lib, 'b000', 'PUBLIC');
   const first = await sharingOf(pool, lib, 'b000');
@@ -56,7 +56,7 @@ test('S1: published_at lo pone la base (PUBLIC → ahora, sigue PUBLIC → igual
   } finally { await c.query('ROLLBACK'); c.release(); }
 }));
 
-test('S1: nombre de carpeta único sin mayúsculas; un beat no entra en la carpeta de otro dueño ni con otra visibilidad; eventos nuevos', () => withDb(async (pool) => {
+test('nombre de carpeta único sin mayúsculas; un beat no entra en la carpeta de otro dueño ni con otra visibilidad; eventos nuevos', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
   await seedBeats(pool, A, 1); await seedBeats(pool, B, 1);
   const fA = `fo-${uuid()}`;
@@ -73,7 +73,7 @@ test('S1: nombre de carpeta único sin mayúsculas; un beat no entra en la carpe
   await rejects(pool.query("INSERT INTO catalog_events(user_id, event_seq, generation_id, revision, kind) VALUES ($1, 999, $2, 1, 'NOPE')", [A.userId, A.generationId]), '23514');
 }));
 
-test('S1: perfil con su puerta PROFILE (OPEN), @ único en minúsculas; foto con tamaño cifrado BGE1; una retirada activa por objetivo; la denuncia sobrevive al denunciante', () => withDb(async (pool) => {
+test('perfil con su puerta PROFILE (OPEN), @ único en minúsculas; foto con tamaño cifrado BGE1; una retirada activa por objetivo; la denuncia sobrevive al denunciante', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const R = await nativeLibrary(pool);
   const door = async (lib, kind, mode = 'OPEN', token = null) => { const id = `door-${uuid()}`; await pool.query('INSERT INTO access_doors(owner_user_id, door_id, kind, mode, token_hash, token_kek_version) VALUES ($1, $2, $3, $4, $5, $6)', [lib.userId, id, kind, mode, token, token && 1]); return id; };
   const profileDoor = await door(A, 'PROFILE'); const linkDoor = await door(A, 'LINK', 'OPEN', sha('t'));
@@ -102,7 +102,7 @@ test('S1: perfil con su puerta PROFILE (OPEN), @ único en minúsculas; foto con
 
 // ---------- carpetas ----------
 
-test('S4: crear, renombrar y borrar carpetas sin tocar los beats; nombre tomado; If-Match; idempotencia; FOLDERS_CHANGED y revisión + 1', () => withDb(async (pool) => {
+test('crear, renombrar y borrar carpetas sin tocar los beats; nombre tomado; If-Match; idempotencia; FOLDERS_CHANGED y revisión + 1', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = mods(pool);
   const beats = await seedBeats(pool, lib, 3);
   const beatVersions = async () => (await pool.query('SELECT beat_id, version::text AS v FROM catalog_beats WHERE user_id = $1 ORDER BY beat_id', [lib.userId])).rows;
@@ -148,7 +148,7 @@ test('S4: crear, renombrar y borrar carpetas sin tocar los beats; nombre tomado;
   await rejects(m.folders.update({ ...hdr(lib), folderId: 'nope', expectedVersion: '1', name: 'x' }), 'INPUT_INVALID', 400);
 }));
 
-test('S4: límites (200 carpetas, lotes de 500), añadir idempotente, quitar, mover entre carpetas y 404 sin añadir nada', () => withDb(async (pool) => {
+test('límites (200 carpetas, lotes de 500), añadir idempotente, quitar, mover entre carpetas y 404 sin añadir nada', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = mods(pool);
   const beats = await seedBeats(pool, lib, 4);
   await seedBeats(pool, lib, 1, { prefix: 't', state: 'TRASH' });
@@ -184,7 +184,7 @@ test('S4: límites (200 carpetas, lotes de 500), añadir idempotente, quitar, mo
   await rejects(m.folders.create({ ...hdr(lib), name: 'one more' }), 'FOLDER_LIMIT', 409);
 }));
 
-test('S4: la carpeta manda la visibilidad de todos sus beats, en SQL y en la misma sentencia; salir de ella (sacarlo o borrarla) deja el beat PRIVATE; moverlo toma la de la otra', () => withDb(async (pool) => {
+test('la carpeta manda la visibilidad de todos sus beats, en SQL y en la misma sentencia; salir de ella (sacarlo o borrarla) deja el beat PRIVATE; moverlo toma la de la otra', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = mods(pool);
   const beats = await seedBeats(pool, lib, 4);
   await rawSharing(pool, lib, beats[3], 'PUBLIC'); // suelto y público
@@ -223,7 +223,7 @@ test('S4: la carpeta manda la visibilidad de todos sus beats, en SQL y en la mis
   assert.ok(rest.every((s) => s.privacy === 'PRIVATE' && s.folder_id === null && s.published_at === null), 'borrar una carpeta pública deja sus beats privados');
 }));
 
-test('S4: listBeats folder= con cursores en los dos sentidos, loose=true, visibility=, carpeta ajena 404; itemDto visibility/shared y getBeat.folder', () => withDb(async (pool) => {
+test('listBeats folder= con cursores en los dos sentidos, loose=true, visibility=, carpeta ajena 404; itemDto visibility/shared y getBeat.folder', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const other = await nativeLibrary(pool); const m = mods(pool);
   const beats = await seedBeats(pool, lib, 8);
   const inFolder = [beats[1], beats[2], beats[4], beats[5], beats[7]];

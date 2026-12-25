@@ -187,8 +187,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () => {
-  it("E1 login desde la pantalla de acceso: un Worker nace ANTES de que /auth/login responda, sin mensajes ni otras peticiones", async () => {
+describe("precalentamiento Direct Web: caracterizacion con dobles", () => {
+  it("login desde la pantalla de acceso: un Worker nace ANTES de que /auth/login responda, sin mensajes ni otras peticiones", async () => {
     const loginReply = deferred<Response>();
     routes["/auth/login"] = () => loginReply.promise;
     await mountGate();
@@ -226,7 +226,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(localStorage.getItem(MARKER_KEY)).toBe("1");
   });
 
-  it("E1b el Worker del login y la peticion /auth/login quedan ordenados: el Worker no espera a la respuesta", async () => {
+  it("el Worker del login y la peticion /auth/login quedan ordenados: el Worker no espera a la respuesta", async () => {
     const loginReply = deferred<Response>();
     routes["/auth/login"] = () => loginReply.promise;
     const pending = loginBeatGalerAccount("owner@example.test", "pw");
@@ -241,7 +241,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(idx("worker:1:create")).toBeLessThan(idx("fetch:/auth/login:response:200"));
   });
 
-  it("E1c el precalentamiento de login es solo el Worker: no abre sesion Direct ni toca el Cloud", async () => {
+  it("el precalentamiento de login es solo el Worker: no abre sesion Direct ni toca el Cloud", async () => {
     prewarmDirectRuntime({ accountId: null });
     await flush();
     // COMPORTAMIENTO ACTUAL: 1 Worker, 0 mensajes, 0 peticiones.
@@ -253,7 +253,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
   it.each([
     ["con cookie CSRF visible", true],
     ["sin cookie CSRF", false],
-  ])("E2 arranque con sesion recordada %s por la puerta de acceso: no crea ningun Worker", async (_label, withCookie) => {
+  ])("arranque con sesion recordada %s por la puerta de acceso: no crea ningun Worker", async (_label, withCookie) => {
     rememberedSession(withCookie);
     const sessionReply = deferred<Response>();
     routes["/auth/session"] = () => sessionReply.promise;
@@ -339,7 +339,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(events.filter(event => event.endsWith(":terminate"))).toEqual(["worker:1:terminate"]);
   });
 
-  it("E4 logout con Worker vivo: shutdown + terminate sin esperar a /auth/logout; el siguiente login crea otro Worker", async () => {
+  it("logout con Worker vivo: shutdown + terminate sin esperar a /auth/logout; el siguiente login crea otro Worker", async () => {
     routes["/auth/login"] = () => json({ user: user("usr_e4"), csrf_token: "c" });
     await act(async () => { await loginBeatGalerAccount("owner@example.test", "pw"); });
     expect(workers()).toHaveLength(1);
@@ -371,7 +371,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(workers()[1].messages).toEqual([]);
   });
 
-  it("E4b logout sin Worker previo: no crea ninguno ni envia shutdown", async () => {
+  it("logout sin Worker previo: no crea ninguno ni envia shutdown", async () => {
     localStorage.setItem(MARKER_KEY, "1");
     routes["/auth/logout"] = () => json({ ok: true });
     await act(async () => { await logoutBeatGalerAccount(); });
@@ -380,7 +380,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(paths()).toEqual(["/auth/logout"]);
   });
 
-  it("E5 expiracion de sesion (401): cierra el Worker existente, limpia la marca y no crea otro", async () => {
+  it("expiracion de sesion (401): cierra el Worker existente, limpia la marca y no crea otro", async () => {
     routes["/auth/login"] = () => json({ user: user("usr_e5"), csrf_token: "c" });
     await act(async () => { await loginBeatGalerAccount("owner@example.test", "pw"); });
     expect(workers()).toHaveLength(1);
@@ -398,7 +398,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(localStorage.getItem(MARKER_KEY)).toBe("0");
   });
 
-  it("E5b expiracion con sesion recordada y sin Worker: no construye ni cierra nada", async () => {
+  it("expiracion con sesion recordada y sin Worker: no construye ni cierra nada", async () => {
     rememberedSession(true);
     routes["/auth/session"] = () => json({ error: "no" }, 401);
     let restored: unknown = "pending";
@@ -410,7 +410,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(localStorage.getItem(MARKER_KEY)).toBe("0");
   });
 
-  it("E5c un fallo de red/servidor (no 401) NO cierra el Worker ni borra la marca", async () => {
+  it("un fallo de red/servidor (no 401) NO cierra el Worker ni borra la marca", async () => {
     routes["/auth/login"] = () => json({ user: user("usr_e5c"), csrf_token: "c" });
     await act(async () => { await loginBeatGalerAccount("owner@example.test", "pw"); });
     routes["/auth/session"] = () => json({ error: "boom" }, 500);
@@ -423,7 +423,7 @@ describe("M1.B2a - precalentamiento Direct Web: caracterizacion con dobles", () 
     expect(localStorage.getItem(MARKER_KEY)).toBe("1");
   });
 
-  it("E6 navegador sin conexion: ni login ni sesion recordada crean Worker; el login igualmente intenta /auth/login", async () => {
+  it("navegador sin conexion: ni login ni sesion recordada crean Worker; el login igualmente intenta /auth/login", async () => {
     setOnline(false);
     routes["/auth/login"] = () => json({ user: user("usr_e6"), csrf_token: "c" });
     await act(async () => { await loginBeatGalerAccount("owner@example.test", "pw"); });

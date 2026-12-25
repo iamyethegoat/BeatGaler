@@ -96,7 +96,7 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     act(() => button!.click());
   }
 
-  it("B11: Escape cierra Add beat tras un fallo y el siguiente drop se procesa", async () => {
+  it("Escape cierra Add beat tras un fallo y el siguiente drop se procesa", async () => {
     const message = "No se pudo preparar el audio";
     const fromFile = vi.spyOn(platform.importer, "fromFile").mockImplementation(() => { throw new Error(message); });
     const { el, services } = await mountCatalog(1);
@@ -121,7 +121,7 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     }
   });
 
-  it("X62: Edit metadata usa la selección global (241), no solo los bloques residentes", async () => {
+  it("Edit metadata usa la selección global (241), no solo los bloques residentes", async () => {
     const { el, services, server } = await mountCatalog(241, 400);
     try {
       const cards = el.querySelectorAll("[data-card]");
@@ -141,7 +141,7 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     }
   });
 
-  it("monta GalleryChrome + BeatCards virtualizadas desde el store (sin pager ni INDEX), la selección del servidor marca las tarjetas y la barra de selección, el aviso condicional aparece al cambiar filtros y la sesión musical marca la tarjeta en reproducción; espías legacy = 0", async () => {
+  it("monta GalleryChrome + BeatCards virtualizadas desde el store, la selección del servidor marca las tarjetas y la barra de selección, el aviso condicional aparece al cambiar filtros y la sesión musical marca la tarjeta en reproducción; espías legacy = 0", async () => {
     const { el, services, server, api } = await mountCatalog(30);
     // chrome aprobado y scroller único
     expect(el.querySelector(".bg-gallery-chrome")).not.toBeNull(); expect(el.querySelector(".lab-gallery-main[data-library-scroll]")).not.toBeNull();

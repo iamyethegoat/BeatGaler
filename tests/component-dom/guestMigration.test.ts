@@ -140,7 +140,7 @@ describe("migración del invitado", () => {
     expect(h.sent()).toEqual(["uno.mp3"]);
     expect(await h.box.list()).toEqual([]);
   });
-  it("tras recargar a mitad, la misma importación sigue cifrando con las claves guardadas con el beat (D11): ni operación nueva ni reenvío", async () => {
+  it("tras recargar a mitad, la misma importación sigue cifrando con las claves guardadas con el beat: ni operación nueva ni reenvío", async () => {
     const disk = new Map();
     const h = harness({}, createFakeIndexedDb(disk));
     await h.box.add({ file: mp3(200), fileName: "dos.mp3", wav: { file: wav(300), fileName: "dos.wav" }, meta: meta("Dos") });

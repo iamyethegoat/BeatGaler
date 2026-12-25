@@ -117,7 +117,7 @@ const outcomes = (steps) => steps.filter((s) => s.outcome).map((s) => s.outcome)
 const galleryIds = async (m, lib, state = null) => (await m.q.listBeats({ userId: lib.userId, query: { limit: '240', ...(state ? { state } : {}) } })).items.map((i) => i.id);
 async function waitFor(fn, ms = 5000) { const t0 = Date.now(); while (!(await fn())) { if (Date.now() - t0 > ms) throw new Error('waitFor timeout'); await new Promise((r) => setTimeout(r, 10)); } }
 
-test('E81 eliminación definitiva: el beat sale del catálogo y de la Gallery sin esperar a Telegram (PURGED, tombstone, cuota liberada una vez, evento) con manifiesto de limpieza durable; luego journal → delete → MessageEmpty → DELETED; límite por revisión; idempotencia y peticiones concurrentes', () => withDb(async (pool) => {
+test('eliminación definitiva: el beat sale del catálogo y de la Gallery sin esperar a Telegram (PURGED, tombstone, cuota liberada una vez, evento) con manifiesto de limpieza durable; luego journal → delete → MessageEmpty → DELETED; límite por revisión; idempotencia y peticiones concurrentes', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = modules(pool); const hdr = hdrOf(lib);
   const A = await importBeat(m, lib, 'A', [3000, 1500]); const B = await importBeat(m, lib, 'B', [800]); const C = await importBeat(m, lib, 'C', [500]);
   // REPLACE de A que termina en CONFLICT: su objeto nuevo queda PRESENT sin vincular (recibo de operación no confirmada)
@@ -177,7 +177,7 @@ test('E81 eliminación definitiva: el beat sale del catálogo y de la Gallery si
   assert.deepEqual([(await m.purge.getPurge({ userId: lib.userId, purgeId: p3.purgeId })).progress.total, m.purge.metrics.purged], [0, 3]);
 }));
 
-test('E81 archivo compartido y bloqueos: compartido/retenido → el beat sale del catálogo y el objeto se CONSERVA (el otro beat intacto; se borra cuando ya nadie lo usa); OPAQUE / operación en vuelo → el beat sigue en la papelera; cleanup apagado / restore_hold → limpieza diferida durable que se reanuda por evento explícito', () => withDb(async (pool) => {
+test('archivo compartido y bloqueos: compartido/retenido → el beat sale del catálogo y el objeto se CONSERVA (el otro beat intacto; se borra cuando ya nadie lo usa); OPAQUE / operación en vuelo → el beat sigue en la papelera; cleanup apagado / restore_hold → limpieza diferida durable que se reanuda por evento explícito', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = modules(pool); const hdr = hdrOf(lib);
   const S1 = await importBeat(m, lib, 'S1', [1000]); const S2 = await importBeat(m, lib, 'S2', [1000]);
   const OP = await importBeat(m, lib, 'OP', [700]); const RT = await importBeat(m, lib, 'RT', [600]); const PO = await importBeat(m, lib, 'PO', [650]); const OK = await importBeat(m, lib, 'OK', [400]);
@@ -239,7 +239,7 @@ test('E81 archivo compartido y bloqueos: compartido/retenido → el beat sale de
   assert.deepEqual([(await purgeObjects(pool, lib3.userId, p3.purgeId))[0].status, m3.server.messages().length], ['DELETED', 0]);
 }));
 
-test('E81 Telegram falla: rechazo → REJECTED (no se reintenta solo); timeout sin efecto → solo consulta, presente → nuevo intento → DELETED; timeout con efecto → consulta → DELETED sin reenviar; sin respuesta → UNCERTAIN aparcado y reanudado por evento; journal caído → diferido sin delete; tope de intentos. El beat nunca vuelve ni queda en PURGING', () => withDb(async (pool) => {
+test('Telegram falla: rechazo → REJECTED (no se reintenta solo); timeout sin efecto → solo consulta, presente → nuevo intento → DELETED; timeout con efecto → consulta → DELETED sin reenviar; sin respuesta → UNCERTAIN aparcado y reanudado por evento; journal caído → diferido sin delete; tope de intentos. El beat nunca vuelve ni queda en PURGING', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); let failJournal = false;
   const journal = journalMod.createMemoryDeletionJournal({ failAppend: () => failJournal });
   const m = modules(pool, { journal }); const hdr = hdrOf(lib);
@@ -282,7 +282,7 @@ test('E81 Telegram falla: rechazo → REJECTED (no se reintenta solo); timeout s
   assert.deepEqual(await counts(pool, lib.userId), { active: 0, trash: 0, purging: 0, pending: 0 }, 'ningún beat quedó en la papelera ni en PURGING');
 }));
 
-test('E81 reinicio y concurrencia en la limpieza: reinicio tras enviar el delete → la reanudación solo consulta (sin reenviar); reinicio antes del journal → se completa; mismo objeto con borrado en vuelo en otra purga → espera sin efecto; dos workers no procesan el mismo objeto; lease viejo no confirma', () => withDb(async (pool) => {
+test('reinicio y concurrencia en la limpieza: reinicio tras enviar el delete → la reanudación solo consulta (sin reenviar); reinicio antes del journal → se completa; mismo objeto con borrado en vuelo en otra purga → espera sin efecto; dos workers no procesan el mismo objeto; lease viejo no confirma', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); let hang = false;
   const m = modules(pool, { gatewayWrap: (gw) => ({ ...gw, deleteMessage: async (a) => { const r = await gw.deleteMessage(a); if (hang) await new Promise(() => {}); return r; } }) });
   const hdr = hdrOf(lib);
@@ -334,7 +334,7 @@ test('E81 reinicio y concurrencia en la limpieza: reinicio tras enviar el delete
   assert.deepEqual(await counts(pool, lib.userId), { active: 0, trash: 0, purging: 0, pending: 0 });
 }));
 
-test('E81 papelera y restos anteriores: restaurar antes de eliminar definitivamente deja el beat intacto; tras eliminar, restore/REPLACE/acceso se rechazan; cancel solo detiene la fase de catálogo; beat PURGING de antes de E81 con una parte ya borrada → sale del catálogo y su limpieza continúa; restore_hold exige journal reconciliado', () => withDb(async (pool) => {
+test('papelera y restos anteriores: restaurar antes de eliminar definitivamente deja el beat intacto; tras eliminar, restore/REPLACE/acceso se rechazan; cancel solo detiene la fase de catálogo; beat PURGING de antes de E81 con una parte ya borrada → sale del catálogo y su limpieza continúa; restore_hold exige journal reconciliado', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = modules(pool); const hdr = hdrOf(lib);
   const P = await importBeat(m, lib, 'P', [500]); const Q = await importBeat(m, lib, 'Q', [500]); await trashAll(m, lib, [P.beatId, Q.beatId]);
   // restaurar Q ANTES de eliminar definitivamente: vuelve intacto y la purga de toda la papelera no lo toca

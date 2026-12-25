@@ -12,7 +12,7 @@ const all = mig.listMigrations();
 const core = all.find((m) => m.name === '0026_catalog_core.sql');
 const withCore = (sql) => [...all.filter((m) => m !== core), { ...core, sql }];
 
-test('0026 (T03), 0027 (T05-N) y 0028 (T06) son las migraciones del catálogo y el guard reconoce el contrato', () => {
+test('0026, 0027 y 0028 son las migraciones del catálogo y el guard reconoce el contrato', () => {
   // 0027_catalog_native.sql y 0028_catalog_queries.sql (colación ICU, proyecciones, índices). 0026/0027 intactas: checksum del runner.
   // 0043_account_tombstones.sql (identidad, aditiva); el catálogo no cambia.
   // 0045_account_installations.sql (identidad, aditiva); el catálogo no cambia.
@@ -178,7 +178,7 @@ test('beatIdIssues coincide con D-06: el largo se mide en UTF-16, también con c
   assert.equal(contract.DIRECT_SCOPE_ID_RE.test(ok), false);
 });
 
-test('partJobId (T16/V09): ids válidos para catalog_jobs con partKeys del cliente real, distintos por parte y nunca recortados con colisión', () => {
+test('partJobId: ids válidos para catalog_jobs con partKeys del cliente real, distintos por parte y nunca recortados con colisión', () => {
   const { partJobId } = require('../../catalog/contract.js');
   const op = 'top-' + 'a'.repeat(36);
   const ids = ['MASTER:0', 'FILES:0:0', 'FILES:1:0', 'ARTWORK:0', 'PROJECT:0', 'x'.repeat(64)].map((k) => partJobId('verify', op, k));
@@ -213,7 +213,7 @@ test('partJobId conserva los IDs largos con un separador NUL en el hash', () => 
 });
 
 // El Cloud no transporta bytes de archivos: el gateway solo expone RPC de metadatos y el router rechaza las rutas de bytes.
-test('E77: el router montado rechaza las rutas retiradas de bytes', async (t) => {
+test('el router montado rechaza las rutas retiradas de bytes', async (t) => {
   const gateway = require('../../catalog/transport-gateway.js');
   const g = gateway.createTelegramGateway({ client: { invoke: async () => ({}) }, sdk: { Api: {}, bigInt: () => 0 }, senderId: '20', resolvePeer: async () => ({}) });
   assert.deepEqual(Object.keys(g).filter((k) => typeof g[k] === 'function').sort(), ['deleteMessage', 'probeAbsence', 'searchByRandomId', 'verifyMessage'], 'el gateway solo expone RPC de metadatos');

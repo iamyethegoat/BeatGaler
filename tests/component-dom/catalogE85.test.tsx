@@ -31,7 +31,7 @@ async function setup() {
   return { host, saved, render, stars, star, save };
 }
 
-describe("E85 rating en la revisión de un beat nuevo", () => {
+describe("rating en la revisión de un beat nuevo", () => {
   it("estrellas marcadas y guardado inmediato: el guardado recibe rating 3", async () => {
     const t = await setup(); await t.star(3); expect(t.stars()).toBe("★★★☆☆"); await t.save();
     expect(t.saved.mock.calls[0][0].rating).toBe(3);
@@ -48,7 +48,7 @@ describe("E85 rating en la revisión de un beat nuevo", () => {
   });
 });
 
-describe("E86 estrellas del ID3 en la revisión", () => {
+describe("estrellas del ID3 en la revisión", () => {
   it("la hidratación trae rating 4 y el usuario no tocó nada: se ven y se guardan 4", async () => {
     const t = await setup(); await t.render(beat({ rating: 4, bpm: "159" }));
     expect(t.stars()).toBe("★★★★☆"); await t.save();

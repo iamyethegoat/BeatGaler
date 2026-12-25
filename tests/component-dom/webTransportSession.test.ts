@@ -30,7 +30,7 @@ describe("Web transport control-plane identity", () => {
   });
 });
 
-describe("Web transport control-plane liveness (M10: comportamiento)", () => {
+describe("Web transport control-plane liveness", () => {
   it("aborts a control request that never answers so singleflight callers can settle", async () => {
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
@@ -70,7 +70,7 @@ describe("Soltar el arriendo al salir de la página", () => {
   });
 });
 
-describe("Web transport permanent-credential guard (X28: comportamiento)", () => {
+describe("Web transport permanent-credential guard", () => {
   const lease = {
     mode: "galer-direct-temp-mtproto", session_id: "lease-1", transport_id: "bot-1", generation: 4,
     drawers: [{ chatId: "-1001234567890", writable: true }],

@@ -12,7 +12,7 @@ const { CatalogQueryError } = require('../../catalog/cursor.js');
 function fakeOperations(calls) {
   const op = { operationId: 'top-1', kind: 'IMPORT', status: 'PREPARED', created: true, parts: [{ partKey: 'm0', dispatchState: 'PENDING' }] };
   return {
-    async createOperation(a) { calls.push(['t-create', a]); if (a.intent.kind === 'PURGE') throw new CatalogQueryError('NOT_IMPLEMENTED', 501, 'T15', {}); return op; },
+    async createOperation(a) { calls.push(['t-create', a]); if (a.intent.kind === 'PURGE') throw new CatalogQueryError('NOT_IMPLEMENTED', 501, 'purge', {}); return op; },
     async getOperation(a) { calls.push(['t-get', a]); return { ...op, status: 'VERIFYING' }; },
     async commitOperation(a) { calls.push(['t-commit', a]); return a.operationId === 'top-ready' ? { status: 200, operation: { ...op, status: 'COMMITTED' } } : { status: 202, operation: { ...op, pending: ['m0'] } }; },
     async cancelOperation(a) { calls.push(['t-cancel', a]); return { ...op, status: 'RECONCILE' }; },
@@ -115,13 +115,13 @@ test('autenticación server-side, contexto, provision 201/200 y mapeo estable de
     assert.equal((await s.call('POST', '/catalog/v1/query-sets/qs-1/cancel')).status, 200);
     assert.equal((await s.call('POST', '/catalog/v1/query-sets/qs-1/release')).status, 200);
     const ni = await s.call('PATCH', '/catalog/v1/beats/b1', { body: { name: 'x' } });
-    assert.deepEqual([ni.status, ni.body.code], [501, 'NOT_IMPLEMENTED'], 'contrato T07 sin implementar: 501 explícito, nunca éxito ficticio');
+    assert.deepEqual([ni.status, ni.body.code], [501, 'NOT_IMPLEMENTED'], 'ruta del contrato sin implementar: 501 explícito, nunca éxito ficticio');
     assert.equal((await s.call('POST', '/catalog/v1/operations')).status, 501);
     assert.ok(calls.every((c) => c[1] === 'ua' || c[1] === 'ub'));
   } finally { await s.close(); }
 });
 
-test('T07: rutas de escritura exigen Idempotency-Key + X-Catalog-Era + X-Catalog-Epoch (428), pasan cabeceras y cuerpo, mapean 409 y exponen ETag; kinds no implementados → 501', async () => {
+test('rutas de escritura exigen Idempotency-Key + X-Catalog-Era + X-Catalog-Epoch (428), pasan cabeceras y cuerpo, mapean 409 y exponen ETag; kinds no implementados → 501', async () => {
   const calls = [];
   const s = await serve(createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }), authority: fakeAuthority(calls), queries: fakeQueries(calls), commands: fakeCommands(calls), authenticate }));
   const W = { 'idempotency-key': 'k-1', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
@@ -159,7 +159,7 @@ test('T07: rutas de escritura exigen Idempotency-Key + X-Catalog-Era + X-Catalog
   } finally { await s.close(); }
 });
 
-test('T09: operaciones de transferencia por prefijo top-, commit 202/200, reserva renew; PURGE → 501; cabeceras obligatorias', async () => {
+test('operaciones de transferencia por prefijo top-, commit 202/200, reserva renew; PURGE → 501; cabeceras obligatorias', async () => {
   const calls = [];
   const s = await serve(createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }), authority: fakeAuthority(calls), queries: fakeQueries(calls), commands: fakeCommands(calls), operations: fakeOperations(calls), authenticate }));
   const W = { 'idempotency-key': 'k-9', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
@@ -201,7 +201,7 @@ test('sin autoridad montada toda la API responde 503 CATALOG_UNAVAILABLE; el mó
   assert.throws(() => createCatalogRouter({ authenticate: () => null }), /getActor/);
 });
 
-test('E5 (PD): sin actor de la sesión, o con otro usuario, toda ruta del catálogo responde 401 sin llamar a servicios', async () => {
+test('sin actor de la sesión, o con otro usuario, toda ruta del catálogo responde 401 sin llamar a servicios', async () => {
   for (const getActor of [() => null, () => ({ userId: 'otro', sessionHash: 'a'.repeat(64) }),
     (_req, user) => ({ userId: String(user.id), sessionHash: 'nope' })]) {
     const calls = [];
@@ -311,14 +311,14 @@ test('P-6/P-7: permisos de publicación. El usuario sale de la sesión, conceder
 });
 
 const HASH_A = 'a'.repeat(64);
-const ola2Router = (calls, services) => createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: user.id === 'ua' ? HASH_A : 'b'.repeat(64) }),
+const routerWith = (calls, services) => createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: user.id === 'ua' ? HASH_A : 'b'.repeat(64) }),
   authority: fakeAuthority(calls), queries: fakeQueries(calls), commands: fakeCommands(calls), operations: fakeOperations(calls), authenticate, ...services });
 const callOn = (server) => async (method, p, headers = {}, body, token = 'tok-a') => {
   const res = await fetch(`http://127.0.0.1:${server.port}${p}`, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
   return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };
 };
 
-test('Ola 2: la sesión Direct es un arriendo de la sesión web (reservar, renovar, vincular, liberar); el ticket y el MAIN van atados a ella; provision comprueba los cajones', async () => {
+test('la sesión Direct es un arriendo de la sesión web (reservar, renovar, vincular, liberar); el ticket y el MAIN van atados a ella; provision comprueba los cajones', async () => {
   const calls = [];
   let drawersReady = true;
   const drawers = { async assertReady() { calls.push(['drawers-ready']); if (!drawersReady) throw new CatalogQueryError('DRAWERS_NOT_READY', 503, 'storage drawers are not ready', { reason: 'NO_OPEN_DRAWER' }); } };
@@ -331,7 +331,7 @@ test('Ola 2: la sesión Direct es un arriendo de la sesión web (reservar, renov
     async manifest(a) { calls.push(['manifest', a]); return { main: null, entries: [] }; },
     async beginMain(a) { calls.push(['main', a]); return { packId: a.packId }; },
   };
-  const s = await serve(ola2Router(calls, { direct, drawers, prefixPacks }));
+  const s = await serve(routerWith(calls, { direct, drawers, prefixPacks }));
   const call = callOn(s);
   const E = { 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
   try {
@@ -381,11 +381,11 @@ test('Ola 2: la sesión Direct es un arriendo de la sesión web (reservar, renov
   } finally { await s.close(); }
 });
 
-test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encendidas: acceso compartido sin caché', async () => {
+test('puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encendidas: acceso compartido sin caché', async () => {
   const doorRoutes = [['/catalog/v1/shared/uo/beats/b1/files/MASTER/access'], ['/catalog/v1/inbox/send']];
   const W = { 'idempotency-key': 'k-d', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
   const offCalls = [];
-  const off = await serve(ola2Router(offCalls, { doors: null }));
+  const off = await serve(routerWith(offCalls, { doors: null }));
   try {
     for (const [p] of doorRoutes) {
       const r = await callOn(off)('POST', p, { ...W, 'if-match': '"1"' }, { kind: 'LINK' });
@@ -398,7 +398,7 @@ test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encen
   const doors = {
     sharedMedia: { async issueSharedAccess(a) { calls.push(['shared', a]); return { fileId: 'f1', cacheKey: 'uo:k:1' }; } },
   };
-  const s = await serve(ola2Router(calls, { doors }));
+  const s = await serve(routerWith(calls, { doors }));
   const call = callOn(s);
   try {
     const shared = await call('POST', '/catalog/v1/shared/uo/beats/b1/files/MASTER/access', {}, { doorToken: 't'.repeat(20) });
@@ -408,7 +408,7 @@ test('Ola 2: puertas detrás de BEATGALER_DOORS_ENABLED. Apagadas → 404; encen
 });
 
 test('las rutas que ningún cliente llamaba ya no existen: 501 NOT_IMPLEMENTED', async () => {
-  const s = await serve(ola2Router([], {}));
+  const s = await serve(routerWith([], {}));
   try {
     for (const [method, p] of [['GET', '/facets/active?key=trap'], ['GET', '/changes?after=0'], ['GET', '/operations/top-1/attempts'],
       ['POST', '/operations/op-9/resume'], ['PUT', '/operations/top-1/parts/m0/receipt'], ['POST', '/operations/top-1/parts/m0/dispatch'],
@@ -420,10 +420,10 @@ test('las rutas que ningún cliente llamaba ya no existen: 501 NOT_IMPLEMENTED',
   } finally { await s.close(); }
 });
 
-test('Ola 5: guardar una copia detrás de BEATGALER_SOCIAL_ENABLED. Apagada → 404 y capabilities.social false; encendida: en la biblioteca de la sesión, con Idempotency-Key y era/época', async () => {
+test('guardar una copia detrás de BEATGALER_SOCIAL_ENABLED. Apagada → 404 y capabilities.social false; encendida: en la biblioteca de la sesión, con Idempotency-Key y era/época', async () => {
   const W = { 'idempotency-key': 'k-c', 'x-catalog-era': 'era-1', 'x-catalog-epoch': '1' };
   const offCalls = [];
-  const off = await serve(ola2Router(offCalls, {}));
+  const off = await serve(routerWith(offCalls, {}));
   try {
     const r = await callOn(off)('POST', '/catalog/v1/copies', W, { ownerId: 'uo', beatId: 'b1' });
     assert.deepEqual([r.status, r.body.code], [404, 'NOT_FOUND']);
@@ -438,7 +438,7 @@ test('Ola 5: guardar una copia detrás de BEATGALER_SOCIAL_ENABLED. Apagada → 
     if (a.beatId === 'b-saved') throw new CatalogQueryError('ALREADY_SAVED', 409, 'this beat is already saved', { beatId: 'b-copy' });
     return { beatId: 'b-copy', copy: { sourceOwnerId: a.ownerId, sourceBeatId: a.beatId }, slots: ['MASTER'], replay: a.idempotencyKey === 'k-again' };
   } };
-  const s = await serve(ola2Router(calls, { copies, social: {} }));
+  const s = await serve(routerWith(calls, { copies, social: {} }));
   const call = callOn(s);
   try {
     assert.equal((await call('GET', '/catalog/v1/context')).body.capabilities.social, true);

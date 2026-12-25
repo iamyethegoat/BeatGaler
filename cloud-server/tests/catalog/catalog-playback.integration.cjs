@@ -220,7 +220,7 @@ test('revisión externa → ROUND_STALE (sin mezclar revisiones); ronda nueva so
   await rejects(playback.nextInRound({ ...hdr, roundId: r3.roundId, sequence: '0', idempotencyKey: key() }), 'ROUND_RELEASED');
 }));
 
-test('vecino de orden (I2): siguiente/anterior por slot del conjunto; fuera del query → primero/último; bordes; conjunto vacío', () => withDb(async (pool) => {
+test('vecino de orden: siguiente/anterior por slot del conjunto; fuera del query → primero/último; bordes; conjunto vacío', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); await seedBeats(pool, lib, 5);
   const { q, playback } = modules(pool); const set = await readySet(q, lib);
   const n = (beatId, direction) => playback.neighbor({ userId: lib.userId, setId: set.setId, beatId, direction });
@@ -244,7 +244,7 @@ test('vecino de orden (I2): siguiente/anterior por slot del conjunto; fuera del 
   await rejects(playback.neighbor({ userId: lib.userId, setId: set.setId, beatId: 'b0001', direction: 'next', order: 'down' }), 'INPUT_INVALID');
 }));
 
-test('C9: confirmación sin hash declarado conserva la evidencia del proveedor (parte histórica: desde la Ola 2 toda parte nueva declara su hash)', () => withDb(async (pool) => {
+test('confirmación sin hash declarado conserva la evidencia del proveedor (parte histórica: hoy toda parte nueva declara su hash)', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const other = await nativeLibrary(pool);
   const { ops, media } = modules(pool);
@@ -266,7 +266,7 @@ test('C9: confirmación sin hash declarado conserva la evidencia del proveedor (
   await rejects(media.confirmBytes({ ...confirm, userId: other.userId }), 'NOT_FOUND');
 }));
 
-test('medios (E77): acceso por referencia directa (caché por época/revisión, sin concesiones de bytes), lectura del navegador completa y por rangos, multipart con hash, denegado en TRASH y recuperado al restaurar, otra cuenta', () => withDb(async (pool) => {
+test('medios: acceso por referencia directa (caché por época/revisión, sin concesiones de bytes), lectura del navegador completa y por rangos, multipart con hash, denegado en TRASH y recuperado al restaurar, otra cuenta', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const other = await nativeLibrary(pool);
   const { ops, cmd, transport, worker, media, server, gateway, q, playback } = modules(pool);
   const hdr = hdrOf(lib);

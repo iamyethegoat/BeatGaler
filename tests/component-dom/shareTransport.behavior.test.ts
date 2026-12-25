@@ -104,7 +104,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-describe("share transport (Ola 3 W2)", () => {
+describe("share transport", () => {
   it("(1) talks only to /share/v1 with its own header: no Authorization, no CSRF, no cookies, no browser id", async () => {
     const { server, runtime, transport } = setup();
     transport.adopt({ session: server.offer(lease("ds-a")) });

@@ -155,7 +155,7 @@ describe("documento BGPACK01 cifrado y restauración desde el MAIN", () => {
     expect(await restore(m, c3, { manifest: { ...m.manifest, main: { ...m.manifest.main!, ref: null } } })).toMatchObject({ status: "skipped", reason: "NO_REFERENCE" });
   });
 
-  it("el manifiesto del Cloud trae el MAIN con su clave (§2.5): el cliente de medios la importa una vez y restaura con ella; los pendientes se leen con el acceso del archivo", async () => {
+  it("el manifiesto del Cloud trae el MAIN con su clave: el cliente de medios la importa una vez y restaura con ella; los pendientes se leen con el acceso del archivo", async () => {
     const p = await packed();
     const wire = { generationId: "g", prefixBytes: PREFIX_BYTES, threshold: 5, entries: p.doc.entries, pending: [{ fileId: "f-p", fileSha256: sha(p.files[0]), fileSize: p.files[0].length, prefixLength: PREFIX_BYTES }], current: 7, pendingCount: 1, rebuild: false, building: false, main: { packId: "pk-aaaaaaaaaaaa", version: "1", plainSize: p.plain.length, encryption: p.enc } };
     const fenc = await p.tg.storeFile(p.files[0]);

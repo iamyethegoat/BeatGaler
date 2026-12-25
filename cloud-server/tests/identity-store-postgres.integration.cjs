@@ -7,7 +7,7 @@ const test = require('node:test');
 const { login, password, sessionHashes, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 const { seedAccount } = require('./helpers/identity-postgres.cjs');
 
-test('M7.4-char: sesión vencida en PostgreSQL: PostgreSQL decide antes y después de reiniciar', async () => {
+test('sesión vencida en PostgreSQL: PostgreSQL decide antes y después de reiniciar', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'm74-expiry', 1);
     const a = await start('a');
@@ -22,7 +22,7 @@ test('M7.4-char: sesión vencida en PostgreSQL: PostgreSQL decide antes y despu�
   });
 });
 
-test('M7.4-char: la sesión ajena se ve al instante; el usuario creado en PG también entra sin reiniciar', async () => {
+test('la sesión ajena se ve al instante; el usuario creado en PG también entra sin reiniciar', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const known = await seedAccount(pool, 'm74-known', 2);
     const a = await start('a');
@@ -44,7 +44,7 @@ test('M7.4-char: la sesión ajena se ve al instante; el usuario creado en PG tam
   }, { characterizeMultipleClouds: true });
 });
 
-test('M7.4-char: la respuesta de password/change sale con la contraseña ya confirmada en PostgreSQL', async () => {
+test('la respuesta de password/change sale con la contraseña ya confirmada en PostgreSQL', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'm74-durable', 4);
     const cloud = await start('a');

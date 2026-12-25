@@ -82,7 +82,7 @@ describe("catalogMutations", () => {
     expect(h.server.legacy).toEqual({ getLibraryIndex: 0, replaceLibraryIndex: 0 });
   });
 
-  it("import: strip ID3/ZIP conservados como preparación, operación C7 (MASTER y PROJECT por Direct B: ticket → envío del navegador → recibo), progreso por etapas, commit; referencia de operación persistida y olvidada al confirmar", async () => {
+  it("import: strip ID3/ZIP conservados como preparación, operación de transferencia (MASTER y PROJECT por Direct B: ticket → envío del navegador → recibo), progreso por etapas, commit; referencia de operación persistida y olvidada al confirmar", async () => {
     const h = harness();
     const stages: string[] = [];
     const r = await h.mutations.importBeat({ beat: { name: "Nuevo", bpm: "120", key: "Cm", tags: ["trap"], rating: 3, color: "#111", color2: "#222", image_base64: null }, files: { master: blob(3000), project: blob(500, "application/zip") }, onProgress: (p) => stages.push(`${p.stage}:${p.uploadedBytes}/${p.totalBytes}`) });
@@ -252,7 +252,7 @@ describe("nombre de beat: máximo 50 caracteres (rechazo claro, nunca recorte)",
   });
 });
 
-describe("subida cifrada (BGE1, Ola 2)", () => {
+describe("subida cifrada (BGE1)", () => {
   const meta = (name: string) => ({ name, bpm: "", key: "", tags: [], rating: 0, color: "", color2: "", image_base64: null });
   const patterned = (n: number, seed: number, type: string, name: string) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * seed + 11) & 0xff; return new File([b], name, { type }); };
   const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");

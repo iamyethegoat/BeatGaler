@@ -146,7 +146,7 @@ test('vault de una cuenta con PostgreSQL efímero verificado por el runner', { t
     assert.equal((await a.query('SELECT 1 FROM catalog_library_chats WHERE user_id = $1', [userId])).rowCount, 0);
   });
 
-  await step('un vault anterior a la Ola 2, con su chat, se devuelve sin cambios', async seed => {
+  await step('un vault de antes de los cajones compartidos, con su chat propio, se devuelve sin cambios', async seed => {
     const userId = await seed();
     await a.query("INSERT INTO vaults (id, user_id, telegram_chat_id, title) VALUES ($1, $2, '-1001000000002', 'Vault')",
       [`vlt_legacy_${userId}`, userId]);
