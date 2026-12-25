@@ -6,7 +6,6 @@ import { installPerfMonitor } from "./features/perf/perfMonitor";
 import { installWebFetchBoundary } from "./features/auth/webFetchBoundary";
 import { reportError } from "./features/analytics/analytics";
 import { playTrace } from "./features/playback/playTrace";
-import { PlatformProvider } from "./platform/react";
 import { Button } from "./design-system/components";
 import "./styles/design-foundations.css";
 import "./styles/auth-ui.css";
@@ -43,8 +42,6 @@ class ErrorBoundary extends React.Component<{children: React.ReactNode}, {error:
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
-    <PlatformProvider>
-      <WebExperience />
-    </PlatformProvider>
+    <WebExperience />
   </ErrorBoundary>
 );

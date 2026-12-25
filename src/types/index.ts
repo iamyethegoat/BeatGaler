@@ -49,12 +49,3 @@ export interface Beat {
 
 /** Where a saved copy came from. `source`: null once the author's account is gone; absent while only the list knows the beat. */
 export interface BeatCopy { source?: { userId: string; handle: string } | null }
-
-export interface AppSettings {
-  beats_folder: string | null;
-  custom_cursor_enabled: boolean;
-  beatgaler_user_id?: string | null;
-  telegram_cloud_connected?: boolean;
-  telegram_cloud_username?: string | null;
-  playback_cache_limit_mb?: number;
-}

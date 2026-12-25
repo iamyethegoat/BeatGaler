@@ -1,40 +1,10 @@
 import { useRef, useState, useEffect, useCallback } from "react";
-import { platform } from "../platform";
 import { playTrace } from "../features/playback/playTrace";
-import { invalidateAllWebPlaybackIntents, invalidateWebPlaybackIntentForBeat, preparedWebPlaybackIntentIdForUrl, shouldAcceptWebPlaybackRequest } from "../features/playback/webPlaybackIntent";
 import { WEB_TRANSPORT_INVALIDATED_EVENT } from "../features/cloud/webTransportEvents";
 import { markSoundStarted } from "../features/playback/firstSound";
 import { mp3MediaSource } from "../features/library/catalog/catalogStreamSource";
 
-let silentGestureUrl: string | null = null;
-
-function getSilentGestureUrl(): string {
-  if (silentGestureUrl) return silentGestureUrl;
-  const sampleCount = 800;
-  const bytes = new Uint8Array(44 + sampleCount);
-  const view = new DataView(bytes.buffer);
-  const write = (offset: number, value: string) => {
-    for (let index = 0; index < value.length; index += 1) bytes[offset + index] = value.charCodeAt(index);
-  };
-  write(0, "RIFF");
-  view.setUint32(4, 36 + sampleCount, true);
-  write(8, "WAVE");
-  write(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, 8000, true);
-  view.setUint32(28, 8000, true);
-  view.setUint16(32, 1, true);
-  view.setUint16(34, 8, true);
-  write(36, "data");
-  view.setUint32(40, sampleCount, true);
-  bytes.fill(128, 44);
-  silentGestureUrl = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
-  return silentGestureUrl;
-}
-
-export interface AudioState {
+interface AudioState {
   playingId: string | null;
   isPlaying: boolean;
   volume: number;
@@ -42,7 +12,7 @@ export interface AudioState {
 
 /** Reloj del motor: posición de la canción (cambia ~4 veces por segundo) y su final, fuera del estado de React para que solo los lea quien
  *  los usa (la barra de progreso; la sesión, al terminar la canción). */
-export interface AudioClockValue { progress: number; duration: number }
+interface AudioClockValue { progress: number; duration: number }
 export interface AudioClock {
   get(): AudioClockValue;
   subscribe(listener: () => void): () => void;
@@ -73,9 +43,6 @@ export function useAudio(onUnavailable?: () => void) {
   const sourceIndexRef = useRef(0);
   const currentBeatIdRef = useRef<string | null>(null);
   const errorNotifiedRef = useRef(false);
-  const primingRef = useRef(false);
-  const waitingRef = useRef(false);
-  const firstProgressIntentRef = useRef<number | null>(null);
   const onUnavailableRef = useRef(onUnavailable);
   onUnavailableRef.current = onUnavailable;
   const [state, setState] = useState<AudioState>({ playingId: null, isPlaying: false, volume: 0.75 });
@@ -97,36 +64,58 @@ export function useAudio(onUnavailable?: () => void) {
     audioRef.current = null;
   }, []);
 
+  /** Stops the sound and lets go of its source: nothing is playing from here on. */
+  const unload = useCallback(() => {
+    const audio = getAudio();
+    audio.pause(); audio.removeAttribute("src"); audio.load();
+    sourceUrlsRef.current = [];
+    sourceIndexRef.current = 0;
+    clock.set(0, 0);
+    setState(s => ({ ...s, playingId: null, isPlaying: false }));
+  }, [getAudio, clock]);
+  const releaseFile = useCallback(() => {
+    unload();
+    currentBeatIdRef.current = null;
+    errorNotifiedRef.current = false;
+  }, [unload]);
+
   useEffect(() => {
     const audio = getAudio();
-    const publishPlaybackState = () => {
-      const beatId = currentBeatIdRef.current;
-      if (!beatId) return;
-      window.dispatchEvent(new CustomEvent("beatgaler:web-playback-state", { detail: { beatId, currentTime: Math.max(0, Number(audio.currentTime) || 0), playing: !audio.paused && !audio.ended, waiting: waitingRef.current } }));
-    };
+    const trace = (stage: string, detail = {}) => playTrace(stage, { beat_id: currentBeatIdRef.current, ready_state: audio.readyState, ...detail });
+    const setPlaying = (isPlaying: boolean) => setState(s => (s.isPlaying === isPlaying ? s : { ...s, isPlaying }));
     const failCurrentSource = () => {
       const nextIndex = sourceIndexRef.current + 1;
       if (nextIndex < sourceUrlsRef.current.length) {
-        sourceIndexRef.current = nextIndex; audio.src = sourceUrlsRef.current[nextIndex]; audio.load(); audio.play().catch(console.error); return;
+        sourceIndexRef.current = nextIndex;
+        audio.src = sourceUrlsRef.current[nextIndex]; audio.load(); audio.play().catch(console.error);
+        return;
       }
-      const failedBeatId = currentBeatIdRef.current; console.error("Audio playback failed for all available sources.", sourceUrlsRef.current); audio.pause(); audio.removeAttribute("src"); audio.load(); platform.media.releasePlayback(failedBeatId); sourceUrlsRef.current = []; sourceIndexRef.current = 0; clock.set(0, 0); setState(s => ({ ...s, playingId: null, isPlaying: false }));
+      console.error("Audio playback failed for all available sources.", sourceUrlsRef.current);
+      unload();
       if (!errorNotifiedRef.current) {
         errorNotifiedRef.current = true;
-        if (failedBeatId) onUnavailableRef.current?.();
-        window.dispatchEvent(new CustomEvent("beatgaler:audio-unavailable", { detail: { beatId: failedBeatId } }));
+        if (currentBeatIdRef.current) onUnavailableRef.current?.();
       }
     };
-    const syncDuration = () => { const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0; clock.set(duration ? Math.max(0, Math.min(1, audio.currentTime / duration)) : 0, duration); };
-    const onTimeUpdate = () => { syncDuration(); const intentId = preparedWebPlaybackIntentIdForUrl(audio.currentSrc || audio.src); if (intentId !== null && audio.currentTime > 0 && firstProgressIntentRef.current !== intentId) { firstProgressIntentRef.current = intentId; playTrace("AUDIO_FIRST_PROGRESS", { beat_id: currentBeatIdRef.current, intent_id: intentId, current_time: audio.currentTime, ready_state: audio.readyState }); } publishPlaybackState(); };
-    const onLoadedMeta = syncDuration;
-    const onEnded = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; clock.set(0, clock.get().duration); setState(s => (s.isPlaying ? { ...s, isPlaying: false } : s)); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-idle", { detail: { beatId } })); clock.end(); };
-    const onPlay = () => { waitingRef.current = false; playTrace("AUDIO_EVENT_PLAY", { beat_id: currentBeatIdRef.current, ready_state: audio.readyState }); setState(s => (s.isPlaying ? s : { ...s, isPlaying: true })); publishPlaybackState(); };
-    const onPlaying = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; playTrace("AUDIO_EVENT_PLAYING", { beat_id: beatId, intent_id: preparedWebPlaybackIntentIdForUrl(audio.currentSrc || audio.src), ready_state: audio.readyState, current_time: audio.currentTime }); setState(s => (s.isPlaying ? s : { ...s, isPlaying: true })); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-playing", { detail: { beatId } })); if (beatId && !primingRef.current) markSoundStarted(); };
-    const onWaiting = () => { waitingRef.current = true; playTrace("AUDIO_EVENT_WAITING", { beat_id: currentBeatIdRef.current, ready_state: audio.readyState, current_time: audio.currentTime }); publishPlaybackState(); };
-    const onCanPlay = () => { waitingRef.current = false; playTrace("AUDIO_EVENT_CANPLAY", { beat_id: currentBeatIdRef.current, intent_id: preparedWebPlaybackIntentIdForUrl(audio.currentSrc || audio.src), ready_state: audio.readyState }); publishPlaybackState(); };
-    const onPause = () => { const beatId = currentBeatIdRef.current; waitingRef.current = false; setState(s => (s.isPlaying ? { ...s, isPlaying: false } : s)); publishPlaybackState(); if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:audio-idle", { detail: { beatId } })); };
+    const syncClock = () => {
+      const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+      clock.set(duration ? Math.max(0, Math.min(1, audio.currentTime / duration)) : 0, duration);
+    };
+    const onEnded = () => { clock.set(0, clock.get().duration); setPlaying(false); clock.end(); };
+    const onPlay = () => { trace("AUDIO_EVENT_PLAY"); setPlaying(true); };
+    const onPlaying = () => {
+      const beatId = currentBeatIdRef.current;
+      trace("AUDIO_EVENT_PLAYING", { current_time: audio.currentTime });
+      setPlaying(true);
+      if (!beatId) return;
+      window.dispatchEvent(new CustomEvent("beatgaler:audio-playing", { detail: { beatId } }));
+      markSoundStarted();
+    };
+    const onWaiting = () => trace("AUDIO_EVENT_WAITING", { current_time: audio.currentTime });
+    const onCanPlay = () => trace("AUDIO_EVENT_CANPLAY");
+    const onPause = () => setPlaying(false);
     const onError = () => {
-      waitingRef.current = false; playTrace("AUDIO_EVENT_ERROR", { beat_id: currentBeatIdRef.current, media_error: audio.error?.code || null, priming: primingRef.current }); publishPlaybackState(); if (primingRef.current) return;
+      trace("AUDIO_EVENT_ERROR", { media_error: audio.error?.code || null });
       const failedBeatId = currentBeatIdRef.current;
       const failedSources = sourceUrlsRef.current;
       queueMicrotask(() => {
@@ -134,46 +123,57 @@ export function useAudio(onUnavailable?: () => void) {
         failCurrentSource();
       });
     };
-    const onTransportInvalidated = () => {
-      invalidateAllWebPlaybackIntents();
-      const beatId = currentBeatIdRef.current; playTrace("AUDIO_SESSION_INVALIDATED", { beat_id: beatId }); audio.pause(); audio.removeAttribute("src"); audio.load(); sourceUrlsRef.current = []; sourceIndexRef.current = 0; currentBeatIdRef.current = null; errorNotifiedRef.current = false; primingRef.current = false; waitingRef.current = false; if (beatId) platform.media.releasePlayback(beatId); clock.set(0, 0); setState(s => ({ ...s, playingId: null, isPlaying: false }));
+    const onTransportInvalidated = () => { trace("AUDIO_SESSION_INVALIDATED"); releaseFile(); };
+    const events: readonly (readonly [string, () => void])[] = [
+      ["timeupdate", syncClock], ["loadedmetadata", syncClock], ["durationchange", syncClock], ["ended", onEnded], ["play", onPlay],
+      ["playing", onPlaying], ["waiting", onWaiting], ["canplay", onCanPlay], ["pause", onPause], ["error", onError],
+    ];
+    for (const [name, listener] of events) audio.addEventListener(name, listener);
+    window.addEventListener(WEB_TRANSPORT_INVALIDATED_EVENT, onTransportInvalidated);
+    return () => {
+      for (const [name, listener] of events) audio.removeEventListener(name, listener);
+      window.removeEventListener(WEB_TRANSPORT_INVALIDATED_EVENT, onTransportInvalidated);
     };
-    audio.addEventListener("timeupdate", onTimeUpdate); audio.addEventListener("loadedmetadata", onLoadedMeta); audio.addEventListener("durationchange", syncDuration); audio.addEventListener("ended", onEnded); audio.addEventListener("play", onPlay); audio.addEventListener("playing", onPlaying); audio.addEventListener("waiting", onWaiting); audio.addEventListener("canplay", onCanPlay); audio.addEventListener("pause", onPause); audio.addEventListener("error", onError); window.addEventListener(WEB_TRANSPORT_INVALIDATED_EVENT, onTransportInvalidated);
-    return () => { audio.removeEventListener("timeupdate", onTimeUpdate); audio.removeEventListener("loadedmetadata", onLoadedMeta); audio.removeEventListener("durationchange", syncDuration); audio.removeEventListener("ended", onEnded); audio.removeEventListener("play", onPlay); audio.removeEventListener("playing", onPlaying); audio.removeEventListener("waiting", onWaiting); audio.removeEventListener("canplay", onCanPlay); audio.removeEventListener("pause", onPause); audio.removeEventListener("error", onError); window.removeEventListener(WEB_TRANSPORT_INVALIDATED_EVENT, onTransportInvalidated); };
-  }, [getAudio, clock]);
+  }, [getAudio, clock, unload, releaseFile]);
 
-  const primeAudioEngine = useCallback(async (path: string): Promise<boolean> => {
-    const source = platform.media.resolveUrl(path); if (!source) return false; const audio = getAudio(); if (audio.src === source && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return true;
-    primingRef.current = true; audio.pause(); audio.preload = "auto"; audio.muted = true; currentBeatIdRef.current = null; waitingRef.current = false;
-    return await new Promise<boolean>(resolve => {
-      const cleanup = () => { audio.removeEventListener("canplay", onReady); audio.removeEventListener("error", onPrimeError); };
-      const onReady = () => { cleanup(); primingRef.current = false; audio.muted = false; resolve(true); };
-      const onPrimeError = () => { cleanup(); primingRef.current = false; audio.muted = false; resolve(false); };
-      audio.addEventListener("canplay", onReady, { once: true }); audio.addEventListener("error", onPrimeError, { once: true }); audio.src = source; audio.currentTime = 0; audio.load();
-    });
-  }, [getAudio]);
-
-  const armPlaybackGesture = useCallback((): Promise<boolean> => {
-    const audio = getAudio(); const silentUrl = getSilentGestureUrl(); primingRef.current = true; audio.pause(); audio.preload = "auto"; audio.loop = true; audio.muted = true; audio.src = silentUrl; audio.currentTime = 0; audio.load(); const attempt = audio.play();
-    return Promise.resolve(attempt).then(() => true, () => false).finally(() => { if (audio.src === silentUrl) audio.pause(); audio.loop = false; audio.muted = false; primingRef.current = false; });
-  }, [getAudio]);
-
-  const play = useCallback((beatId: string, paths: string[]) => {
-    const audio = getAudio(); playTrace("AUDIO_PLAY_FUNCTION_ENTER", { beat_id: beatId, ready_state: audio.readyState, paused: audio.paused }); const sources = Array.from(new Set(paths.filter(Boolean).map(path => platform.media.resolveUrl(path))));
-    if (!shouldAcceptWebPlaybackRequest(beatId, sources)) { playTrace("AUDIO_SUPERSEDED_PLAY_IGNORED", { beat_id: beatId }); return; }
+  const play = useCallback((beatId: string, urls: string[]) => {
+    const audio = getAudio();
+    playTrace("AUDIO_PLAY_FUNCTION_ENTER", { beat_id: beatId, ready_state: audio.readyState, paused: audio.paused });
+    const sources = Array.from(new Set(urls.filter(Boolean)));
     if (sources.length === 0) { console.error("No audio sources available for beat", beatId); return; }
     const samePendingSource = currentBeatIdRef.current === beatId && sourceUrlsRef.current[0] === sources[0];
-    if (samePendingSource && audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA && !audio.error) { return; }
-    if (samePendingSource || state.playingId === beatId) { audio.paused ? audio.play().catch(console.error) : audio.pause(); return; }
-    const previousBeatId = currentBeatIdRef.current; audio.pause(); currentBeatIdRef.current = beatId; errorNotifiedRef.current = false; primingRef.current = false; waitingRef.current = false; audio.muted = false; audio.loop = false; sourceUrlsRef.current = sources; sourceIndexRef.current = 0;
-    const canReusePrimedSource = audio.src === sources[0] && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
-    if (!canReusePrimedSource) { audio.src = sources[0]; audio.currentTime = 0; audio.load(); } else { audio.currentTime = 0; }
-    if (previousBeatId && previousBeatId !== beatId) platform.media.releasePlayback(previousBeatId); playTrace("AUDIO_SRC_SET", { beat_id: beatId, intent_id: preparedWebPlaybackIntentIdForUrl(sources[0]), ready_state: audio.readyState, url_scheme: String(sources[0] || "").split(":")[0] || null }); clock.set(0, 0); setState(s => ({ ...s, playingId: beatId })); playTrace("AUDIO_PLAY_PROMISE_BEGIN", { beat_id: beatId }); audio.play().then(() => playTrace("AUDIO_PLAY_PROMISE_RESOLVED", { beat_id: beatId }), error => { playTrace("AUDIO_PLAY_PROMISE_REJECTED", { beat_id: beatId, error_name: error instanceof Error ? error.name : "unknown" }); console.error(error); });
+    if (samePendingSource && audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA && !audio.error) return;
+    if (samePendingSource || state.playingId === beatId) {
+      if (audio.paused) audio.play().catch(console.error); else audio.pause();
+      return;
+    }
+    audio.pause();
+    currentBeatIdRef.current = beatId;
+    errorNotifiedRef.current = false;
+    sourceUrlsRef.current = sources;
+    sourceIndexRef.current = 0;
+    audio.src = sources[0]; audio.currentTime = 0; audio.load();
+    playTrace("AUDIO_SRC_SET", { beat_id: beatId, ready_state: audio.readyState, url_scheme: sources[0].split(":")[0] || null });
+    clock.set(0, 0);
+    setState(s => ({ ...s, playingId: beatId }));
+    playTrace("AUDIO_PLAY_PROMISE_BEGIN", { beat_id: beatId });
+    audio.play().then(() => playTrace("AUDIO_PLAY_PROMISE_RESOLVED", { beat_id: beatId }), error => {
+      playTrace("AUDIO_PLAY_PROMISE_REJECTED", { beat_id: beatId, error_name: error instanceof Error ? error.name : "unknown" });
+      console.error(error);
+    });
   }, [state.playingId, getAudio, clock]);
 
-  const togglePause = useCallback(() => { const audio = getAudio(); if (audio.paused) audio.play().catch(console.error); else { invalidateWebPlaybackIntentForBeat(currentBeatIdRef.current); audio.pause(); } }, [getAudio]);
-  const seek = useCallback((ratio: number) => { const audio = getAudio(); if (Number.isFinite(audio.duration) && audio.duration > 0 && Number.isFinite(ratio)) { const next = Math.max(0, Math.min(1, ratio)); audio.currentTime = next * audio.duration; clock.set(Math.max(0, Math.min(1, audio.currentTime / audio.duration)), audio.duration); const beatId = currentBeatIdRef.current; if (beatId) window.dispatchEvent(new CustomEvent("beatgaler:web-playback-state", { detail: { beatId, currentTime: audio.currentTime, playing: !audio.paused, waiting: waitingRef.current } })); } }, [getAudio, clock]);
-  const setVolume = useCallback((volume: number) => { const audio = getAudio(); const next = Math.max(0, Math.min(1, volume)); audio.volume = next; setState(s => ({ ...s, volume: next })); }, [getAudio]);
-  const releaseFile = useCallback(() => { const audio = getAudio(); const releasedBeatId = currentBeatIdRef.current; audio.pause(); audio.removeAttribute("src"); audio.load(); sourceUrlsRef.current = []; sourceIndexRef.current = 0; currentBeatIdRef.current = null; errorNotifiedRef.current = false; waitingRef.current = false; platform.media.releasePlayback(releasedBeatId); clock.set(0, 0); setState(s => ({ ...s, playingId: null, isPlaying: false })); }, [getAudio, clock]);
-  return { state, clock: clock as AudioClock, play, primeAudioEngine, armPlaybackGesture, togglePause, seek, setVolume, releaseFile, isAudioPaused };
+  const togglePause = useCallback(() => { const audio = getAudio(); if (audio.paused) audio.play().catch(console.error); else audio.pause(); }, [getAudio]);
+  const seek = useCallback((ratio: number) => {
+    const audio = getAudio();
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0 || !Number.isFinite(ratio)) return;
+    audio.currentTime = Math.max(0, Math.min(1, ratio)) * audio.duration;
+    clock.set(Math.max(0, Math.min(1, audio.currentTime / audio.duration)), audio.duration);
+  }, [getAudio, clock]);
+  const setVolume = useCallback((volume: number) => {
+    const next = Math.max(0, Math.min(1, volume));
+    getAudio().volume = next;
+    setState(s => ({ ...s, volume: next }));
+  }, [getAudio]);
+  return { state, clock: clock as AudioClock, play, togglePause, seek, setVolume, releaseFile, isAudioPaused };
 }

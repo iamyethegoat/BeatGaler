@@ -4,7 +4,7 @@
 let heard = false;
 const waiting = new Set<() => void>();
 
-/** The audio engine calls it when a beat really starts playing (not a priming or a silent gesture). */
+/** The audio engine calls it when a beat really starts playing. */
 export function markSoundStarted(): void {
   if (heard) return;
   heard = true;
