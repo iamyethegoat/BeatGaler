@@ -2,7 +2,7 @@
 // solo llama a `track`, `identifyAccount`, `forgetAccount` y `reportError`.
 // Reglas: solo eventos explícitos; nada se guarda en el dispositivo (`persistence: 'memory'`); nunca viajan nombres de beats, archivos, correos,
 // nombres de usuario ni tokens. Fuera de producción no se carga la biblioteca ni se envía nada.
-import type { PostHogConfig } from "posthog-js";
+import type { PostHogConfig } from "posthog-js/dist/module.slim";
 
 // Clave pública del proyecto (va en el paquete del navegador por diseño). Región del proyecto: Unión Europea (D9).
 const PROJECT_KEY = "phc_oHHnSp8N5itWhuKhjEMK73dfR9b2Carw4ydFVWLghw8N";
@@ -94,7 +94,8 @@ export function campaignProps(search: string, referrer: string): AnalyticsProps 
 const inProduction = !import.meta.env.DEV && typeof window !== "undefined" && PRODUCTION_HOSTS.includes(window.location.hostname);
 
 export const { track, identifyAccount, forgetAccount, reportError } = createAnalytics(inProduction ? async () => {
-  const { default: posthog } = await import("posthog-js");
-  posthog.init(PROJECT_KEY, CONFIG);
+  // La edición corta de la biblioteca (la mitad de peso), más la pieza que da forma a los errores: lo demás está apagado en CONFIG.
+  const [{ default: posthog }, { ErrorTrackingExtensions }] = await Promise.all([import("posthog-js/dist/module.slim"), import("posthog-js/dist/extension-bundles")]);
+  posthog.init(PROJECT_KEY, { ...CONFIG, __extensionClasses: ErrorTrackingExtensions });
   return posthog;
 } : null);
