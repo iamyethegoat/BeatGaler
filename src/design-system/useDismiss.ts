@@ -5,6 +5,8 @@ import { inFront } from "./phoneLayers";
 interface DismissOptions {
   /** What is open and what opened it: a press on them is not outside. Without it, a press closes nothing. */
   inside?: () => readonly (Node | null | undefined)[];
+  /** False where Escape does not close it (the playbar's queue and volume). */
+  escape?: boolean;
   /** Any scroll closes it: its place moves away. */
   scroll?: boolean;
   /** What Escape does just before closing (the focus back to its button). */
@@ -13,11 +15,11 @@ interface DismissOptions {
   first?: boolean;
 }
 
-/** While `open`, `onClose` runs on Escape and on whatever else the options say. */
+/** While `open`, `onClose` runs on Escape and on whatever the options add or take away. */
 export function useDismiss(open: boolean, onClose: () => void, options: DismissOptions = {}) {
   const live = useRef({ onClose, ...options });
   live.current = { onClose, ...options };
-  const { first = false, scroll = false } = options;
+  const { first = false, scroll = false, escape = true } = options;
   useEffect(() => {
     if (!open) return;
     const target: Document | Window = first ? document : window;
@@ -32,7 +34,7 @@ export function useDismiss(open: boolean, onClose: () => void, options: DismissO
       close();
     };
     target.addEventListener("pointerdown", press);
-    target.addEventListener("keydown", key);
+    if (escape) target.addEventListener("keydown", key);
     // Scroll events do not bubble: capture hears every scroller.
     if (scroll) window.addEventListener("scroll", close, true);
     return () => {
@@ -40,7 +42,7 @@ export function useDismiss(open: boolean, onClose: () => void, options: DismissO
       target.removeEventListener("keydown", key);
       window.removeEventListener("scroll", close, true);
     };
-  }, [open, first, scroll]);
+  }, [open, first, scroll, escape]);
 }
 
 /** Escape closes the layer `ref` is; on a phone, only while it is the one in front (phoneLayers.ts). */

@@ -1,5 +1,7 @@
 import { betaDate } from "./betaLink";
-import type { BeatGalerAccount, BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId, BeatGalerPlanPrice } from "../auth/webSession";
+import type {
+  BeatGalerAccount, BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId, BeatGalerPlanPrice,
+} from "../auth/accountTypes";
 
 export type CurrentPlan = NonNullable<BeatGalerAccount["plan"]>;
 

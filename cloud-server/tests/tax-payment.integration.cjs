@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · la compra con impuesto sobre el PostgreSQL desechable de `node scripts/run-cloud-tests.mjs --integration` (DATABASE_URL): las mismas
+// La compra con impuesto sobre el PostgreSQL desechable de `node scripts/run-cloud-tests.mjs --integration` (DATABASE_URL): las mismas
 // situaciones que tax-payment.test.cjs con las filas de verdad (0125), más lo que solo hace la base: arriendo entre conexiones, impuesto
 // congelado, estados finales, el impuesto que sigue a su licencia y el informe trimestral.
 const test = require('node:test');

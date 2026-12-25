@@ -1,14 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getActiveWebAccountId, setActiveWebAccountId } from "../../src/features/auth/activeWebAccount";
 import { loginBeatGalerAccount } from "../../src/features/auth/webSignIn";
+import { getBeatGalerCurrentPlan, revokeAllBeatGalerSessions } from "../../src/features/auth/accountApi";
 import {
-  getBeatGalerAuthToken,
-  getBeatGalerCurrentPlan,
-  getBeatGalerInstallationId,
-  storeWebCookieSession,
-  restoreBeatGalerSession,
-  logoutBeatGalerAccount,
-  revokeAllBeatGalerSessions,
+  getBeatGalerAuthToken, getBeatGalerInstallationId, storeWebCookieSession, restoreBeatGalerSession, logoutBeatGalerAccount,
 } from "../../src/features/auth/webSession";
 
 const playTraceCalls = vi.hoisted(() => [] as string[]);

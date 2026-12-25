@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { Beat } from "../../types";
-import { getBeatGalerAccountInfo } from "../auth/webSession";
+import { getBeatGalerAccountInfo } from "../auth/accountApi";
 import { getProceduralBeatBackgroundDataUrl } from "../../lib/proceduralBeatBackground";
 import type { BeatMetadata } from "./publishPlan";
 import { createPublishQueue, type PublishItem, type PublishQueue } from "./publishQueue";
@@ -13,7 +13,8 @@ import { tagAsPublished } from "./publishedTag";
 import { rememberedChannel } from "./rememberedChannel";
 import { loadPublisherSources, type PublisherCatalogPorts } from "./publisherSources";
 import { renderStillBeatVideo } from "./stillVideoEngine";
-import PublisherV3, { type PublisherV3Props, type PublisherViewBeat } from "./ui/PublisherV3";
+import type { PublisherViewBeat } from "./ui/publisherParts";
+import PublisherV3, { type PublisherV3Props } from "./ui/PublisherV3";
 import { connectYouTube, prepareYouTubeAccess, revokeYouTube } from "./youtubeAccess";
 import { createYouTubeUpload } from "./youtubeUpload";
 

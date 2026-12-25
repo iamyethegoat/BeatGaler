@@ -7,12 +7,13 @@ const { applyMigrations, listMigrations } = require('../postgres-migrations');
 const { createCommercialCatalog } = require('../billing-commercial-catalog');
 const { createAccessRuntime } = require('../access-runtime');
 const { createLifecycleWorker } = require('../billing-lifecycle-runtime');
-const { createDurableWebhookInbox, DurableWebhookBindingError } = require('../billing-webhook-durable');
+const { createDurableWebhookInbox } = require('../billing-webhook-durable');
+const { DurableWebhookBindingError } = require('../billing-webhook-event');
 const {
   DEFAULT_GRACE_MS,
   createBillingLifecycle,
-  createBillingProviderActionWorker,
 } = require('../billing-lifecycle');
+const { createBillingProviderActionWorker } = require('../billing-provider-actions');
 
 const ADMIN_URL = process.env.BILLING_LIFECYCLE_TEST_ADMIN_URL || '';
 

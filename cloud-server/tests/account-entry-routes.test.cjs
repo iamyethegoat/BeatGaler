@@ -7,7 +7,8 @@ const crypto = require('node:crypto');
 const express = require('../node_modules/express');
 const { createAccountEntryRoutes } = require('../account-entry-routes');
 const { createSessionAuthority, requestSession } = require('../session-authority');
-const { createSessionSecurityRuntime, SESSION_COOKIE, CSRF_COOKIE } = require('../session-security');
+const { SESSION_COOKIE, CSRF_COOKIE } = require('../account-request-credentials');
+const { createSessionSecurityRuntime } = require('../session-security');
 const { createAuthAbuseControls } = require('../auth-abuse-controls');
 const { createDurableAuthAbuseControls } = require('../auth-durable-abuse-controls');
 const { sha256String } = require('../auth-helpers');
@@ -488,12 +489,12 @@ test('uncertain vault creation retains the signup concession and sends no sessio
   ]);
 });
 
-test('H4 (corte R1): reset/complete derives nothing for a dead token', async t => {
+test('reset/complete derives nothing for a dead token', async t => {
   const derived = [];
   let outcome = null;
   const f = await fixture(t, {
     accounts: {
-      // The port contract: the account's email and its code first, then the credential (identity-accounts.resetPassword).
+      // The port contract: the account's email and its code first, then the credential (identity-credential-commands.resetPassword).
       async resetPassword({ email: address, token, password: credential }) {
         if (address !== 'owner@example.test' || token !== '123-456') throw failure('ACCOUNT_TOKEN_INVALID');
         const replacement = typeof credential === 'function' ? await credential({ userId: 'reset-owner' }) : credential;

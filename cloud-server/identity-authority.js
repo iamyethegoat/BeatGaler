@@ -1,25 +1,26 @@
 'use strict';
 
-// E5 · P10 (corte, unión 1). The ONLY composition of the account authority: PostgreSQL ports P9-B (`sessions` +
-// `sessions.accounts`), installations and vaults on one transaction executor, and the P5 engine created once with the
+// The ONLY composition of the account authority: PostgreSQL ports (`sessions` +
+// `sessions.accounts`), installations and vaults on one transaction executor, and the OAuth flow engine created once with the
 // epoch of the live single-Cloud lock. There is no JSON adapter and no fallback: a missing piece stops the boot.
 //
-// A and B receive `{ port, oauthFlows, actorOf }` through the boot context and never compose their own authority.
-// Losing the lock calls `close(reason)`: P5 is emptied synchronously, every new read or transaction of the authority is
+// The routes receive `{ port, oauthFlows, actorOf }` through the boot context and never compose their own authority.
+// Losing the lock calls `close(reason)`: the OAuth flows are emptied synchronously, every new read or transaction of the authority is
 // refused (SESSION_AUTHORITY_UNAVAILABLE through the port translation) and nothing reconnects in place.
 
 const { createIdentityTransactions, deadlineQuery } = require('./identity-transaction');
-const { createOAuthStart, createPostgresAccounts, readFlowEvidence } = require('./identity-accounts');
+const { createPostgresAccounts } = require('./identity-accounts');
+const { createOAuthStart, readFlowEvidence } = require('./identity-oauth-evidence');
 const { createOAuthFlows } = require('./oauth-flows');
 const { createIdentityInstallations } = require('./identity-installations');
 const { createIdentityVaults } = require('./identity-vaults');
 const { requestSession } = require('./session-authority');
-const { sameHash, secretHash } = require('./oauth-flow-primitives');
+const { proveFlowCookie } = require('./oauth-flow-primitives');
 
 const EPOCH = /^[0-9a-f]{32}$/;
 const HASH = /^[0-9a-f]{64}$/;
 
-// Contract §10: the whole port. The guards require it complete at boot.
+// The whole port. The guards require it complete at boot.
 const PORT_METHODS = Object.freeze({
   sessions: Object.freeze(['resolve', 'issue', 'revoke', 'revokeAll', 'list', 'link']),
   accounts: Object.freeze(['loginCandidate', 'profile', 'providerCandidate', 'prepareProvider', 'permitProviderLink',
@@ -38,7 +39,7 @@ function stop(message) {
   return error;
 }
 
-// Throws unless every method of §10 is a function. `json` (the retired adapter) is refused by name too.
+// Throws unless every method of the port is a function. `json` (the retired adapter) is refused by name too.
 function assertCompletePort(port) {
   if (!port || typeof port !== 'object') throw stop('account authority port missing');
   if (port.json) throw stop('JSON account authority is retired');
@@ -62,17 +63,7 @@ function gatedPool(pool, isOpen) {
   });
 }
 
-// H4 (§5.3, Web only after D-C): the flow cookie the route read from the request proves continuity if its hash is the
-// one P5 kept at start. Synchronous and without state. B may inject another proof with the same signature.
-function proveCookieH4({ expectedHash, proof }) {
-  try {
-    return typeof proof === 'string' && proof.length > 0 && sameHash(secretHash(proof), expectedHash);
-  } catch {
-    return false;
-  }
-}
-
-// The pepper of signup challenges (P4/P2-C): required whenever the authority runs, at least 32 bytes in production.
+// The pepper of signup challenges: required whenever the authority runs, at least 32 bytes in production.
 function signupPepperFrom(env) {
   const pepper = String(env?.BEATGALER_SIGNUP_PEPPER || '').trim();
   if (!pepper) throw stop('BEATGALER_SIGNUP_PEPPER is required by the account authority');
@@ -90,11 +81,11 @@ function actorOf(req) {
   return Object.freeze({ userId: session.userId, sessionHash: session.innerHash });
 }
 
-function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 = proveCookieH4,
+function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveCookie = proveFlowCookie,
   providerRegistrationOpen = false, alert = () => {}, commandOptions = {}, flowNow } = {}) {
   if (!pool || typeof pool.connect !== 'function' || typeof pool.query !== 'function') throw stop('PostgreSQL pool missing');
   if (!EPOCH.test(String(epoch))) throw stop('single-Cloud epoch missing');
-  if (typeof proveH4 !== 'function') throw stop('OAuth H4 proof missing');
+  if (typeof proveCookie !== 'function') throw stop('OAuth cookie proof missing');
   if (typeof signupPepper !== 'string' || !signupPepper) throw stop('signup pepper missing');
   if (!keyring) throw stop('secret keyring missing');
 
@@ -102,9 +93,10 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
   let closedReason = null;
   const gated = gatedPool(pool, () => open);
   const transactions = createIdentityTransactions({ pool: gated });
-  const oauthFlows = createOAuthFlows({ proveH4, readStart: createOAuthStart(gated, epoch),
+  const oauthFlows = createOAuthFlows({ proveCookie, readStart: createOAuthStart(gated, epoch),
     ...(typeof flowNow === 'function' ? { now: flowNow } : {}) });
-  const { sessions, accounts, mfa, completeProviderReauth, publicName } = createPostgresAccounts({ pool: gated, transactions, keyring, signupPepper, commandOptions,
+  const { sessions, accounts, mfa, completeProviderReauth, publicName } = createPostgresAccounts({ pool: gated,
+    transactions, keyring, signupPepper, commandOptions,
     alert, oauthFlows, providerRegistrationOpen: providerRegistrationOpen === true });
   const installations = createIdentityInstallations({ pool: gated, transactions });
   const vaults = createIdentityVaults({ pool: gated, transactions });
@@ -112,7 +104,7 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
     ...sessions, accounts: Object.freeze(accounts), installations: Object.freeze(installations), vaults: Object.freeze(vaults),
   }));
 
-  // D8 (B inventory): the callback of a provider reauth only proves that the claimed subject is the one PostgreSQL holds
+  // The callback of a provider reauth only proves that the claimed subject is the one PostgreSQL holds
   // for the flow's user, at the live epoch and G; it issues nothing.
   async function verifyProviderReauth({ claim, identity }) {
     const expected = claim?.expected;
@@ -130,13 +122,13 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
     actorOf,
     mfa,
     verifyProviderReauth,
-    // D8: permit and admission of a verified reauth flow in one transaction (identity-accounts).
+    // Permit and admission of a verified reauth flow, in one transaction (identity-provider-commands).
     completeProviderReauth,
-    // Ola 3: userId → public name | null, without a session (identity-accounts.publicNameOf). The catalog injects it as ownerNameOf.
+    // userId → public name | null, without a session (identity-account-profile). The catalog gets it as ownerNameOf.
     publicName,
     isOpen: () => open,
     closedReason: () => closedReason,
-    // Synchronous: empties P5 and closes admission before the caller drains HTTP and exits.
+    // Synchronous: empties the OAuth flows and closes admission before the caller drains HTTP and exits.
     close(reason = 'CLOUD_AUTHORITY_LOCK_LOST') {
       if (!open) return;
       open = false;
@@ -146,11 +138,4 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
   });
 }
 
-// E5 §4.3: the closed admission of a request with a live session (identity-vaults.create). Login, OAuth and signup
-// admissions come from their own modules (A/B); a request without a session has none.
-function sessionAdmissionOf(req) {
-  const actor = actorOf(req);
-  return actor ? Object.freeze({ kind: 'account', proof: Object.freeze({ sessionHash: actor.sessionHash }) }) : undefined;
-}
-
-module.exports = { sessionAdmissionOf, PORT_METHODS, actorOf, assertCompletePort, createIdentityAuthority, proveCookieH4, signupPepperFrom };
+module.exports = { PORT_METHODS, actorOf, assertCompletePort, createIdentityAuthority, signupPepperFrom };

@@ -2,7 +2,8 @@
 // pack's page at /gallery?pack=<packId> (it survives a reload; Back returns to the Gallery) and «Add beats», the Gallery
 // in Select with a single action in the dock. Without the server's sharing capability (`api` null) there is none of it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CatalogApiError } from "../library/catalog/catalogHttp";
+import { codeOf } from "../../lib/errorCode";
+import type { CatalogApiError } from "../library/catalog/catalogHttp";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import type { CatalogBeatDto, CatalogFileRef } from "../library/catalog/catalogApi";
 import { errorNotice, successNotice, type Notice } from "../../lib/notice";
@@ -87,7 +88,7 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
       await api!.addPackBeats(pack.packId, [...ids], { idempotencyKey: defaultIdempotencyKey(), expectedVersion: pack.version });
       refresh(); notify(successNotice(`Added to ${pack.title}`)); if (finish) selection.finish();
     } catch (error) {
-      const code = error instanceof CatalogApiError ? error.code : null;
+      const code = codeOf(error);
       if (code === "PACK_BEATS_LIMIT") notify(errorNotice(`${planName ?? "Your plan"} includes ${Number((error as CatalogApiError).detail.max)} beats in a Quick Pack.`));
       else if (code === "VERSION_CONFLICT") { notify(errorNotice("This Quick Pack changed. Try again.")); refresh(); if (finish) selection.finish(); }
       else if (code === "COPY_NOT_SHAREABLE") notify(errorNotice("A saved copy of someone else's beat can't go in a Quick Pack."));

@@ -32,6 +32,17 @@ it("lo abierto se cierra con Escape, al pulsar fuera y al desplazar; no al pulsa
   expect(onClose).toHaveBeenCalledTimes(3);
 });
 
+it("la cola y el volumen de la playbar se cierran al pulsar fuera, no con Escape", () => {
+  const onClose = vi.fn();
+  function Queue() { useDismiss(true, onClose, { inside: () => [document.querySelector("[data-queue]")], escape: false }); return <div data-queue />; }
+  const { host } = mount(<Queue />);
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  host.querySelector("[data-queue]")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(onClose).not.toHaveBeenCalled();
+  document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
 it("una lectura vieja no pisa a la nueva, un fallo conserva lo que había y lo descartado no llega", async () => {
   const answers: Array<{ resolve: (value: string) => void; reject: (error: Error) => void }> = [];
   const read = () => new Promise<string>((resolve, reject) => { answers.push({ resolve, reject }); });

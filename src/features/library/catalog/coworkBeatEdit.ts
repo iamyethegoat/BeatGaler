@@ -6,7 +6,7 @@
 // cover: the same REPLACE as the owner's, on the grant (/cowork/:grantId/operations, my own Direct session) through `files.replaceFor`; removing the cover goes in the PATCH. Without
 // `files` (no Direct transport here) a change of files or cover is refused, saying so.
 import type { Beat } from "../../../types";
-import type { WebDrawerSave } from "../../../components/Drawer";
+import type { WebDrawerSave } from "../../../components/drawer/drawerSave";
 import type { EditConflictPort } from "../../../components/EditConflict";
 import { isEditConflict, markEditConflict } from "../../../lib/editConflict";
 import { messageOf } from "../../../lib/errorCode";

@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P10 (corte, unión 1). Boot contract of the Cloud with PostgreSQL as the ONLY account authority (contract §10.3):
+// Boot contract of the Cloud with PostgreSQL as the ONLY account authority:
 //
 //   exclusion → single-Cloud lock + epoch → schema check → migrate → exact schema and tombstones → compose → listen.
 //
@@ -103,8 +103,8 @@ async function bootAccountAuthority({
   }
 }
 
-// Explicit injection for tests only (X80-C §3 «puerto memoria por inyección explícita en composición del server.js
-// real»): a test hands the boot of server.js a function that returns `{ authority }` (the P8-A memory port composed like
+// Explicit injection for tests only: a test hands the boot of server.js a function that returns `{ authority }` (the
+// memory port composed like
 // identity-authority) instead of opening PostgreSQL. It is consumed once, and refused outright in production.
 let injected = null;
 

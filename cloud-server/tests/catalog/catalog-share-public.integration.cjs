@@ -24,7 +24,7 @@ const { seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = req
 const { buildDoors } = require('../../catalog/shared-media.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createSharePublic } = require('../../catalog/share-public.js');
-const { publicNameOf } = require('../../identity-accounts.js');
+const { publicNameOf } = require('../../identity-account-profile.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
@@ -123,7 +123,7 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
   const link = await tokenDoor(pool, A, { kind: 'LINK', beatIds: [b1] });
 
   const { sharedMedia } = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
-  // El nombre público del dueño es la lectura real de la autoridad de cuentas (identity-accounts.publicNameOf) sobre esta base.
+  // El nombre público del dueño es la lectura real de la autoridad de cuentas (identity-account-profile.publicNameOf) sobre esta base.
   await pool.query("UPDATE users SET username = 'purp' WHERE id = $1", [A.userId]);
   const ownerNameOf = (id) => publicNameOf((sql, values) => pool.query(sql, values), id);
   assert.equal(await ownerNameOf(B.userId), null, 'without a username there is no public name');

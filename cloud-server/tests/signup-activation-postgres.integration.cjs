@@ -9,7 +9,7 @@ const { Pool } = require('pg');
 const { stableUserId } = require('../identity-primitives');
 const { createIdentityInstallations } = require('../identity-installations');
 const { runnerDatabase, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
-const { openAccounts, verifiedSignup } = require('./helpers/u4b-postgres.cjs');
+const { openAccounts, verifiedSignup } = require('./helpers/identity-postgres.cjs');
 const { activation } = require('./signup-activation-postgres.worker.cjs');
 
 const execute = promisify(execFile);

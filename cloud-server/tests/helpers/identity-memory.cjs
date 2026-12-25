@@ -4,13 +4,13 @@
 // P2-A/P2-B as observable results: one command = one atomic change of the store (a failed command leaves nothing).
 // It has NO locks and NO concurrency: it does not prove lock order, waits, timeouts or races (only PostgreSQL does).
 // Methods it leaves PENDING (MEMORY_PENDING of identity-account-contract.cjs) fail closed. Errors leave through the same
-// contract translation as the PostgreSQL adapter (identity-accounts.contractError).
+// contract translation as the PostgreSQL adapter (identity-contract-error).
 
 const { randomBytes } = require('node:crypto');
 const { sha256String } = require('../../auth-helpers');
 const { failure } = require('../../identity-command');
 const { deterministicId } = require('../../identity-primitives');
-const { contractError } = require('../../identity-accounts');
+const { contractError } = require('../../identity-contract-error');
 const { accountExport } = require('../../account-projection');
 const { SESSION_MAX_AGE_MS, SESSION_TTL_MS } = require('../../session-authority');
 
@@ -179,7 +179,7 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
       return { user: { id: user.id, username: user.username, usernameSource: user.usernameSource, email: user.email,
         createdAt: user.createdAt, hasPassword: Boolean(user.password), mfaEnabled: false, providers: {} },
       vault: vault ? { id: vault.id, title: vault.title } : null,
-      // Como el puerto PostgreSQL (identity-accounts.profile): la fecha de la verificación vigente, o null.
+      // Como el puerto PostgreSQL (identity-account-profile.profile): la fecha de la verificación vigente, o null.
       status: { email_verified: verified(s, user),
         email_verified_at: verified(s, user) ? new Date(user.verifiedAt ?? 0).toISOString() : null, mfa_recovery_remaining: 0 } };
     }),

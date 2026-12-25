@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
 const { password } = require('./helpers/accounts-postgres.cjs');
-const { seedAccount } = require('./helpers/u4b-postgres.cjs');
+const { seedAccount } = require('./helpers/identity-postgres.cjs');
 const { json, signIn, startOAuth, startSignup, withClouds } = require('./helpers/identity-clouds.cjs');
 
 function totp(secret) {

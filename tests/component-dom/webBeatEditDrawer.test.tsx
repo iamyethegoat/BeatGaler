@@ -14,7 +14,8 @@ vi.mock("../../src/platform", () => ({
   },
 }));
 
-import Drawer, { type WebDrawerSave } from "../../src/components/Drawer";
+import Drawer from "../../src/components/Drawer";
+import type { WebDrawerSave } from "../../src/components/drawer/drawerSave";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

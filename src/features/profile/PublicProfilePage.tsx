@@ -14,7 +14,7 @@ import { FloatingNotice } from "../../components/FloatingNotice";
 import { copyLink } from "../../lib/copyText";
 import { beatsOf } from "../../lib/words";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../lib/notice";
-import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
+import { hasPossibleWebSession } from "../../lib/sessionMarker";
 import { ProfileAura } from "./ProfileAura";
 import { ProfileLook } from "../looks/ProfileLook";
 import { PlanTags } from "./PlanTags";

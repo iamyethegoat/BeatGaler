@@ -1,26 +1,10 @@
 'use strict';
 
+const { sendCommandFailure, sendError } = require('./account-errors');
 const { asyncRoute, createAccountRequestAdapter } = require('./account-request-adapter');
+const { failure } = require('./identity-command');
 const { pgText } = require('./identity-input');
 const { sha256String } = require('./auth-helpers');
-const { recordError } = require('./error-log');
-
-const unavailableCodes = new Set([
-  'SESSION_AUTHORITY_UNAVAILABLE', 'INSTALLATION_AUTHORITY_UNAVAILABLE',
-  'IDENTITY_TX_UNAVAILABLE', 'IDENTITY_TX_TIMEOUT', 'IDENTITY_COMMIT_INDETERMINATE',
-]);
-const sessionInvalid = [401, 'SESSION_INVALID', 'Session expired. Sign in again.'];
-const authorityUnavailable = [503, 'SESSION_AUTHORITY_UNAVAILABLE', 'Session validation is temporarily unavailable.'];
-const recentReauth = [401, 'REAUTH_REQUIRED', 'Recent reauthentication is required.'];
-const identityConflict = [409, 'IDENTITY_CONFLICT', 'The requested account change conflicts with an existing account.'];
-
-function failure(code) {
-  return Object.assign(new Error(code), { code });
-}
-
-function sendError(res, [status, code, error]) {
-  return res.status(status).json(code ? { error, code } : { error });
-}
 
 function textInput(read, field, max, { optional = false, normalize = value => value } = {}) {
   return {
@@ -73,23 +57,11 @@ function addRoute(router, deps, spec, handler) {
       if (res.headersSent || res.destroyed) throw error;
       if (priorCookies === undefined) res.removeHeader('Set-Cookie');
       else res.setHeader('Set-Cookie', priorCookies);
-      const code = error?.code;
-      let response = Object.hasOwn(errors, code) ? errors[code] : null;
-      if (code === 'SESSION_INVALID' && clearOnSessionInvalid) {
-        clearSession(req, res);
-        response = sessionInvalid;
-      } else if (unavailableCodes.has(code)) response = authorityUnavailable;
-      else if (code === 'IDENTITY_CONFLICT') response ??= identityConflict;
-      if (response?.[0] === 429 && Number.isFinite(error.retryAfterMs) && error.retryAfterMs > 0) {
-        res.set('Retry-After', String(Math.ceil(error.retryAfterMs / 1000)));
-      }
-      response ??= authorityUnavailable;
-      if (response[0] >= 500) recordError('account', error);
-      return sendError(res, response);
+      return sendCommandFailure(res, error, { errors,
+        onSessionInvalid: clearOnSessionInvalid ? () => clearSession(req, res) : null });
     }
   });
   router[method](path, ...middleware.map(asyncRoute));
 }
 
-module.exports = { addRoute, actorWithPermit, authorityUnavailable, failure, permitBody, permitHeader,
-  recentReauth, sendError, textInput, unavailableCodes };
+module.exports = { addRoute, actorWithPermit, permitBody, permitHeader, textInput };

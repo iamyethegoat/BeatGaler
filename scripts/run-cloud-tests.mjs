@@ -39,8 +39,8 @@ const { LabRefusal, adminTarget, withAdmin, verifySentinel } = integration ? req
 const listOnly = args.has("--list");
 
 // Segundos de las pruebas más largas, para repartir los grupos por igual. Un valor viejo solo desequilibra, no quita pruebas.
-const SECONDS = { "corte-accounts-load.integration.cjs": 114, "identity-installations-cloud.integration.cjs": 38, "identity-golden-postgres.integration.cjs": 23,
-  "account-e5-characterization.integration.cjs": 20, "identity-store-cross-process.integration.cjs": 16, "account-tombstone-postgres.integration.cjs": 13 };
+const SECONDS = { "accounts-load.integration.cjs": 114, "identity-installations-cloud.integration.cjs": 38, "identity-golden-postgres.integration.cjs": 23,
+  "account-characterization.integration.cjs": 20, "identity-store-cross-process.integration.cjs": 16, "account-tombstone-postgres.integration.cjs": 13 };
 const NEVER = new Set(["postgres-live.integration.cjs"]);
 const ADMIN_URL_VARS = ["BEATGALER_STEP1_TEST_ADMIN_URL", "BEATGALER_STEP2_TEST_ADMIN_URL", "BILLING_CHECKOUT_TEST_ADMIN_URL",
   "BILLING_LIFECYCLE_TEST_ADMIN_URL", "BILLING_RECONCILIATION_TEST_ADMIN_URL",

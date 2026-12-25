@@ -1,6 +1,7 @@
 'use strict';
 
-const { addRoute, actorWithPermit, permitBody, permitHeader, recentReauth, textInput } = require('./account-sensitive-http');
+const { recentReauth } = require('./account-errors');
+const { addRoute, actorWithPermit, permitBody, permitHeader, textInput } = require('./account-sensitive-http');
 
 const invalidMfa = [400, null, 'That authentication code is invalid.'];
 const activeMfa = [409, 'MFA_ALREADY_ENABLED', 'Two-factor authentication is already enabled.'];

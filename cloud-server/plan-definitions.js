@@ -24,7 +24,7 @@ const PLAN_DEFINITIONS = Object.freeze({
       max_project_zip_bytes: 0,
       youtube_uploads_per_day: 3,
       youtube_uploads_per_month: 31,
-      // Quick Packs (Ola 3): packs vivos (ON u OFF) y beats por pack.
+      // Quick Packs: packs vivos (ON u OFF) y beats por pack.
       max_quick_packs: 3,
       max_quick_pack_beats: 20,
     },

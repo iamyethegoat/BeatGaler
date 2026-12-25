@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ can: vi.fn(async () => true), send: vi.fn(async () => {}) }));
-vi.mock("../../src/features/auth/webSession", () => ({ canEmailAppLink: session.can, emailAppLink: session.send }));
+vi.mock("../../src/features/auth/accountApi", () => ({ canEmailAppLink: session.can, emailAppLink: session.send }));
 import { NextStep, showsNextStep } from "../../src/features/library/catalog/NextStep";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

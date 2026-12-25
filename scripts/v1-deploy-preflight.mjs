@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
-const { readPolarProductionConfig } = require('../cloud-server/billing-polar.js');
+const { readPolarProductionConfig } = require('../cloud-server/billing-polar-config.js');
 const { alertRoute } = require('../cloud-server/operations-observability.js');
 const SHA = /^[0-9a-f]{40}$/;
 const alertConditions = [
@@ -112,7 +112,7 @@ export function assessStatic(sourceRoot = root) {
     cloudAccountAuthority: /ACCOUNT_AUTHORITY_POSTGRES_REQUIRED/.test(read('cloud-server/cloud-authority-boot.js')) &&
       /assertAccountAuthorityConfig/.test(read('cloud-server/server.js')) &&
       /resolveSecretEnvelopeKeyring/.test(read('cloud-server/server.js')),
-    productionPolar: /POLAR_PRODUCTION_/.test(read('cloud-server/billing-polar.js')),
+    productionPolar: /POLAR_PRODUCTION_/.test(read('cloud-server/billing-polar-config.js')),
     portalRoute: /\/billing\/portal/.test(read('cloud-server/server-core.js')),
     migration0018: existsSync(join(sourceRoot, 'cloud-server/migrations/0018_library_trash_purge.sql')),
     noMachineLanLog: !/192\.168\.86\.98/.test(read('cloud-server/server-core.js')),

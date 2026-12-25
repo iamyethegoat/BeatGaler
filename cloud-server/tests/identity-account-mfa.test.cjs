@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { serialize } = require('node:v8');
 const { sha256String } = require('../auth-helpers');
 const { decryptSecretFromStorage } = require('../secret-envelope');
-const { permitSensitive } = require('../identity-account-auth');
+const { permitSensitive } = require('../identity-proofs');
 const { actor, other, fixture } = require('./helpers/identity-mfa-double.cjs');
 
 // The double models the executed SQL over in-memory rows; a failed command discards its draft (ROLLBACK).

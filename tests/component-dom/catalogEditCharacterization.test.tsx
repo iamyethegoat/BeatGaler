@@ -77,31 +77,24 @@ async function openDrawer(ids: string[], props: Partial<React.ComponentProps<typ
 }
 
 describe("M3.2b · guardar desde el Drawer Web", () => {
-  it.each(["add", "replace", "remove"] as const)("lote %s: aplica el modo elegido en una operación", async (mode) => {
+  it.each(["add", "remove"] as const)("lote %s: aplica el modo elegido en una operación", async (mode) => {
     h = await mountFor("success");
     const d = await openDrawer(["g0", "g1"], {
       selectedBeats: ["g0", "g1"].map((id) => ({ ...h.scope().toBeat(h.dto(id)), tags: ["shared"] })),
     });
-    // The mode is the small «Add · Replace · Remove» control over the tags; removing suggests the tags the selection shares.
+    // The mode is the small «Add · Remove» control over the tags; removing suggests the tags the selection shares.
     if (mode === "remove") {
       await d.click("Remove");
       await d.click("shared");
-    } else {
-      if (mode === "replace") await d.click("Replace");
-      await d.addTag("Rock");
-    }
+    } else await d.addTag("Rock");
     const m = h.mark();
     await d.save();
     const operations = h.writes(m).filter((r) => r.path === "/catalog/v1/operations");
     expect(operations).toHaveLength(1);
     expect(operations[0].body.kind).toBe("BULK_PATCH");
-    expect(operations[0].body.patch).toEqual(mode === "replace" ? { tags: ["rock"] } : {});
-    expect(operations[0].body.tagsOp).toEqual(mode === "replace" ? undefined : { op: mode, tags: [mode === "remove" ? "shared" : "rock"] });
-    // FALLO CONOCIDO: el servidor rechaza reemplazar tags en lote (BULK_PATCH_TAGS). La ventana sigue abierta con lo escrito y lo dice.
-    if (mode === "replace") {
-      expect(d.onClose).not.toHaveBeenCalled();
-      expect(d.host.querySelector('[role="alert"]')?.textContent).toBe("bulk patch cannot replace tags");
-    } else expect(d.onClose).toHaveBeenCalledOnce();
+    expect(operations[0].body.patch).toEqual({});
+    expect(operations[0].body.tagsOp).toEqual({ op: mode, tags: [mode === "remove" ? "shared" : "rock"] });
+    expect(d.onClose).toHaveBeenCalledOnce();
   });
 
   it("quita la portada desde el Drawer antes de reemplazar el archivo", async () => {
@@ -265,18 +258,13 @@ describe("S2 · guardado en lote del Drawer (varios beats seleccionados)", () =>
     await h.drive(sc.editor.saveWebDrawer({ kind: "edit", original: beat, updated: { ...beat, tags: ["Rock"] }, files: {}, artworkRemoved: false, onProgress: () => {} })!);
     expect(h.writes()[h.writes().length - 1].body.patch.tags).toEqual(["Rock"]);
     await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g1")), false); }); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g2")), false); });
-    const m = h.mark(); await act(async () => { void h.scope().editor.saveWebDrawer({ kind: "bulk", updates: { tags: ["Rock"] }, options: { tagsMode: "add" } }); }); await settle();
+    const m = h.mark(); await act(async () => { void h.scope().editor.saveWebDrawer({ kind: "bulk", change: { tagsOp: { op: "add", tags: ["Rock"] } } }); }); await settle();
     expect(h.writes(m).find((r) => r.path === "/catalog/v1/operations")!.body.tagsOp).toEqual({ op: "add", tags: ["Rock"] });
-  });
-  it("reemplazar tags en lote viaja como patch.tags (no como tagsOp)", async () => {
-    h = await mountFor("success"); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g0")), false); }); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g1")), false); });
-    const m = h.mark(); await act(async () => { void h.scope().editor.saveWebDrawer({ kind: "bulk", updates: { tags: ["x1"] }, options: { tagsMode: "replace" } })!.catch(() => {}); }); await settle();
-    const body = h.writes(m).find((r) => r.path === "/catalog/v1/operations")!.body; expect(body.patch).toEqual({ tags: ["x1"] }); expect(body.tagsOp).toBeUndefined();
   });
   it("conflicto (la biblioteca cambió tras seleccionar): el lote no se aplica y lo sabe quien lo pidió", async () => {
     h = await mountFor("success"); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g0")), false); }); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g1")), false); });
     h.server.externalEdit("g3");
-    await act(async () => { await expect(h.scope().editor.saveWebDrawer({ kind: "bulk", updates: { rating: 4 } })).rejects.toMatchObject({ code: "SELECTION_CONFLICT" }); });
+    await act(async () => { await expect(h.scope().editor.saveWebDrawer({ kind: "bulk", change: { rating: 4 } })).rejects.toMatchObject({ code: "SELECTION_CONFLICT" }); });
     await settle();
     expect(h.server.beats.get("g0")!.rating).not.toBe(4);
   });

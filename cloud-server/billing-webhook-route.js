@@ -1,9 +1,7 @@
 'use strict';
 
-const {
-  DEFAULT_MAX_RAW_BODY_BYTES,
-  DurableWebhookError,
-} = require('./billing-webhook-durable');
+const { DEFAULT_MAX_RAW_BODY_BYTES } = require('./billing-webhook-durable');
+const { DurableWebhookError } = require('./billing-webhook-event');
 
 function createPolarWebhookRoute({ currentInbox }) {
   return async function polarWebhook(req, res) {

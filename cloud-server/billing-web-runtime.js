@@ -10,7 +10,7 @@ const {
   readPolarProductionConfig,
   createSandboxCommercialCatalog,
   createProductionCommercialCatalog,
-} = require('./billing-polar');
+} = require('./billing-polar-config');
 const { createPolarLifecycleAdapter } = require('./billing-polar-lifecycle-adapter');
 
 /** How long a yearly price read from Polar is shown before it is read again (a price changed in Polar shows after this). */

@@ -6,7 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as webSession from "../../src/features/auth/webSession";
-import { WEB_SESSION_MARKER_KEY } from "../../src/features/auth/webSessionBootstrap";
+import { WEB_SESSION_MARKER_KEY } from "../../src/lib/sessionMarker";
 import WebExperience from "../../src/app/WebExperience";
 import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
 import { createPublicProfileApi, type PublicBeat } from "../../src/features/profile/publicProfileApi";
@@ -395,9 +395,9 @@ describe("public profile", () => {
 });
 
 it("a signed-in visitor sees Download and Save a copy for every beat", async () => {
-  const bootstrap = await import("../../src/features/auth/webSessionBootstrap");
+  const marker = await import("../../src/lib/sessionMarker");
   const session = await import("../../src/features/auth/webSession");
-  vi.spyOn(bootstrap, "hasPossibleWebSession").mockReturnValue(true);
+  vi.spyOn(marker, "hasPossibleWebSession").mockReturnValue(true);
   vi.spyOn(session, "restoreBeatGalerSession").mockResolvedValue({} as NonNullable<Awaited<ReturnType<typeof session.restoreBeatGalerSession>>>);
   const fallback = server();
   const api = createPublicProfileApi(async input => String(input).includes("/beats?")
@@ -601,12 +601,12 @@ it.each([
   const { createFakeIndexedDb } = await import("../helpers/fakeIndexedDb");
   const { createArtworkCache } = await import("../../src/features/library/catalog/catalogArtworkCache");
   const { setActiveWebAccountId } = await import("../../src/features/auth/activeWebAccount");
-  const bootstrap = await import("../../src/features/auth/webSessionBootstrap");
+  const marker = await import("../../src/lib/sessionMarker");
   const idb = createFakeIndexedDb();
   // What the Gallery stored: account | epoch | file | revision, the same bytes the grant describes (3 bytes).
   await createArtworkCache({ idb: idb as unknown as IDBFactory }).put({ key: "acct-1|7|f-inside-ARTWORK|1", account: "acct-1", beatId: "inside", blob: new Blob([new Uint8Array([9, 9, 9])]) });
   vi.stubGlobal("indexedDB", idb);
-  vi.spyOn(bootstrap, "hasPossibleWebSession").mockReturnValue(true);
+  vi.spyOn(marker, "hasPossibleWebSession").mockReturnValue(true);
   vi.spyOn(webSession, "restoreBeatGalerSession").mockImplementation(async () => {
     setActiveWebAccountId(account);
     return { id: account } as NonNullable<Awaited<ReturnType<typeof webSession.restoreBeatGalerSession>>>;

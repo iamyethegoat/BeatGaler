@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { startPeriodicPass } = require('./periodic-pass');
 const { createBillingReconciliationService, MAX_SWEEP_LIMIT } = require('./billing-reconciliation');
 const { createBillingSafeLogger, safeErrorCode } = require('./billing-safe-log');
 
@@ -19,8 +20,8 @@ function createReconciliationRuntime({ pool, externalWaitPool, adapter, authorit
   }
   const service = serviceFactory({ pool, externalWaitPool, adapter, logger });
   let running = false;
-  let timer = null;
-  let active = null;
+  let active = false;
+  let stopPass = null;
   let pendingCursor = null;
   let commercialCursor = null;
   let pendingDue = 0;
@@ -63,34 +64,24 @@ function createReconciliationRuntime({ pool, externalWaitPool, adapter, authorit
     }
   }
 
-  function schedule() {
-    if (!running) return;
-    timer = setTimeout(() => {
-      timer = null;
-      active = tick().finally(() => { active = null; schedule(); });
-      active.catch(() => {});
-    }, Math.max(1, Math.min(pendingDue, commercialDue) - Date.now()));
-    timer.unref?.();
-  }
-
   function start() {
     if (running) return;
     running = true;
     pendingDue = Date.now() + pendingMs;
     commercialDue = Date.now() + commercialMs;
-    schedule();
+    stopPass = startPeriodicPass({ stopMs: null,
+      intervalMs: () => Math.max(1, Math.min(pendingDue, commercialDue) - Date.now()),
+      run: async () => { active = true; try { await tick(); } finally { active = false; } } });
   }
 
   async function stop() {
     running = false;
-    if (timer) clearTimeout(timer);
-    timer = null;
-    if (active) await active;
+    await stopPass?.();
   }
 
   return Object.freeze({ start, stop,
     reconcileUser: options => service.reconcileUser(options),
-    status: () => ({ running, active: Boolean(active), pendingCursor, commercialCursor }),
+    status: () => ({ running, active, pendingCursor, commercialCursor }),
   });
 }
 

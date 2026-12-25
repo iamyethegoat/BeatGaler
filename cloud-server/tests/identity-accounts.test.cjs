@@ -10,8 +10,11 @@ const { createHmac, randomBytes } = require('node:crypto');
 const { sha256String } = require('../auth-helpers');
 const { decryptSecretFromStorage } = require('../secret-envelope');
 const { normalizeSecretKeyring } = require('../secret-keyring');
-const { CONTRACT_CODES, contractError, createAccountStore, createOAuthFlow, createOAuthStart, createPostgresAccounts,
-  inCommand, readDeliveryEvidence, readFlowEvidence } = require('../identity-accounts');
+const { createPostgresAccounts } = require('../identity-accounts');
+const { createAccountStore } = require('../identity-account-store');
+const { inCommand } = require('../identity-command-context');
+const { CONTRACT_CODES, contractError } = require('../identity-contract-error');
+const { createOAuthFlow, createOAuthStart, readDeliveryEvidence, readFlowEvidence } = require('../identity-oauth-evidence');
 const { createOAuthFlows } = require('../oauth-flows');
 
 const HASH = 'c'.repeat(64);
@@ -167,9 +170,9 @@ function guardRows(epochs, user = null, delivery = null) {
 const userRow = (g, extra = {}) => ({ id: 'u1', g, session: null, subject: 's', visible: true, provisional: false,
   bumped_here: false, ...extra });
 
-// The real P5 engine (oauth-flows) with an injected H4 and start authority.
+// The real P5 engine (oauth-flows) with an injected cookie proof and start authority.
 async function realClaim(purpose = 'login', bound = {}) {
-  const flows = createOAuthFlows({ proveH4: () => true, readStart: async () => ({ epoch: EPOCH, snapshot: '10:20:' }) });
+  const flows = createOAuthFlows({ proveCookie: () => true, readStart: async () => ({ epoch: EPOCH, snapshot: '10:20:' }) });
   const started = await flows.start({ provider: 'google', purpose, installationId: 'inst-1', ...bound });
   const claim = flows.claimCallback({ state: started.state, provider: 'google', proof: 'cookie' });
   assert.ok(claim);

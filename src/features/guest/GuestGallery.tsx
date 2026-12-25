@@ -3,7 +3,8 @@
 // A second beat waits here too, and from then on the visitor is asked to create an account.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AddBeatModal from "../../components/AddBeatModal";
-import Drawer, { type WebDrawerSave } from "../../components/Drawer";
+import Drawer from "../../components/Drawer";
+import type { WebDrawerSave } from "../../components/drawer/drawerSave";
 import Player from "../../components/Player";
 import { useAudio } from "../../hooks/useAudio";
 import { openInApp } from "../../app/inAppNavigation";

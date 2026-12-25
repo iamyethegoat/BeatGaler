@@ -11,7 +11,7 @@ const { createIdentityTransactions } = require('../identity-transaction');
 const { createPostgresAccounts } = require('../identity-accounts');
 const { createAccountOAuthRoutes } = require('../account-oauth-routes');
 const { runnerDatabase } = require('./helpers/accounts-postgres.cjs');
-const { listen, testGuards } = require('./helpers/account-b-http.cjs');
+const { listen, testGuards } = require('./helpers/account-http.cjs');
 
 function pausingPool(pool, before) {
   const reached = Promise.withResolvers();

@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · la compra con impuesto dentro de la tienda, con Stripe y con PayPal, sobre el PostgreSQL desechable de `run-cloud-tests.mjs
+// La compra con impuesto dentro de la tienda, con Stripe y con PayPal, sobre el PostgreSQL desechable de `run-cloud-tests.mjs
 // --integration`: las piezas reales y los proveedores de MENTIRA (helpers/store-lab.cjs). Cómo se mueven los dos cobros de Stripe, con todos sus
 // fallos, está en tax-payment.*; aquí, lo que le pasa al pedido.
 const test = require('node:test');

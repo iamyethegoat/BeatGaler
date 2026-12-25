@@ -1,8 +1,8 @@
 'use strict';
 
-// Route-registration wrappers that still guard the core (non-account) routes. The account routes of A and B are no
+// Route-registration wrappers that still guard the core (non-account) routes. The account routes are no
 // longer wrapped here: they are mounted explicitly, with their own guard chains, by cloud-account-composition.js
-// (E5 · P10, unión 2). The session resolver is mounted explicitly too (server-core), after those routers.
+// The session resolver is mounted explicitly too (server-core), after those routers.
 const { wrapRuntimeUse } = require('./runtime-operability');
 const { wrapSecurityHeadersUse } = require('./security-headers');
 

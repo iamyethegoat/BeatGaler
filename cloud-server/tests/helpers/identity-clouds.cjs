@@ -12,7 +12,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { stableUserId } = require('../../signup-activation-coordinator');
 const { password, runnerDatabase, settledDeliveries, withAccountsPostgres } = require('./accounts-postgres.cjs');
 
-const { seedAccount } = require('./u4b-postgres.cjs');
+const { seedAccount } = require('./identity-postgres.cjs');
 const { webHeaders, webAnswer, oauthCookie } = require('./web-client.cjs');
 
 const reservations = async pool => (await pool.query('SELECT installation_id FROM account_installations WHERE user_id IS NULL'))

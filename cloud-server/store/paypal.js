@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · PayPal por HTTP (sin SDK): lo justo para que un productor de un país sin Stripe cobre en su propia cuenta (Orders v2, `payee`).
+// PayPal por HTTP (sin SDK): lo justo para que un productor de un país sin Stripe cobre en su propia cuenta (Orders v2, `payee`).
 //  - Aprobar no cobra: el comprador aprueba en la página de PayPal y cobra (captura) nuestro servidor. Quién y cuándo, en paypal-orders.js.
 //  - Las claves llegan del entorno y nunca van a logs ni a errores. `fetchImpl` se inyecta (pruebas: paypal-fake.cjs).
 //  - La firma de un aviso la comprueba PayPal (verify-webhook-signature): se le devuelve el cuerpo tal como llegó, byte a byte.
@@ -78,8 +78,12 @@ function noticeParts({ rawBody, headers = {} } = {}) {
 }
 
 // live: true → PayPal real; false → sandbox. webhookId: el del destino de avisos de esta app.
-function createPaypalClient({ clientId, clientSecret, webhookId, live = false, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS, now = () => Date.now() } = {}) {
-  if (![clientId, clientSecret].every((v) => typeof v === 'string' && /^[A-Za-z0-9_-]{20,200}$/.test(v))) throw new Error('createPaypalClient requires a client id and secret');
+function createPaypalClient({
+  clientId, clientSecret, webhookId, live = false, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS, now = () => Date.now(),
+} = {}) {
+  if (![clientId, clientSecret].every((v) => typeof v === 'string' && /^[A-Za-z0-9_-]{20,200}$/.test(v))) {
+    throw new Error('createPaypalClient requires a client id and secret');
+  }
   if (typeof webhookId !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(webhookId)) throw new Error('createPaypalClient requires the webhook id');
   if (typeof fetchImpl !== 'function') throw new Error('createPaypalClient requires fetch');
   const env = live ? 'live' : 'sandbox';
@@ -105,7 +109,11 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
   let token = null; let asking = null;
   async function appToken() {
     if (token && token.until > now()) return token.value;
-    asking ||= request('POST', '/v1/oauth2/token', { authorization: basic, headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials' })
+    asking ||= request('POST', '/v1/oauth2/token', {
+      authorization: basic,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=client_credentials',
+    })
       .then((t) => { token = { value: t.access_token, until: now() + Number(t.expires_in) * 1000 - TOKEN_MARGIN_MS }; return token.value; })
       .finally(() => { asking = null; });
     return asking;
@@ -114,7 +122,11 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
   async function call(method, path, { body, headers } = {}) {
     const authorization = `Bearer ${await appToken()}`;
     try {
-      return await request(method, path, { authorization, headers: { 'content-type': 'application/json', ...headers }, body: body && typeof body !== 'string' ? JSON.stringify(body) : body });
+      return await request(method, path, {
+        authorization,
+        headers: { 'content-type': 'application/json', ...headers },
+        body: body && typeof body !== 'string' ? JSON.stringify(body) : body,
+      });
     } catch (error) {
       if (error.status === 401) token = null; // retirado antes de tiempo: el siguiente intento pide otro
       throw error;
@@ -144,7 +156,10 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
       const amount = (minor) => ({ currency_code: currency.toUpperCase(), value: valueOf(minor) });
       return create(`bg-order-${orderId}`, [{ reference_id: LICENSE_UNIT, custom_id: orderId, invoice_id: orderId, description: productName.slice(0, 127),
         amount: amount(amountMinor), payee: { merchant_id: account } },
-      ...(tax ? [{ reference_id: TAX_UNIT, custom_id: orderId, invoice_id: `${orderId}-tax`, description: `${tax.name} ${tax.rateBps / 100}%`, amount: amount(tax.taxMinor) }] : [])],
+      ...(tax ? [{
+        reference_id: TAX_UNIT, custom_id: orderId, invoice_id: `${orderId}-tax`,
+        description: `${tax.name} ${tax.rateBps / 100}%`, amount: amount(tax.taxMinor),
+      }] : [])],
       { user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT', return_url: returnUrl, cancel_url: cancelUrl });
     },
     // → orderFacts, o null si PayPal ya no la tiene (nadie la aprobó a tiempo).
@@ -180,7 +195,10 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
       const o = await call('GET', orderUrl(id));
       const source = o.payment_source || {};
       const own = Object.keys(source).length === 1 && source.paypal && PAYER_ID_RE.test(String(o.payer?.payer_id));
-      return { approved: o.status === 'APPROVED', account: own ? o.payer.payer_id : null, verified: source.paypal?.account_status === 'VERIFIED', country: o.payer?.address?.country_code ?? null };
+      return {
+        approved: o.status === 'APPROVED', account: own ? o.payer.payer_id : null,
+        verified: source.paypal?.account_status === 'VERIFIED', country: o.payer?.address?.country_code ?? null,
+      };
     },
     // → el evento si PayPal dice que la firma vale; si no, SIGNATURE_INVALID (400). Sin respuesta de PayPal → un fallo que se reintenta.
     async verifyWebhook(notice) {
@@ -188,7 +206,9 @@ function createPaypalClient({ clientId, clientSecret, webhookId, live = false, f
       const { signed, raw, event } = noticeParts(notice);
       const envelope = JSON.stringify({ ...signed, webhook_id: webhookId });
       let answer;
-      try { answer = await call('POST', '/v1/notifications/verify-webhook-signature', { body: `${envelope.slice(0, -1)},"webhook_event":${raw}}` }); } catch (error) {
+      try {
+        answer = await call('POST', '/v1/notifications/verify-webhook-signature', { body: `${envelope.slice(0, -1)},"webhook_event":${raw}}` });
+      } catch (error) {
         if (error.status === 400 || error.status === 422) throw bad(); // ni siquiera tiene forma de aviso de PayPal
         throw error;
       }

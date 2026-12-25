@@ -10,7 +10,7 @@ const { createMemoryFixture } = require('./identity-memory.cjs');
 const { PORT_METHODS, actorOf, assertCompletePort } = require('../../identity-authority');
 const { createIdentityAccountMfa } = require('../../identity-account-mfa');
 const { createOAuthFlows } = require('../../oauth-flows');
-const { proveAccountOAuthCookie } = require('../../account-oauth-routes');
+const { proveFlowCookie } = require('../../oauth-flow-primitives');
 const { failure } = require('../../identity-command');
 const { deterministicId } = require('../../identity-primitives');
 
@@ -57,7 +57,7 @@ function createMemoryAuthority({ accountOverrides = {}, sessionOverrides = {} } 
     installations, vaults,
   }));
   const mfa = createIdentityAccountMfa({ bump: () => {}, keyring: { key: Buffer.alloc(32, 7), keyVersion: 1 } });
-  const oauthFlows = createOAuthFlows({ proveH4: proveAccountOAuthCookie,
+  const oauthFlows = createOAuthFlows({ proveCookie: proveFlowCookie,
     readStart: async () => ({ epoch: EPOCH, snapshot: '14:14:' }) });
   let open = true;
   const authority = Object.freeze({
@@ -67,7 +67,7 @@ function createMemoryAuthority({ accountOverrides = {}, sessionOverrides = {} } 
     // D8 needs the P5 evidence and the guard epoch of PostgreSQL: here both fail closed.
     verifyProviderReauth: unavailable,
     completeProviderReauth: unavailable,
-    // Ola 3: the public name of an owner (identity-accounts.publicNameOf); the memory port knows none.
+    // Ola 3: the public name of an owner (identity-account-profile.publicNameOf); the memory port knows none.
     publicName: async () => null,
     isOpen: () => open,
     closedReason: () => (open ? null : 'CLOSED'),

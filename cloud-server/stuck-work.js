@@ -7,7 +7,7 @@ const { CatalogQueryError, notFound } = require('./catalog/cursor');
 const { sharedTx } = require('./catalog/library-tx');
 const { wake } = require('./catalog/queue');
 const { requeueFailedEvent } = require('./billing-webhook-durable');
-const { storeIssues } = require('./store/store');
+const { storeIssues } = require('./store/operator-reports');
 
 const LIST_MAX = 200;
 

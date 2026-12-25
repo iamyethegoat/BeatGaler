@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { createResendEmailNotifier, DEFAULT_FROM } = require('../account-email-resend');
 const { mailProviderName, createAccountEmailNotifier } = require('../account-email-provider');
-const { sesSender } = require('../cloud-account-composition');
+const { createMailSender } = require('../account-mail-worker');
 
 const KEY = 're_test_SECRET_KEY_value';
 
@@ -76,7 +76,7 @@ function fakeHttps(statuses) {
   // Sin duplicados: la clave de idempotencia es estable por fila de la bandeja y distinta entre filas.
   {
     const { calls, requestImpl } = fakeHttps([]);
-    const send = sesSender(createResendEmailNotifier({ env: { RESEND_API_KEY: KEY }, requestImpl }));
+    const send = createMailSender(createResendEmailNotifier({ env: { RESEND_API_KEY: KEY }, requestImpl }));
     const signal = new AbortController().signal;
     const message = { id: 'row-1', kind: 'password_reset', secret: { email: 'a@example.test', token: '123456' } };
     await send(message, { signal });

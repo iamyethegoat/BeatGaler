@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createAccountEmailRoutes } = require('../account-email-routes');
-const { listen, testGuards } = require('./helpers/account-b-http.cjs');
+const { listen, testGuards } = require('./helpers/account-http.cjs');
 
 test('staged resend keeps its cooldown and limit public, and its parser ahead of commands', async t => {
   const calls = [];

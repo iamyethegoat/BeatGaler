@@ -1,7 +1,8 @@
 // Plan de la cuenta, catálogo de planes, compra y portal del suscriptor. Una sola copia por galería: la crea el shell y Settings la recibe.
 // La compra vive aquí y no en la pantalla de planes para que cerrarla no interrumpa la confirmación de un pago.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, type BeatGalerBillingInterval, type BeatGalerPlanDefinition, type BeatGalerPlanId } from "../auth/webSession";
+import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog } from "../auth/accountApi";
+import type { BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId } from "../auth/accountTypes";
 import { failureReason, track } from "../analytics/analytics";
 import { usePageReturn } from "../../lib/pageReturn";
 import { codeOf } from "../../lib/errorCode";

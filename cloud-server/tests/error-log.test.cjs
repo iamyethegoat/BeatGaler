@@ -108,3 +108,13 @@ test('an unforeseen error of an account route keeps its neutral answer and leave
     [1, 'account', 'TypeError', 'rows.map is not a function']);
   assert.match(entries[0].stack[0], /list/);
 });
+
+test('a private link without digits or dashes is hidden too; the names of the code stay readable', async () => {
+  const links = ['kQzVbNmRtYwPxLsDfGhJcA', 'aBcDeFgHiJkLmNoPqRsTuV', 'QWERTYUIOPASDFGHJKLZXC', 'plokmijnuhbygvtfcrdxes'];
+  const names = ['catalog_transfer_operations', 'BILLING_LIFECYCLE_MULTIPLE_SUBSCRIPTIONS', 'createDurableWebhookInbox'];
+  const entries = await captured(async () => {
+    for (const word of [...links, ...names]) recordError('share', new Error(`boom ${word}`));
+  });
+  assert.deepEqual(entries.map(entry => entry.message),
+    [...links.map(() => 'boom <secret>'), ...names.map(name => `boom ${name}`)]);
+});

@@ -4,8 +4,9 @@ const { randomUUID } = require('node:crypto');
 const { normalizeEmail, sha256String } = require('./auth-helpers');
 const { decodeProviderIdentity } = require('./identity-input');
 const { failure } = require('./identity-command');
+const { addNotice } = require('./identity-account-writes');
 const { lockUser, requireProof, requireSession, permitSensitive, requireOAuthEpoch,
-  requirePublicOAuthProof, addNotice } = require('./identity-account-auth');
+  requirePublicOAuthProof } = require('./identity-proofs');
 const { emailKey, nameKey, providerKey, provisionalKey, lockIdentityKeys,
   compareIdentitySet, retryIdentityCommand } = require('./identity-keys');
 

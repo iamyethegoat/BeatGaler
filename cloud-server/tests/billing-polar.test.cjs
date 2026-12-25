@@ -1,16 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  activeDiscount,
-  POLAR_API_VERSION,
-  POLAR_SDK_VERSION,
-  PolarConfigError,
-  PolarAdapterError,
-  readPolarSandboxConfig,
-  createPinnedSandboxClient,
-  createPolarSandboxAdapter,
-} = require('../billing-polar');
+const { POLAR_API_VERSION, POLAR_SDK_VERSION, PolarConfigError, PolarAdapterError, readPolarSandboxConfig } = require('../billing-polar-config');
+const { activeDiscount } = require('../billing-polar-prices');
+const { createPinnedSandboxClient, createPolarSandboxAdapter } = require('../billing-polar');
 
 function env() {
   return {

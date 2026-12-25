@@ -6,7 +6,7 @@ const { createIdentityVaults } = require('../identity-vaults');
 const { createIdentityTransactions } = require('../identity-transaction');
 const { createSignupActivationCoordinator } = require('../signup-activation-coordinator');
 const { runnerDatabase } = require('./helpers/accounts-postgres.cjs');
-const { openAccounts } = require('./helpers/u4b-postgres.cjs');
+const { openAccounts } = require('./helpers/identity-postgres.cjs');
 
 // La activación de server.js sobre PostgreSQL real. Ola 2: el vault es solo una fila (sin grupo). `beforeCreate` y
 // `afterCreate` rodean a su comando; `afterFinish` sigue al cierre ACTIVE.

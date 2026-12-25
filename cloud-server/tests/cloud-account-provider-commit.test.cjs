@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { createProviderExchange } = require('../cloud-account-composition');
+const { createProviderExchange } = require('../account-oauth-provider');
 
 test('the provider exchange uses PKCE and only returns normalized profile inputs to account commands', async () => {
   const requests = [];
