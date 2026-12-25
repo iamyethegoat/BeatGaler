@@ -257,14 +257,22 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     await pool.query(`INSERT INTO worker_heartbeat(owner) VALUES ($1)
       ON CONFLICT (singleton) DO UPDATE SET owner = EXCLUDED.owner, seen_at = now()`, [owner]);
   }
+  // Cuánto esperar tras una pasada. Mientras avance trabajo no se espera por esperar: solo lo justo para no pasar de globalConcurrency
+  // llamadas al proveedor por pollMs, que es lo más que hacía con la pausa fija. Sin trabajo, o si todo falló, la pausa entera.
+  function pauseAfter(results, calls, elapsedMs) {
+    if (!results?.some((r) => r.outcome === 'done')) return o.pollMs;
+    return Math.min(o.pollMs, Math.max(0, (calls * o.pollMs) / o.globalConcurrency - elapsedMs));
+  }
   async function loop() {
     const guarded = (event, run) => run().catch((error) => recordError('catalog-worker', error, { event }));
     while (!stopped) {
       if (now() - lastBeatAt >= o.heartbeatEveryMs) await guarded('heartbeat', beat);
-      await guarded('loop', runOnce);
+      const startedAt = now(); const callsBefore = metrics.remoteCalls;
+      const results = await guarded('loop', runOnce);
+      const pauseMs = pauseAfter(results, metrics.remoteCalls - callsBefore, now() - startedAt);
       if (!stopped && now() - lastSweepAt >= o.sweepEveryMs) await guarded('sweep', sweep);
       if (stopped) break;
-      await new Promise((r) => { wake = r; timer = setTimeoutImpl(() => { timer = null; wake = null; r(); }, o.pollMs); });
+      await new Promise((r) => { wake = r; timer = setTimeoutImpl(() => { timer = null; wake = null; r(); }, pauseMs); });
     }
   }
   function start() { if (!stopped) return; stopped = false; loopPromise = loop(); }

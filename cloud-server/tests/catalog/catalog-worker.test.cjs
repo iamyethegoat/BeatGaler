@@ -287,6 +287,38 @@ test('un commit con la base caída insiste cerca de un día; un rechazo definiti
   assert.equal(f.jobs[0].state, 'BLOCKED');
 });
 
+test('subida masiva: mientras avanza no espera la pausa entera, y nunca pasa de globalConcurrency llamadas al proveedor por pollMs', async () => {
+  const run = async (jobs, transport) => {
+    const f = fakeOps({ jobs });
+    for (const { payload: { partKey } } of jobs) {
+      f.setPart('top-1', partKey, { part_key: partKey, dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}', declared_size: '10' });
+    }
+    let clock = 0; const pauses = [];
+    const setTimeoutImpl = (fn, ms) => {
+      if (ms <= 1000 && pauses.length < 6) { pauses.push(ms); clock += ms; setImmediate(fn); } // lo más largo es la renovación del lease
+      return null;
+    };
+    const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport: transport((ms) => { clock += ms; }), owner: 'w1', now: () => clock,
+      options: { globalConcurrency: 2, pollMs: 1000 }, setTimeoutImpl, clearTimeoutImpl() {} });
+    w.start();
+    for (let i = 0; i < 500 && pauses.length < 6; i++) await new Promise((r) => setImmediate(r));
+    await w.stop();
+    return pauses;
+  };
+  const verifies = (users) => users.map((userId, i) => job(`v${i}`, 'TRANSFER_VERIFY', { partKey: `m${i}` }, { userId }));
+  const ok = (spend) => ({ async verifyMessage() { spend(150); return { size: 10, documentId: '1' }; } });
+  // Una biblioteca, una llamada por pasada: medio segundo entre llamadas; sin más trabajo, la pausa entera.
+  assert.deepEqual((await run(verifies(['u1', 'u1', 'u1']), ok)).slice(0, 4), [350, 350, 350, 1000]);
+  // Los commits no llaman al proveedor: van seguidos (dos por pasada).
+  const commits = ['a', 'b', 'c'].map((id) => job(id, 'TRANSFER_COMMIT', { partKey: id }));
+  assert.deepEqual((await run(commits, ok)).slice(0, 3), [0, 0, 1000]);
+  // Dos bibliotecas: dos llamadas por pasada y un segundo entre pasadas, lo mismo que antes.
+  assert.deepEqual((await run(verifies(['u1', 'u2']), ok)).slice(0, 1), [700]);
+  // Si nada avanza, la pausa entera.
+  const down = () => ({ async verifyMessage() { throw new Error('caído'); } });
+  assert.deepEqual((await run(verifies(['u1']), down)).slice(0, 3), [1000, 1000, 1000]);
+});
+
 // ---------- Ola 6 · S8: instalación de la operación de un colaborador ----------
 test('S8 el commit de una operación delegada usa el actor y el permiso persistidos y no recurre al dueño; apagado, ni consulta ni colaborador', async () => {
   for (const [cowork, delegated] of [[true, true], [true, false], [false, true]]) {
