@@ -1,6 +1,4 @@
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
-import type { Beat } from "../../../types";
-import type { BulkChange } from "../../../components/drawer/drawerSave";
 // T13 / V07-A — InteractionStore por cuenta (plan B §3; r4 §4 y §6; MATRIZ-V V07 §11–§12; RV4).
 // Selección GLOBAL server-side: el navegador guarda solo token (selectionId), selectionVersion (CAS), count y flags de los DTO residentes;
 // nunca un Set creciente de IDs. Select All = conjunto READY del query/revisión + defaultSelected=true; individual = default=false +
@@ -10,7 +8,7 @@ import type { BulkChange } from "../../../components/drawer/drawerSave";
 // COMPLETED solo si todo confirmado. Facetas: cache acotada por scope/q/revisión. Rename: preview (ACTIVE/TRASH) →
 // confirmación → operación durable → progreso; un resultado parcial nunca se presenta como éxito total. Sin reorden manual Web.
 import { useSyncExternalStore } from "react";
-import { errorNotice, infoNotice, successNotice, type Notice } from "../../../lib/notice";
+import { infoNotice, type Notice } from "../../../lib/notice";
 import { sleep as wait, trimOldest } from "../../../lib/async";
 import { querySetQueryOf } from "./catalogQueryIdentity";
 import { isSharedKey } from "./catalogSharedItems";
@@ -36,7 +34,7 @@ interface SelectionState {
 interface BulkReport { total: number; confirmed: number; notExecuted: number; cancelled: number; conflictBatchSeq: string | number | null; completed: boolean }
 export interface BulkState { operationId: string; kind: CatalogBulkKind; status: CatalogBulkStatus; report: BulkReport; expectedRevision: string | null; error: string | null }
 type RenameStage = "name" | "preview" | "running" | "done" | "partial" | "error";
-interface RenameState { from: string; to: string; stage: RenameStage; preview: CatalogRenamePreview | null; operation: BulkState | null; error: string | null }
+export interface RenameState { from: string; to: string; stage: RenameStage; preview: CatalogRenamePreview | null; operation: BulkState | null; error: string | null }
 interface InteractionSnapshot { selection: SelectionState; bulk: BulkState | null; rename: RenameState | null; facetsCacheSize: number; accountId: string }
 
 interface InteractionStoreOptions {
@@ -315,81 +313,3 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
 }
 export type CatalogInteractionStore = ReturnType<typeof createCatalogInteractionStore>;
 export function useCatalogInteraction(store: CatalogInteractionStore): InteractionSnapshot { return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot); }
-
-/** El renombrado global de un tag tal como lo pinta la Gallery (vista previa → confirmación → operación durable). */
-export function renameView(store: Pick<CatalogInteractionStore, "openRename" | "setRenameTarget" | "previewRename" | "backRename" | "closeRename">, rename: RenameState | null, confirm: () => void) {
-  return {
-    tagRename: rename && { oldTag: rename.from, newTag: rename.to, stage: rename.stage === "name" ? "name" as const : "confirm" as const },
-    busy: rename?.stage === "running", error: rename?.error ?? null, affectedCount: (rename?.preview?.countActive ?? 0) + (rename?.preview?.countTrash ?? 0),
-    open: store.openRename, setNewTag: store.setRenameTarget, onContinue: () => { void store.previewRename(); }, back: store.backRename, cancel: store.closeRename, confirm,
-  };
-}
-
-/** Resultado de una operación en lote: bloqueada o a medias es un error; completa, un éxito. */
-function bulkNotice(action: string, { status, error, report }: BulkState): Notice | null {
-  if (status === "BLOCKED") return error ? errorNotice(error) : null;
-  const text = `${action}: ${report.confirmed}/${report.total} confirmed${report.completed ? "" : ` (${status.toLowerCase()})`}.`;
-  return report.completed ? successNotice(text) : errorNotice(text);
-}
-
-export function createGallerySelection({ store: interactionStore, query, ordinalOf, residentIds, setSelectMode, setNotice, refreshAfterMutation }: {
-  store: Pick<CatalogInteractionStore, "toggle" | "getSnapshot" | "clearSelection" | "selectAll" | "startBulk" | "confirmRename" | "closeRename">;
-  query: InteractionQuery;
-  ordinalOf(beatId: string): number | undefined;
-  /** The cards on screen: after a Shift range their marks are read again from the server. */
-  residentIds?: () => string[];
-  setSelectMode(value: boolean): void;
-  setNotice(value: Notice | null): void;
-  refreshAfterMutation(): void;
-}) {
-  function toggleSelection(beat: Beat | null, shiftKey: boolean) {
-    if (!beat) { setSelectMode(true); return; }
-    void interactionStore.toggle(beat.id, { shiftKey, ordinal: ordinalOf(beat.id) ?? null, query, residentIds }).catch(() => {});
-  }
-  function toggleSelectAll() {
-    const { status, defaultSelected } = interactionStore.getSnapshot().selection;
-    if (status === "active" && defaultSelected) void interactionStore.clearSelection();
-    else void interactionStore.selectAll(query).catch(() => {});
-  }
-  function clearSelection() { void interactionStore.clearSelection(); }
-  function finishSelection() { setSelectMode(false); void interactionStore.clearSelection(); }
-  /** Se cumple cuando el servidor acepta el cambio (la ventana ya puede cerrarse) y falla si no lo acepta (lo escrito sigue en ella). */
-  function applyBulkUpdate({ rating, tagsOp, privacy }: BulkChange): Promise<void> {
-    const patch = rating === undefined ? {} : { rating };
-    const sharing = privacy && { privacy };
-    return new Promise((resolve, reject) => {
-      let accepted = false;
-      const onAccepted = () => { accepted = true; resolve(); };
-      void interactionStore.startBulk("BULK_PATCH", patch, tagsOp, sharing, onAccepted).then((r) => {
-        const report = bulkNotice("Bulk edit", r);
-        setNotice(sharing && r.report.notExecuted > 0 && report
-          ? errorNotice(report.text + " Visibility is set by the folder for beats in folders.")
-          : report);
-        setSelectMode(false);
-        refreshAfterMutation();
-      }).catch((e) => { if (accepted) setNotice(errorNotice(String(e?.message ?? e))); else reject(e); });
-    });
-  }
-  function handleRemoveBulk() {
-    void interactionStore.startBulk("BULK_TRASH").then((r) => {
-      setNotice(bulkNotice("Moved to trash", r));
-      setSelectMode(false);
-      refreshAfterMutation();
-    }).catch((e) => setNotice(errorNotice(String(e?.message ?? e))));
-  }
-
-  function confirmTagRename() {
-    void interactionStore.confirmRename().then((final) => {
-      if (final?.report.completed) {
-        setNotice(successNotice(`Tag renamed: ${final.report.confirmed} beats.`));
-        interactionStore.closeRename();
-      } else if (final) {
-        const failure = interactionStore.getSnapshot().rename?.error;
-        setNotice(failure ? errorNotice(failure) : null);
-      }
-      refreshAfterMutation();
-    });
-  }
-
-  return { toggleSelection, toggleSelectAll, clearSelection, finishSelection, applyBulkUpdate, handleRemoveBulk, confirmTagRename };
-}

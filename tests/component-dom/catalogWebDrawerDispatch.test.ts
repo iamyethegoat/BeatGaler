@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { dispatchWebDrawerSave } from "../../src/features/library/catalog/catalogBeatEditor";
+import { dispatchWebDrawerSave } from "../../src/features/library/catalog/catalogGalleryBeatEditor";
 import type { Beat } from "../../src/types";
 
 const beat = { id: "b1", name: "Beat" } as Beat;
