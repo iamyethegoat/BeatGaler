@@ -29,8 +29,6 @@ function createDirectTransportControl({
   const MANAGED_TOKEN_FETCH_RETRY_BASE_MS = Math.max(25, Math.min(500, Number(directEnv.managedTokenFetchRetryBaseMs() || 150)));
   const MANAGED_TOKEN_FETCH_RETRY_MAX_MS = Math.max(MANAGED_TOKEN_FETCH_RETRY_BASE_MS, Math.min(1_000, Number(directEnv.managedTokenFetchRetryMaxMs() || 500)));
   const MANAGED_TOKEN_FETCH_TIMEOUT_MS = Math.max(500, Math.min(5_000, Number(directEnv.managedTokenFetchTimeoutMs() || 3_000)));
-  const DIAG_DIR = backendPath(directEnv.diagnosticsDir(), 'diagnostics');
-  const DIAG_FILE = path.join(DIAG_DIR, 'telegram-direct-control.txt');
 
   // Runtime-only material. Tokens never go to a JSON file.
   const managedTokenCache = new Map(); // bot_id -> { credentialVersion, token }; process memory only
@@ -66,18 +64,8 @@ function createDirectTransportControl({
     catch (_) { return fallback; }
   }
 
-  function nowIso() { return new Date().toISOString(); }
-  function diag(event, fields = {}) {
-    try {
-      fs.mkdirSync(DIAG_DIR, { recursive: true });
-      const safe = {};
-      for (const [key, value] of Object.entries(fields || {})) {
-        if (/token|api_hash|secret|password/i.test(key)) safe[key] = '<redacted>';
-        else safe[key] = value;
-      }
-      fs.appendFileSync(DIAG_FILE, `${nowIso()} ${event} ${JSON.stringify(safe)}\n`, 'utf8');
-    } catch (_) {}
-  }
+  // Al registro del servicio, como todo lo demás. `fields` lleva solo intentos, plazos y clase del fallo: nunca un token.
+  const diag = (event, fields) => console.warn(`[direct] ${event} ${JSON.stringify(fields)}`);
 
   function loadPool() {
     if (!fs.existsSync(POOL_FILE)) throw new Error(`Transport bot pool not found: ${POOL_FILE}`);
