@@ -1,12 +1,9 @@
 'use strict';
-// T19-N — Backup/restore PostgreSQL contra PostgreSQL efimero y proveedor Telegram FAKE (node scripts/catalog-check.cjs T19). NATIVO s11 / TAREAS T19:
-// backup en A, purge posterior, restore aislado con restore_hold + epoca+1, journal externo, bytes, backup corrupto/ausente, proveedor inaccesible,
-// restore previo a la activacion (STOP-DATA). FAKE/LAB: no es G4 ni evidencia de proveedor real.
+// Una base restaurada, contra PostgreSQL efímero y proveedor Telegram FAKE: copia en A, purga posterior, adopción (restore_hold + época+1),
+// journal externo, bytes, proveedor inaccesible y copia previa a la activación (STOP-DATA). No es evidencia de proveedor real.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
-const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { Readable } = require('stream');
 const db = require('../helpers/catalog-test-db.cjs');
@@ -22,7 +19,7 @@ const telegramOp = require('../../operator/telegram-file-io.js');
 const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // E77: los archivos se siembran como el navegador (Direct B)
 const mediaMod = require('../../catalog/media.js');
 const purgeMod = require('../../catalog/purge.js');
-const backupMod = require('../../catalog/backup.js');
+const { createCatalogRestore } = require('../../catalog/restore.js');
 const journalMod = require('../../catalog-deletion-journal.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 
@@ -36,8 +33,6 @@ const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-t19-'));
-test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
 async function withDb(fn, { max = 10 } = {}) {
   const h = await db.createCatalogTestDb();
@@ -103,24 +98,25 @@ const purgeObjects = async (pool, uid, purgeId) => (await pool.query('SELECT obj
 const trashAll = async (m, lib, beatIds) => { const rows = (await m.pool.query('SELECT beat_id, version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = ANY($2::text[])', [lib.userId, beatIds])).rows; await m.cmd.trashBeats({ ...hdrOf(lib), idempotencyKey: key(), items: rows.map((r) => ({ beatId: r.beat_id, expectedVersion: r.v })) }); };
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `código esperado ${code}, recibido ${e.code}: ${e.message}`); return extra(e); });
 
-// Destino de restore: instancia aislada, migrada y VACÍA (sin la activación ni el bot que añade withDb).
-async function withTarget(fn) {
-  const h = await db.createCatalogTestDb(); const pool = new Pool({ ...h.config, max: 6 });
-  try { await mig.applyMigrations(pool); return await fn(pool, h); } finally { await pool.end(); await h.cleanup(); }
+// La base restaurada: una copia completa de `src` tomada en ese momento, como la que deja pg_restore. Se borra con la de origen.
+const copyOf = (src, handle) => db.cloneCatalogTestDb(handle, src);
+async function withCopy(copy, fn) {
+  const pool = new Pool({ ...copy.config, max: 6 });
+  try { return await fn(pool); } finally { await pool.end(); }
 }
 const gwRandom = () => require('../../catalog/transport-gateway.js').newRandomId();
-const bkOf = (pool) => backupMod.createCatalogBackup({ pool });
+const restoreOf = (pool) => createCatalogRestore({ pool });
+const adopt = (pool, restoreId) => restoreOf(pool).adoptRestoredDatabase({ backupId: 'bk1', manifestSha256: H, restoreId });
 const tableCount = async (pool, t) => (await pool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n;
 
-// Escenario común: A (ACTIVE), B (en papelera) y C (ACTIVE) en origen; backup en A; después se trashea C y se purga TODO (B y C) con journal.
-async function scenario(src, { store = backupMod.createMemoryBackupStore() } = {}) {
+// Escenario común: A (ACTIVE), B (en papelera) y C (ACTIVE) en origen; copia en A; después se trashea C y se purga TODO (B y C) con journal.
+async function scenario(src, handle) {
   const lib = await nativeLibrary(src); const m = modules(src); const hdr = hdrOf(lib);
   const A = await importBeat(m, lib, 'A', [3000, 1500]); const B = await importBeat(m, lib, 'B', [800]); const C = await importBeat(m, lib, 'C', [700]);
   await trashAll(m, lib, [B.beatId]);
   const op = await m.ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', Buffer.alloc(100, 7))], metadata: { name: 'pending' } } });
-  await m.transport.issueUploadCapability({ ...hdr, operationId: op.operationId, partKey: 'm0' }); // capacidad viva al hacer el backup
-  const bk = bkOf(src);
-  const t0 = Date.now(); const made = await bk.createBackup({ store, backupId: 'bkA' }); const backupMs = Date.now() - t0;
+  await m.transport.issueUploadCapability({ ...hdr, operationId: op.operationId, partKey: 'm0' }); // capacidad viva al hacer la copia
+  const copy = await copyOf(src, handle);
   // ---- después de A ----
   const D = await importBeat(m, lib, 'D', [400]);
   await trashAll(m, lib, [C.beatId]);
@@ -128,17 +124,14 @@ async function scenario(src, { store = backupMod.createMemoryBackupStore() } = {
   await drain(m.worker, m.pool, lib);
   assert.equal((await m.purge.getPurge({ userId: lib.userId, purgeId: p.purgeId })).status, 'PURGED');
   assert.ok((await m.journal.list(lib.userId)).length >= 2, 'journal externo posterior a A');
-  return { lib, m, A, B, C, D, store, bk, made, backupMs, hdr };
+  return { lib, m, A, B, C, D, copy, hdr };
 }
 
-test('backup en A → purge posterior → restore aislado: estado de A, restore_hold + época+1, capacidades revocadas, workers apagados, época vieja rechazada', () => withDb(async (src) => {
-  const S = await scenario(src);
-  assert.equal(S.made.activated, true);
-  assert.equal((await S.bk.verifyBackup({ store: S.store, backupId: 'bkA' })).ok, true);
-  await withTarget(async (dst) => {
-    const dbk = bkOf(dst);
-    const r = await dbk.restoreBackup({ store: S.store, backupId: 'bkA', restoreId: 'rs1' });
-    assert.equal(r.status, 'HELD'); assert.equal(r.librariesEpochBumped, 1); assert.ok(r.rows > 0);
+test('copia en A → purge posterior → base restaurada: estado de A, restore_hold + época+1, capacidades revocadas, workers apagados, época vieja rechazada', () => withDb(async (src, handle) => {
+  const S = await scenario(src, handle);
+  await withCopy(S.copy, async (dst) => {
+    const dbk = restoreOf(dst);
+    assert.deepEqual(await adopt(dst, 'rs1'), { restoreId: 'rs1', status: 'HELD', librariesEpochBumped: 1 });
     assert.equal(await beatState(dst, S.lib.userId, S.D.beatId), null, 'D es posterior a A');
     assert.deepEqual([await beatState(dst, S.lib.userId, S.C.beatId), await beatState(dst, S.lib.userId, S.B.beatId)], ['ACTIVE', 'TRASH']);
     assert.ok((await objects(dst, S.lib.userId)).every((o) => o.status === 'PRESENT'), 'restore no marca DELETED ni infiere nada');
@@ -152,15 +145,13 @@ test('backup en A → purge posterior → restore aislado: estado de A, restore_
     assert.deepEqual(await m2.ops.claimJobs({ owner: 'w' }), [], 'workers apagados mientras la corrida está HELD');
     assert.deepEqual((await dbk.openRuns()).map((x) => x.status), ['HELD']);
     await assert.rejects(dbk.releaseRestoreHold({ purge: m2.purge, userId: S.lib.userId }), (e) => e.code === 'RESTORE_NOT_RECONCILED');
-    await rejects(dbk.restoreBackup({ store: S.store, backupId: 'bkA', restoreId: 'rs2' }), 'RESTORE_TARGET_NOT_EMPTY');
-    console.log(`T19 LAB métricas: backupMs=${S.backupMs} rows=${r.rows} tablas=${r.tables} verifyMs=${r.timings.verifyMs} restoreTotalMs=${r.timings.totalMs}`);
   });
 }));
 
-test('reconciliación del journal: B (papelera)=DELETED_CONFIRMED; C (ACTIVE en A)=UNRECOVERABLE bloquea; con copia verificada→BYTES_RESTORED→RECONCILED; bytes alterados=BYTES_MISMATCH', () => withDb(async (src) => {
-  const S = await scenario(src);
-  await withTarget(async (dst) => {
-    const dbk = bkOf(dst); await dbk.restoreBackup({ store: S.store, backupId: 'bkA', restoreId: 'rs1' });
+test('reconciliación del journal: B (papelera)=DELETED_CONFIRMED; C (ACTIVE en A)=UNRECOVERABLE bloquea; con copia verificada→BYTES_RESTORED→RECONCILED; bytes alterados=BYTES_MISMATCH y ausentes=BYTES_MISSING', () => withDb(async (src, handle) => {
+  const S = await scenario(src, handle);
+  await withCopy(S.copy, async (dst) => {
+    const dbk = restoreOf(dst); await adopt(dst, 'rs1');
     const m2 = modules(dst, { server: S.m.server, journal: S.m.journal });
     const rec = await dbk.reconcileRestore({ restoreId: 'rs1', journal: S.m.journal, gateway: m2.gateway, reader: m2.gateway });
     const kinds = (await dst.query('SELECT kind FROM catalog_restore_findings WHERE restore_id = $1', ['rs1'])).rows.map((r) => r.kind);
@@ -191,16 +182,18 @@ test('reconciliación del journal: B (papelera)=DELETED_CONFIRMED; C (ACTIVE en 
     const ok = await dbk.verifyBytes({ reader: m2.gateway });
     assert.deepEqual([ok.mismatches.length, ok.missing.length], [0, 0]); assert.ok(ok.checked >= 3 && ok.ok === ok.checked);
     S.m.server.truncateDocument(S.m.server.messages().find((x) => x.size === 3000).id, 2900);
-    await dst.query("INSERT INTO catalog_restore_runs(restore_id, backup_id, manifest_sha256, source_taken_at, status, libraries_epoch_bumped) VALUES ('rs-bytes', 'bkA', $1, now(), 'HELD', 0)", [sha('x')]);
+    await m2.gateway.deleteMessage({ chatId: DRAWER_CHAT, messageId: Number(S.m.server.messages().find((x) => x.size === 1500).id) });
+    await dst.query("INSERT INTO catalog_restore_runs(restore_id, backup_id, manifest_sha256, source_taken_at, status, libraries_epoch_bumped) VALUES ('rs-bytes', 'bk1', $1, now(), 'HELD', 0)", [sha('x')]);
     const bad = await dbk.reconcileRestore({ restoreId: 'rs-bytes', journal: S.m.journal, gateway: m2.gateway, reader: m2.gateway });
-    assert.equal(bad.status, 'BLOCKED'); assert.equal(bad.bytes.mismatches.length, 1);
+    assert.equal(bad.status, 'BLOCKED');
+    assert.deepEqual([bad.bytes.mismatches.length, bad.bytes.missing.length, bad.bytes.ok], [1, 1, bad.bytes.checked - 2]);
   });
 }));
 
-test('proveedor Telegram inaccesible: sin ausencia probada no se concluye nada (PROVIDER_UNREACHABLE bloquea); verifyBytes propaga el fallo; al recuperarse reconcilia', () => withDb(async (src) => {
-  const S = await scenario(src);
-  await withTarget(async (dst) => {
-    const dbk = bkOf(dst); await dbk.restoreBackup({ store: S.store, backupId: 'bkA', restoreId: 'rs1' });
+test('proveedor Telegram inaccesible: sin ausencia probada no se concluye nada (PROVIDER_UNREACHABLE bloquea); verifyBytes propaga el fallo; al recuperarse reconcilia', () => withDb(async (src, handle) => {
+  const S = await scenario(src, handle);
+  await withCopy(S.copy, async (dst) => {
+    const dbk = restoreOf(dst); await adopt(dst, 'rs1');
     const m2 = modules(dst, { server: S.m.server, journal: S.m.journal });
     const boom = async () => { throw Object.assign(new Error('timeout'), { code: 'PROVIDER_TIMEOUT', transient: true }); };
     const down = { ...m2.gateway, probeAbsence: boom, downloadPart: boom };
@@ -213,55 +206,16 @@ test('proveedor Telegram inaccesible: sin ausencia probada no se concluye nada (
   });
 }));
 
-test('backup corrupto o ausente: se rechaza ANTES de tocar el destino (BACKUP_CORRUPT / BACKUP_MISSING)', () => withDb(async (src) => {
-  const S = await scenario(src);
-  const find = (st, suffix) => [...st.files.keys()].find((x) => x.endsWith(suffix));
-  const damage = {
-    'byte volteado': (st) => { const k = find(st, 'catalog_beats.ndjson'); const b = Buffer.from(st.files.get(k)); b[10] ^= 1; st.files.set(k, b); return 'BACKUP_CORRUPT'; },
-    'tabla truncada': (st) => { const k = find(st, 'catalog_media_objects.ndjson'); st.files.set(k, st.files.get(k).subarray(0, 20)); return 'BACKUP_CORRUPT'; },
-    'tabla ausente': (st) => { st.files.delete(find(st, 'catalog_part_locations.ndjson')); return 'BACKUP_MISSING'; },
-    'manifiesto ausente': (st) => { st.files.delete('bkA/manifest.json'); return 'BACKUP_MISSING'; },
-    'manifiesto alterado': (st) => { st.files.set('bkA/manifest.json', Buffer.from(st.files.get('bkA/manifest.json').toString().replace('"rows": ', '"rows": 1'))); return 'BACKUP_CORRUPT'; },
-  };
-  for (const [label, fn] of Object.entries(damage)) {
-    const store = backupMod.createMemoryBackupStore(); for (const [k, v] of S.store.files) store.files.set(k, Buffer.from(v));
-    const code = fn(store);
-    await withTarget(async (dst) => {
-      await assert.rejects(bkOf(dst).restoreBackup({ store, backupId: 'bkA' }), (e) => { assert.equal(e.code, code, label); return true; });
-      assert.equal(await tableCount(dst, 'catalog_libraries'), 0, `${label}: destino intacto`);
-      assert.equal(await tableCount(dst, 'catalog_restore_runs'), 0);
-    });
-  }
-}));
-
-test('STOP-DATA: backup previo a la activación no se restaura; esquema distinto rechazado; backup por archivos hace roundtrip', () => withDb(async (src) => {
-  const S = await scenario(src);
-  const store = backupMod.createMemoryBackupStore(); for (const [k, v] of S.store.files) store.files.set(k, Buffer.from(v));
-  const canon = (o) => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((x) => [x, v[x]])) : v));
-  const m = JSON.parse(store.files.get('bkA/manifest.json').toString()); delete m.manifest_sha256; m.activation = null;
-  m.manifest_sha256 = sha(canon(m)); store.files.set('bkA/manifest.json', Buffer.from(JSON.stringify(m)));
-  await withTarget(async (dst) => {
-    await assert.rejects(bkOf(dst).restoreBackup({ store, backupId: 'bkA' }), (e) => { assert.equal(e.code, 'RESTORE_BEFORE_ACTIVATION'); return true; });
-    assert.equal(await tableCount(dst, 'catalog_libraries'), 0);
-  });
-  const h = await db.createCatalogTestDb(); const dst = new Pool({ ...h.config, max: 4 });
+test('STOP-DATA: una base restaurada de antes de la activación nativa no se adopta', async () => {
+  const h = await db.createCatalogTestDb(); const pool = new Pool({ ...h.config, max: 2 });
   try {
-    await mig.applyMigrations(dst, mig.listMigrations().slice(0, -1));
-    await assert.rejects(bkOf(dst).restoreBackup({ store: S.store, backupId: 'bkA' }), (e) => e.code === 'RESTORE_SCHEMA_MISMATCH');
-  } finally { await dst.end(); await h.cleanup(); }
-  const fstore = backupMod.createFileBackupStore({ dir: path.join(TMP, 'bk-files') });
-  await S.bk.createBackup({ store: fstore, backupId: 'bkF' });
-  await withTarget(async (dst2) => {
-    const r = await bkOf(dst2).restoreBackup({ store: fstore, backupId: 'bkF' });
-    assert.equal(await tableCount(dst2, 'catalog_beats'), await tableCount(src, 'catalog_beats'), 'backup posterior: incluye D y el estado post-purge');
-    assert.ok(r.rows > 0);
-  });
-}));
+    await mig.applyMigrations(pool);
+    await rejects(adopt(pool, 'rs1'), 'RESTORE_BEFORE_ACTIVATION');
+    assert.equal(await tableCount(pool, 'catalog_restore_runs'), 0);
+  } finally { await pool.end(); await h.cleanup(); }
+});
 
-// Ola 2 · S9 — cajones, arriendos de sesión, auditoría de membresía y puertas.
-const OLA2_TABLES = ['transport_drawer_families', 'transport_drawers', 'transport_drawer_members', 'direct_session_leases', 'drawer_membership_events',
-  'access_door_kinds', 'access_doors', 'access_door_beats', 'access_door_members', 'access_door_requests'];
-test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar los arriendos vivos caducan; la semilla distinta da RESTORE_SEED_MISMATCH', () => withDb(async (src) => {
+test('verify-bytes lee con un bot miembro del cajón; tras adoptar, los arriendos vivos caducan y cajones y puertas siguen', () => withDb(async (src, handle) => {
   const lib = await nativeLibrary(src); const m = modules(src);
   await src.query("INSERT INTO transport_drawer_members(drawer_id, bot_id, state, rights, verified_at) VALUES ('dr-test', 'Bot20', 'ACTIVE', 'POST_ONLY', now())");
   const A = await importBeat(m, lib, 'A', [900]);
@@ -281,47 +235,23 @@ test('Ola 2: cajones, arriendos y puertas entran en el backup; tras restaurar lo
   const { createOperatorReader } = require('../../../scripts/backup/verify-bytes.cjs');
   const opened = [];
   const reader = createOperatorReader({ pool: src, sdk, clientProvider: { open: async (botId) => { opened.push(botId); return { client: m.client, telegramUserId: '20' }; } } });
-  const bytes = await bkOf(src).verifyBytes({ reader, userId: lib.userId });
+  const bytes = await restoreOf(src).verifyBytes({ reader, userId: lib.userId });
   assert.deepEqual([bytes.checked, bytes.ok, bytes.mismatches.length, bytes.missing.length, opened], [1, 1, 0, 0, ['Bot20']]);
   await src.query("UPDATE transport_drawer_members SET state = 'MISSING' WHERE drawer_id = 'dr-test'");
-  await rejects(bkOf(src).verifyBytes({ reader: createOperatorReader({ pool: src, sdk, clientProvider: { open: async () => assert.fail('sin miembro ACTIVE no se abre ningún bot') } }), userId: lib.userId }), 'CHAT_BOT_UNRESOLVED');
+  await rejects(restoreOf(src).verifyBytes({ reader: createOperatorReader({ pool: src, sdk, clientProvider: { open: async () => assert.fail('sin miembro ACTIVE no se abre ningún bot') } }), userId: lib.userId }), 'CHAT_BOT_UNRESOLVED');
   await src.query("UPDATE transport_drawer_members SET state = 'ACTIVE' WHERE drawer_id = 'dr-test'");
 
-  const store = backupMod.createMemoryBackupStore();
-  await bkOf(src).createBackup({ store, backupId: 'bkO2' });
-  const names = JSON.parse(store.files.get('bkO2/manifest.json').toString()).tables.map((t) => t.name);
-  // 0084: su archivo de elecciones de descarga entra por el prefijo catalog_ (vacío en una base nacida después de 0084).
-  for (const t of [...OLA2_TABLES, 'transport_bots', 'catalog_access_0084_archive']) assert.ok(names.includes(t), `${t} entra en el backup`);
-  assert.deepEqual(backupMod.SEEDED_TABLES, ['access_door_kinds']);
-  const countsOf = async (pool) => Object.fromEntries(await Promise.all(OLA2_TABLES.map(async (t) => [t, await tableCount(pool, t)])));
-  const want = await countsOf(src);
-  await withTarget(async (dst) => {
-    const r = await bkOf(dst).restoreBackup({ store, backupId: 'bkO2', restoreId: 'rsO2' });
-    assert.equal(r.status, 'HELD');
-    assert.deepEqual(await countsOf(dst), want, 'mismas filas; la semilla de access_door_kinds no se carga dos veces');
+  await withCopy(await copyOf(src, handle), async (dst) => {
+    assert.equal((await adopt(dst, 'rsO2')).status, 'HELD');
     const statuses = Object.fromEntries((await dst.query('SELECT session_id, status FROM direct_session_leases')).rows.map((x) => [x.session_id, x.status]));
-    assert.deepEqual(statuses, { [lease.ACTIVE]: 'EXPIRED', [lease.RESERVED]: 'EXPIRED', [lease.RELEASED]: 'RELEASED' }, 'ninguna sesión de antes del backup sigue viva');
+    assert.deepEqual(statuses, { [lease.ACTIVE]: 'EXPIRED', [lease.RESERVED]: 'EXPIRED', [lease.RELEASED]: 'RELEASED' }, 'ninguna sesión de antes de la copia sigue viva');
     assert.deepEqual((await dst.query("SELECT state FROM transport_drawers WHERE drawer_id = 'dr-test'")).rows, [{ state: 'OPEN' }]);
-    await dst.query("INSERT INTO drawer_membership_events(drawer_id, bot_id, kind) VALUES ('dr-test', 'Bot20', 'READDED')"); // la identidad sigue tras restaurar
     assert.equal((await dst.query("SELECT count(*)::int AS n FROM access_door_beats WHERE door_id = $1", [doorId])).rows[0].n, 1);
   });
-  const changes = {
-    'fila cambiada': "UPDATE access_door_kinds SET priority = 99 WHERE kind = 'PROFILE'",
-    'fila de más': "INSERT INTO access_door_kinds(kind, priority, scope, restricted_only, needs_token, grants_all_files, introduced_in) VALUES ('GIFT', 70, 'ITEMS', true, false, false, '0099')",
-  };
-  for (const [label, change] of Object.entries(changes)) {
-    await withTarget(async (dst) => {
-      await dst.query(change);
-      await assert.rejects(bkOf(dst).restoreBackup({ store, backupId: 'bkO2' }), (e) => { assert.equal(e.code, 'RESTORE_SEED_MISMATCH', label); assert.equal(e.detail.table, 'access_door_kinds'); return true; });
-      assert.equal(await tableCount(dst, 'catalog_libraries'), 0, `${label}: destino intacto`);
-      assert.equal(await tableCount(dst, 'direct_session_leases'), 0);
-      assert.equal(await tableCount(dst, 'catalog_restore_runs'), 0);
-    });
-  }
 }));
 
-// Ola 5 · S9: las copias guardadas viajan con sus retenciones de clave; las tablas social_* quedan fuera del backup.
-test('Ola 5: copias guardadas, peticiones y retenciones entran en el backup; tras restaurar la copia sigue abriendo con su clave; social_* fuera', () => withDb(async (src) => {
+// Una copia guardada conserva su retención de clave.
+test('tras adoptar, una copia guardada sigue abriendo con su clave', () => withDb(async (src, handle) => {
   const { buildDoors } = require('../../catalog/shared-media.js');
   const { createSavedCopies } = require('../../catalog/saved-copies.js');
   const { createInbox } = require('../../social/inbox.js');
@@ -335,29 +265,18 @@ test('Ola 5: copias guardadas, peticiones y retenciones entran en el backup; tra
   const saved = await copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat.beatId, doorToken: link.doorToken });
   const copyFile = (await src.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'MASTER'", [V.userId, saved.beatId])).rows[0].file_id;
   const before = await m.media.issueAccess({ userId: V.userId, fileId: copyFile });
-  assert.ok((await tableCount(src, 'social_notifications')) > 0, 'the save left a notice (social_*)');
 
-  const store = backupMod.createMemoryBackupStore();
-  await bkOf(src).createBackup({ store, backupId: 'bkO5' });
-  const names = JSON.parse(store.files.get('bkO5/manifest.json').toString()).tables.map((t) => t.name);
-  const OLA5 = ['catalog_beat_copies', 'catalog_copy_requests', 'catalog_key_holds'];
-  for (const t of OLA5) assert.ok(names.includes(t), `${t} entra en el backup`);
-  assert.deepEqual(names.filter((t) => t.startsWith('social_')), [], 'social_* stays outside the catalog backup');
-  const want = Object.fromEntries(await Promise.all(OLA5.map(async (t) => [t, await tableCount(src, t)])));
-  assert.deepEqual(want, { catalog_beat_copies: 1, catalog_copy_requests: 1, catalog_key_holds: 1 });
-  await withTarget(async (dst) => {
-    assert.equal((await bkOf(dst).restoreBackup({ store, backupId: 'bkO5', restoreId: 'rsO5' })).status, 'HELD');
-    assert.deepEqual(Object.fromEntries(await Promise.all(OLA5.map(async (t) => [t, await tableCount(dst, t)]))), want);
-    assert.equal(await tableCount(dst, 'social_notifications'), 0);
+  await withCopy(await copyOf(src, handle), async (dst) => {
+    assert.equal((await adopt(dst, 'rsO5')).status, 'HELD');
     const after = await mediaMod.createCatalogMedia({ pool: dst, authority: auth(dst), fileKeys: testFileKeys() }).issueAccess({ userId: V.userId, fileId: copyFile });
     assert.deepEqual([after.encryption.keyId, after.encryption.key], [before.encryption.keyId, before.encryption.key], 'the restored hold still opens the copy');
   });
 }));
 
-// Ola 6 · S9: el historial y Cowork viajan en el backup. La amistad (social_*) no, así que la postura del restore (y la de una copia física
-// adoptada) cierra todo permiso con su puerta y deja constancia; una operación delegada en vuelo queda FAILED (COWORK_CLOSED) y nunca se
-// instala, ni siquiera cuando los workers vuelven tras reconciliar. El historial sigue restaurando y abriendo, con evidencia de bytes.
-test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción cierran permisos, puertas y operaciones delegadas en vuelo; el historial sigue restaurando y abriendo con sus bytes', () => withDb(async (src) => {
+// La postura cierra todo permiso de Cowork con su puerta y deja constancia (pudo retirarse después de la copia); una operación delegada en
+// vuelo queda FAILED (COWORK_CLOSED) y nunca se instala, ni siquiera cuando los workers vuelven tras reconciliar. El historial sigue
+// restaurando y abriendo, con evidencia de bytes.
+test('adoptar cierra permisos de Cowork, puertas y operaciones delegadas en vuelo; el historial sigue restaurando y abriendo con sus bytes', () => withDb(async (src, handle) => {
   const graph = require('../../social/graph');
   const { createInbox } = require('../../social/inbox.js');
   const { createCowork } = require('../../catalog/cowork');
@@ -405,7 +324,7 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
   // El colaborador renombra: una instantánea del historial (con el MASTER importado) y su autoría.
   await s.edits.patchBeat({ ...hdrOf(A), userId: V.userId, grantId, grantVersion, beatId, ifMatch: `"${await version(src)}"`, idempotencyKey: key(), patch: { name: 'Renamed' } });
   const [snap] = (await src.query('SELECT history_id FROM catalog_beat_history WHERE user_id = $1 AND beat_id = $2', [A.userId, beatId])).rows;
-  // Sus estrellas personales sobre el beat (0094): viajan en la copia como cualquier tabla catalog_*.
+  // Sus estrellas personales sobre el beat (0094): la postura las quita al cerrar los permisos.
   await s.ratings.rateBeat({ userId: V.userId, grantId, beatId, rating: 4 });
   // Dos REPLACE delegados en vuelo: uno despachado sin recibo (pudo enviarse) y otro verificado y listo para instalar.
   const h = { ...hdrOf(A), userId: V.userId, grantId, ...TEST_SESSION };
@@ -424,19 +343,8 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
   assert.notEqual((await opState(src, sent)).status, 'READY');
   const versionBefore = await version(src);
 
-  const store = backupMod.createMemoryBackupStore();
-  const made = await bkOf(src).createBackup({ store, backupId: 'bkO6' });
-  const names = JSON.parse(store.files.get('bkO6/manifest.json').toString()).tables.map((t) => t.name);
-  const OLA6 = ['catalog_beat_history', 'catalog_history_files', 'catalog_edit_audit', 'catalog_cowork', 'catalog_cowork_requests', 'catalog_cowork_operations', 'catalog_personal_ratings'];
-  for (const t of OLA6) assert.ok(names.includes(t), `${t} entra en el backup`);
-  assert.equal(JSON.parse(store.files.get('bkO6/manifest.json').toString()).tables.find((t) => t.name === 'catalog_personal_ratings').rows, 1, 'the collaborator stars travel');
-  // La postura del restore cierra todos los permisos y, con ellos, las estrellas personales (0094): se comparan aparte.
-  const countsOf = async (pool) => Object.fromEntries(await Promise.all(OLA6.filter((t) => !['catalog_edit_audit', 'catalog_personal_ratings'].includes(t)).map(async (t) => [t, await tableCount(pool, t)])));
-  const want = await countsOf(src);
-  for (const [t, n] of Object.entries(want)) assert.ok(n > 0, `${t} tiene filas que viajar`);
   const auditBefore = await tableCount(src, 'catalog_edit_audit');
 
-  // La postura, igual tras un restore NDJSON y tras adoptar una copia física.
   const closedPosture = async (pool) => {
     const grants = (await pool.query('SELECT grant_id::text AS id, state, reason FROM catalog_cowork WHERE user_id = $1 ORDER BY created_at', [A.userId])).rows;
     assert.deepEqual(grants.map((g) => [g.id, g.state, g.reason]), [[grantId, 'CLOSED', 'RESTORE'], [pending, 'CLOSED', 'RESTORE']]);
@@ -453,13 +361,11 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_media_objects WHERE user_id = $1 AND message_id = 9401', [A.userId])).rows[0].n, 0);
   };
 
-  await withTarget(async (dst) => {
-    const dbk = bkOf(dst);
-    const { restoreId, status } = await dbk.restoreBackup({ store, backupId: 'bkO6', restoreId: 'rsO6' });
-    assert.equal(status, 'HELD');
-    assert.deepEqual(await countsOf(dst), want, 'mismas filas de historial y Cowork');
+  await withCopy(await copyOf(src, handle), async (dst) => {
+    const dbk = restoreOf(dst); const restoreId = 'rsO6';
+    assert.equal((await adopt(dst, restoreId)).status, 'HELD');
+    assert.equal((await adopt(dst, 'rsO6b')).status, 'ALREADY_ADOPTED');
     assert.equal(await tableCount(dst, 'catalog_edit_audit'), auditBefore + 2, 'una fila CLOSE por permiso cerrado');
-    assert.equal(await tableCount(dst, 'social_friendships'), 0, 'la amistad no viaja');
     await closedPosture(dst);
 
     // Reconciliar con lectura real de los bytes (Telegram FAKE): el MASTER vigente y el del historial son el mismo objeto íntegro.
@@ -467,7 +373,7 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
     // Sin las claves de archivo no hay prueba de que el historial se pueda abrir: el restore queda BLOCKED aunque los bytes cuadren.
     const blind = await dbk.reconcileRestore({ restoreId, journal: { list: async () => [] }, reader, gateway: reader });
     assert.deepEqual([blind.status, blind.blocking, blind.bytes.missing.length, blind.bytes.mismatches.length], ['BLOCKED', [{ kind: 'HISTORY_VERIFICATION_REQUIRED' }], 0, 0]);
-    const rec = await backupMod.createCatalogBackup({ pool: dst, fileKeys: testFileKeys() }).reconcileRestore({ restoreId, journal: { list: async () => [] }, reader, gateway: reader });
+    const rec = await createCatalogRestore({ pool: dst, fileKeys: testFileKeys() }).reconcileRestore({ restoreId, journal: { list: async () => [] }, reader, gateway: reader });
     assert.deepEqual([rec.status, rec.bytes.missing.length, rec.bytes.mismatches.length], ['RECONCILED', 0, 0]);
     assert.ok(rec.bytes.ok >= 1);
 
@@ -500,12 +406,4 @@ test('Ola 6 · S9: historial y Cowork entran en el backup; restore y adopción c
     assert.equal((await dst.query('SELECT name_display FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [A.userId, beatId])).rows[0].name_display, 'Original');
     assert.equal((await dst.query("SELECT actor_id FROM catalog_edit_audit WHERE user_id = $1 AND beat_id = $2 AND action = 'RESTORE'", [A.userId, beatId])).rows[0].actor_id, A.userId);
   });
-
-  // Una copia física (pg_restore) adoptada recibe la misma postura; adoptar dos veces no repite nada.
-  assert.equal((await opState(src, ready)).status, 'READY');
-  const adopted = await bkOf(src).adoptRestoredDatabase({ backupId: 'bkO6', manifestSha256: made.manifestSha256, takenAt: made.takenAt, restoreId: 'adO6' });
-  assert.equal(adopted.status, 'HELD');
-  await closedPosture(src);
-  assert.equal((await bkOf(src).adoptRestoredDatabase({ backupId: 'bkO6', restoreId: 'adO6b' })).status, 'ALREADY_ADOPTED');
-  assert.equal((await src.query('SELECT authority_epoch::text AS e FROM catalog_libraries WHERE user_id = $1', [A.userId])).rows[0].e, String(Number(A.epoch) + 1));
 }));

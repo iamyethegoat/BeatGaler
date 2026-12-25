@@ -1,12 +1,11 @@
 'use strict';
-// Ola 4 · S1 (migraciones 0070–0073 y backup) y S4 (carpetas, listBeats?folder=, visibilidad en la proyección) contra PostgreSQL real aislado
+// Ola 4 · S1 (migraciones 0070–0073) y S4 (carpetas, listBeats?folder=, visibilidad en la proyección) contra PostgreSQL real aislado
 // (`node scripts/catalog-check.cjs T06`). Cada test crea su DB efímera. Beats escritos por SQL de prueba con la proyección JS; sin Telegram.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const queries = require('../../catalog/queries.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createFolders, LIMITS } = require('../../catalog/folders.js');
-const backupMod = require('../../catalog/backup.js');
 const { db, mig, Pool, KEYS, H, sha, uuid, withDb, activateLab, auth, nativeLibrary, seedBeats, hdr, rejects, sharingOf, revisionOf, lastEvent, ids, rawSharing } = require('../helpers/catalog-ola4-lab.cjs');
 
 const mods = (pool) => {
@@ -99,44 +98,6 @@ test('S1: perfil con su puerta PROFILE (OPEN), @ único en minúsculas; foto con
   await pool.query("UPDATE moderation_reports SET reporter_user_id = 'reporter-x' WHERE report_id = $1", [report]);
   await pool.query("DELETE FROM users WHERE id = 'reporter-x'");
   assert.deepEqual((await pool.query('SELECT reporter_user_id, state FROM moderation_reports')).rows, [{ reporter_user_id: null, state: 'OPEN' }]);
-}));
-
-test('S1: backup y restore llevan perfiles, carpetas, peticiones, foto y las tablas moderation_*', () => withDb(async (src) => {
-  const A = await nativeLibrary(src); const R = await nativeLibrary(src);
-  await seedBeats(src, A, 2);
-  const doorId = `door-${uuid()}`;
-  await src.query("INSERT INTO access_doors(owner_user_id, door_id, kind, mode) VALUES ($1, $2, 'PROFILE', 'OPEN')", [A.userId, doorId]);
-  await src.query("INSERT INTO catalog_public_profiles(user_id, profile_id, handle, profile_door_id) VALUES ($1, $2, 'purp1234', $3)", [A.userId, `pf-${uuid()}`, doorId]);
-  const fA = `fo-${uuid()}`;
-  await src.query("INSERT INTO catalog_folders(user_id, folder_id, name, visibility) VALUES ($1, $2, 'Live', 'PUBLIC')", [A.userId, fA]);
-  await rawSharing(src, A, 'b000', 'PUBLIC', fA);
-  await src.query('INSERT INTO catalog_requests(user_id, idempotency_key, request_hash, result_json) VALUES ($1, $2, $3, $4)', [A.userId, 'k-1', H, '{}']);
-  await src.query(`INSERT INTO catalog_profile_images(user_id, image_id, random_id, bot_id, chat_id, size_bytes, sha256, plain_size, key_id, scheme, wrapped_key, kek_version)
-    VALUES ($1, $2, '1', 'Bot20', '-1001', 1016, $3, 1000, $4, 'BGE1', 'w', 1)`, [A.userId, `pi-${uuid()}`, H, uuid()]);
-  const report = `rp-${uuid()}`;
-  await src.query(`INSERT INTO moderation_reports(report_id, target_kind, target_owner_id, target_id, reason, reporter_user_id, snapshot_json, dedupe_key, state, decided_at, decided_by)
-    VALUES ($1, 'BEAT', $2, 'b001', 'SPAM', $3, '{}', $4, 'ACTIONED', now(), 'MODERATOR:purp')`, [report, A.userId, R.userId, H]);
-  const hold = `mh-${uuid()}`;
-  await src.query("INSERT INTO moderation_holds(hold_id, target_owner_id, target_kind, target_id, report_id) VALUES ($1, $2, 'BEAT', 'b001', $3)", [hold, A.userId, report]);
-  await src.query("INSERT INTO moderation_appeals(appeal_id, report_id, owner_user_id, statement) VALUES ($1, $2, $3, 'mine')", [`ma-${uuid()}`, report, A.userId]);
-  await src.query("INSERT INTO moderation_events(report_id, hold_id, actor, kind) VALUES ($1, $2, 'MODERATOR:purp', 'HELD')", [report, hold]);
-  await src.query("INSERT INTO moderation_mail_outbox(kind, report_id, to_user_id) VALUES ('OWNER_DECISION', $1, $2)", [report, A.userId]);
-  const TABLES = ['catalog_public_profiles', 'catalog_folders', 'catalog_beat_sharing', 'catalog_requests', 'catalog_profile_images',
-    'moderation_reports', 'moderation_holds', 'moderation_appeals', 'moderation_events', 'moderation_mail_outbox'];
-  const store = backupMod.createMemoryBackupStore();
-  await backupMod.createCatalogBackup({ pool: src }).createBackup({ store, backupId: 'bkO4' });
-  const names = JSON.parse(store.files.get('bkO4/manifest.json').toString()).tables.map((t) => t.name);
-  for (const t of TABLES) assert.ok(names.includes(t), `${t} entra en el backup`);
-  const dump = async (pool) => Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, (await pool.query(`SELECT to_jsonb(x)::text AS j FROM ${t} x ORDER BY 1`)).rows.map((r) => r.j)])));
-  const want = await dump(src);
-  const h = await db.createCatalogTestDb(); const dst = new Pool({ ...h.config, max: 4 });
-  try {
-    await mig.applyMigrations(dst);
-    const r = await backupMod.createCatalogBackup({ pool: dst }).restoreBackup({ store, backupId: 'bkO4' });
-    assert.equal(r.status, 'HELD');
-    assert.deepEqual(await dump(dst), want, 'mismas filas, columna a columna (published_at y la carpeta incluidos)');
-    await dst.query("INSERT INTO moderation_events(report_id, actor, kind) VALUES ($1, 'SYSTEM', 'LIFTED')", [report]); // la secuencia sigue tras restaurar
-  } finally { await dst.end(); await h.cleanup(); }
 }));
 
 // ---------------------------------------------------------------- S4 ----------------------------------------------------------------

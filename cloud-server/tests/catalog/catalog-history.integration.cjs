@@ -62,7 +62,7 @@ test('archived message survives copy purge past retention, restore and concurren
   const lab = require('../helpers/catalog-copies-lab.cjs');
   const { createHistoryMedia } = require('../../catalog/history-media');
   const { createLibraryTx } = require('../../catalog/library-tx');
-  const { createCatalogBackup, createMemoryBackupStore } = require('../../catalog/backup');
+  const { createCatalogRestore } = require('../../catalog/restore');
   const h = await db.createCatalogTestDb();
   const pool = new Pool(h.config);
   try {
@@ -121,19 +121,16 @@ test('archived message survives copy purge past retention, restore and concurren
     await purge(viewer,copy.beatId);
     assert.equal(m.server.messages().length, 2);
     assert.equal((await api.issueHistoryAccess(input)).fileId, master);
-    const store = createMemoryBackupStore();
     await pool.query('INSERT INTO social_friendships(user_a,user_b) VALUES(least($1::text,$2::text),greatest($1,$2))', [uid,viewer.userId]);
     await pool.query('INSERT INTO catalog_cowork(user_id,generation_id,beat_id,guest_id) VALUES($1,$2,$3,$4)', [uid,owner.generationId,beatId,viewer.userId]);
-    await createCatalogBackup({ pool }).createBackup({ store, backupId:'archive' });
-    const target = await db.createCatalogTestDb();
-    const dst = new Pool(target.config);
+    const restored = await db.cloneCatalogTestDb(h, pool);
+    const dst = new Pool(restored.config);
     try {
-      await applyMigrations(dst);
-      const backup = createCatalogBackup({ pool:dst, fileKeys:m.fileKeys });
-      const { restoreId } = await backup.restoreBackup({ store, backupId:'archive' });
+      const restore = createCatalogRestore({ pool:dst, fileKeys:m.fileKeys });
+      const { restoreId } = await restore.adoptRestoredDatabase({ backupId:'archive', manifestSha256:'0'.repeat(64) });
       assert.equal((await dst.query('SELECT state FROM catalog_cowork')).rows[0].state, 'CLOSED');
       assert.equal((await dst.query('SELECT * FROM catalog_history_files')).rowCount, 2);
-      assert.equal((await backup.finalizeRestore({ restoreId })).status, 'BLOCKED');
+      assert.equal((await restore.finalizeRestore({ restoreId })).status, 'BLOCKED');
       const { Api } = require('../../node_modules/telegram');
       const bigInt = require('../../node_modules/big-integer');
       const reader = require('../../operator/telegram-file-io').createOperatorTelegram({
@@ -141,11 +138,11 @@ test('archived message survives copy purge past retention, restore and concurren
         resolvePeer: async chatId => ({ channel:true, peer:new Api.InputPeerChannel({
           channelId:bigInt(String(chatId).replace(/^-100/, '')), accessHash:bigInt('7') }) }),
       });
-      const rec = await backup.reconcileRestore({ restoreId, journal:{ list:async () => [] }, reader, gateway:reader });
+      const rec = await restore.reconcileRestore({ restoreId, journal:{ list:async () => [] }, reader, gateway:reader });
       assert.equal(rec.bytes.ok, 2);
       assert.equal(rec.status, 'RECONCILED');
       assert.ok((await dst.query('SELECT restore_hold FROM catalog_libraries')).rows.every(r => r.restore_hold));
-    } finally { await dst.end(); await target.cleanup(); }
+    } finally { await dst.end(); await restored.cleanup(); }
     await purge(owner,beatId);
     assert.equal((await pool.query('SELECT FROM catalog_beat_history')).rowCount, 0);
     assert.equal(m.server.messages().length, 0);

@@ -3,7 +3,7 @@
 //   DATABASE_URL_ADOPT=postgres://…/base_restore node scripts/backup/adopt-restored.cjs <BACKUP_ID> [manifest_sha256]
 // Solo contra una base AISLADA restaurada (el nombre debe contener «restore»). No toca Telegram ni AWS.
 const { Pool } = require(require('path').join(__dirname, '..', '..', 'cloud-server', 'node_modules', 'pg'));
-const { createCatalogBackup } = require('../../cloud-server/catalog/backup');
+const { createCatalogRestore } = require('../../cloud-server/catalog/restore');
 
 async function main() {
   const [backupId, manifestSha256 = ''] = process.argv.slice(2);
@@ -14,7 +14,7 @@ async function main() {
   if (!/restore/.test(dbName)) { console.error(`STOP-ENV: la base «${dbName}» no parece una base restaurada aislada (el nombre debe contener «restore»)`); process.exit(4); }
   const pool = new Pool({ connectionString: url, max: 2 });
   try {
-    const r = await createCatalogBackup({ pool, log: (e, d) => console.error('[adopt]', e, JSON.stringify(d || {})) }).adoptRestoredDatabase({ backupId, manifestSha256 });
+    const r = await createCatalogRestore({ pool, log: (e, d) => console.error('[adopt]', e, JSON.stringify(d || {})) }).adoptRestoredDatabase({ backupId, manifestSha256 });
     console.log(JSON.stringify(r));
   } finally { await pool.end(); }
 }

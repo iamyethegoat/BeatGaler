@@ -2,7 +2,7 @@
 // E77 — Lectura y envío de BYTES de archivos en Telegram. FUERA del Cloud: este módulo no lo carga server.js, server-core.js,
 // catalog-worker.js ni ningún módulo de cloud-server/catalog (lo comprueba catalog-contract.test.cjs). El Cloud solo coordina metadatos; los
 // archivos viajan navegador ↔ Telegram por Direct B. Consumidores legítimos:
-//   - herramienta local de operador que verifica por hash los bytes de un backup/restore (scripts/backup/verify-bytes.cjs → catalog/backup.js);
+//   - herramienta local de operador que verifica por hash los bytes de un backup/restore (scripts/backup/verify-bytes.cjs → catalog/restore.js);
 //   - el doble de «navegador Direct B» de las pruebas de integración y del LAB (el navegador real usa mtcute en su Worker);
 //   - el runner de sandbox T11 (experimentos de identidad de envío con el proveedor).
 // Misma clasificación fail-closed y mismas peticiones TL que usaba el gateway (gramjs 2.26.x); el SDK y el cliente se inyectan.

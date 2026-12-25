@@ -1808,15 +1808,15 @@
       "requires": [
         "catalog-test-db"
       ],
-      "note": "Backup/restore PostgreSQL (NATIVO r2.1 §11): snapshot verificable, restore aislado con restore_hold + época+1 + workers apagados, reconciliación del journal externo, verificación de bytes, backup corrupto/ausente, proveedor inaccesible, STOP-DATA previo a activación. Etiqueta FAKE/LAB; NO es G4.",
+      "note": "Guiones de backup/restore y base restaurada: postura HELD (restore_hold + época+1, workers apagados), reconciliación del journal externo, verificación de bytes, proveedor inaccesible y STOP-DATA previo a la activación. Etiqueta FAKE/LAB.",
       "cases": [
         {
-          "id": "t19-catalog-backup",
+          "id": "catalog-restore",
           "cmd": [
             "node",
             "--test",
             "--test-reporter=tap",
-            "cloud-server/tests/catalog/catalog-backup.test.cjs"
+            "cloud-server/tests/catalog/catalog-restore.test.cjs"
           ],
           "kind": "node-test",
           "network": "deny"
@@ -1877,25 +1877,13 @@
           "network": "deny"
         },
         {
-          "id": "catalog-backup-integration",
+          "id": "catalog-restore-integration",
           "cmd": [
             "node",
             "--test",
             "--test-reporter=tap",
             "--test-concurrency=1",
-            "cloud-server/tests/catalog/catalog-backup.integration.cjs"
-          ],
-          "kind": "node-test",
-          "timeout_ms": 900000
-        },
-        {
-          "id": "catalog-backup-scale-integration",
-          "cmd": [
-            "node",
-            "--test",
-            "--test-reporter=tap",
-            "--test-concurrency=1",
-            "cloud-server/tests/catalog/catalog-backup-scale.integration.cjs"
+            "cloud-server/tests/catalog/catalog-restore.integration.cjs"
           ],
           "kind": "node-test",
           "timeout_ms": 900000
