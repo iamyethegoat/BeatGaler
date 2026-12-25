@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S8 — el lado público por HTTP contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T06`): el router del catálogo sobre
+// Ola 4 · S8 — el lado público por HTTP contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): el router del catálogo sobre
 // los servicios que arma catalog-assembly.assemblePublicSide con las puertas reales (shared-media.buildDoors). Las peticiones entran a la
 // aplicación Express en el mismo proceso, sin socket: la política de red de esta suite solo deja salir hacia PostgreSQL (el HTTP por un
 // socket de verdad lo prueba catalog-ola4-routes.test.cjs).

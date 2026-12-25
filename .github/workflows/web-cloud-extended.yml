@@ -1,51 +1,47 @@
-name: Web and Cloud - Extended Validation
+# Lo que cambia solo con el tiempo o tarda demasiado para cada subida: avisos de seguridad de las dependencias, caducidad de
+# security.txt, copia y restauración de PostgreSQL, y las pruebas en Windows. Cada lunes, o a mano desde la pestaña Actions.
+name: Revisión semanal
 
 on:
+  schedule:
+    - cron: '23 11 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: required-ci-${{ github.workflow }}-${{ github.ref }}
+  group: revision-semanal-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  web_shared:
-    name: Version and Web smoke gate
+  dependencias:
+    name: Dependencias y caducidades
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
-      - name: Checkout exact source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up pinned Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .node-version
-          cache: npm
+      - name: security.txt y la página de estado
+        run: node scripts/test-public-operations-pages.mjs
+      - name: Avisos de seguridad del Cloud
+        if: always()
+        run: npm --prefix cloud-server audit --audit-level=high
+      - name: Avisos de seguridad de la Web
+        if: always()
+        run: npm audit --audit-level=high
 
-      - name: Install locked npm graph
-        run: npm ci
-
-      - name: Verify version and manifests agree
-        run: npm run version:check
-
-      - name: Build real Web bundle
-        run: npm run build:web
-
-      - name: Smoke compiled Web bundle in Chrome
-        run: npm run test:web:smoke
-
-  postgres_integration:
-    name: PostgreSQL live integration + recovery gate
+  copia:
+    name: Copia y restauración de PostgreSQL
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16@sha256:c1b3783309b6499c795eed7c20135a1a4d25cae1b575c3d52c6f536129a1b109
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: bgct_9_ext_1
@@ -53,11 +49,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d bgct_9_ext_1"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-      postgres_restore:
-        image: postgres:16@sha256:c1b3783309b6499c795eed7c20135a1a4d25cae1b575c3d52c6f536129a1b109
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      restaurado:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: beatgaler_restore
@@ -65,12 +59,9 @@ jobs:
           - 5433:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d beatgaler_restore"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
+          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      # postgres-live runs postgres-cutover, whose account helper only accepts a disposable database with this name
-      # pattern, on this exact address (the contract of scripts/run-cloud-tests.mjs).
+      # Las pruebas solo aceptan una base desechable con este patrón de nombre en esta dirección exacta.
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/bgct_9_ext_1
       BEATGALER_TEST_PG_ALLOW: 127.0.0.1:5432
       BEATGALER_ALLOW_DESTRUCTIVE_PG_TEST: "true"
@@ -78,270 +69,46 @@ jobs:
       BEATGALER_POSTGRES_ENABLED: "true"
       BEATGALER_POSTGRES_SSL_MODE: disable
     steps:
-      - name: Checkout exact source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up pinned Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .node-version
-
-      - name: Install locked cloud-server graph
+      - name: Instalar dependencias de cloud-server sin scripts
         run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
-
-      - name: Execute migrations and adversarial persistence checks on PostgreSQL
+      - name: Migraciones y persistencia con datos adversos
         run: node cloud-server/tests/postgres-live.integration.cjs
-
-      - name: Dump, encrypt and restore into an isolated PostgreSQL instance
-        shell: bash
+      - name: Copiar, cifrar, descifrar y restaurar en otra instancia
+        env:
+          PGPASSWORD: postgres
+          PG: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/recovery
-          START_EPOCH=$(date +%s)
-          PG_IMAGE='postgres:16@sha256:c1b3783309b6499c795eed7c20135a1a4d25cae1b575c3d52c6f536129a1b109'
-          docker run --rm --network host -e PGPASSWORD=postgres "$PG_IMAGE" \
-            pg_dump --no-owner --no-privileges --format=plain \
-            -h 127.0.0.1 -p 5432 -U postgres -d bgct_9_ext_1 > /tmp/beatgaler-control-plane.sql
-          sha256sum /tmp/beatgaler-control-plane.sql > artifacts/recovery/plaintext-dump.sha256
-
-          BACKUP_KEY=$(openssl rand -hex 32)
-          openssl enc -aes-256-cbc -pbkdf2 -salt \
-            -in /tmp/beatgaler-control-plane.sql \
-            -out /tmp/beatgaler-control-plane.sql.enc \
-            -pass pass:"$BACKUP_KEY"
-          rm -f /tmp/beatgaler-control-plane.sql
-          test ! -e /tmp/beatgaler-control-plane.sql
-
-          openssl enc -d -aes-256-cbc -pbkdf2 \
-            -in /tmp/beatgaler-control-plane.sql.enc \
-            -out /tmp/beatgaler-control-plane.restore.sql \
-            -pass pass:"$BACKUP_KEY"
-          sha256sum /tmp/beatgaler-control-plane.sql.enc > artifacts/recovery/encrypted-backup.sha256
-
-          docker run --rm --network host -i -e PGPASSWORD=postgres "$PG_IMAGE" \
-            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U postgres -d beatgaler_restore \
-            < /tmp/beatgaler-control-plane.restore.sql
-          rm -f /tmp/beatgaler-control-plane.restore.sql /tmp/beatgaler-control-plane.sql.enc
-          unset BACKUP_KEY
-
-          RESTORE_SECONDS=$(( $(date +%s) - START_EPOCH ))
-          test "$RESTORE_SECONDS" -lt 7200
-          printf '{"isolated_restore":true,"backup_encrypted_in_drill":true,"rto_target_seconds":7200,"measured_restore_seconds":%s,"production_pitr_rpo_proven":false}\n' \
-            "$RESTORE_SECONDS" > artifacts/recovery/restore-drill.json
-
-      - name: Verify restored constraints, secrets, reconciliation and rollback state
+          cd "$RUNNER_TEMP"
+          clave=$(openssl rand -hex 32)
+          docker exec -e PGPASSWORD "$PG" pg_dump --no-owner --no-privileges -U postgres -d bgct_9_ext_1 \
+            | openssl enc -aes-256-cbc -pbkdf2 -salt -pass "pass:$clave" -out copia.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass "pass:$clave" -in copia.enc \
+            | docker exec -i -e PGPASSWORD "$PG" psql -q -v ON_ERROR_STOP=1 -h restaurado -U postgres -d beatgaler_restore > /dev/null
+      - name: Lo restaurado conserva restricciones, secretos, conciliación y estado
         run: node cloud-server/tests/postgres-restore.verify.cjs
 
-      - name: Upload recovery drill evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: postgres-recovery-evidence
-          path: artifacts/recovery/
-          if-no-files-found: error
-
-  supply_chain:
-    name: Supply chain gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Checkout exact source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up pinned Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .node-version
-          cache: npm
-
-      - name: Install locked npm graphs
-        run: |
-          npm ci
-          npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
-
-      - name: Prepare supply-chain reports
-        run: mkdir -p artifacts/supply-chain
-
-      - name: Pin npm audit client
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm install --global npm@11.19.1 --ignore-scripts --no-audit --no-fund
-          test "$(npm --version)" = "11.19.1"
-          npm --version > artifacts/supply-chain/npm-audit-client.txt
-
-      - name: Reject npm critical/high advisories
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm audit --audit-level=high --json > artifacts/supply-chain/npm-audit.json || true
-          npm --prefix cloud-server audit --audit-level=high --json > artifacts/supply-chain/cloud-npm-audit.json || true
-          node <<'NODE'
-          const fs = require("node:fs");
-          const reports = [
-            ["root", "artifacts/supply-chain/npm-audit.json"],
-            ["cloud-server", "artifacts/supply-chain/cloud-npm-audit.json"],
-          ];
-          let failed = false;
-          for (const [label, path] of reports) {
-            let report;
-            try {
-              report = JSON.parse(fs.readFileSync(path, "utf8"));
-            } catch (error) {
-              console.error(`${label}: npm audit did not return valid JSON: ${error.message}`);
-              failed = true;
-              continue;
-            }
-            const vulnerabilities = report?.metadata?.vulnerabilities;
-            if (
-              !vulnerabilities ||
-              typeof vulnerabilities.high !== "number" ||
-              typeof vulnerabilities.critical !== "number"
-            ) {
-              console.error(`${label}: npm audit did not return a valid vulnerability summary`);
-              failed = true;
-              continue;
-            }
-            console.log(label, JSON.stringify(vulnerabilities, null, 2));
-            if (vulnerabilities.high > 0 || vulnerabilities.critical > 0) failed = true;
-          }
-          if (failed) process.exit(1);
-          NODE
-
-      - name: Verify npm dependency licenses
-        run: |
-          node scripts/check-npm-licenses.mjs
-          node scripts/check-pg-licenses.mjs cloud-server/package-lock.json artifacts/supply-chain/postgres-npm-licenses.json
-
-      - name: Verify every external GitHub Action is immutable
-        run: node scripts/check-workflow-action-pins.mjs
-
-      - name: Run pinned HEAD-only secret scan
-        shell: bash
-        run: |
-          set -euo pipefail
-          GITLEAKS_VERSION="8.30.1"
-          ARCHIVE="/tmp/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl --fail --location --retry 3 \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            -o "$ARCHIVE"
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $ARCHIVE" | sha256sum --check --strict
-          tar -xzf "$ARCHIVE" -C /tmp gitleaks
-          : > artifacts/supply-chain/gitleaks.json
-          /tmp/gitleaks dir --no-banner --redact --config .gitleaks.toml --report-format json --report-path artifacts/supply-chain/gitleaks.json .
-
-      - name: Generate npm CycloneDX SBOMs
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm sbom --sbom-format cyclonedx > artifacts/supply-chain/npm.cdx.json
-          npm --prefix cloud-server sbom --sbom-format cyclonedx > artifacts/supply-chain/cloud-npm.cdx.json
-
-      - name: Record source-lock checksums
-        run: sha256sum package-lock.json cloud-server/package-lock.json > artifacts/supply-chain/source-locks.sha256
-
-      - name: Upload supply-chain evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: supply-chain-evidence
-          path: artifacts/supply-chain/
-          if-no-files-found: warn
-
-  windows_portability:
-    name: Web and Cloud gate on Windows
+  windows:
+    name: Windows
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - name: Checkout exact source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up pinned Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .node-version
           cache: npm
-
-      - name: Install locked npm graph
-        run: npm ci
-
-      - name: Install locked cloud-server graph
-        run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
-
-      - name: Typecheck on Windows
-        run: npm run test:typecheck
-
-      - name: Run Windows Web and Cloud checks
-        run: npm run test:fast
-
-  macos-native-smoke:
-    name: Web and Cloud gate on macOS (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-          - arch: x86_64
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    steps:
-      - name: Checkout exact source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up pinned Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .node-version
-          cache: npm
-
-      - name: Install locked npm graph
-        run: npm ci
-
-      - name: Install locked cloud-server graph
-        run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
-
-      - name: Run macOS Web and Cloud checks
+      - name: Instalar dependencias bloqueadas
         run: |
-          npm run test:typecheck
-          npm run test:fast
-
-  required_ci:
-    name: Required CI
-    if: ${{ always() }}
-    needs:
-      - web_shared
-      - postgres_integration
-      - supply_chain
-      - windows_portability
-      - macos-native-smoke
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Enforce every required gate
-        env:
-          WEB_RESULT: ${{ needs.web_shared.result }}
-          POSTGRES_RESULT: ${{ needs.postgres_integration.result }}
-          SUPPLY_CHAIN_RESULT: ${{ needs.supply_chain.result }}
-          WINDOWS_RESULT: ${{ needs.windows_portability.result }}
-          MACOS_RESULT: ${{ needs['macos-native-smoke'].result }}
-        shell: bash
-        run: |
-          echo "Web/shared: $WEB_RESULT"
-          echo "PostgreSQL live + recovery: $POSTGRES_RESULT"
-          echo "Supply chain: $SUPPLY_CHAIN_RESULT"
-          echo "Windows: $WINDOWS_RESULT"
-          echo "macOS matrix: $MACOS_RESULT"
-          if [[ "$WEB_RESULT" != "success" || "$POSTGRES_RESULT" != "success" || "$SUPPLY_CHAIN_RESULT" != "success" || "$WINDOWS_RESULT" != "success" || "$MACOS_RESULT" != "success" ]]; then
-            echo "Required CI failed because at least one gate did not succeed."
-            exit 1
-          fi
-          echo "Required CI PASS: Web/shared, live PostgreSQL + isolated recovery, supply-chain security, Windows, and macOS all succeeded."
+          npm ci --no-audit --no-fund
+          npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
+      - name: Las pruebas de siempre
+        run: npm test

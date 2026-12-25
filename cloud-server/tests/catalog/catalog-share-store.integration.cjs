@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · S2 — packs y enlaces del dueño contra PostgreSQL real aislado (solo CI: `node scripts/catalog-check.cjs T14`). Piezas reales:
+// Ola 3 · S2 — packs y enlaces del dueño contra PostgreSQL real aislado (solo CI: `node scripts/catalog-check.cjs integration`). Piezas reales:
 // share-store sobre door-store.doorCommands, door-tokens con un anillo de prueba, los límites del plan Free de plan-definitions
 // (access-runtime.catalogLimits) y la selección de commands. Beats sembrados en SQL (sin archivos: aquí no se lee ningún byte).
 // Cubre las pruebas S2 de DISENO-OLA3 §6: límites atómicos, caducado/borrado/apagado al contar, idempotencia, If-Match, rutas estables y

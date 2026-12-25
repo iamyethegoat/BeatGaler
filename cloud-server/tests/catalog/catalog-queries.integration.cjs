@@ -1,5 +1,5 @@
 'use strict';
-// T06 — Consultas paginadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T06`). Cada test crea su DB efímera.
+// T06 — Consultas paginadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera.
 // Cubre C12-Q01/Q02/B01/B02/L01, F01/F02/N01/U01/U02, facetas (r4 §6), conjuntos (r4 §3) y EXPLAIN ANALYZE/BUFFERS sobre 100k.
 // Bibliotecas NATIVAS (provisionadas por T05) con beats escritos por SQL de prueba usando la misma proyección JS (legacy-codec.projectBeat).
 const test = require('node:test');
@@ -65,7 +65,7 @@ async function seedBeats(pool, lib, beats, { state = 'ACTIVE', rankStart = 0 } =
       trash_count = (SELECT count(*) FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND state = 'TRASH') WHERE user_id = $1`, [lib.userId, lib.generationId]);
     await rebuildDerivedProjections(c, lib);
     await c.query('COMMIT');
-    // Práctica operativa tras una carga masiva: sin estadísticas PostgreSQL 16 estima rows=1 y elige un Nested Loop que evalúa catalog_search_grams
+    // Práctica operativa tras una carga masiva: sin estadísticas PostgreSQL estima rows=1 y elige un Nested Loop que evalúa catalog_search_grams
     // O(n²) (CI: 389 ms con 241 beats → CATALOG_QUERY_TIMEOUT intermitente cuando el autoanalyze aún no corrió). Ver GRAMPLAN y E50.
     await c.query('ANALYZE catalog_beats'); await c.query('ANALYZE catalog_beat_tags');
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }

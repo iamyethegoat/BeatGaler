@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · S5 — operador de cajones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T17`) y un MASTER doble (sin Telegram):
+// Ola 2 · S5 — operador de cajones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`) y un MASTER doble (sin Telegram):
 // SQL antes que Telegram (el miembro ya está PENDING/MISSING cuando llega el EditAdmin y no hay transacción abierta), simulación sin
 // efectos, un EditAdmin cada 2 s, derechos por papel, abrir y sellar un cajón, el monitor marca MISSING y repara, el registro de admins
 // se atribuye por arriendo y la CLI. FAKE: no es evidencia de Telegram real (eso es M1).

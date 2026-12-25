@@ -1,5 +1,5 @@
 'use strict';
-// T10 — Worker con leases contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T10`): dos workers nunca confirman el mismo job
+// T10 — Worker con leases contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dos workers nunca confirman el mismo job
 // con token viejo; fake lento (30 s de reloj) no retiene cliente SQL y la metadata de otra biblioteca sigue; caída antes/después de
 // claim/dispatch/recibo/commit → recuperación determinista (RECONCILE para envío incierto, nunca reenvío); conjuntos y bulk reanudan tras
 // "reinicio" sin recalcular miembros; health/backlog. No es G2 real.

@@ -1,5 +1,5 @@
 'use strict';
-// E70 — Direct B (Web) sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs T12`), con Telegram FAKE:
+// E70 — Direct B (Web) sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con Telegram FAKE:
 //  - el «navegador» es OTRA sesión del mismo bot (otra clave de autorización) que envía con el random_id y el caption del ticket;
 //  - el servidor (sesión del gateway) NO envía ni sube bytes: solo verifica (PROVIDER) y reconcilia.
 // Prueba: camino feliz sin bytes en Cloud, reintento sin efecto con la MISMA identidad, incierto → reconciliación sin reenvío (un solo mensaje),

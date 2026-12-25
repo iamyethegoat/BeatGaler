@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · T1 — traslado a los cajones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T17`) con el Telegram doble detrás del
+// Ola 2 · T1 — traslado a los cajones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`) con el Telegram doble detrás del
 // adaptador real del operador: simulación sin efectos, confirmación obligatoria, mover deja clave y objeto cifrado verificables, sha distinto
 // = STOP-DATA sin tocar el archivo, envío incierto = búsqueda antes de cualquier reenvío, corte y reanudación sin duplicar, cierre de la
 // biblioteca (CURRENT → RETIRED, época + 1, MAIN sin clave → SUPERSEDED), bloqueos previos y ninguna clave en la salida.

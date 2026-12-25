@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S2 (perfiles y @) y S5 (galería pública) contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T06`). Cada test crea su DB
+// Ola 4 · S2 (perfiles y @) y S5 (galería pública) contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB
 // efímera. Dobles con el contrato de S3: insertDoorInTx (escribe la fila de access_doors en la transacción del llamador) e
 // issueSharedAccessMany (anota lo que recibe). Sin Telegram.
 const test = require('node:test');

@@ -1,5 +1,5 @@
 'use strict';
-// T03 — Esquema base del catálogo contra PostgreSQL real aislado (solo vía `node scripts/catalog-check.cjs T03`).
+// T03 — Esquema base del catálogo contra PostgreSQL real aislado (solo vía `node scripts/catalog-check.cjs integration`).
 // Cada test crea su propia DB efímera verificada y la borra con cleanup seguro. Sin skip.
 const test = require('node:test');
 const assert = require('node:assert/strict');

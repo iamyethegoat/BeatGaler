@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · S4 — arriendos de visitante sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs T12`, solo CI): bots VISITOR para el
+// Ola 3 · S4 — arriendos de visitante sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`, solo CI): bots VISITOR para el
 // visitante y nunca para el dueño, topes por visitante, origen, puerta y bot, renovación y relevo, flood con quórum de dos orígenes,
 // Bootstrap de solo lectura, sin tickets y cerrojos que no se bloquean entre sí. Sin Telegram: la frontera de sesión es un doble.
 const test = require('node:test');

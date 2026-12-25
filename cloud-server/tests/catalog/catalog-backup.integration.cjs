@@ -1,5 +1,5 @@
 'use strict';
-// T19-N — Backup/restore PostgreSQL contra PostgreSQL efimero y proveedor Telegram FAKE (node scripts/catalog-check.cjs T19). NATIVO s11 / TAREAS T19:
+// T19-N — Backup/restore PostgreSQL contra PostgreSQL efimero y proveedor Telegram FAKE (node scripts/catalog-check.cjs integration). NATIVO s11 / TAREAS T19:
 // backup en A, purge posterior, restore aislado con restore_hold + epoca+1, journal externo, bytes, backup corrupto/ausente, proveedor inaccesible,
 // restore previo a la activacion (STOP-DATA). FAKE/LAB: no es G4 ni evidencia de proveedor real.
 const test = require('node:test');

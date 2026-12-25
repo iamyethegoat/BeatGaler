@@ -1,5 +1,5 @@
 'use strict';
-// T14 — Rondas Shuffle persistidas y acceso a medios contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`), con el servidor
+// T14 — Rondas Shuffle persistidas y acceso a medios contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con el servidor
 // Telegram FAKE detrás del adaptador real del gateway (T11), el transporte T12 y el worker T10. Cubre r4 §5 (N=0/1/2/240/grande, cada
 // miembro una vez por ronda, replay idempotente, sequence CAS, consume explícito, equivalencia con el modelo puro, STALE por revisión y
 // reconstrucción preservando consumidos) y TAREAS §T14.4 (acceso por referencia, Range, multipart completo con hash, denegado en TRASH,

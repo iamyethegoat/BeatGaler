@@ -1,5 +1,5 @@
 'use strict';
-// T07 — Mutaciones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T07`). Cada test crea su DB efímera.
+// T07 — Mutaciones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera.
 // C(T07) + r4: PATCH/trash/restore con versión, dos conexiones misma versión = 1 éxito/1 conflicto, no-op/replay, claves distintas,
 // fallo entre sentencias (rollback íntegro), counter drift, selección CAS/rangos, bulk por lotes con conflicto tras el lote 2,
 // respuesta perdida pre/postcommit, workers duplicados, cancel, rename a existente con TRASH intacto, feed /changes. 0 Telegram.

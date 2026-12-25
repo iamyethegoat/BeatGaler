@@ -1,6 +1,6 @@
 'use strict';
 // Ola 3 · S1 — migraciones 0060 (Quick Packs y enlaces) y 0061 (arriendos de visitante) contra PostgreSQL aislado (solo CI:
-// `node scripts/catalog-check.cjs T03`). Estado PAUSED, token fijo, REVOKED definitivo, tablas laterales con su tipo de puerta, techo de
+// `node scripts/catalog-check.cjs integration`). Estado PAUSED, token fijo, REVOKED definitivo, tablas laterales con su tipo de puerta, techo de
 // 500 beats por puerta, papel del bot de cada arriendo, semilla de tipos y checksums del runner. 0084: archivo de las elecciones de descarga
 // retiradas y su vuelta atrás (ADR 0005).
 const test = require('node:test');

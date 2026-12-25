@@ -1,6 +1,6 @@
 'use strict';
 // Ola 4 · S1 (migraciones 0070–0073 y backup) y S4 (carpetas, listBeats?folder=, visibilidad en la proyección) contra PostgreSQL real aislado
-// (`node scripts/catalog-check.cjs T06`). Cada test crea su DB efímera. Beats escritos por SQL de prueba con la proyección JS; sin Telegram.
+// (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera. Beats escritos por SQL de prueba con la proyección JS; sin Telegram.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const queries = require('../../catalog/queries.js');

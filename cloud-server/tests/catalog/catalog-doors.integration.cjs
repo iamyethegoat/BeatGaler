@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · S6b — puertas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`): dueño A, visitante V y otro dueño B, archivos
+// Ola 2 · S6b — puertas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dueño A, visitante V y otro dueño B, archivos
 // sembrados como el navegador (Direct B sobre el Telegram FAKE) y las piezas reales: door-store (hechos y órdenes) y shared-media (acceso).
 // Cubre: beat PRIVATE sin puerta, LINK con token bueno y malo, PACK, PROFILE con beat público y privado, descarga
 // o la puerta (COWORK, PACK), puerta revocada, caducada, aún no abierta y apagada (Ola 3: PACK y LINK por share-store), miembro quitado, puerta de otro dueño ignorada, papelera, cuarentena del

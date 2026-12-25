@@ -1,6 +1,6 @@
 'use strict';
 // Ola 3 · S3 — la API pública /share/v1 (share-public + shared-media.issueSharedAccessMany) contra PostgreSQL real aislado
-// (`node scripts/catalog-check.cjs T14`). Beats sembrados como el navegador (Direct B sobre el Telegram FAKE); las puertas PACK y LINK se
+// (`node scripts/catalog-check.cjs integration`). Beats sembrados como el navegador (Direct B sobre el Telegram FAKE); las puertas PACK y LINK se
 // insertan en SQL tal como las dejará el almacén del dueño (S2), y la resolución del token y los arriendos de visitante (S4) son dobles.
 // Cubre el SQL propio: página (beats ACTIVE en orden, título, MASTER para cada beat), puerta viva o 404 (PAUSED, caducada,
 // REVOKED, dueño en cuarentena), acceso por ítem, contador de reproducciones, y el token fuera de los logs. Etiqueta FAKE.

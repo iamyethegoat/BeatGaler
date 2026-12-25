@@ -1,5 +1,5 @@
 'use strict';
-// T05-N — Autoridad nativa, 0027 y cerco contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T05`).
+// T05-N — Autoridad nativa, 0027 y cerco contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`).
 // Cubre los criterios PASS de NATIVO r2.1 §15 (1–13). Cada test crea su DB efímera y la borra. Sin skips.
 // Ola 2: la biblioteca nace sin chat (vault sin chat privado, ninguna fila en catalog_library_chats); sus archivos van a los cajones.
 const test = require('node:test');
