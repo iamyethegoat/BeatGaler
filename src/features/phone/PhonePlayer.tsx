@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { Artwork } from "../../components/ui";
-import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/Player";
+import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/playbarParts";
 import { Button, GlassObject, Icon } from "../../design-system/components";
 import { cloneDrawn } from "../../design-system/cloneDrawn";
 import { pullsSheet } from "../../design-system/phoneLayers";

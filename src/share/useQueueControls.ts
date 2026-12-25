@@ -1,7 +1,7 @@
 // Shuffle, repeat, previous, next and the queue of a list played by sharePlayer: what the playbar needs to go through it. With one beat
 // (or none) there is nothing to go through and those controls are off.
 import { useEffect, useMemo, useState } from "react";
-import type { PlayerProps } from "../components/Player";
+import type { PlayerProps } from "../components/playbarParts";
 import type { SharePlayer } from "./sharePlayer";
 
 type Controls = Pick<PlayerProps, "queue" | "currentIndex" | "showQueue" | "canShowQueue" | "controlsDisabled" | "shuffleEnabled" | "repeatMode"
