@@ -192,15 +192,6 @@ test('la pimienta del alta es obligatoria con la autoridad, y de 32 bytes en pro
   assert.equal(signupPepperFrom({ NODE_ENV: 'production', BEATGALER_SIGNUP_PEPPER: 'x'.repeat(32) }), 'x'.repeat(32));
 });
 
-test('sessionAdmissionOf: admisión cerrada de la sesión viva, o ninguna', () => {
-  const { sessionAdmissionOf } = require('../identity-authority');
-  assert.equal(sessionAdmissionOf({}), undefined);
-  assert.equal(sessionAdmissionOf({ beatgalerSessionSecurity: { ok: false, userId: 'usr_a', innerHash: HASH } }), undefined);
-  const admission = sessionAdmissionOf({ beatgalerSessionSecurity: { ok: true, userId: 'usr_a', innerHash: HASH } });
-  assert.deepEqual(admission, { kind: 'account', proof: { sessionHash: HASH } });
-  assert.ok(Object.isFrozen(admission) && Object.isFrozen(admission.proof));
-});
-
 test('publicName: solo el nombre público de un usuario vivo, sin sesión; null si no hay; cerrada no pregunta a PostgreSQL', async () => {
   const pool = countingPool();
   const asked = [];
