@@ -46,6 +46,7 @@ const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
 const { LIMITS } = require('./queries');
 const { BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES } = require('./commands');
 const { mountPublicSide } = require('./public-routes');
+const { recordError } = require('../error-log');
 
 const CATALOG_PREFIX = '/catalog/v1';
 // Límites anunciados en /context: los mismos que aplican queries y commands.
@@ -99,7 +100,7 @@ function queryLimit(req) {
 const pick = (b, names) => Object.fromEntries(names.filter((n) => Object.hasOwn(b, n)).map((n) => [n, b[n]]));
 const COWORK_REPLACE_FIELDS = Object.freeze(['kind', 'parts', 'keys', 'metadata', 'beatId', 'expectedVersion']);
 
-function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, social = null, copies = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, publicSide = null, history = null, cowork = null, looks = null, store = null, authenticate, getActor, log = () => {} } = {}) {
+function createCatalogRouter({ authority = null, queries = null, commands = null, operations = null, direct = null, drawers = null, doors = null, social = null, copies = null, playback = null, media = null, purge = null, prefixPacks = null, publisherPresets = null, publishPermits = null, publicSide = null, history = null, cowork = null, looks = null, store = null, authenticate, getActor } = {}) {
   if (typeof authenticate !== 'function') throw new Error('createCatalogRouter requires authenticate(req, res) → user | null');
   // E5 (PD): every catalog route, /dispatch included, needs the actor of the live session ({ userId, sessionHash }).
   if (typeof getActor !== 'function') throw new Error('createCatalogRouter requires getActor(req, user) → actor | null');
@@ -126,7 +127,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
       const result = await fn(req, res, tenantOf(actor), actor);
       if (result && !res.headersSent) res.status(result.status || 200).json(result.body);
     } catch (error) {
-      if (!(error instanceof CatalogAuthorityError) && !(error instanceof CatalogQueryError)) log('[catalog] unexpected error', error?.message || error);
+      if (!(error instanceof CatalogAuthorityError) && !(error instanceof CatalogQueryError) || error.status >= 500) recordError('catalog', error);
       if (!res.headersSent) respondError(res, error);
     }
   };
@@ -348,7 +349,7 @@ function createCatalogRouter({ authority = null, queries = null, commands = null
     return { status: r.replay ? 200 : 201, body: r };
   }));
   mountOla6(router, { history, cowork, operations, direct, handle });
-  mountPublicSide(router, { prefix: CATALOG_PREFIX, publicSide, handle, getActor, writeHeaders, body, respondError, log });
+  mountPublicSide(router, { prefix: CATALOG_PREFIX, publicSide, handle, getActor, writeHeaders, body, respondError });
   // Rutas del contrato aún no implementadas (T15/T16): 501 explícito, nunca un éxito ficticio.
   router.use(CATALOG_PREFIX, (req, res) => res.status(501).json({ error: `${req.method} ${req.originalUrl.split('?')[0]} is not implemented yet`, code: 'NOT_IMPLEMENTED' }));
   return router;

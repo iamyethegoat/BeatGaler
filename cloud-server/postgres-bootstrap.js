@@ -3,6 +3,7 @@
 const { requiredEnv } = require('./runtime-env');
 const { postgresConfig, createPostgresPool } = require('./postgres-runtime-config');
 const { applyMigrations, assertKnownMigrations } = require('./postgres-migrations');
+const { recordError } = require('./error-log');
 
 async function startPostgresControlPlane({ env = requiredEnv(), PoolCtor, apply = applyMigrations, forwardGuard = assertKnownMigrations,
   enableExternalWait = true, onMigrationError = () => {} } = {}) {
@@ -57,7 +58,7 @@ function installPostgresShutdown(pool, processLike = process, { externalWaitPool
   const close = async () => {
     if (closed) return;
     closed = true;
-    try { await beforeClose(); } catch (_) {}
+    try { await beforeClose(); } catch (error) { recordError('shutdown', error); }
     await closePostgresPools(pool, externalWaitPool, getQueuePool());
   };
   const onSignal = () => { void close(); };

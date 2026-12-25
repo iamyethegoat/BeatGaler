@@ -11,6 +11,7 @@
 const express = require('express');
 const { CatalogAuthorityError } = require('./authority');
 const { SHARE_LIMITS } = require('./share-limits');
+const { recordError } = require('../error-log');
 
 const SHARE_PREFIX = '/share/v1';
 const BODY_LIMIT_BYTES = 16 * 1024;
@@ -32,17 +33,17 @@ function sameHost(origin, host) {
 
 // sharePublic: createSharePublic(...) o null (bandera apagada → 404 en todo /share/v1). isAllowedOrigin(origin): la misma regla que el CORS
 // del Cloud (BEATGALER_ALLOWED_ORIGINS y, fuera de producción, localhost); el compositor la comparte.
-function createShareRouter({ sharePublic = null, isAllowedOrigin = () => false, log = () => {} } = {}) {
+function createShareRouter({ sharePublic = null, isAllowedOrigin = () => false } = {}) {
   const router = express.Router();
   let inFlight = 0;
 
   function respondError(res, error) {
+    if (!(error instanceof CatalogAuthorityError) || error.status >= 500) recordError('share', error);
     if (error instanceof CatalogAuthorityError) {
       if (error.status === 404) return notFound(res);
       const d = error.detail || {};
       return send(res, error.status, failure(error.code, error.message, d), Number(d.retryAfterMs ?? d.retry_after_ms));
     }
-    log(`[share] unexpected error code=${String((error && (error.code || error.name)) || 'ERROR').slice(0, 40)}`);
     return send(res, 500, failure('SHARE_INTERNAL_ERROR', 'share request failed'));
   }
 

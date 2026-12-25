@@ -4,6 +4,7 @@ const { requiredEnv } = require('./runtime-env');
 const crypto = require('node:crypto');
 const { isIP } = require('node:net');
 const { signupInput } = require('./pending-signup-boundary');
+const { recordError } = require('./error-log');
 
 const APP_LINK_ROUTE = '/auth/email/app-link';
 const SEND_ROUTES = new Set([
@@ -177,8 +178,9 @@ function createDurableAuthAbuseControls({ pool, runtime = null, env = requiredEn
       // In order, and only while allowed: a rejected request must not use up the limits that others share (N4).
       blocked = await check(routePath, req, policy);
       cleanupCounter += 1;
-      if (cleanupCounter % 500 === 0) void store.cleanupExpired().catch(() => {});
-    } catch {
+      if (cleanupCounter % 500 === 0) void store.cleanupExpired().catch(error => recordError('auth-limits', error));
+    } catch (error) {
+      recordError('auth-limits', error);
       return res.status(503).json({ error: 'Authentication service is temporarily unavailable.', code: 'AUTH_RATE_LIMIT_STORE_UNAVAILABLE' });
     }
     if (blocked) {

@@ -16,6 +16,7 @@ const { createSocialGraph, lockUsers, areFriends } = require('./graph');
 const { createInbox } = require('./inbox');
 const { createSocialLimits, SOCIAL_LIMITS } = require('./limits');
 const { noticeActions } = require('./notification-kinds');
+const { recordError } = require('../error-log');
 
 const SOCIAL_PREFIX = '/social/v1';
 
@@ -111,7 +112,7 @@ function socialRoutes({ graph, inbox }) {
 
 // social: buildSocial(...) or null (flag off). authenticate(req, res) → user | null (401 already answered); getActor(req, user) → the
 // actor of the live session ({ userId, sessionHash }), as in the catalog router.
-function createSocialRouter({ social = null, authenticate, getActor, log = () => {} } = {}) {
+function createSocialRouter({ social = null, authenticate, getActor } = {}) {
   if (typeof authenticate !== 'function' || typeof getActor !== 'function') throw new Error('createSocialRouter requires authenticate and getActor');
   const router = express.Router();
   router.use(SOCIAL_PREFIX, (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
@@ -131,7 +132,7 @@ function createSocialRouter({ social = null, authenticate, getActor, log = () =>
       if (payload === undefined) res.status(status).end();
       else res.status(status).json(payload);
     } catch (error) {
-      if (!(error instanceof CatalogAuthorityError)) log('[social] unexpected error', error?.message || error);
+      if (!(error instanceof CatalogAuthorityError) || error.status >= 500) recordError('social', error);
       if (!res.headersSent) respondError(res, error);
     }
   };

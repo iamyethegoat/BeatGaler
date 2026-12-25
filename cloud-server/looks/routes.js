@@ -11,6 +11,7 @@ const express = require('express');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { CatalogQueryError, inputInvalid } = require('../catalog/cursor');
 const { createLooks, USERS_MAX } = require('./looks');
+const { recordError } = require('../error-log');
 
 const LOOKS_PREFIX = '/looks/v1';
 const CODE_LIMIT = Object.freeze({ max: 10, windowMs: 3_600_000 }); // intentos de canje por cuenta y hora
@@ -67,7 +68,7 @@ function looksRoutes(looks) {
 }
 
 // looks: buildLooks(...) o null (bandera apagada). authenticate y getActor: los mismos del catálogo.
-function createLooksRouter({ looks = null, authenticate, getActor, log = () => {} } = {}) {
+function createLooksRouter({ looks = null, authenticate, getActor } = {}) {
   if (typeof authenticate !== 'function' || typeof getActor !== 'function') throw new Error('createLooksRouter requires authenticate and getActor');
   const router = express.Router();
   router.use(LOOKS_PREFIX, (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
@@ -87,7 +88,7 @@ function createLooksRouter({ looks = null, authenticate, getActor, log = () => {
       if (payload === undefined) res.status(status).end();
       else res.status(status).json(payload);
     } catch (error) {
-      if (!(error instanceof CatalogAuthorityError)) log('[looks] unexpected error', error?.message || error);
+      if (!(error instanceof CatalogAuthorityError) || error.status >= 500) recordError('looks', error);
       if (!res.headersSent) respondError(res, error);
     }
   };

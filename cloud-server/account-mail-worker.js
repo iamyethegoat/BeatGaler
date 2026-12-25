@@ -1,6 +1,7 @@
 'use strict';
 
 const { performance } = require('node:perf_hooks');
+const { recordError } = require('./error-log');
 
 function retryDelay(attempt) {
   const power = Math.max(0, Math.min(6, Number(attempt || 1) - 1));
@@ -20,7 +21,8 @@ function startAccountMailWorker({ accounts, send, clearExpiredSetups, alert = ()
   let active;
   let cleanupAt = -Infinity;
 
-  function report(code) {
+  function report(code, error) {
+    recordError('account-mail', error, { event: code });
     try { alert(code); } catch { /* Alerting does not change process or delivery state. */ }
   }
 
@@ -44,8 +46,8 @@ function startAccountMailWorker({ accounts, send, clearExpiredSetups, alert = ()
         }),
       ]);
       ok = true;
-    } catch {
-      report('ACCOUNT_MAIL_SEND_FAILED');
+    } catch (error) {
+      report('ACCOUNT_MAIL_SEND_FAILED', error);
     } finally {
       signal.removeEventListener('abort', abort);
     }
@@ -55,11 +57,11 @@ function startAccountMailWorker({ accounts, send, clearExpiredSetups, alert = ()
   async function tick() {
     if (now() >= cleanupAt) {
       cleanupAt = now() + 60_000;
-      try { clearExpiredSetups(); } catch { report('ACCOUNT_MFA_CLEANUP_FAILED'); }
-      try { await accounts.cleanup(); } catch { report('ACCOUNT_TOKEN_CLEANUP_FAILED'); }
+      try { clearExpiredSetups(); } catch (error) { report('ACCOUNT_MFA_CLEANUP_FAILED', error); }
+      try { await accounts.cleanup(); } catch (error) { report('ACCOUNT_TOKEN_CLEANUP_FAILED', error); }
     }
     if (!stopped && send) {
-      try { await deliver(); } catch { report('ACCOUNT_MAIL_PORT_FAILED'); }
+      try { await deliver(); } catch (error) { report('ACCOUNT_MAIL_PORT_FAILED', error); }
     }
   }
 

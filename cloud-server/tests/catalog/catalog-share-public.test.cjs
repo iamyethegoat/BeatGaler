@@ -154,7 +154,7 @@ async function serve(share, { allowedOrigins = ['https://beatgaler.com'], before
   const logs = [];
   const app = express();
   if (before) app.use(before);
-  app.use(createShareRouter({ sharePublic: share, isAllowedOrigin: (origin) => allowedOrigins.includes(origin), log: (...a) => logs.push(a.join(' ')) }));
+  app.use(createShareRouter({ sharePublic: share, isAllowedOrigin: (origin) => allowedOrigins.includes(origin) }));
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
@@ -413,7 +413,7 @@ test('(8) the token and the visitor secret are in no captured log, 4xx and 5xx i
     for (let i = 0; i < 25; i++) await s.post('/share/v1/open', { token: crypto.randomBytes(16).toString('base64url'), visitor: VISITOR });
   } finally { Object.assign(console, saved); await s.close(); await broken.close(); }
   const text = [...lines, ...s.logs, ...broken.logs, ...w.logs].join('\n');
-  assert.ok(broken.logs.some((l) => l.includes('unexpected error code=Error')), 'the 500 was logged');
+  assert.ok(lines.some((l) => l.startsWith('[error] ') && l.includes('"area":"share"')), 'the 500 was logged');
   for (const secret of [TOKEN, VISITOR, sha(TOKEN)]) assert.equal(text.includes(secret), false, 'no token, token hash or visitor secret in logs');
 });
 

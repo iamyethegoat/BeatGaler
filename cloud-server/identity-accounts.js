@@ -547,6 +547,7 @@ async function contractError(error, permitElsewhere = async () => false, alert =
     }
   }
   const translated = failure(next);
+  translated.cause = error; // for the error log only (error-log.js); the answer never carries it
   if (field) translated.field = field;
   // The executor wraps work errors (cause = the module error): keep the module's retry hint.
   const retryAfterMs = error?.retryAfterMs ?? (code && error?.cause?.code === code ? error.cause.retryAfterMs : undefined);

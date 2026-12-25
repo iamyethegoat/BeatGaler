@@ -11,6 +11,7 @@ const express = require('express');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { PaymentError } = require('./payment-error');
 const { MAX_BODY_BYTES } = require('./webhooks');
+const { recordError } = require('../error-log');
 
 const STORE_PREFIX = '/store/v1';
 const PUBLIC_PREFIX = `${STORE_PREFIX}/public`;
@@ -20,9 +21,9 @@ const BODY_LIMIT_BYTES = 16 * 1024;
 const NOT_FOUND = Object.freeze({ error: 'Not found', code: 'NOT_FOUND', detail: {} });
 
 const bodyOf = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
-function respondError(res, error, log) {
+function respondError(res, error) {
+  if (!(error instanceof CatalogAuthorityError) || error.status >= 500) recordError('store', error);
   if (!(error instanceof CatalogAuthorityError)) {
-    log(`[store] unexpected error code=${String((error && (error.code || error.name)) || 'ERROR').slice(0, 40)}`);
     return res.status(500).json({ error: 'store request failed', code: 'STORE_INTERNAL_ERROR', detail: {} });
   }
   if (error.status === 404) return res.status(404).json(NOT_FOUND);
@@ -35,7 +36,7 @@ function sameHost(origin, host) {
 }
 
 // services: { store, delivery, webhooks, sessions } o null. sessions: share-public.sessionsFor(pedido → puerta) o null sin Direct B.
-function createStorePublicRouter({ services = null, isAllowedOrigin = () => false, log = () => {} } = {}) {
+function createStorePublicRouter({ services = null, isAllowedOrigin = () => false } = {}) {
   const router = express.Router();
   if (!services) {
     router.use([PUBLIC_PREFIX, WEBHOOK_PATH, PAYPAL_WEBHOOK_PATH], (_req, res) => res.status(404).json(NOT_FOUND));
@@ -57,7 +58,7 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
       if (error instanceof PaymentError && !error.retryable) return res.status(error.status === 413 ? 413 : 400).json({ error: 'webhook rejected', code: 'WEBHOOK_REJECTED', detail: {} });
       if (error && error.code === 'RATE_LIMITED') return res.status(429).json({ error: 'too many requests', code: 'RATE_LIMITED', detail: {} });
       if (error && error.code === 'WEBHOOK_UNAVAILABLE') return res.status(503).json({ error: 'webhooks are not configured', code: 'WEBHOOK_UNAVAILABLE', detail: {} });
-      log(`[store] webhook receive failed code=${String((error && (error.code || error.name)) || 'ERROR').slice(0, 40)}`);
+      recordError('store-webhook', error);
       return res.status(500).json({ error: 'webhook failed', code: 'STORE_INTERNAL_ERROR', detail: {} });
     }
   };
@@ -83,7 +84,7 @@ function createStorePublicRouter({ services = null, isAllowedOrigin = () => fals
     try {
       res.status(200).json(await fn(bodyOf(req), originKeyOf(req), req));
     } catch (error) {
-      if (!res.headersSent) respondError(res, error, log);
+      if (!res.headersSent) respondError(res, error);
     }
   };
   const session = (operation) => (b, _key, req) => {
@@ -146,7 +147,7 @@ function storeRoutes({ store, delivery }) {
 }
 
 // services: { store, delivery } o null (bandera apagada). authenticate y getActor: los mismos del catálogo.
-function createStoreRouter({ services = null, authenticate, getActor, log = () => {} } = {}) {
+function createStoreRouter({ services = null, authenticate, getActor } = {}) {
   if (typeof authenticate !== 'function' || typeof getActor !== 'function') throw new Error('createStoreRouter requires authenticate and getActor');
   const router = express.Router();
   router.use(STORE_PREFIX, (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
@@ -164,7 +165,7 @@ function createStoreRouter({ services = null, authenticate, getActor, log = () =
     try {
       return res.status(200).json(await fn(req, actor.userId));
     } catch (error) {
-      if (!res.headersSent) respondError(res, error, log);
+      if (!res.headersSent) respondError(res, error);
       return undefined;
     }
   };
