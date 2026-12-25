@@ -9,7 +9,7 @@
 //    una verificación con el proveedor o la base caídos), permanentes → BLOCKED inmediato;
 //  - cada heartbeatEveryMs deja su latido en worker_heartbeat;
 //  - shutdown deja checkpoint y lease (expiran solos); health: backlog, oldest_age, blocked, leased, running;
-//  - cada sweepEveryMs barre importaciones abandonadas (reserva vencida, ninguna parte pudo enviarse) → CANCELED; lo que pudo enviarse no se toca.
+//  - cada sweepEveryMs termina las transferencias que nadie va a continuar (pestaña cerrada): operations.expireAbandoned.
 // El transporte es una interfaz inyectada (transport-gateway.js); aquí nunca se envía nada: solo verify/search sobre identidades ya persistidas.
 
 const crypto = require('crypto');
@@ -391,12 +391,12 @@ function createCatalogWorker({
     metrics.claimed += jobs.length;
     return Promise.all(jobs.map((j) => execute(j)));
   }
-  // Barrido periódico (sweepEveryMs): importaciones abandonadas sin nada enviado → CANCELED con la plaza liberada (operations.expireAbandonedImports).
+  // Barrido periódico (sweepEveryMs): lo abandonado termina y devuelve su plaza (operations.expireAbandoned).
   async function sweep() {
     lastSweepAt = now();
-    const r = await operations.expireAbandonedImports({ limit: o.sweepLimit });
+    const r = await operations.expireAbandoned({ limit: o.sweepLimit });
     metrics.abandonedExpired += r.expired;
-    if (r.expired || r.failed) log('[catalog-worker] abandoned imports', r);
+    if (r.expired || r.failed) log('[catalog-worker] abandoned transfers', r);
     return r;
   }
   // Latido: lo escribe el propio bucle, así que un bucle atascado también deja de latir (lo mira stuck-watch.js).

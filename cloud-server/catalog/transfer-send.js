@@ -152,10 +152,11 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
         if (p.receipt_hash === hash) return opDto(client, uid, operationId, { replay: true, partKey });
         throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'a different receipt was already recorded for this part', { partKey });
       }
-      // Recibo tardío de una operación delegada ya cerrada (reconciliación): se registra para verificarlo, sin reabrirla.
-      const late = !!o.delegated && !!lease && o.status === 'FAILED';
-      if (!late && !['PREPARED', 'TRANSFERRING', 'VERIFYING', 'RECONCILE'].includes(o.status))
-        throw new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
+      // Recibo tardío de un envío cuya operación ya terminó sin instalarse: se registra y se verifica, para no perder el rastro del mensaje,
+      // sin reabrirla. Al navegador se le dice igual que ha terminado.
+      const late = ['CANCELED', 'FAILED'].includes(o.status) && p.dispatch_state === 'DISPATCHED';
+      const over = () => new CatalogQueryError('OPERATION_TRANSITION_INVALID', 409, `operation is ${o.status}`, { status: o.status });
+      if (!late && !['PREPARED', 'TRANSFERRING', 'VERIFYING', 'RECONCILE'].includes(o.status)) throw over();
       if (size !== Number(p.declared_size))
         throw new CatalogQueryError('RECEIPT_CONFLICT', 409, 'receipt size differs from the declared size', {
           declared: p.declared_size,
@@ -175,6 +176,7 @@ function createTransferSend({ pool, authority, randomBytes, libraryTx, allowWork
         ]);
       // El worker verifica con el proveedor fuera de SQL; el job nace en la misma transacción que el recibo.
       await enqueue({ jobId: partJobId('verify', operationId, partKey), kind: 'TRANSFER_VERIFY', operationId, payload: { partKey } });
+      if (late && !lease) throw Object.assign(over(), { commit: true });
       return opDto(client, uid, operationId, { replay: false, partKey });
     }
   }

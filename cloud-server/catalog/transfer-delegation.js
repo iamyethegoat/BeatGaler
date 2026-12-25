@@ -90,7 +90,7 @@ function createTransferDelegation({ pool, catalogConfig, cowork, coworkOn, resol
     await allowDelegated(client, o.operation_id);
   }
 
-  return { asCollaborator, closeStranded, allowWorker };
+  return { asCollaborator, closeDelegated, closeStranded, allowWorker };
 }
 
 module.exports = { createTransferDelegation };

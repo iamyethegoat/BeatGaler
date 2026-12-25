@@ -25,7 +25,7 @@ function fakeOps({ jobs = [], verify = null, commit = null } = {}) {
     async recordVerification(a) { log.push(['verify', a.partKey, a.lease.generation, a.evidence.documentId]); return verify ? verify(a) : { verified: true, ready: true }; },
     async putReceipt(a) { log.push(['receipt', a.partKey, a.receipt.messageId]); return {}; },
     async commitOperation(a) { log.push(['commit', a.operationId]); return commit ? commit(a) : { status: 200, operation: { beatId: 'b1' } }; },
-    async expireAbandonedImports() { return { expired: 0, skipped: 0, failed: 0 }; },
+    async expireAbandoned() { return { expired: 0, skipped: 0, failed: 0 }; },
   };
   return { ops, pool, log, jobs, parts, setPart: (op, key, row) => parts.set(`${op}:${key}`, row) };
 }
@@ -218,7 +218,7 @@ test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryM
   const printed = t.mock.method(console, 'error', () => {});
   const sweepFailed = () => printed.mock.calls.some(({ arguments: [line] }) => /"code":"CATALOG_UNAVAILABLE".*"event":"sweep"/.test(line));
   let fail = false;
-  f.ops.expireAbandonedImports = async ({ limit }) => { calls.push([clock, limit]); if (fail) throw Object.assign(new Error('db down'), { code: 'CATALOG_UNAVAILABLE' }); return { expired: 2, skipped: 1, failed: 0 }; };
+  f.ops.expireAbandoned = async ({ limit }) => { calls.push([clock, limit]); if (fail) throw Object.assign(new Error('db down'), { code: 'CATALOG_UNAVAILABLE' }); return { expired: 2, skipped: 1, failed: 0 }; };
   const w = createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1', now: () => clock, options: { pollMs: 1, sweepEveryMs: 1000, sweepLimit: 7 } });
   w.start();
   const until = async (cond) => { for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setTimeout(r, 2)); };

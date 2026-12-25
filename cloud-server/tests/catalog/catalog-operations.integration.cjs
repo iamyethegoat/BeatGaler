@@ -316,13 +316,13 @@ test('reservas: renovar (+15 min, tope 24 h); vencida no bloquea el commit (re-c
   assert.equal((await libRow(pool, lib.userId)).pending, 3);
   const unsentBefore = await ops.getOperation({ userId: lib.userId, operationId: idle.operationId });
   assert.deepEqual([unsentBefore.discardable, (await ops.getOperation({ userId: lib.userId, operationId: dispatched.operationId })).discardable], [true, false]);
-  assert.deepEqual(await ops.expireAbandonedImports({ limit: 10 }), { expired: 1, skipped: 0, failed: 0 });
+  assert.deepEqual(await ops.expireAbandoned({ limit: 10 }), { expired: 1, skipped: 0, failed: 0 });
   const [a, b, c] = await Promise.all([idle, dispatched, alive].map((o) => ops.getOperation({ userId: lib.userId, operationId: o.operationId })));
   assert.deepEqual([a.status, a.reservation.state, a.lastError, a.discardable], ['CANCELED', 'EXPIRED', 'RESERVATION_EXPIRED', false]);
   assert.deepEqual([b.status === 'CANCELED', b.reservation.state], [false, 'HELD'], 'pudo enviarse: queda para la reconciliación');
   assert.deepEqual([c.status, c.reservation.state], ['PREPARED', 'HELD']);
   assert.equal((await libRow(pool, lib.userId)).pending, 2);
-  assert.deepEqual(await ops.expireAbandonedImports({ limit: 10 }), { expired: 0, skipped: 0, failed: 0 });
+  assert.deepEqual(await ops.expireAbandoned({ limit: 10 }), { expired: 0, skipped: 0, failed: 0 });
   await assert.rejects(ops.renewReservation({ ...hdr, operationId: idle.operationId }), (e) => e.code === 'RESERVATION_INVALID');
   assert.deepEqual([(await pool.query('SELECT status FROM catalog_transfer_operations WHERE operation_id = $1', [stuck.operationId])).rows[0].status, (await libRow(pool, frozen.userId)).pending], ['PREPARED', 1], 'en cuarentena no se barre');
 }));

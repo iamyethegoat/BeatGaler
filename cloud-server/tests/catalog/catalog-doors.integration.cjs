@@ -715,6 +715,22 @@ test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del d
   planOk = true;
   assert.deepEqual([await statusOf(unsent), await statusOf(waiting)], ['PREPARED', 'READY']);
 
+  // --- el colaborador cerró la pestaña durante el envío: pasado el plazo la operación se cierra, con lo enviado en reconciliación
+  const closedTab = await prepare(await request([part('MASTER')]));
+  await api.issueSendTicket(closedTab);
+  assert.equal((await ops.expireAbandoned()).expired, 0);
+  await pool.query('ALTER TABLE catalog_transfer_operations DISABLE TRIGGER USER');
+  await pool.query("UPDATE catalog_transfer_operations SET updated_at = now() - interval '3 hours' WHERE operation_id = $1", [closedTab.operationId]);
+  await pool.query('ALTER TABLE catalog_transfer_operations ENABLE TRIGGER USER');
+  await pool.query('ALTER TABLE catalog_operation_parts DISABLE TRIGGER USER');
+  await pool.query("UPDATE catalog_operation_parts SET dispatched_at = now() - interval '3 hours' WHERE operation_id = $1", [closedTab.operationId]);
+  await pool.query('ALTER TABLE catalog_operation_parts ENABLE TRIGGER USER');
+  await pool.query("UPDATE catalog_transfer_capabilities SET redeemed_at = now() - interval '3 hours' WHERE operation_id = $1", [closedTab.operationId]);
+  assert.deepEqual(await ops.expireAbandoned(), { expired: 1, skipped: 0, failed: 0 });
+  assert.equal(await statusOf(closedTab), 'FAILED');
+  assert.equal(await count("catalog_jobs WHERE operation_id = $1 AND kind = 'TRANSFER_RECONCILE'", [closedTab.operationId]), 1);
+  await pool.query("UPDATE catalog_jobs SET state = 'DONE', completed_at = now() WHERE operation_id = $1", [closedTab.operationId]);
+
   // --- permiso retirado antes del ticket, entre el envío y el recibo, y antes del commit
   const lostTicket = await api.issueSendTicket(lost);
   await cw.revoke({ ...hdrOf(A), grantId, ifMatch: '"2"', idempotencyKey: key() });

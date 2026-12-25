@@ -111,7 +111,7 @@ test('un cambio en lote bloqueado no se reanuda: lo cancela su dueño; uno ya ca
 test('el worker late desde su bucle; sin latido, avisa', async () => {
   await pool.query("INSERT INTO worker_heartbeat(owner, seen_at) VALUES ('old', now() - interval '6 minutes')");
   assert.deepEqual((await watch()).opened, ['WORKER_DOWN']);
-  const operations = { claimJobs: async () => [], expireAbandonedImports: async () => ({ expired: 0, failed: 0 }) };
+  const operations = { claimJobs: async () => [], expireAbandoned: async () => ({ expired: 0, failed: 0 }) };
   const worker = createCatalogWorker({ pool, operations, owner: 'w-test', options: { pollMs: 5 } });
   worker.start();
   await worker.stop();
