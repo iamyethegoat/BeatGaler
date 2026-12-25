@@ -15,7 +15,7 @@ import "./selling.css";
 
 export type SellingView = "setup" | "sales";
 
-export interface SellingPaneProps {
+interface SellingPaneProps {
   accountId: string; api: SellerApi; status: SellerStatus; onStatus: (status: SellerStatus) => void; view: SellingView; onView: (view: SellingView) => void;
   /** Opens «Create profile» when there is none yet, and says so. */ requireProfile?: () => boolean;
   /** Closes Settings and starts choosing beats. */ onChooseBeats: () => void; /** Leaves for Stripe or PayPal. */ go?: (url: string) => void;

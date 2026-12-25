@@ -13,7 +13,7 @@ import { sellerErrorText, sellerStep, type BeatListing, type Provider, type Sale
 
 /** What Edit gives the row: the beat as it was read, whether it has unsaved changes, the files waiting to be saved, and its own file picker. */
 export interface BeatSaleEdit { beat: Beat; dirty: boolean; pending: Partial<Record<"MASTER" | "WAV" | "STEMS" | "PROJECT", File>>; onPickFile: (kind: "MASTER" | "WAV" | "STEMS" | "PROJECT") => void }
-export interface BeatSalePorts {
+interface BeatSalePorts {
   api: Pick<SellerApi, "listing" | "sell">; provider: Provider | null; prices: () => Prices; /** Where the producer's public beats show. */ address: string; /** Makes the beat public; false if it could not (it says why itself). */ makePublic: (beat: Beat) => Promise<boolean>;
   /** Leaves Edit for Settings → Selling. */ onConnect: () => void; notify: (notice: Notice) => void;
 }

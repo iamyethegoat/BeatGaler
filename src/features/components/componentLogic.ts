@@ -1,4 +1,4 @@
-export type ReviewFooterInput = {
+type ReviewFooterInput = {
   mutationAllowed: boolean;
   saving: boolean;
   isBulk: boolean;

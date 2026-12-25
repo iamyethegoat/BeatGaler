@@ -16,7 +16,7 @@ import { BATCH_MAX, type CatalogBeatDetail, type CatalogCommandsApi, type Catalo
 import { newSlotKey, sealContent, type CatalogTransfer, type CommitResult, type PartCipher, type SlotKey, type TransferIntent, type TransferOperationDto, type TransferPartSpec, type TransferRole, type UploadPartResult } from "./catalogTransfer";
 import { fileKeyToText } from "./catalogFileCipher";
 
-export type MutationStage = "preparing" | "master" | "wav" | "stems" | "artwork" | "project" | "library";
+type MutationStage = "preparing" | "master" | "wav" | "stems" | "artwork" | "project" | "library";
 export interface MutationProgress { stage: MutationStage; uploadedBytes: number; totalBytes: number }
 export interface TransferFiles { master?: File | null; wav?: File | null; /** A ZIP, as it comes: a file of its own next to the WAV. */ stems?: File | null; artwork?: File | null; project?: File | null; /** What a PROJECT ZIP made here holds; without it, a ZIP is taken as it comes. */ projectFlags?: PreparedTransferFiles["projectFlags"] }
 export interface PreparedTransferFiles { master?: File | null; wav?: File | null; stems?: File | null; artwork?: File | null; project?: File | null; projectFlags?: { openable: boolean; hasFlp: boolean; hasAls: boolean; hasSamples: boolean } | null }
@@ -24,7 +24,7 @@ export type PatchOutcome =
   | { status: "ok"; beat: CatalogBeatDto | null; profile?: { handle: string; created: true }; revision: string; noop: boolean; operationId: string; replay: boolean }
   | { status: "conflict"; currentVersion: string | null; expectedVersion: string; error: CatalogApiError }
   | { status: "error"; error: CatalogApiError | Error };
-export interface BatchReport {
+interface BatchReport {
   total: number;
   applied: Array<{ beatId: string; version: string }>;
   notExecuted: string[];
@@ -50,7 +50,7 @@ export interface ImportResume {
   persistKeys?: (keys: SlotKey[]) => Promise<void>;
 }
 export interface OperationRef { operationId: string; kind: "IMPORT" | "REPLACE" | "BULK_TRASH" | "BULK_RESTORE" | "BULK_PATCH" | "TAG_RENAME" | "PURGE"; beatId: string | null; createdAt: number; label: string; /** IMPORT: nombre normalizado (trim + minúsculas), para no duplicar la subida del mismo beat. */ nameKey?: string }
-export interface OperationRefStore { load(accountId: string): OperationRef[]; save(accountId: string, refs: OperationRef[]): void }
+interface OperationRefStore { load(accountId: string): OperationRef[]; save(accountId: string, refs: OperationRef[]): void }
 
 export interface CatalogMutationsOptions {
   commands: CatalogCommandsApi;

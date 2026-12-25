@@ -29,7 +29,7 @@ type EditSuccess = { reading: "success"; status: "committed" | "ok"; artworkRemo
 type DropSuccess = EditSuccess & { message: string };
 type AudioSuccess = DropSuccess & { kind: DroppedAudioKind; replacedExisting: boolean };
 type NotStarted = { reading: "not-started"; why: "cancelled" | "unsupported" };
-export type EditResult =
+type EditResult =
   | (EditSuccess & { message?: string; kind?: DroppedAudioKind; replacedExisting?: boolean })
   | EditFailure
   | NotStarted;
@@ -37,7 +37,7 @@ export type EditResult =
 type Detail = CatalogBeatDto & Partial<CatalogBeatDetail>;
 type ReplacePort = Pick<CatalogMutations, "getBeat" | "replaceBeat">;
 type DrawerPort = ReplacePort & Pick<CatalogMutations, "patchBeat">;
-export interface DrawerSaveInput {
+interface DrawerSaveInput {
   original: Beat;
   updated: Beat;
   files: PlatformBeatEditFiles;
@@ -46,7 +46,7 @@ export interface DrawerSaveInput {
   /** Ola 6 · conflict B: «Save mine» after a conflict saves on top of the version read again, never on the one the gallery still holds. */
   expectedVersion?: string;
 }
-export interface DrawerSaveDeps {
+interface DrawerSaveDeps {
   mutations: DrawerPort;
   knownDto: (beatId: string) => Detail | undefined;
   loadProject: (beatId: string) => Promise<File | null>;

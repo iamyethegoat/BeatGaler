@@ -92,7 +92,7 @@ function useGalleryReveal(ready: boolean): boolean {
   return shown;
 }
 
-export interface CatalogAppShellProps {
+interface CatalogAppShellProps {
   services: CatalogServices;
   accountId: string;
   context: { authority_era: string; authority_epoch: string; revision: string };

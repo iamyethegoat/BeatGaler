@@ -28,7 +28,7 @@ export interface BeatDropTarget { kind: BeatDropKind; id: string }
 /** What follows the pointer while a beat is carried: to a point of the screen, until it is let go (on a place or not). */
 export interface BeatDragPicture { move(x: number, y: number): void; end(dropped: boolean): void }
 
-export interface BeatDragPorts {
+interface BeatDragPorts {
   scrollerRef: RefObject<HTMLElement | null>;
   /** Off while the Gallery can't change (provisional, offline handled by `drop`), or another page covers it. */
   enabled: boolean;

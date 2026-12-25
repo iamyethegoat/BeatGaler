@@ -13,7 +13,7 @@ import "../../../design-system/tokens.css";
 import "../../../design-system/system.css";
 import "./catalog-gallery.css";
 
-export interface CatalogVirtualGalleryProps {
+interface CatalogVirtualGalleryProps {
   store: CatalogQueryStore;
   scrollerRef: RefObject<HTMLElement | null>;
   renderCard: (item: CatalogBeatDto, ordinal: number) => ReactNode;

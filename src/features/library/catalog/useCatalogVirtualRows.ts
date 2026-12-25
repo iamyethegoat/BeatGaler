@@ -8,7 +8,7 @@ import {
 } from "./catalogRowGeometry";
 
 export interface VirtualRowsMeasure { columns: number | null; rowHeight: number | null; rowGap: number | null; padTop: number | null; viewportHeight: number | null; viewportWidth: number | null }
-export interface UseCatalogVirtualRowsOptions {
+interface UseCatalogVirtualRowsOptions {
   store: CatalogQueryStore;
   snapshot: CatalogStoreSnapshot;
   scrollerRef: RefObject<HTMLElement | null>;
@@ -20,7 +20,7 @@ export interface UseCatalogVirtualRowsOptions {
   /** E83: tarjetas provisionales (subidas en curso) que ocupan los primeros huecos de la MISMA rejilla; posición = ordinal + lead. */
   lead?: number;
 }
-export interface VirtualRowsState {
+interface VirtualRowsState {
   geometry: RowGeometry;
   viewportHeight: number;
   originRow: number;

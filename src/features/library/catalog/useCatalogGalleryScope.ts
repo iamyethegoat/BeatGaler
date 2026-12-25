@@ -24,7 +24,7 @@ import { createImportSession, importFailureMessage, importLandsAtTop, projectPen
 import { useBulkImport } from "./useBulkImport";
 import { useStableActions } from "../../../lib/useStableActions";
 
-export interface CatalogGalleryScopeOptions {
+interface CatalogGalleryScopeOptions {
   services: CatalogServices;
   accountId: string;
   context: { authority_era: string; authority_epoch: string; revision: string };

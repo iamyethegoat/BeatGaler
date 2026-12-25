@@ -6,7 +6,7 @@
 // so the two never read alike, whatever colours the owner picks.
 import type { IconName } from "../design-system/components";
 
-export interface SystemTag {
+interface SystemTag {
   /** The tag's normalised name (lower case), as tag colours and the facets key it. */
   key: string;
   /** How the tag bar writes it. */

@@ -3,7 +3,7 @@ import type { Beat } from "../../../types";
 import { Close, GlassObject, List } from "../../../design-system/components";
 import { ObjectLayer } from "../../../components/ObjectLayer";
 
-export type BeatDownloadKind = "MP3" | "WAV" | "STEMS" | "PROJECT" | "ALL";
+type BeatDownloadKind = "MP3" | "WAV" | "STEMS" | "PROJECT" | "ALL";
 
 export default function CloudFilesModal({
   beat, files, busyId, downloadedIds, onDownload, onClose,

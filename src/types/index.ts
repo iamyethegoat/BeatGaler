@@ -29,4 +29,4 @@ export interface Beat {
 }
 
 /** Where a saved copy came from. `source`: null once the author's account is gone; absent while only the list knows the beat. */
-export interface BeatCopy { source?: { userId: string; handle: string } | null }
+interface BeatCopy { source?: { userId: string; handle: string } | null }

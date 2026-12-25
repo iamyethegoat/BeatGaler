@@ -16,7 +16,7 @@ export const sharedItemKey = (ownerId: string, beatId: string) => `${PREFIX}${ow
 export const isSharedKey = (id: string | null | undefined): id is string => typeof id === "string" && id.startsWith(PREFIX);
 
 /** Everything a shared beat's actions need: whose it is, the owner's beatId and the grant (with the OWNER's era/epoch). */
-export interface SharedBeatRef { key: string; ownerId: string; beatId: string; handle: string; displayName: string; grantId: string; grantVersion: string; era: string; epoch: string; version: string; playbackFileId: string | null; artwork: { fileId: string; revision: string } | null }
+interface SharedBeatRef { key: string; ownerId: string; beatId: string; handle: string; displayName: string; grantId: string; grantVersion: string; era: string; epoch: string; version: string; playbackFileId: string | null; artwork: { fileId: string; revision: string } | null }
 const coworkTargetOf = (ref: SharedBeatRef): CoworkTarget => ({ grantId: ref.grantId, grantVersion: ref.grantVersion, ownerId: ref.ownerId, era: ref.era, epoch: ref.epoch });
 
 /** A shared item as this Gallery keeps it: its key as `id` and MY stars on it (the server sends my personal rating, never the owner's;

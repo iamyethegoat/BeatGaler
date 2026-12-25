@@ -11,21 +11,21 @@ import type { CatalogApi, CatalogBeatDto, CatalogContext, CatalogContextResoluti
 import { DEFAULT_FILTERS, filtersKey, isCatalogApiError } from "./catalogApi";
 import { sleep } from "../../../lib/async";
 
-export const BLOCK_SIZE = 240;
+const BLOCK_SIZE = 240;
 export const MAX_BLOCKS = 6;
-export const MAX_RESIDENT_BYTES = 12 * 1024 * 1024;
+const MAX_RESIDENT_BYTES = 12 * 1024 * 1024;
 export const MAX_INFLIGHT = 2;
-export const PREFETCH_VIEWPORTS_MIN = 1;
-export const PREFETCH_VIEWPORTS_MAX = 3;
-export const PREFETCH_VIEWPORTS_DEFAULT = 2;
+const PREFETCH_VIEWPORTS_MIN = 1;
+const PREFETCH_VIEWPORTS_MAX = 3;
+const PREFETCH_VIEWPORTS_DEFAULT = 2;
 const REFRESH_PAUSE_MS = 250;
 const REFRESH_PAUSE_MAX_MS = 8_000;
 
-export type CatalogStoreStatus =
+type CatalogStoreStatus =
   | "idle" | "resolving" | "loading" | "ready" | "empty" | "no-results"
   | "reset_required" | "quarantined" | "unavailable" | "unauthenticated" | "offline" | "error" | "integrity";
 
-export interface CatalogBlock {
+interface CatalogBlock {
   startOrdinal: number;
   items: readonly CatalogBeatDto[];
   nextCursor: string | null;
@@ -33,8 +33,8 @@ export interface CatalogBlock {
   resumeCursor: string;
   bytes: number;
 }
-export interface CatalogEdgeError { code: string; status: number | null; message: string; direction: "forward" | "backward" | "first" }
-export interface CatalogStoreMetrics {
+interface CatalogEdgeError { code: string; status: number | null; message: string; direction: "forward" | "backward" | "first" }
+interface CatalogStoreMetrics {
   residentBlocks: number; residentItems: number; residentBytes: number;
   maxResidentBlocks: number; maxResidentItems: number; maxResidentBytes: number;
   inflight: number; maxInflight: number; requests: number; discardedLate: number; evictions: number; staleRecoveries: number; integrityStops: number;
@@ -73,7 +73,7 @@ export interface CatalogStoreSnapshot {
   metrics: CatalogStoreMetrics;
 }
 
-export interface CatalogQueryStoreOptions {
+interface CatalogQueryStoreOptions {
   api: CatalogApi;
   accountId: string;
   initialFilters?: CatalogQueryFilters;
@@ -87,7 +87,7 @@ export interface CatalogQueryStoreOptions {
 }
 
 /** Copia local del primer bloque ya validada contra la identidad (cuenta/vault/era/época/generación) y la consulta. */
-export interface CatalogSeed {
+interface CatalogSeed {
   filters: CatalogQueryFilters;
   sort: CatalogSort;
   order: CatalogOrder;

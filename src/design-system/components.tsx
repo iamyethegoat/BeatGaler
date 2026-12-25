@@ -269,7 +269,7 @@ export function Field({ value, onChange, placeholder, icon, pill, float, clearab
   );
 }
 /** Price: green, and when the price is confirmed (Enter or leaving) the field shrinks to the size of the price. */
-export const PRICE_LIMIT = 10000;
+const PRICE_LIMIT = 10000;
 export function PriceField({ value, onChange, label = "Price", disabled }: { value: number; onChange: (value: number) => void; label?: string; disabled?: boolean }) {
   const format = (amount: number) => (amount ? amount.toLocaleString("en-US") : "");
   const [text, setText] = useState(() => format(value));

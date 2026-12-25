@@ -1,4 +1,4 @@
-export type ValidationResult = { valid: true; normalized: string } | { valid: false; normalized: string; reason: string };
+type ValidationResult = { valid: true; normalized: string } | { valid: false; normalized: string; reason: string };
 
 export function normalizeTag(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");

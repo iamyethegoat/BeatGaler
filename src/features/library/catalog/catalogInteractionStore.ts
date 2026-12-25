@@ -18,7 +18,7 @@ import { type CatalogBeatSharing, type CatalogBulkKind, type CatalogBulkOperatio
 
 export interface InteractionQuery { filters: CatalogQueryFilters; sort: CatalogSort; revision: string }
 export type SelectionStatus = "none" | "preparing" | "active" | "pending" | "conflict" | "frozen";
-export interface SelectionState {
+interface SelectionState {
   status: SelectionStatus;
   selectionId: string | null;
   selectionVersion: string | null;
@@ -36,9 +36,9 @@ interface BulkReport { total: number; confirmed: number; notExecuted: number; ca
 export interface BulkState { operationId: string; kind: CatalogBulkKind; status: CatalogBulkStatus; report: BulkReport; expectedRevision: string | null; error: string | null }
 type RenameStage = "name" | "preview" | "running" | "done" | "partial" | "error";
 interface RenameState { from: string; to: string; stage: RenameStage; preview: CatalogRenamePreview | null; operation: BulkState | null; error: string | null }
-export interface InteractionSnapshot { selection: SelectionState; bulk: BulkState | null; rename: RenameState | null; facetsCacheSize: number; accountId: string }
+interface InteractionSnapshot { selection: SelectionState; bulk: BulkState | null; rename: RenameState | null; facetsCacheSize: number; accountId: string }
 
-export interface InteractionStoreOptions {
+interface InteractionStoreOptions {
   commands: CatalogCommandsApi;
   api: Pick<CatalogApi, "facets">;
   accountId: () => string;
