@@ -261,7 +261,7 @@ function createAccountEntryRoutes({ sessions, security, durable, memory, ensureV
       const vault = await ensureVault({ userId: actor.userId, admission: { kind: 'account', proof: { sessionHash: actor.sessionHash } } });
       if (!vault) return res.status(503).json({ error: 'Private cloud storage is not ready.' });
       if (res.destroyed) return;
-      // The link also renews the session while it is used (identity-accounts.js, sessions.link).
+      // The link also renews the session while it is used (identity-session-commands.js).
       await sessions.link({ actor, installationId, clientName: sessionClientName(req.get('user-agent')) });
       return await renderSession(req, res, actor.userId, requestSession(req).presentedToken,
         { extra: { installation_id: installationId } });

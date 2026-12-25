@@ -493,7 +493,7 @@ test('H4 (corte R1): reset/complete derives nothing for a dead token', async t =
   let outcome = null;
   const f = await fixture(t, {
     accounts: {
-      // The port contract: the account's email and its code first, then the credential (identity-accounts.resetPassword).
+      // The port contract: the account's email and its code first, then the credential (identity-credential-commands.resetPassword).
       async resetPassword({ email: address, token, password: credential }) {
         if (address !== 'owner@example.test' || token !== '123-456') throw failure('ACCOUNT_TOKEN_INVALID');
         const replacement = typeof credential === 'function' ? await credential({ userId: 'reset-owner' }) : credential;

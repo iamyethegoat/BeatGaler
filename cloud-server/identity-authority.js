@@ -9,7 +9,8 @@
 // refused (SESSION_AUTHORITY_UNAVAILABLE through the port translation) and nothing reconnects in place.
 
 const { createIdentityTransactions, deadlineQuery } = require('./identity-transaction');
-const { createOAuthStart, createPostgresAccounts, readFlowEvidence } = require('./identity-accounts');
+const { createPostgresAccounts } = require('./identity-accounts');
+const { createOAuthStart, readFlowEvidence } = require('./identity-oauth-evidence');
 const { createOAuthFlows } = require('./oauth-flows');
 const { createIdentityInstallations } = require('./identity-installations');
 const { createIdentityVaults } = require('./identity-vaults');
@@ -104,7 +105,8 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
   const transactions = createIdentityTransactions({ pool: gated });
   const oauthFlows = createOAuthFlows({ proveH4, readStart: createOAuthStart(gated, epoch),
     ...(typeof flowNow === 'function' ? { now: flowNow } : {}) });
-  const { sessions, accounts, mfa, completeProviderReauth, publicName } = createPostgresAccounts({ pool: gated, transactions, keyring, signupPepper, commandOptions,
+  const { sessions, accounts, mfa, completeProviderReauth, publicName } = createPostgresAccounts({ pool: gated,
+    transactions, keyring, signupPepper, commandOptions,
     alert, oauthFlows, providerRegistrationOpen: providerRegistrationOpen === true });
   const installations = createIdentityInstallations({ pool: gated, transactions });
   const vaults = createIdentityVaults({ pool: gated, transactions });
@@ -132,7 +134,7 @@ function createIdentityAuthority({ pool, epoch, keyring, signupPepper, proveH4 =
     verifyProviderReauth,
     // D8: permit and admission of a verified reauth flow in one transaction (identity-accounts).
     completeProviderReauth,
-    // Ola 3: userId → public name | null, without a session (identity-accounts.publicNameOf). The catalog injects it as ownerNameOf.
+    // Ola 3: userId → public name | null, without a session (identity-account-profile.publicNameOf). The catalog injects it as ownerNameOf.
     publicName,
     isOpen: () => open,
     closedReason: () => closedReason,

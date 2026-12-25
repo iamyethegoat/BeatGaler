@@ -82,6 +82,14 @@ async function requireSession(tx, { userId, sessionHash }) {
   return rows[0];
 }
 
+async function hasSession(tx, { userId, sessionHash, installationId }) {
+  const { rowCount } = await tx.query(`SELECT 1 FROM auth_sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.user_id = $1 AND s.session_key_hash = $2 AND s.expires_at > statement_timestamp() AND ${LIVE_USER}
+      AND ($3::text IS NULL OR (s.installation_id = $3 AND EXISTS (SELECT 1 FROM account_installations i
+        WHERE i.installation_id = $3 AND i.user_id = s.user_id)))`, [userId, sessionHash, installationId ?? null]);
+  return rowCount === 1;
+}
+
 async function permitSensitive(tx, { userId, sessionHash, permitHash }) {
   const result = await tx.query(`DELETE FROM account_tokens
     WHERE user_id = $1 AND session_key_hash = $2 AND token_hash = $3 AND kind = 'reauth'
@@ -103,5 +111,5 @@ function sameHash(a, b) {
   return expected.length === 32 && timingSafeEqual(expected, Buffer.from(b, 'hex'));
 }
 
-module.exports = { lockUser, oauthSnapshot, permitSensitive, requireOAuthEpoch, requireProof, requirePublicOAuthProof,
+module.exports = { hasSession, lockUser, oauthSnapshot, permitSensitive, requireOAuthEpoch, requireProof, requirePublicOAuthProof,
   requireSession, sameHash, spendRecoveryCode };

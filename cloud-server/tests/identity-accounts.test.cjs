@@ -10,8 +10,11 @@ const { createHmac, randomBytes } = require('node:crypto');
 const { sha256String } = require('../auth-helpers');
 const { decryptSecretFromStorage } = require('../secret-envelope');
 const { normalizeSecretKeyring } = require('../secret-keyring');
-const { CONTRACT_CODES, contractError, createAccountStore, createOAuthFlow, createOAuthStart, createPostgresAccounts,
-  inCommand, readDeliveryEvidence, readFlowEvidence } = require('../identity-accounts');
+const { createPostgresAccounts } = require('../identity-accounts');
+const { createAccountStore } = require('../identity-account-store');
+const { inCommand } = require('../identity-command-context');
+const { CONTRACT_CODES, contractError } = require('../identity-contract-error');
+const { createOAuthFlow, createOAuthStart, readDeliveryEvidence, readFlowEvidence } = require('../identity-oauth-evidence');
 const { createOAuthFlows } = require('../oauth-flows');
 
 const HASH = 'c'.repeat(64);

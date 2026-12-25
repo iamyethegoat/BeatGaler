@@ -304,7 +304,7 @@ function createAccountComposition({
       await storage.ensureAssigned({ id: candidate.userId }, { admission });
     },
     verifyProviderReauth: input => identity.verifyProviderReauth(input),
-    // D8: permit and admission of the verified flow in one transaction of P9-B (identity-accounts.completeProviderReauth).
+    // D8: permit and admission of the verified flow in one transaction of P9-B (identity-provider-commands.completeProviderReauth).
     completeProviderReauth: input => identity.completeProviderReauth(input),
     // A/C: reads and the DTO before the port confirms the delivery; cookies and DTO only after it (render).
     async prepareSessionDelivery({ req, ticket }) {
