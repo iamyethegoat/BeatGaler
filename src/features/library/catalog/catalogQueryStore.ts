@@ -9,6 +9,7 @@
 //  - Snapshots inmutables estables para useSyncExternalStore. Nunca toda la biblioteca; nunca re-sort/filtro local.
 import type { CatalogApi, CatalogBeatDto, CatalogContext, CatalogContextResolution, CatalogLegacyPage, CatalogOrder, CatalogPage, CatalogQueryFilters, CatalogSort } from "./catalogApi";
 import { DEFAULT_FILTERS, filtersKey, isCatalogApiError } from "./catalogApi";
+import { sleep } from "../../../lib/async";
 
 export const BLOCK_SIZE = 240;
 export const MAX_BLOCKS = 6;
@@ -17,6 +18,8 @@ export const MAX_INFLIGHT = 2;
 export const PREFETCH_VIEWPORTS_MIN = 1;
 export const PREFETCH_VIEWPORTS_MAX = 3;
 export const PREFETCH_VIEWPORTS_DEFAULT = 2;
+const REFRESH_PAUSE_MS = 250;
+const REFRESH_PAUSE_MAX_MS = 8_000;
 
 export type CatalogStoreStatus =
   | "idle" | "resolving" | "loading" | "ready" | "empty" | "no-results"
@@ -409,9 +412,18 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
     if (snapshot.provisional) { void revalidate(); return; } // la copia local ya se está sustituyendo por el primer bloque de PostgreSQL
     if (refreshing) { refreshAgain = true; return; }
     refreshing = true;
-    void refreshResident().finally(() => { refreshing = false; if (refreshAgain) { refreshAgain = false; notifyLibraryChanged(); } });
+    void refreshUntilSettled().finally(() => { refreshing = false; });
   }
-  async function refreshResident(): Promise<void> {
+  // Otro cambio a mitad obliga a repetir entera: la primera vez enseguida; si se repite, con pausas cada vez más largas.
+  async function refreshUntilSettled(): Promise<void> {
+    let interrupted = 0;
+    do {
+      refreshAgain = false;
+      interrupted = (await refreshResident()) === "interrupted" ? interrupted + 1 : 0;
+      if (interrupted > 1) await sleep(Math.min(REFRESH_PAUSE_MAX_MS, REFRESH_PAUSE_MS * 2 ** (interrupted - 2)));
+    } while ((interrupted > 0 || refreshAgain) && !destroyed);
+  }
+  async function refreshResident(): Promise<"interrupted" | void> {
     const gen = generation;
     // Hasta dónde llegaba lo residente; si el inicio de la consulta ya no es residente (scroll muy profundo), solo el primer bloque.
     const targetEnd = snapshot.firstOrdinal === 0 ? snapshot.endOrdinal : 0;
@@ -424,12 +436,12 @@ export function createCatalogQueryStore(options: CatalogQueryStoreOptions) {
         metrics.requests++;
         const page: CatalogPage = await api.listBeats(listRequest({ cursor, includeTotal: cursor === null }), ctrl.signal);
         if (destroyed || gen !== generation) { metrics.discardedLate++; return; }
-        if (pages.length && page.revision !== pages[0].revision) { refreshAgain = true; return; } // otro cambio a mitad: se repite entera
+        if (pages.length && page.revision !== pages[0].revision) return "interrupted";
         pages.push(page); cursor = page.nextCursor;
       } while (cursor && pages.length < maxBlocks && pages[pages.length - 1].startOrdinal + pages[pages.length - 1].items.length < targetEnd);
     } catch (error) {
       if (destroyed || gen !== generation || ctrl.signal.aborted) { metrics.discardedLate++; return; }
-      if (isCatalogApiError(error) && error.code === "CURSOR_STALE") { refreshAgain = true; return; } // otro cambio a mitad: se repite entera
+      if (isCatalogApiError(error) && error.code === "CURSOR_STALE") return "interrupted";
       if (isCatalogApiError(error) && error.status === 401) { publish({ status: "unauthenticated", edgeError: errorOf(error, "first") }); return; }
       // Las tarjetas de esta consulta se conservan (siguen siendo lo último confirmado). Sin ellas, o si son de la consulta anterior
       // (esta actualización había tomado el relevo de su carga), el estado de error normal.
