@@ -39,7 +39,7 @@ export function useGalleryAddBeat(scope: CatalogGalleryScope, refusesDrop: (beat
     window: showAdd ? {
       initialFile: droppedFile ?? undefined, onClose: close, onAdd: scope.imports.addBeatsAndReview,
       onSeveral: (files: Parameters<typeof pickedFiles>[0]) => { close(); void folder.bulk.read(pickedFiles(files), true); },
-      onChooseFolder: chooseFolder && (() => { close(); void chooseFolder(); }),
+      onChooseFolder: chooseFolder ? () => { close(); void chooseFolder(); } : undefined,
     } : null,
   };
 }
