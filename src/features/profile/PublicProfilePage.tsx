@@ -1,8 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { playerBeat } from "../../share/playbarAudio";
 import { Collection } from "../../share/Collection";
 import { useQueueControls } from "../../share/useQueueControls";
-import { VisitorPlayer } from "../../share/VisitorPlayer";
 import { publicCopy } from "./publicCopy";
 import { Brand } from "../../design-system/Brand";
 import { Button, MenuButton } from "../../design-system/components";
@@ -11,6 +10,8 @@ import { GalleryHeader } from "../library/shell/GalleryHeader";
 import { SearchToggle } from "../library/shell/SearchToggle";
 import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
 import { FloatingNotice } from "../../components/FloatingNotice";
+import { later } from "../../components/later";
+import { Playbar } from "../../components/Playbar";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../lib/notice";
 import { hasPossibleWebSession } from "../../lib/sessionMarker";
 import { ProfileAura } from "./ProfileAura";
@@ -30,7 +31,7 @@ import ProfileSendBeat, { useProfileSend } from "./ProfileSendBeat";
 import { BeatStore } from "../store/buy/BeatStore";
 import "./publicProfile.css";
 
-const VisitorReportObject = lazy(() => import("../moderation/VisitorReportObject"));
+const VisitorReportObject = later(() => import("../moderation/VisitorReportObject").then((module) => module.default));
 
 const publicApi = createPublicProfileApi();
 type ProfileData = Awaited<ReturnType<PublicProfileApi["profile"]>> & {
@@ -302,15 +303,13 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
       onReport={!isOwner && visitor.onReport ? () => visitor.onReport?.(openBeat) : undefined}
       onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
-    {media?.current && <VisitorPlayer beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing} loading={media.loading}
+    {media?.current && <Playbar lockScreen={false} beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing} loading={media.loading}
       volume={media.volume} {...queue} menuActions={[]} onToggle={media.toggle} onSeek={media.seek} onVolumeChange={media.setVolume} />}
-    <Suspense fallback={null}>
-      {report && <VisitorReportObject target={report.target}
-        subject={report.target.kind === "BEAT" ? { ...report.subject, image: coverOf?.(report.target.beatId) } : report.subject}
-        onClose={() => setReport(undefined)} />}
-      {sending && visitorPerson && sendContext && <ProfileSendBeat recipient={visitorPerson.user} context={sendContext}
-        onClose={() => setSending(false)} onSent={() => { setSending(false); setNotice(successNotice("Sent to Inbox")); }} />}
-    </Suspense>
+    {report && <VisitorReportObject target={report.target}
+      subject={report.target.kind === "BEAT" ? { ...report.subject, image: coverOf?.(report.target.beatId) } : report.subject}
+      onClose={() => setReport(undefined)} />}
+    {sending && visitorPerson && sendContext && <ProfileSendBeat recipient={visitorPerson.user} context={sendContext}
+      onClose={() => setSending(false)} onSent={() => { setSending(false); setNotice(successNotice("Sent to Inbox")); }} />}
     <FloatingNotice notice={notice} onDismiss={() => setNotice(null)} />
   </div></BeatStore>;
 }

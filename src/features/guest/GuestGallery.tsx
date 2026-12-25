@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AddBeatModal from "../../components/AddBeatModal";
 import Drawer from "../../components/Drawer";
 import type { WebDrawerSave } from "../../components/drawer/drawerSave";
-import Player from "../../components/Player";
+import { preloadWhenIdle } from "../../components/later";
+import { Playbar } from "../../components/Playbar";
 import { useAudio } from "../../hooks/useAudio";
 import { openInApp } from "../../app/inAppNavigation";
 import { track } from "../analytics/analytics";
@@ -24,7 +25,6 @@ import { GalleryHeader } from "../design/GALLERY/GalleryChrome";
 import { ObjectLayer } from "../../components/ObjectLayer";
 import { Brand } from "../../design-system/Brand";
 import { Button, GlassObject } from "../../design-system/components";
-import { PhonePlayer } from "../phone/PhonePlayer";
 
 const noop = () => {};
 const metaOf = (beat: Beat): GuestBeatMeta => ({
@@ -39,9 +39,8 @@ export default function GuestGallery({ box = browserGuestBeatBox() }: { box?: Gu
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [dropped, setDropped] = useState<File | null>(null);
   const audio = useAudio();
-  // The Gallery's own two players: the computer's bar does not fit a phone.
   const phone = usePhone();
-  const Playbar = phone ? PhonePlayer : Player;
+  useEffect(() => preloadWhenIdle([Playbar]), []);
 
   const refresh = useCallback(async () => setStored([...(await box.list())]), [box]);
   useEffect(() => { void refresh(); }, [refresh]);

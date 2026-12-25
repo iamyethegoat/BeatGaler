@@ -4,12 +4,14 @@
 //  - Accesible: role=status/alert + aria-live.
 import { useEffect, useRef } from "react";
 import type { Notice, NoticeTone } from "../lib/notice";
-import { Close, Icon } from "../design-system/components";
+import { Button, Close, Icon } from "../design-system/components";
 import "./floatingNotice.css";
 
 export const NOTICE_DURATION_MS: Record<NoticeTone, number | null> = { success: 4000, info: 6000, error: 30000, progress: null };
 
-export function FloatingNotice({ notice, onDismiss }: { notice: Notice | null; onDismiss: () => void }) {
+export function FloatingNotice({ notice, onDismiss, action }: {
+  notice: Notice | null; onDismiss: () => void; /** The one thing to do about it. */ action?: { label: string; run: () => void };
+}) {
   const dismissRef = useRef(onDismiss); dismissRef.current = onDismiss;
   const tone = notice?.tone ?? null;
   const text = notice?.text ?? null;
@@ -25,6 +27,7 @@ export function FloatingNotice({ notice, onDismiss }: { notice: Notice | null; o
       <p className={"bg-catalog-notice bg-floating-notice is-" + notice.tone} role={notice.tone === "error" ? "alert" : "status"} aria-live={notice.tone === "error" ? "assertive" : "polite"} data-notice-tone={notice.tone}>
         {notice.tone === "success" ? <Icon name="check" /> : <span className="bg-floating-notice-dot" aria-hidden="true" />}
         <span className="bg-floating-notice-text">{notice.text}</span>
+        {action && <Button size={36} onClick={action.run}>{action.label}</Button>}
         <Close className="bg-floating-notice-close" variant="bare" size={36} label="Dismiss notice" onClick={onDismiss} />
       </p>
     </div>

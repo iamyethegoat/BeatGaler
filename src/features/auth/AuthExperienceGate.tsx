@@ -1,7 +1,8 @@
 // The session gate. Without an account it shows the entry: the system's glass object floating over the Landing, one screen per phase.
 // The screens and the state they share are in entry/; the session itself, in webSession.ts.
-import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { later } from "../../components/later";
 import { GlassObject, Overlay } from "../../design-system/components";
 import "../../design-system/tokens.css";
 import "../../design-system/system.css";
@@ -21,7 +22,7 @@ import { useOAuthSignIn } from "./entry/useOAuthSignIn";
 import { resumeBeatGalerSignup } from "./webSession";
 
 // The Landing behind the object. Its code is asked for only when the gate has something to show, never while a session is being restored.
-const LandingBackdrop = lazy(() => import("../design/LANDING/LandingPage"));
+const LandingBackdrop = later(() => import("../design/LANDING/LandingPage").then((page) => page.default), { decorative: true });
 const stay = () => {};
 
 const HEADINGS: Record<Phase, { title: string; subtitle: string }> = {
@@ -152,7 +153,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
   const screen = { entry, enter: setAccount };
 
   return <div className="bg-auth-entry" data-open={entered ? "" : undefined}>
-    <Suspense fallback={null}><LandingBackdrop behind /></Suspense>
+    <LandingBackdrop behind />
     <main className="bg-auth-shell bg-root bg-dark" aria-labelledby="beatgaler-auth-title">
       <Overlay onClose={close ?? stay}>
         <GlassObject size="small" labelledBy="beatgaler-auth-title" onClose={close}>

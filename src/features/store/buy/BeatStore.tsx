@@ -1,7 +1,8 @@
 // The store on a public profile (Wave 7): the prices of the beats on screen and the way to buy them. There is no store page: the profile is it.
 // The page is wrapped once with <BeatStore>; a card shows <BeatPrice>, and the beat's own window <BuyBeat>. Without a price for a beat — the owner does
 // not sell it, or there is no store, and then nothing is asked — both render nothing and the profile stays exactly as it was.
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { later } from "../../../components/later";
 import { Button } from "../../../design-system/components";
 import { readWebCsrfToken } from "../../../lib/webCsrfToken";
 import { createBuyerApi, type BuyerApi } from "../buyerApi";
@@ -10,8 +11,7 @@ import { storeClient, type BeatPrice as Price, type StoreClient } from "../store
 import type { PublicBeat } from "../../profile/publicProfileApi";
 import "./store.css";
 
-const loadSheet = () => import("./LicenseSheet");
-const LicenseSheet = lazy(loadSheet);
+const LicenseSheet = later(() => import("./LicenseSheet").then((module) => module.default));
 /** Most beats whose price is asked for at once (the server's limit). */
 const PRICES_MAX = 48;
 /** The session of a public page is only its cookies. */
@@ -59,7 +59,7 @@ export function BeatStore({ open, handle, isOwner, signedIn, coverOf, beat, clie
     return open && beat && !isOwner && tier !== null ? { beat, tier: tier || undefined } : null;
   });
   const selling = Object.keys(prices).length > 0;
-  useEffect(() => { if (selling && !isOwner) void loadSheet().catch(() => {}); }, [selling, isOwner]);
+  useEffect(() => { if (selling && !isOwner) void LicenseSheet.preload(); }, [selling, isOwner]);
   const shelf = useMemo<Shelf>(() => ({ prices, ask, buy: isOwner ? null : item => setBuying({ beat: item }) }), [prices, ask, isOwner]);
   function close() {
     setBuying(null);
@@ -67,9 +67,7 @@ export function BeatStore({ open, handle, isOwner, signedIn, coverOf, beat, clie
   }
   return <ShelfContext.Provider value={shelf}>
     {children}
-    {buying && <Suspense fallback={null}>
-      <LicenseSheet key={buying.beat.beatId} client={client} buyer={buyer} handle={handle} beat={buying.beat} tier={buying.tier} signedIn={signedIn} cover={coverOf(buying.beat)} onClose={close} />
-    </Suspense>}
+    {buying && <LicenseSheet key={buying.beat.beatId} client={client} buyer={buyer} handle={handle} beat={buying.beat} tier={buying.tier} signedIn={signedIn} cover={coverOf(buying.beat)} onClose={close} />}
   </ShelfContext.Provider>;
 }
 
