@@ -9,8 +9,8 @@ Para cambios de interfaz, componentes, animaciones o físicas, leer antes `docs/
 Lo que más se olvida:
 
 - Ejecutar desde un **worktree limpio** y con entorno vacío (`env -i`); el checkout principal tiene credenciales que algunos módulos leen por ruta fija.
-- Por cambio, repetir solo lo afectado: `tsc --noEmit`, `vitest run tests/component-dom tests/integration --environment jsdom`, `node scripts/run-cloud-tests.mjs`, `node scripts/catalog-check.cjs unit|faults`, `npm run test:regressions:v1`. Las pruebas con PostgreSQL corren solo en CI.
-- Antes de cerrar: `node scripts/metrics/ratchet.mjs . --against origin/main` (tamaño de los módulos vigilados) y `npx knip` sobre lo tocado (código sin uso).
+- Por cambio, repetir solo lo afectado: `tsc --noEmit`, `vitest run <archivo>`, `node scripts/run-cloud-tests.mjs`, `node scripts/catalog-check.cjs unit`. Las pruebas con PostgreSQL (`--integration`, `catalog-check.cjs integration`) y el recorrido completo en Chrome (`npm run test:recorrido`) corren en el CI de cada subida.
+- Antes de cerrar: `npx knip` sobre lo tocado (código sin uso). Una prueba impide ciclos y archivos huérfanos en `src/`.
 - Una prueba nueva mide comportamiento, no texto fuente. No se desactiva ni se relaja una prueba para que pase.
 - Lo que cambia en pantalla se comprueba además en un navegador real con `node scripts/prueba-manual.cjs` (todo falso, nada sale del PC) y sus sondas en `scripts/prueba-manual/` (`sonda-movil`, `sonda-publisher`, `sonda-invitado`). Guía: `docs/operations/PRUEBA-MANUAL.md`.
 - Decir siempre qué quedó sin verificar: dobles de prueba no son proveedor real, y Chrome emulando un teléfono no es un teléfono.

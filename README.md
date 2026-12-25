@@ -30,9 +30,9 @@ Desde un checkout **limpio** (sin `.env` ni estado local: los runners se niegan)
 
 ```powershell
 npm test                                       # Web y Cloud
-npm run test:web                               # tipos, unidad, componentes, integración, regresiones
+npm run test:web                               # tipos y todas las pruebas de la Web (Vitest)
 npm run test:cloud                             # Cloud y catálogo sin base de datos
-node scripts/catalog-check.cjs unit            # una tanda del catálogo (también: faults)
+node scripts/catalog-check.cjs unit            # una tanda del catálogo (también: integration, con PostgreSQL)
 ```
 
 Las pruebas con PostgreSQL corren en GitHub Actions (`.github/workflows/`) al subir una rama `local/**` o `main`. Un PASS con dobles no prueba al proveedor real.
