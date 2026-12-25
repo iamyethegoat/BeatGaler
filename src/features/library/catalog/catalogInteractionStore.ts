@@ -58,6 +58,8 @@ const BLOCKED_NOTICE = "The operation was blocked and did not finish. Check your
 const emptySelection = (): SelectionState => ({ status: "none", selectionId: null, selectionVersion: null, setId: null, sort: null, defaultSelected: false, count: 0, baseRevision: null, flags: {}, anchor: null, notice: null, error: null });
 const reportOf = (op: CatalogBulkOperation): BulkReport => ({ total: op.progress.total, confirmed: op.progress.confirmed, notExecuted: op.progress.notExecuted, cancelled: op.progress.cancelled, conflictBatchSeq: op.progress.conflictBatchSeq, completed: op.status === "COMPLETED" && op.progress.confirmed === op.progress.total });
 const bulkOf = (op: CatalogBulkOperation): BulkState => ({ operationId: op.operationId, kind: op.kind, status: op.status, report: reportOf(op), expectedRevision: op.expectedRevision, error: op.status === "BLOCKED" ? BLOCKED_NOTICE : null });
+/** Tope del servidor por lectura (cloud-server/catalog/commands.js). */
+const FLAGS_PER_READ = 240;
 const messageOf = (error: unknown): string => (error instanceof CatalogApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error));
 
 export function createCatalogInteractionStore(options: InteractionStoreOptions) {
@@ -211,9 +213,15 @@ export function createCatalogInteractionStore(options: InteractionStoreOptions) 
     const gen = selectionGeneration; const s = snapshot.selection;
     if (!s.selectionId || s.status === "none" || s.status === "preparing") return;
     const mine = residentIds.filter((id) => !isSharedKey(id));
-    const sel = await commands.getSelection(s.selectionId, mine.slice(0, 240)); assertSelection(gen);
     const flags: Record<string, boolean> = {};
-    for (const id of mine) flags[id] = sel.flags?.[id] ?? sel.defaultSelected; // acotado a residentes: un seleccionado evictado sigue seleccionado en el servidor
+    let sel: CatalogSelection;
+    let asked = 0;
+    do {
+      const batch = mine.slice(asked, asked + FLAGS_PER_READ); asked += FLAGS_PER_READ;
+      sel = await commands.getSelection(s.selectionId, batch); assertSelection(gen);
+      for (const id of batch) flags[id] = sel.flags?.[id] ?? sel.defaultSelected;
+    } while (asked < mine.length);
+    // Acotado a residentes: un seleccionado evictado sigue seleccionado en el servidor
     setSelection({ flags, count: sel.count, status: sel.stale || sel.status === "CONFLICT" ? "conflict" : s.status === "frozen" ? "frozen" : "active", selectionVersion: sel.selectionVersion });
   }
   const isSelected = (beatId: string): boolean => (snapshot.selection.status === "none" || isSharedKey(beatId) ? false : snapshot.selection.flags[beatId] ?? snapshot.selection.defaultSelected);

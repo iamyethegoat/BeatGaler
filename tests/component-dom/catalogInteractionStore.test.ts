@@ -150,13 +150,37 @@ describe("catalogInteractionStore (V07-A)", () => {
     const facets = h.store.loadFacets({ revision: h.server.revision() });
     await h.store.onFiltersChanged(h.query({ q: "Beat 1" }));
     expect((await facets).items.map((tag) => tag.key)).toContain("pares");
+  });
 
-    await h.store.selectAll(h.query());
-    const bulk = h.store.startBulk("BULK_PATCH", { rating: 5 });
-    await h.store.clearSelection();
-    await h.store.toggle("g3", { query: h.query() });
+  it("un cambio en grupo termina y se informa aunque mientras tanto se limpie la selección, y no borra la nueva", async () => {
+    const h = harness({ beats: fakeBeats(40) });
+    const common = { baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "era-fake", epoch: "1" }) };
+    let applied!: () => void; let answer!: () => void;
+    const done = new Promise<void>((resolve) => { applied = resolve; });
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const slowReport = (async (i: RequestInfo | URL, init?: RequestInit) => { // el servidor ya aplicó el cambio; su respuesta tarda
+      const res = await h.server.fetchImpl(i, init);
+      if (init?.method === "GET" && /\/operations\/op-/.test(String(i))) { applied(); await held; }
+      return res;
+    }) as typeof fetch;
+    const store = createCatalogInteractionStore({ commands: createCatalogCommandsApi({ ...common, fetchImpl: slowReport }), api: createCatalogApi({ ...common, fetchImpl: h.server.fetchImpl }), accountId: () => "acc-1", sleep: async () => {}, pollIntervalMs: 1 });
+    await store.selectAll(h.query());
+    const bulk = store.startBulk("BULK_PATCH", { rating: 5 });
+    await done;
+    await store.clearSelection();
+    await store.toggle("g3", { query: h.query() });
+    answer();
     expect((await bulk).report.completed).toBe(true);
-    expect(h.store.isSelected("g3")).toBe(true); // la selección nueva no es la que consumió la operación
+    expect([store.isSelected("g3"), store.getSnapshot().selection.count]).toEqual([true, 1]);
+  });
+
+  it("con más de 240 beats a la vista pregunta la marca de todos, por tandas", async () => {
+    const h = harness({ beats: fakeBeats(600) });
+    await h.store.selectAll(h.query({ includeTags: ["even"] }));
+    const resident = Array.from({ length: 500 }, (_, i) => `g${i}`);
+    await h.store.refreshFlags(resident);
+    expect(resident.filter((id) => h.store.isSelected(id))).toEqual(resident.filter((_, i) => i % 2 === 0));
+    expect(h.server.counters["GET /catalog/v1/selections/:id"]).toBe(3);
   });
 
   it("facetas globales con cache acotado; capability reorder Web = false", async () => {
