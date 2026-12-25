@@ -3,6 +3,7 @@
 const { createExternalWaitLock } = require('./postgres-external-wait');
 const { admitSession } = require('./identity-admission');
 const { textRequirer } = require('./billing-safe-log');
+const { saveCustomer } = require('./billing-subscription-store');
 const { discountOpen, isBetaTester } = require('./beta-testers');
 
 const crypto = require('crypto');
@@ -216,18 +217,7 @@ function createPersistentCheckoutService({
     try {
       const customer = await adapter.getCustomerByExternalId(userId);
       const providerCustomerId = String(customer?.id || '').trim();
-      if (!providerCustomerId) return;
-      await client.query(`
-        INSERT INTO billing_customers(
-          id,user_id,provider,provider_environment,provider_customer_id,external_id,created_at,updated_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,now(),now())
-        ON CONFLICT (user_id,provider,provider_environment)
-        DO UPDATE SET
-          provider_customer_id=EXCLUDED.provider_customer_id,
-          external_id=EXCLUDED.external_id,
-          updated_at=now()
-        WHERE billing_customers.external_id=EXCLUDED.external_id
-      `, [crypto.randomUUID(), userId, PROVIDER, providerEnvironment, providerCustomerId, userId]);
+      await saveCustomer(client, { provider: PROVIDER, environment: providerEnvironment, userId, providerCustomerId });
     } catch (_) {
       // Checkout recovery must not depend on this cache/projection. The checkout
       // itself is already identity-bound by external_customer_id=userId.

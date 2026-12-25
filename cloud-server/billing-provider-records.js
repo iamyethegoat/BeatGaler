@@ -146,6 +146,49 @@ function orderProjection(order) {
   };
 }
 
+/** When the event that carries this record happened (or, in a reconciliation, when the record last changed). */
+function eventTime(context) {
+  return isoTime(context?.event?.validatedPayload?.timestamp, 'webhook timestamp', { required: true });
+}
+
+/** The plan this subscription moves to later, if any: { nextPlanId, nextInterval, nextPlanEffectiveAt }, all null without one. */
+function pendingPlanFromSubscription(catalog, subscription, currentRow, currentOffer) {
+  if (subscription?.pending_update?.product_id) {
+    const pendingOffer = resolveOfferByProduct(catalog, subscription.pending_update.product_id, 'pending subscription product');
+    return {
+      nextPlanId: pendingOffer.planId,
+      nextInterval: pendingOffer.interval,
+      nextPlanEffectiveAt: isoTime(subscription.pending_update.applies_at, 'pending update applies_at', { required: true }),
+    };
+  }
+
+  if (
+    currentRow?.plan_id
+    && currentRow.plan_id !== 'free'
+    && currentOffer?.planId
+    && currentOffer.planId !== currentRow.plan_id
+    && currentRow.paid_through
+  ) {
+    return {
+      nextPlanId: currentOffer.planId,
+      nextInterval: currentOffer.interval,
+      nextPlanEffectiveAt: isoTime(subscription?.current_period_start, 'subscription current period start'),
+    };
+  }
+
+  if (normalizeProviderStatus(subscription?.status) === 'past_due' && currentRow?.next_plan_id) {
+    return {
+      nextPlanId: currentRow.next_plan_id,
+      nextInterval: currentRow.next_interval,
+      nextPlanEffectiveAt: currentRow.next_plan_effective_at
+        ? new Date(currentRow.next_plan_effective_at).toISOString()
+        : null,
+    };
+  }
+
+  return { nextPlanId: null, nextInterval: null, nextPlanEffectiveAt: null };
+}
+
 module.exports = {
   BillingLifecycleError,
   requiredText,
@@ -156,4 +199,6 @@ module.exports = {
   resolveOfferByProduct,
   currentOrderPeriod,
   orderProjection,
+  eventTime,
+  pendingPlanFromSubscription,
 };

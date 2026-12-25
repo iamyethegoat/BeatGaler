@@ -8,10 +8,12 @@ const {
   normalizeProviderStatus,
   providerIds,
   resolveOffer,
-  resolveOfferByProduct,
   currentOrderPeriod,
   orderProjection,
+  eventTime,
+  pendingPlanFromSubscription,
 } = require('./billing-provider-records');
+const { saveCustomer, readSubscriptionForUpdate, assertReplaceableSubscription, saveSubscription } = require('./billing-subscription-store');
 
 const DEFAULT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -32,96 +34,8 @@ const ORDER_EVENT_TYPES = Object.freeze([
   'order.refunded',
 ]);
 
-function eventTime(context) {
-  return isoTime(context?.event?.validatedPayload?.timestamp, 'webhook timestamp', { required: true });
-}
-
 function plusMs(iso, ms) {
   return new Date(new Date(iso).getTime() + ms).toISOString();
-}
-
-async function upsertCustomer(client, { provider, environment, userId, providerCustomerId }) {
-  if (!providerCustomerId) return;
-  await client.query(`
-    INSERT INTO billing_customers(
-      id,user_id,provider,provider_environment,provider_customer_id,external_id,created_at,updated_at
-    ) VALUES ($1,$2,$3,$4,$5,$2,now(),now())
-    ON CONFLICT(user_id,provider,provider_environment) DO UPDATE SET
-      provider_customer_id=EXCLUDED.provider_customer_id,
-      external_id=EXCLUDED.external_id,
-      updated_at=now()
-  `, [
-    billingId('billing_customer', provider, environment, providerCustomerId),
-    userId,
-    provider,
-    environment,
-    providerCustomerId,
-  ]);
-}
-
-async function readSubscriptionForUpdate(client, userId) {
-  return (await client.query(
-    'SELECT * FROM billing_subscription_state WHERE user_id=$1 FOR UPDATE',
-    [userId],
-  )).rows[0] || null;
-}
-
-function activePaidThrough(row, atIso) {
-  if (!row?.paid_through) return false;
-  if (new Date(row.paid_through).getTime() <= new Date(atIso).getTime()) return false;
-  if (row.access_invalidated_at && new Date(row.access_invalidated_at).getTime() <= new Date(atIso).getTime()) return false;
-  return true;
-}
-
-function assertReplaceableSubscription(row, providerSubscriptionId, atIso) {
-  if (!row?.provider_subscription_id || row.provider_subscription_id === providerSubscriptionId) return;
-  if (activePaidThrough(row, atIso)) {
-    throw new BillingLifecycleError(
-      'A different paid subscription is already active for this user.',
-      'BILLING_LIFECYCLE_MULTIPLE_SUBSCRIPTIONS',
-      {
-        existingSubscriptionId: row.provider_subscription_id,
-        incomingSubscriptionId: providerSubscriptionId,
-      },
-    );
-  }
-}
-
-function pendingPlanFromSubscription(catalog, subscription, currentRow, currentOffer) {
-  if (subscription?.pending_update?.product_id) {
-    const pendingOffer = resolveOfferByProduct(catalog, subscription.pending_update.product_id, 'pending subscription product');
-    return {
-      nextPlanId: pendingOffer.planId,
-      nextInterval: pendingOffer.interval,
-      nextPlanEffectiveAt: isoTime(subscription.pending_update.applies_at, 'pending update applies_at', { required: true }),
-    };
-  }
-
-  if (
-    currentRow?.plan_id
-    && currentRow.plan_id !== 'free'
-    && currentOffer?.planId
-    && currentOffer.planId !== currentRow.plan_id
-    && currentRow.paid_through
-  ) {
-    return {
-      nextPlanId: currentOffer.planId,
-      nextInterval: currentOffer.interval,
-      nextPlanEffectiveAt: isoTime(subscription?.current_period_start, 'subscription current period start'),
-    };
-  }
-
-  if (normalizeProviderStatus(subscription?.status) === 'past_due' && currentRow?.next_plan_id) {
-    return {
-      nextPlanId: currentRow.next_plan_id,
-      nextInterval: currentRow.next_interval,
-      nextPlanEffectiveAt: currentRow.next_plan_effective_at
-        ? new Date(currentRow.next_plan_effective_at).toISOString()
-        : null,
-    };
-  }
-
-  return { nextPlanId: null, nextInterval: null, nextPlanEffectiveAt: null };
 }
 
 async function applySubscriptionSnapshot(client, context, subscription, { catalog, graceMs }) {
@@ -133,7 +47,7 @@ async function applySubscriptionSnapshot(client, context, subscription, { catalo
   const providerCustomerId = optionalText(subscription?.customer_id);
   const currentOffer = resolveOffer(catalog, subscription, 'subscription');
 
-  await upsertCustomer(client, { provider, environment, userId, providerCustomerId });
+  await saveCustomer(client, { provider, environment, userId, providerCustomerId });
   const current = await readSubscriptionForUpdate(client, userId);
   assertReplaceableSubscription(current, providerSubscriptionId, eventAt);
 
@@ -167,53 +81,27 @@ async function applySubscriptionSnapshot(client, context, subscription, { catalo
     graceUntil = null;
   }
 
-  const params = [
-    userId, provider, environment, providerCustomerId, providerSubscriptionId,
-    currentOffer.id, currentOffer.planId === planId ? currentOffer.providerMapping?.productId : optionalText(subscription?.product_id),
-    optionalText(subscription?.price_id) || optionalText(subscription?.prices?.[0]?.id),
-    planId, status, Boolean(subscription?.cancel_at_period_end),
-    currentPeriodStart, currentPeriodEnd, pastDueAt, graceUntil, endedAt,
-    pending.nextPlanId, pending.nextInterval, pending.nextPlanEffectiveAt,
-    invalidatedAt, invalidationReason,
-  ];
-
-  await client.query(`
-    INSERT INTO billing_subscription_state(
-      user_id,provider,provider_environment,provider_customer_id,provider_subscription_id,
-      offer_id,provider_product_id,provider_price_id,plan_id,status,cancel_at_period_end,
-      current_period_start,current_period_end,paid_through,past_due_at,grace_until,ended_at,
-      next_plan_id,next_interval,next_plan_effective_at,access_invalidated_at,invalidation_reason,
-      last_synced_at,local_version,updated_at
-    ) VALUES (
-      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
-      $12,$13,NULL,$14,$15,$16,$17,$18,$19,$20,$21,
-      now(),1,now()
-    )
-    ON CONFLICT(user_id) DO UPDATE SET
-      provider=EXCLUDED.provider,
-      provider_environment=EXCLUDED.provider_environment,
-      provider_customer_id=EXCLUDED.provider_customer_id,
-      provider_subscription_id=EXCLUDED.provider_subscription_id,
-      offer_id=EXCLUDED.offer_id,
-      provider_product_id=EXCLUDED.provider_product_id,
-      provider_price_id=EXCLUDED.provider_price_id,
-      plan_id=EXCLUDED.plan_id,
-      status=EXCLUDED.status,
-      cancel_at_period_end=EXCLUDED.cancel_at_period_end,
-      current_period_start=EXCLUDED.current_period_start,
-      current_period_end=EXCLUDED.current_period_end,
-      past_due_at=EXCLUDED.past_due_at,
-      grace_until=EXCLUDED.grace_until,
-      ended_at=EXCLUDED.ended_at,
-      next_plan_id=EXCLUDED.next_plan_id,
-      next_interval=EXCLUDED.next_interval,
-      next_plan_effective_at=EXCLUDED.next_plan_effective_at,
-      access_invalidated_at=EXCLUDED.access_invalidated_at,
-      invalidation_reason=EXCLUDED.invalidation_reason,
-      last_synced_at=now(),
-      local_version=billing_subscription_state.local_version+1,
-      updated_at=now()
-  `, params);
+  await saveSubscription(client, {
+    userId,
+    provider,
+    environment,
+    providerCustomerId,
+    providerSubscriptionId,
+    offerId: currentOffer.id,
+    providerProductId: currentOffer.planId === planId ? currentOffer.providerMapping?.productId : optionalText(subscription?.product_id),
+    providerPriceId: optionalText(subscription?.price_id) || optionalText(subscription?.prices?.[0]?.id),
+    planId,
+    status,
+    cancelAtPeriodEnd: Boolean(subscription?.cancel_at_period_end),
+    currentPeriodStart,
+    currentPeriodEnd,
+    pastDueAt,
+    graceUntil,
+    endedAt,
+    ...pending,
+    accessInvalidatedAt: invalidatedAt,
+    invalidationReason,
+  });
 }
 
 async function upsertOrderProjection(client, context, order, subscription, { catalog }) {
@@ -252,7 +140,7 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
     throw new BillingLifecycleError('Order currency is invalid.', 'BILLING_LIFECYCLE_INVALID_PROVIDER_STATE');
   }
 
-  await upsertCustomer(client, { provider, environment, userId, providerCustomerId });
+  await saveCustomer(client, { provider, environment, userId, providerCustomerId });
   const current = await readSubscriptionForUpdate(client, userId);
   assertReplaceableSubscription(current, providerSubscriptionId, eventAt);
 
@@ -350,50 +238,25 @@ async function upsertOrderProjection(client, context, order, subscription, { cat
         && new Date(subscription.pending_update.applies_at).getTime() >= incomingPaidThroughMs
         ? pendingPlanFromSubscription(catalog, subscription, null, offer)
         : { nextPlanId: null, nextInterval: null, nextPlanEffectiveAt: null };
-      await client.query(`
-        INSERT INTO billing_subscription_state(
-          user_id,provider,provider_environment,provider_customer_id,provider_subscription_id,
-          offer_id,provider_product_id,provider_price_id,plan_id,status,cancel_at_period_end,
-          current_period_start,current_period_end,paid_through,past_due_at,grace_until,ended_at,
-          next_plan_id,next_interval,next_plan_effective_at,access_invalidated_at,invalidation_reason,
-          last_synced_at,local_version,updated_at
-        ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULL,NULL,$15,
-          $16,$17,$18,NULL,NULL,now(),1,now()
-        )
-        ON CONFLICT(user_id) DO UPDATE SET
-          provider=EXCLUDED.provider,
-          provider_environment=EXCLUDED.provider_environment,
-          provider_customer_id=EXCLUDED.provider_customer_id,
-          provider_subscription_id=EXCLUDED.provider_subscription_id,
-          offer_id=EXCLUDED.offer_id,
-          provider_product_id=EXCLUDED.provider_product_id,
-          provider_price_id=EXCLUDED.provider_price_id,
-          plan_id=EXCLUDED.plan_id,
-          status=EXCLUDED.status,
-          cancel_at_period_end=EXCLUDED.cancel_at_period_end,
-          current_period_start=EXCLUDED.current_period_start,
-          current_period_end=EXCLUDED.current_period_end,
-          paid_through=EXCLUDED.paid_through,
-          past_due_at=NULL,
-          grace_until=NULL,
-          ended_at=EXCLUDED.ended_at,
-          next_plan_id=EXCLUDED.next_plan_id,
-          next_interval=EXCLUDED.next_interval,
-          next_plan_effective_at=EXCLUDED.next_plan_effective_at,
-          access_invalidated_at=NULL,
-          invalidation_reason=NULL,
-          last_synced_at=now(),
-          local_version=billing_subscription_state.local_version+1,
-          updated_at=now()
-      `, [
-        userId, provider, environment, providerCustomerId, providerSubscriptionId,
-        offer.id, offer.providerMapping.productId, offer.providerMapping.priceId || providerIds(order).priceId,
-        offer.planId, subStatus, Boolean(subscription?.cancel_at_period_end),
-        subPeriodStart || periodStart, subPeriodEnd || periodEnd, periodEnd,
-        isoTime(subscription?.ended_at ?? subscription?.ends_at, 'subscription ended at'),
-        pending.nextPlanId, pending.nextInterval, pending.nextPlanEffectiveAt,
-      ]);
+      // Paid: whatever was overdue, in grace or invalidated is over.
+      await saveSubscription(client, {
+        userId,
+        provider,
+        environment,
+        providerCustomerId,
+        providerSubscriptionId,
+        offerId: offer.id,
+        providerProductId: offer.providerMapping.productId,
+        providerPriceId: offer.providerMapping.priceId || providerIds(order).priceId,
+        planId: offer.planId,
+        status: subStatus,
+        cancelAtPeriodEnd: Boolean(subscription?.cancel_at_period_end),
+        currentPeriodStart: subPeriodStart || periodStart,
+        currentPeriodEnd: subPeriodEnd || periodEnd,
+        paidThrough: periodEnd,
+        endedAt: isoTime(subscription?.ended_at ?? subscription?.ends_at, 'subscription ended at'),
+        ...pending,
+      });
     }
   }
 
