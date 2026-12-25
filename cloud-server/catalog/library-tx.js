@@ -10,7 +10,6 @@
 // Sin biblioteca POSTGRES, read/deriveWrite cierran y liberan la conexión y responden con resolveContext (404/409).
 // Cada llamador elige solo plazos: statement_timeout y, en las lecturas, un tope total.
 
-const { setTimeout: delay } = require('node:timers/promises');
 const { requireUserId } = require('./contract');
 const { canonicalJson, CatalogAuthorityError, assertNotQuarantined } = require('./authority');
 const { CatalogQueryError } = require('./cursor');
@@ -121,7 +120,7 @@ async function retryDeadlock(run, attempts = 3) {
   for (let attempt = 1; ; attempt += 1) {
     try { return await run(); } catch (error) {
       if (attempt >= attempts || !['40P01', '40001'].includes(error?.detail?.sqlstate ?? error?.code)) throw error;
-      await delay(Math.random() * 50 * attempt);
+      await new Promise((resolve) => { setTimeout(resolve, Math.random() * 50 * attempt); });
     }
   }
 }

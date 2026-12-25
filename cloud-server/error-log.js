@@ -5,11 +5,11 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 
 const scope = new AsyncLocalStorage();
-const recorded = new WeakSet();
+const RECORDED = Symbol('recorded');
 const STACK_FRAMES = 12;
 const MAX_CAUSES = 3;
 const REPEAT_MS = 60_000;
-const recentStacks = new Map();
+let lastStack = { key: null, at: 0 };
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z_.$]{0,62}$/;
 const CODE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -64,10 +64,9 @@ function maskPath(path) {
 
 function firstOfItsKind(key) {
   const now = Date.now();
-  if (recentStacks.size > 200) recentStacks.clear();
-  const fresh = now - (recentStacks.get(key) ?? -Infinity) >= REPEAT_MS;
-  if (fresh) recentStacks.set(key, now);
-  return fresh;
+  if (key === lastStack.key && now - lastStack.at < REPEAT_MS) return false;
+  lastStack = { key, at: now };
+  return true;
 }
 
 // `area`: qué parte del programa lo vio. Un error (o su causa) ya escrito no se repite al subir por las capas.
@@ -75,8 +74,8 @@ function recordError(area, error, fields = {}) {
   try {
     const causes = causesOf(error);
     const chain = [error, ...causes].filter(item => item !== null && typeof item === 'object');
-    if (chain.some(item => recorded.has(item))) return;
-    for (const item of chain) recorded.add(item);
+    if (chain.some(item => item[RECORDED])) return;
+    for (const item of chain) if (Object.isExtensible(item)) Object.defineProperty(item, RECORDED, { value: true });
     const { req, ...context } = scope.getStore() ?? {};
     const own = describe(error);
     const origin = causes.at(-1) ?? error;

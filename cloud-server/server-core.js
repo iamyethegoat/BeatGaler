@@ -395,8 +395,7 @@ app.get("/telegram/connect/status", async (req, res) => {
   const { linkedAt } = auth;
   let user;
   // The account's name comes from the authority (P9-B profile of the request's own session), never from a local copy.
-  try { ({ user } = await sessions.accounts.profile(actorOf(req))); }
-  catch (error) { return sendSessionUnavailable(res, error); }
+  try { ({ user } = await sessions.accounts.profile(actorOf(req))); } catch (error) { return sendSessionUnavailable(res, error); }
   const vault = requestVault(req);
   const reachable = await telegramTransportReachable();
   return res.json({
@@ -444,7 +443,6 @@ app.use((err, req, res, next) => {
   const requestId = req.beatgalerRequestId || "unknown";
   if (res.destroyed || res.writableEnded) return;
   if (res.headersSent) return next(err);
-  const message = err?.message || String(err || "Unknown server error");
   const status =
     err?.code === "LIMIT_FILE_SIZE" ? 413 :
     Number.isInteger(Number(err?.status || err?.statusCode)) && Number(err.status || err.statusCode) >= 400 && Number(err.status || err.statusCode) < 500 ? Number(err.status || err.statusCode) :
@@ -453,7 +451,7 @@ app.use((err, req, res, next) => {
   else console.error(`[http ${requestId}] rejected:`, err?.code || err?.type || err?.name || "ERROR");
 
   res.status(status).json({
-    error: status >= 500 ? `BeatGaler Cloud request failed [${requestId}].` : message,
+    error: status >= 500 ? `BeatGaler Cloud request failed [${requestId}].` : err?.message || String(err || "Unknown server error"),
     request_id: requestId,
   });
 });

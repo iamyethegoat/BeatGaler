@@ -856,20 +856,24 @@ function createCatalogOperations({ pool = null, authority = null, catalogConfig 
       } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
     } catch (error) { throw sqlError(error); } finally { client.release(); }
   }
-  // Renovación en transacción independiente; fencing por owner + generación.
-  async function renewJobLease({ jobId, lease, leaseMs = JOB_LEASE_MS } = {}) {
+  // Un cambio en un trabajo que solo vale mientras el arriendo siga siendo de este worker (fencing por owner + generación).
+  async function whileLeased({ jobId, lease }, set, fenced, extra = []) {
     try {
-      const r = await pool.query(`UPDATE catalog_jobs SET lease_until = now() + make_interval(secs => $4) WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $2 AND lease_generation = $3::bigint RETURNING lease_until`, [jobId, lease.owner, lease.generation, leaseMs / 1000]);
-      if (!r.rows.length) throw new CatalogQueryError('LEASE_FENCED', 409, 'lease is no longer owned', { job_id: jobId });
-      return { jobId, until: r.rows[0].lease_until };
+      const { rows } = await pool.query(`UPDATE catalog_jobs SET ${set}
+        WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $2 AND lease_generation = $3::bigint RETURNING lease_until`,
+      [jobId, lease.owner, lease.generation, ...extra]);
+      if (!rows.length) throw new CatalogQueryError('LEASE_FENCED', 409, fenced, { job_id: jobId });
+      return rows[0];
     } catch (error) { throw sqlError(error); }
   }
+  // Renovación en transacción independiente.
+  async function renewJobLease({ jobId, lease, leaseMs = JOB_LEASE_MS } = {}) {
+    const row = await whileLeased({ jobId, lease }, 'lease_until = now() + make_interval(secs => $4)', 'lease is no longer owned', [leaseMs / 1000]);
+    return { jobId, until: row.lease_until };
+  }
   async function completeJob({ jobId, lease } = {}) {
-    try {
-      const r = await pool.query(`UPDATE catalog_jobs SET state = 'DONE', completed_at = now(), lease_owner = NULL, lease_until = NULL WHERE job_id = $1 AND state = 'LEASED' AND lease_owner = $2 AND lease_generation = $3::bigint RETURNING job_id`, [jobId, lease.owner, lease.generation]);
-      if (!r.rows.length) throw new CatalogQueryError('LEASE_FENCED', 409, 'stale worker: completion ignored', { job_id: jobId });
-      return { jobId, state: 'DONE' };
-    } catch (error) { throw sqlError(error); }
+    await whileLeased({ jobId, lease }, "state = 'DONE', completed_at = now(), lease_owner = NULL, lease_until = NULL", 'stale worker: completion ignored');
+    return { jobId, state: 'DONE' };
   }
   // Fallo: transitorio → backoff exponencial con jitter (≤15 min; FLOOD_WAIT/Retry-After manda si es mayor); 8 transitorios → BLOCKED; permanente → BLOCKED inmediato.
   function backoffMs(attempts, retryAfterMs = 0, jitter = Math.random) {
