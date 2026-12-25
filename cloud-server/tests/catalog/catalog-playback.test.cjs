@@ -24,9 +24,11 @@ test('uniformInt: rango exacto, m=1 sin sorteo, rechazo de valores sesgados (x �
   // 2^48 mod 3 = 1 → limit = 2^48 − 1: el valor 2^48 − 1 se rechaza y se toma el siguiente
   const rng = bytesOf([(1n << 48n) - 1n, 5n]);
   assert.equal(pb.uniformInt(3, rng), 2);
-  // χ² con 6 grados de libertad: umbral prerregistrado 22.46 (p = 0.001)
+  // χ² con 6 grados de libertad: umbral prerregistrado 22.46 (p = 0.001). Con azar real fallaría 1 de cada 1.000 veces sin que nada
+  // esté mal: los bytes salen de una semilla fija (SHA-256 en modo contador), así que un fallo aquí es siempre un cambio del código.
+  let draw = 0; const seeded = (size) => crypto.createHash('sha256').update(`uniformInt ${draw++}`).digest().subarray(0, size);
   const m = 7; const n = 70_000; const counts = new Array(m).fill(0);
-  for (let i = 0; i < n; i++) counts[pb.uniformInt(m)]++;
+  for (let i = 0; i < n; i++) counts[pb.uniformInt(m, seeded)]++;
   const expected = n / m; const chi = counts.reduce((s, c) => s + ((c - expected) ** 2) / expected, 0);
   assert.ok(chi < 22.46, `χ²=${chi.toFixed(2)} supera el umbral prerregistrado 22.46`);
 });

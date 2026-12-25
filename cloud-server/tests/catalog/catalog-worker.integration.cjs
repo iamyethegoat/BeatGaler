@@ -75,6 +75,8 @@ const master = () => ({ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIn
 // Muestreo fino en una ventana amplia: el pool debe quedar sin clientes prestados en algún instante. Un cliente retenido durante el efecto remoto
 // nunca lo cumple; la renovación breve del lease (cada 30 ms) sí deja huecos, aunque en un CI lento pueden ser más cortos que 10 ms.
 const settlesIdle = async (pool, samples = 300) => { for (let i = 0; i < samples; i++) { if (pool.totalCount - pool.idleCount === 0) return true; await new Promise((r) => setTimeout(r, 1)); } return false; };
+// Espera a que se cumpla una condición, no a que pase un tiempo: en un CI lento 100 ms pueden no bastar.
+const until = async (check, what, timeoutMs = 20_000) => { for (const end = Date.now() + timeoutMs; Date.now() < end;) { const v = await check(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error(`no ocurrió a tiempo: ${what}`); };
 const jobsOf = async (pool, uid) => (await pool.query('SELECT job_id, kind, state, lease_generation::text AS g, attempts, lease_owner FROM catalog_jobs WHERE user_id = $1 ORDER BY created_at, job_id', [uid])).rows;
 // Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos (gateway T11 simulado). El documento de un mensaje
 // es el del recibo o, sin él, 900000 + messageId (como el gateway real, que siempre lo devuelve).
@@ -105,17 +107,20 @@ test('dos workers: cada job lo adquiere exactamente uno; lease vencido → gener
   assert.deepEqual(jobs.map((j) => j.kind).sort(), ['TRANSFER_COMMIT', 'TRANSFER_VERIFY']);
   // dos workers en pools distintos reclaman a la vez: cada job va a uno solo
   const pools = [new Pool({ ...h.config, max: 4 }), new Pool({ ...h.config, max: 4 })];
+  let runs = [];
   try {
     gw.hold();
     const workers = pools.map((p, i) => createCatalogWorker({ pool: p, operations: keyedOperations(operations, { pool: p, authority: auth(p), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: `w${i}`, options: { globalConcurrency: 2, renewEveryMs: 50 } }));
-    const runs = workers.map((w) => w.runOnce());
-    await new Promise((r) => setTimeout(r, 100));
+    runs = workers.map((w) => w.runOnce());
+    await until(() => gw.calls.inflight === 1, 'la verificación remota en curso');
     const leased = await jobsOf(pool, lib.userId);
     const verifyJob = leased.find((j) => j.kind === 'TRANSFER_VERIFY');
     assert.deepEqual([verifyJob.state, Boolean(verifyJob.lease_owner)], ['LEASED', true], 'la verificación está arrendada por exactamente un worker mientras el proveedor no responde');
     assert.ok(leased.every((j) => j.state !== 'LEASED' || /^w[01]$/.test(j.lease_owner)));
     // mientras el verificador espera al proveedor, ningún cliente SQL del worker está retenido (C1.5)
-    assert.ok(pools.every((p) => p.totalCount - p.idleCount <= 0), 'sin conexiones retenidas durante el efecto remoto');
+    // (el commit reclamado a la vez sí usa SQL: se espera a que termine)
+    for (const p of pools) assert.ok(await settlesIdle(p, 5000), 'sin conexiones retenidas durante el efecto remoto');
+    assert.equal(gw.calls.inflight, 1, 'el efecto remoto sigue en curso');
     gw.release();
     const results = (await Promise.all(runs)).flat();
     const outcomes = Object.fromEntries(results.map((r) => [r.jobId, r.outcome]));
@@ -141,7 +146,7 @@ test('dos workers: cada job lo adquiere exactamente uno; lease vencido → gener
     assert.equal((await jobsOf(pool, lib.userId)).find((j) => j.job_id === 'job-late').g, '2');
     const health = await workers[0].health();
     assert.deepEqual([health.running, health.backlog, health.blocked, health.leased], [0, 0, 0, 0]);
-  } finally { await Promise.all(pools.map((p) => p.end())); }
+  } finally { gw.release(); await Promise.allSettled(runs); await Promise.all(pools.map((p) => p.end())); } // sin cerrar la base a un job en marcha: taparía el primer error
 }));
 
 test('fake lento: con el proveedor pausado, una mutación de metadata de otra biblioteca completa en paralelo y el pool del worker no retiene clientes; FLOOD_WAIT respeta Retry-After', () => withDb(async (pool, h) => {
@@ -154,18 +159,19 @@ test('fake lento: con el proveedor pausado, una mutación de metadata de otra bi
   await ops.markDispatched({ ...hdrA, operationId: op.operationId, partKey: 'm0' });
   await ops.putReceipt({ ...hdrA, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 7, size: 1000 } });
   const wpool = new Pool({ ...h.config, max: 2 });
+  let run = null;
   try {
     const w = createCatalogWorker({ pool: wpool, operations: keyedOperations(operations, { pool: wpool, authority: auth(wpool), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: 'slow', options: { renewEveryMs: 30 } });
     gw.hold();
-    const run = w.runOnce();
-    await new Promise((r) => setTimeout(r, 80));
-    assert.equal(gw.calls.inflight, 1, 'el efecto remoto está en curso');
-    assert.ok(await settlesIdle(wpool), 'ningún cliente SQL retenido por el efecto remoto (la renovación de lease usa un cliente propio y breve)');
+    run = w.runOnce();
+    await until(() => gw.calls.inflight === 1, 'el efecto remoto en curso');
+    const leaseUntil = async () => (await pool.query('SELECT lease_until FROM catalog_jobs WHERE job_id = $1', [`job-verify-${op.operationId}-m0`])).rows[0].lease_until.getTime();
+    const before = await leaseUntil();
+    assert.ok(await settlesIdle(wpool, 5000), 'ningún cliente SQL retenido por el efecto remoto (la renovación de lease usa un cliente propio y breve)');
     const patched = await cmd.patchBeat({ ...hdrB, beatId: 'b0000', idempotencyKey: key(), expectedVersion: '1', patch: { rating: 3 } });
     assert.equal(patched.beat.version, '2', 'la metadata de otra biblioteca sigue completando');
-    await new Promise((r) => setTimeout(r, 70));
-    const lease = (await pool.query("SELECT lease_until > now() + interval '55 seconds' AS fresh FROM catalog_jobs WHERE job_id = $1", [`job-verify-${op.operationId}-m0`])).rows[0];
-    assert.equal(lease.fresh, true, 'el lease se renueva en transacción propia durante el efecto');
+    await until(async () => (await leaseUntil()) > before, 'el lease se renueva en transacción propia durante el efecto');
+    assert.equal(gw.calls.inflight, 1, 'el efecto remoto sigue en curso');
     gw.release();
     const r = await run;
     assert.equal(r[0].outcome, 'done');
@@ -179,7 +185,7 @@ test('fake lento: con el proveedor pausado, una mutación de metadata de otra bi
     assert.equal(rf.find((x) => x.jobId === `job-verify-${op2.operationId}-m0`).outcome, 'retry');
     const next = (await pool.query("SELECT next_attempt_at > now() + interval '110 seconds' AS later, state FROM catalog_jobs WHERE job_id = $1", [`job-verify-${op2.operationId}-m0`])).rows[0];
     assert.deepEqual([next.later, next.state], [true, 'QUEUED']);
-  } finally { await wpool.end(); }
+  } finally { gw.release(); await Promise.allSettled([run]); await wpool.end(); }
 }));
 
 test('reparto por turnos: un lote de 500 no hace esperar a otra biblioteca; dos workers no repiten job; diez esperas no gastan intentos', () => withDb(async (pool) => {
