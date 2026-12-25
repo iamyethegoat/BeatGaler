@@ -13,7 +13,8 @@ import { tagAsPublished } from "./publishedTag";
 import { rememberedChannel } from "./rememberedChannel";
 import { loadPublisherSources, type PublisherCatalogPorts } from "./publisherSources";
 import { renderStillBeatVideo } from "./stillVideoEngine";
-import PublisherV3, { type PublisherV3Props, type PublisherViewBeat } from "./ui/PublisherV3";
+import type { PublisherViewBeat } from "./ui/publisherParts";
+import PublisherV3, { type PublisherV3Props } from "./ui/PublisherV3";
 import { connectYouTube, prepareYouTubeAccess, revokeYouTube } from "./youtubeAccess";
 import { createYouTubeUpload } from "./youtubeUpload";
 

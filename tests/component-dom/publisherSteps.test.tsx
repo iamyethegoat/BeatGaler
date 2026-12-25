@@ -4,7 +4,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import PublisherV3, { type PublisherViewBeat } from "../../src/features/publishing/ui/PublisherV3";
+import PublisherV3 from "../../src/features/publishing/ui/PublisherV3";
+import type { PublisherViewBeat } from "../../src/features/publishing/ui/publisherParts";
 import type { PublishItem, PublishQueueSnapshot } from "../../src/features/publishing/publishQueue";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

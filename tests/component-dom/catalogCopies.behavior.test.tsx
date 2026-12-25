@@ -13,7 +13,7 @@ vi.mock("../../src/platform", () => ({
 
 import Drawer from "../../src/components/Drawer";
 import { CatalogBeatCard } from "../../src/features/library/catalog/CatalogBeatCards";
-import { createGalleryBeatEditor } from "../../src/features/library/catalog/catalogBeatEditor";
+import { createGalleryBeatEditor } from "../../src/features/library/catalog/catalogGalleryBeatEditor";
 import { createCatalogCopies, createSaveCopyAction } from "../../src/features/library/catalog/catalogCopies";
 import { beatFromCatalogDetail } from "../../src/features/library/catalog/catalogMutations";
 import { errorNotice, successNotice } from "../../src/lib/notice";

@@ -1,5 +1,4 @@
 import type { Beat } from "../../../types";
-import type { WebDrawerSave } from "../../../components/Drawer";
 import type { PlatformBeatEditFiles, PlatformCloudCommitProgress } from "../../../platform/contracts";
 import type { ArtworkDropSource } from "../../dragdrop/browserArtwork";
 import { fetchInternetArtworkDataUrl } from "../../artwork/internetArtwork";
@@ -9,9 +8,7 @@ import type { CatalogBeatDto } from "./catalogApi";
 import type { CatalogBeatDetail, CatalogVersionedItem } from "./catalogCommandsApi";
 import { beatFromCatalogDetail, metadataPatch, type CatalogMutations, type PatchOutcome, type TransferOutcome } from "./catalogMutations";
 import { prepareProjectForBeat } from "./catalogProjectMerge";
-import { errorNotice, progressNotice, successNotice, type Notice } from "../../../lib/notice";
 import { coverFileForUpload } from "../../../lib/coverImage";
-import { COPY_READ_ONLY_TEXT, createGalleryCopies, type GalleryCopiesPorts } from "./catalogCopies";
 import { markEditConflict } from "../../../lib/editConflict";
 
 type PendingReason = "uncertain" | "blocked" | "timeout";
@@ -29,15 +26,15 @@ type EditSuccess = { reading: "success"; status: "committed" | "ok"; artworkRemo
 type DropSuccess = EditSuccess & { message: string };
 type AudioSuccess = DropSuccess & { kind: DroppedAudioKind; replacedExisting: boolean };
 type NotStarted = { reading: "not-started"; why: "cancelled" | "unsupported" };
-type EditResult =
+export type EditResult =
   | (EditSuccess & { message?: string; kind?: DroppedAudioKind; replacedExisting?: boolean })
   | EditFailure
   | NotStarted;
 
 type Detail = CatalogBeatDto & Partial<CatalogBeatDetail>;
 type ReplacePort = Pick<CatalogMutations, "getBeat" | "replaceBeat">;
-type DrawerPort = ReplacePort & Pick<CatalogMutations, "patchBeat">;
-interface DrawerSaveInput {
+export type DrawerPort = ReplacePort & Pick<CatalogMutations, "patchBeat">;
+export interface DrawerSaveInput {
   original: Beat;
   updated: Beat;
   files: PlatformBeatEditFiles;
@@ -46,14 +43,14 @@ interface DrawerSaveInput {
   /** Ola 6 · conflict B: «Save mine» after a conflict saves on top of the version read again, never on the one the gallery still holds. */
   expectedVersion?: string;
 }
-interface DrawerSaveDeps {
+export interface DrawerSaveDeps {
   mutations: DrawerPort;
   knownDto: (beatId: string) => Detail | undefined;
   loadProject: (beatId: string) => Promise<File | null>;
   dataUrlToFile?: (dataUrl: string, name: string) => File | null;
   errorMessage: (error: unknown) => string;
 }
-interface AudioEditOptions {
+export interface AudioEditOptions {
   confirm: (o: { title: string; message: string; confirmLabel: string }) => Promise<boolean>;
   onStart?: () => void;
   onProgress?: (text: string) => void;
@@ -65,7 +62,7 @@ export interface BeatEditor {
   trash(items: CatalogVersionedItem[]): Promise<EditResult>;
 }
 
-const errorText = (error: unknown): string => String((error as { message?: unknown })?.message ?? error);
+export const errorText = (error: unknown): string => String((error as { message?: unknown })?.message ?? error);
 const unreadableBeat = (error: unknown): string => `Couldn't read the beat: ${errorText(error)}`;
 const isNameTaken = (error: unknown) => (error as { code?: unknown })?.code === "NAME_TAKEN";
 
@@ -149,11 +146,15 @@ async function editDroppedAudio(
   const hadWav = Boolean(detail.hasWav);
   const replacing = kind === "MP3" || (kind === "WAV" ? hadWav : Boolean(detail.hasProject));
   const ok = await confirm({
-    title: kind === "MP3" ? "Replace MP3?" : kind === "PROJECT" ? (replacing ? "Replace project?" : "Add project?") : hadWav ? "Replace WAV?" : "Add WAV?",
+    title: kind === "MP3"
+      ? "Replace MP3?"
+      : kind === "PROJECT" ? (replacing ? "Replace project?" : "Add project?") : hadWav ? "Replace WAV?" : "Add WAV?",
     message: kind === "MP3"
       ? `Replace the MP3 of “${detail.name}” with “${file.name}”? The current file is kept until the new one is saved.`
       : kind === "PROJECT"
-        ? (replacing ? `Replace the project of “${detail.name}” with “${file.name}”? The current file is kept until the new one is saved.` : `Add “${file.name}” as the project of “${detail.name}”?`)
+        ? (replacing
+          ? `Replace the project of “${detail.name}” with “${file.name}”? The current file is kept until the new one is saved.`
+          : `Add “${file.name}” as the project of “${detail.name}”?`)
         : hadWav
           ? `Replace the WAV of “${detail.name}” with “${file.name}”? The current file is kept until the new one is saved.`
           : `Add “${file.name}” as the WAV of “${detail.name}”?`,
@@ -176,7 +177,7 @@ async function editDroppedAudio(
     if (result.reading !== "success") return result;
     const message = kind === "MP3" ? "MP3 replaced."
       : kind === "PROJECT" ? (replacing ? "PROJECT replaced." : "PROJECT added.")
-      : replacing ? "WAV replaced." : "WAV added.";
+        : replacing ? "WAV replaced." : "WAV added.";
     return { ...result, kind, replacedExisting: replacing, message };
   } catch (e) { return thrownFailure(e); }
 }
@@ -193,7 +194,9 @@ async function editArtworkFile(mutations: ReplacePort, beatId: string, file: Fil
   } catch (e) { return thrownFailure(e); }
 }
 
-const MIME_BY_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", bmp: "image/bmp", gif: "image/gif", avif: "image/avif" };
+const MIME_BY_EXT: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", bmp: "image/bmp", gif: "image/gif", avif: "image/avif"
+};
 /** Archivo de imagen con tipo MIME explícito y compatible; null si no lo es. */
 export function normalizeArtworkFile(file: File): File | null {
   const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() ?? "";
@@ -207,7 +210,9 @@ export async function resolveArtworkFile(sources: ArtworkDropSource[]): Promise<
   const errors: string[] = [];
   for (const source of sources) {
     try {
-      const file = source.kind === "file" ? normalizeArtworkFile(source.file) : artworkFromDataUrl(/^data:image\//i.test(source.url) ? source.url : await fetchInternetArtworkDataUrl(source.url));
+      const file = source.kind === "file"
+        ? normalizeArtworkFile(source.file)
+        : artworkFromDataUrl(/^data:image\//i.test(source.url) ? source.url : await fetchInternetArtworkDataUrl(source.url));
       if (file && file.size > 0) return file;
       errors.push(`${source.kind}: unsupported image format`);
     } catch (e) { errors.push(`${source.kind}: ${errorText(e)}`); }
@@ -216,7 +221,8 @@ export async function resolveArtworkFile(sources: ArtworkDropSource[]): Promise<
 }
 
 /** Transferencia retenida que aún puede confirmarse (RECONCILE / tiempo agotado): nunca se reenvía. */
-export const pendingTransferNotice = (name: string) => `The upload of "${name}" is still being confirmed. Nothing is resent or deleted: the beat will appear if it was received; otherwise you'll be told.`;
+export const pendingTransferNotice = (name: string) =>
+  `The upload of "${name}" is still being confirmed. Nothing is resent or deleted: the beat will appear if it was received; otherwise you'll be told.`;
 
 const drawerConflict = "This beat changed on another device. Your changes are still here: review them and save again.";
 const artworkChanged = (shown: Beat, updated: Beat) =>
@@ -228,10 +234,14 @@ function readDrawer(outcome: TransferOutcome | PatchOutcome, errorMessage: Drawe
   if (result.reading === "pending") return editFailure(result, pendingTransferNotice(name));
   if (result.status === "conflict") return editFailure(result, drawerConflict);
   if (result.status === "error") return editFailure(result, errorMessage(result.error));
-  return editFailure(result, `Not saved: ${result.error ? errorMessage(result.error) : `the operation ended as ${result.status}`}. Your changes are still here.`);
+  return editFailure(result, `Not saved: ${result.error
+    ? errorMessage(result.error)
+    : `the operation ended as ${result.status}`}. Your changes are still here.`);
 }
 
-async function saveFiles(deps: DrawerSaveDeps, detail: Detail, { original: shown, updated, files, onProgress }: DrawerSaveInput): Promise<EditSuccess | EditFailure> {
+async function saveFiles(
+  deps: DrawerSaveDeps, detail: Detail, { original: shown, updated, files, onProgress }: DrawerSaveInput,
+): Promise<EditSuccess | EditFailure> {
   const target = versionedDetail(detail);
   const project = files.PROJECT ? await prepareProjectForBeat({
     beatName: detail.name, incoming: files.PROJECT, hasProject: Boolean(detail.hasProject), loadExisting: () => deps.loadProject(detail.id),
@@ -270,7 +280,9 @@ async function editDrawer(deps: DrawerSaveDeps, input: DrawerSaveInput): Promise
       second = await saveFiles(deps, confirmed, { ...input, updated: { ...updated, image_base64: null } });
     } catch (e) { second = thrownFailure(e); }
     if (second.reading === "success") return { ...second, status: "committed", artworkRemoved: true };
-    return { ...second, partial: true, message: `The artwork was removed and the details were saved, but the files were not: ${second.message}` };
+    return {
+      ...second, partial: true, message: `The artwork was removed and the details were saved, but the files were not: ${second.message}`
+    };
   } catch (e) { return thrownFailure(e, errorText(e), true); }
 }
 
@@ -303,169 +315,4 @@ export function createBeatEditor(deps: DrawerSaveDeps & { mutations: Pick<Catalo
       } catch (e) { return thrownFailure(e); }
     },
   };
-}
-
-type EditEffects = { refresh?: boolean; finishBusy?: boolean; complete?: boolean; forgetArtwork?: boolean; throw?: boolean };
-const editEffects = {
-  audio: {
-    success: { finishBusy: true, complete: true, refresh: true },
-    pending: { finishBusy: true },
-    rejected: { finishBusy: true },
-    "not-started": {},
-  },
-  artwork: {
-    success: { finishBusy: true, complete: true, refresh: true },
-    pending: { finishBusy: true },
-    rejected: { finishBusy: true },
-    "not-started": { finishBusy: true },
-  },
-  drawer: {
-    success: { refresh: true, forgetArtwork: true },
-    pending: { refresh: true, throw: true },
-    rejected: { throw: true },
-    "not-started": { throw: true },
-  },
-  trash: {
-    success: { refresh: true },
-    pending: {},
-    rejected: {},
-    "not-started": {},
-  },
-} satisfies Record<string, Record<EditResult["reading"], EditEffects>>;
-
-function effectsFor(intent: keyof typeof editEffects, result: EditResult): EditEffects {
-  const effects: EditEffects = editEffects[intent][result.reading];
-  if (intent === "drawer" && (result.reading === "rejected" || result.reading === "pending") && result.partial) {
-    return { ...effects, refresh: true, forgetArtwork: true };
-  }
-  if (intent === "trash" && result.reading === "rejected" && (result.why === "conflict" || result.partial)) {
-    return { ...effects, refresh: true };
-  }
-  return effects;
-}
-interface GalleryBeatEditorPorts {
-  mutations: DrawerPort & Pick<CatalogMutations, "trashBeats" | "listBeatFiles"> & GalleryCopiesPorts["mutations"];
-  setDrawer: GalleryCopiesPorts["setDrawer"];
-  media: { downloadFile(fileId: string): Promise<{ blob: Blob }> };
-  knownDto: DrawerSaveDeps["knownDto"];
-  errorMessage: DrawerSaveDeps["errorMessage"];
-  refreshAfterMutation(): void;
-  setNotice(value: Notice | null): void;
-  confirm: AudioEditOptions["confirm"];
-  setBusy(beatId: string, busy: boolean, complete?: boolean): void;
-  onTrashConfirmed(beatId: string): void;
-  forgetArtworkOf(beatId: string): void;
-}
-
-export function createGalleryBeatEditor({
-  mutations, media, knownDto, errorMessage, refreshAfterMutation, setNotice, confirm, setBusy,
-  onTrashConfirmed, forgetArtworkOf, setDrawer,
-}: GalleryBeatEditorPorts) {
-  const editor = createBeatEditor({
-    mutations, knownDto, errorMessage,
-    async loadProject(beatId) {
-      const files = await mutations.listBeatFiles(beatId);
-      const project = files.find((file) => file.role === "PROJECT" && file.current);
-      if (!project) return null;
-      const { blob } = await media.downloadFile(project.fileId);
-      return new File([blob], project.filename || "project.zip", { type: "application/zip" });
-    },
-  });
-
-  function deleteBeat(beat: Beat) {
-    const dto = knownDto(beat.id);
-    if (!dto) return;
-    void editor.trash([{ beatId: dto.id, expectedVersion: dto.version }]).then((result) => {
-      if (result.reading === "success") onTrashConfirmed(dto.id);
-      if (result.reading === "rejected" && !result.partial) setNotice(errorNotice(result.message));
-      if (effectsFor("trash", result).refresh) refreshAfterMutation();
-    }).catch((error) => setNotice(errorNotice(errorText(error))));
-  }
-
-  async function saveDrawerToCatalog(input: DrawerSaveInput) {
-    const result = await editor.saveDrawer(input);
-    const effects = effectsFor("drawer", result);
-    if (effects.forgetArtwork && (result.reading !== "success" || result.artworkRemoved)) forgetArtworkOf(input.updated.id);
-    if (effects.refresh) refreshAfterMutation();
-    if (effects.throw && result.reading !== "success") throw drawerEditError(result);
-  }
-
-  // Ola 6 · the stars of my own card (owner's decision, 2026-12-19): the same PATCH as Edit, on the version the Gallery shows (one
-  // Idempotency-Key per click). A 409 is never written over: the Gallery reloads and the card goes back to what is saved. A second click
-  // before the reload waits for the first and goes on the version that click saved (my own write is no conflict).
-  const starWrites = new Map<string, { tail: Promise<void>; read: string; saved: string | null }>();
-  function rateBeat(beat: Beat, stars: number): Promise<void> {
-    const own = starWrites.get(beat.id) ?? { tail: Promise.resolve(), read: "", saved: null };
-    starWrites.set(beat.id, own);
-    const write = own.tail.catch(() => {}).then(async () => {
-      const dto = knownDto(beat.id);
-      if (!dto) { setNotice(errorNotice("This beat is no longer loaded; try again.")); throw new Error("not loaded"); }
-      const expectedVersion = own.saved && own.read === dto.version ? own.saved : dto.version;
-      const result = await mutations.patchBeat({ beatId: dto.id, expectedVersion, patch: { rating: stars } });
-      if (result.status === "ok") {
-        own.read = dto.version; own.saved = result.beat?.version ?? null;
-        refreshAfterMutation();
-        return;
-      }
-      if (result.status === "conflict") {
-        setNotice(errorNotice("This beat changed on another device; its stars are as saved there."));
-        refreshAfterMutation();
-      } else setNotice(errorNotice("Couldn't save the stars. Try again."));
-      throw result.error;
-    });
-    own.tail = write;
-    return write;
-  }
-
-  // A saved copy keeps the author's files and cover (Galer Cloud refuses too: COPY_READ_ONLY): said here, before asking or sending anything.
-  const refusesCopy = (beatId: string) => { if (!knownDto(beatId)?.copy) return false; setNotice(errorNotice(COPY_READ_ONLY_TEXT)); return true; };
-
-  async function replaceAudioByDrop(beatId: string, file: File) {
-    if (refusesCopy(beatId)) return;
-    const result = await editor.replaceAudio(beatId, file, {
-      confirm, onStart: () => setBusy(beatId, true),
-      onProgress: (t) => setNotice(progressNotice(`Replacing audio: ${t}`)),
-    });
-    const effects = effectsFor("audio", result);
-    if (effects.finishBusy) setBusy(beatId, false, effects.complete);
-    if (result.reading === "success") setNotice(result.message ? successNotice(result.message) : null);
-    else if (result.reading === "not-started") setNotice(result.why === "unsupported" ? errorNotice("Only MP3 or WAV files can be dropped here.") : null);
-    else setNotice(errorNotice(`Couldn't replace the audio: ${result.message}`));
-    if (effects.refresh) refreshAfterMutation();
-  }
-
-  async function replaceArtworkByDrop(beatId: string, sources: ArtworkDropSource[] | Promise<ArtworkDropSource[]>) {
-    if (refusesCopy(beatId)) return;
-    setBusy(beatId, true);
-    let effects: EditEffects = editEffects.artwork.rejected;
-    try {
-      const result = await editor.replaceArtwork(beatId, sources);
-      effects = effectsFor("artwork", result);
-      if (result.reading === "success") setNotice(result.message ? successNotice(result.message) : null);
-      else if (result.reading !== "not-started") setNotice(errorNotice(`Couldn't change the artwork: ${result.message}`));
-      if (effects.refresh) refreshAfterMutation();
-    } catch (e) { setNotice(errorNotice(`Couldn't change the artwork: ${String((e as { message?: unknown })?.message ?? e)}`)); }
-    finally { if (effects.finishBusy) setBusy(beatId, false, effects.complete === true); }
-  }
-
-  return { deleteBeat, saveDrawerToCatalog, replaceAudioByDrop, replaceArtworkByDrop, rateBeat,
-    ...createGalleryCopies({ mutations, knownDto, setDrawer, setNotice, refresh: refreshAfterMutation }) };
-}
-
-type WebDrawerRequest = Parameters<WebDrawerSave>[0];
-
-/** Una sola capacidad de guardado Web del Drawer: despacha cada modo a su intención (M3.2b). */
-export function dispatchWebDrawerSave(
-  request: WebDrawerRequest,
-  handlers: {
-    review(updated: Beat, onProgress: Extract<WebDrawerRequest, { kind: "review" }>["onProgress"]): Promise<void> | void;
-    edit(request: Extract<WebDrawerRequest, { kind: "edit" }>): Promise<void> | void;
-    bulk(updates: Partial<Beat>, options?: Extract<WebDrawerRequest, { kind: "bulk" }>["options"]): Promise<void> | void;
-  },
-): Promise<void> | void {
-  switch (request.kind) {
-    case "review": return handlers.review(request.updated, request.onProgress);
-    case "edit": return handlers.edit(request);
-    case "bulk": return handlers.bulk(request.updates, request.options);
-  }
 }

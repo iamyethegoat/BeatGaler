@@ -1,7 +1,7 @@
 // The playbar of a page without a Gallery behind it (a shared link, a public profile): the phone's own player on a phone, where the
 // computer's capsule (480 px at least) does not fit, and that capsule anywhere else. Each is fetched only where it is used.
 import { lazy, Suspense } from "react";
-import type { PlayerProps } from "../components/Player";
+import type { PlayerProps } from "../components/playbarParts";
 import { isPhone, usePhone } from "../lib/phone";
 
 const loadBar = () => import("../components/Player");

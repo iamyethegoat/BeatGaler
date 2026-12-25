@@ -85,15 +85,15 @@ describe("Edit N beats", () => {
     act(() => { (Array.from(group.querySelectorAll("button, [role=radio]")).find((n) => n.textContent === "Private") as HTMLElement).click(); });
     expect(button("Save").disabled).toBe(false);
     await act(async () => { button("Save").click(); });
-    expect(onWebSave).toHaveBeenCalledWith(expect.objectContaining({ kind: "bulk", options: { privacy: "PRIVATE" } }));
+    expect(onWebSave).toHaveBeenCalledWith(expect.objectContaining({ kind: "bulk", change: { privacy: "PRIVATE" } }));
   });
 
   it("saves the written tags with the chosen operation, including a tag that was typed but not confirmed", async () => {
     const { onWebSave, onClose } = open();
-    act(() => { button("Replace").click(); });
+    expect(Array.from(host.querySelector('[aria-label="What to do with the tags"]')!.querySelectorAll("button"), (item) => item.textContent)).toEqual(["Add", "Remove"]);
     type("Dark"); press("Enter"); type("Drill");
     await act(async () => { button("Save").click(); });
-    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", updates: { tags: ["dark", "drill"] }, options: { tagsMode: "replace" } });
+    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", change: { tagsOp: { op: "add", tags: ["dark", "drill"] } } });
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -104,19 +104,7 @@ describe("Edit N beats", () => {
     act(() => { (Array.from(host.querySelectorAll("button.bg-btn")).find((item) => item.textContent === "Keep") as HTMLButtonElement).click(); }); expect(host.querySelectorAll('[data-star-filled="true"]')).toHaveLength(0); expect(button("Save").disabled).toBe(true);
     star(3);
     await act(async () => { button("Save").click(); });
-    expect(onWebSave).toHaveBeenLastCalledWith({ kind: "bulk", updates: { rating: 3 }, options: undefined });
-  });
-
-  it("Replace with no tags clears the tags of the selected beats, after asking", async () => {
-    const { onWebSave, onClose } = open();
-    const answer = async (label: string) => { await act(async () => { (Array.from(document.body.querySelectorAll("button")).find((item) => item.textContent === label) as HTMLButtonElement).click(); }); };
-    act(() => { button("Replace").click(); }); expect(button("Save").disabled).toBe(false);
-    await act(async () => { button("Save").click(); });
-    expect(document.body.textContent).toContain("Remove all tags from 2 beats?"); expect(onWebSave).not.toHaveBeenCalled();
-    await answer("Cancel"); expect(onWebSave).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled();
-    await act(async () => { button("Save").click(); }); await answer("Remove tags");
-    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", updates: { tags: [] }, options: { tagsMode: "replace" } });
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(onWebSave).toHaveBeenLastCalledWith({ kind: "bulk", change: { rating: 3 } });
   });
 
   it("removing suggests the tags every selected beat has", async () => {
@@ -125,7 +113,7 @@ describe("Edit N beats", () => {
     expect(ideas()).toEqual(["shared"]);
     act(() => { button("shared").click(); });
     await act(async () => { button("Save").click(); });
-    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", updates: { tags: ["shared"] }, options: { tagsMode: "remove" } });
+    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", change: { tagsOp: { op: "remove", tags: ["shared"] } } });
   });
 
   it("a failed save stays open with the error", async () => {
