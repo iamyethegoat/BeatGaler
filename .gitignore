@@ -71,8 +71,6 @@ cloud-server/transport-pool-state*.tmp*
 # Direct control diagnostics (default DIRECT_DIAGNOSTICS_DIR; production writes under the state dir)
 cloud-server/diagnostics/
 
-# Automated test build output
-.billing-e2e/
 
 # Artefactos de ejecuciones locales (no versionar)
 /*.log
