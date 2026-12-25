@@ -1,6 +1,8 @@
 // Chrome para las sondas y el recorrido de la prueba manual. No descarga nada: usa el Chrome y el ChromeDriver instalados
 // (en GitHub, los de la máquina; en Windows, Chrome y el ChromeDriver que ya guardó WebdriverIO). SMOKE_CHROME y
 // SMOKE_CHROMEDRIVER fijan otros.
+// `getHTML` de WebdriverIO no sirve aquí: carga cheerio, que no entiende el domutils sin fallos de seguridad que fija
+// package.json. Para leer HTML: browser.execute(() => document.body.outerHTML).
 import fs from 'node:fs';
 import path from 'node:path';
 
