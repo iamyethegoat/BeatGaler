@@ -83,7 +83,7 @@ async function openBrowser(device, name) {
   const profile = path.join(OUT, `perfil-${device}-${name}`);
   fs.rmSync(profile, { recursive: true, force: true });
   const browser = await remote({ logLevel: 'error', capabilities: {
-    browserName: 'chrome', 'goog:loggingPrefs': { performance: 'ALL' }, 'wdio:chromedriverOptions': { binary: chromedriver },
+    browserName: 'chrome', 'goog:loggingPrefs': { performance: 'ALL', browser: 'ALL' }, 'wdio:chromedriverOptions': { binary: chromedriver },
     'goog:chromeOptions': { binary: chromeBinary, ...emulation, args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
       '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--no-first-run', `--user-data-dir=${profile}`, ...args] },
   } });
@@ -107,13 +107,15 @@ async function openBrowser(device, name) {
     node?.click();
     return Boolean(node);
   }, text), `el botón «${text}»`, 20_000);
-  /** Respuestas 5xx del Cloud: una pantalla que «se ve bien» no las perdona. */
+  /** Respuestas 5xx del Cloud: una pantalla que «se ve bien» no las perdona. Solo se admite la del cobro, que aquí no existe. */
   const serverErrors = async () => (await browser.getLogs('performance'))
     .map((entry) => JSON.parse(entry.message).message)
-    .filter((message) => message.method === 'Network.responseReceived' && message.params.response.status >= 500)
+    .filter((message) => message.method === 'Network.responseReceived' && message.params.response.status >= 500 && !message.params.response.url.endsWith('/billing/portal/availability'))
     .map((message) => `${message.params.response.status} ${message.params.response.url}`);
+  /** Lo último que dijo la consola (con las trazas del reproductor): sirve para entender una FALLA. */
+  const said = async () => (await browser.getLogs('browser')).slice(-25).map((entry) => entry.message.slice(0, 400));
   const shot = async (id) => fs.writeFileSync(path.join(OUT, `${device}-${id}.png`), Buffer.from(await browser.takeScreenshot(), 'base64'));
-  return { device, browser, ex, waitFor, exists, press, serverErrors, shot };
+  return { device, browser, ex, waitFor, exists, press, serverErrors, said, shot };
 }
 
 // ---------- Los pasos ----------
@@ -164,6 +166,7 @@ async function beatSounds(at) {
   await at.ex(() => {
     const play = HTMLMediaElement.prototype.play;
     window.__players = new Set();
+    window.__BG_DIAG__ = true;
     HTMLMediaElement.prototype.play = function playAndNote(...args) { window.__players.add(this); return play.apply(this, args); };
   });
   await at.ex((selector) => document.querySelector(selector).click(), CARD);
@@ -235,6 +238,7 @@ async function journey(device, file) {
     for (const [index, page] of open.entries()) {
       await page.shot(`FALLA-${index + 1}`).catch(() => {});
       for (const line of await page.serverErrors().catch(() => [])) console.error(`        Cloud: ${line}`);
+      for (const line of await page.said().catch(() => [])) console.error(`        consola ${index + 1}: ${line}`);
     }
     return false;
   } finally {
