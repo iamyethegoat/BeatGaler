@@ -1,4 +1,4 @@
-// O1-9 / O2-5: recorre la aplicación de la prueba manual (todo falso y local) con Chrome emulando un teléfono y guarda
+// Recorre la aplicación de la prueba manual (todo falso y local) con Chrome emulando un teléfono y guarda
 // una captura y unas medidas por pantalla. La emulación enseña tamaños, recortes y desbordes; no reproduce el teclado,
 // la barra del navegador ni el tacto: eso solo lo confirma un teléfono real.
 //

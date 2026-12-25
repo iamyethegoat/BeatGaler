@@ -1,6 +1,6 @@
 'use strict';
 // Autoridad nativa sin PostgreSQL real (pools falsos, red denegada).
-// Las pruebas contra PostgreSQL real están en catalog-authority.integration.cjs (suite T05 del runner).
+// Las pruebas contra PostgreSQL real están en catalog-authority.integration.cjs.
 process.env.DIRECT_DIAGNOSTICS_DIR ||= require('node:path').join(require('node:os').tmpdir(), 'diag');
 const test = require('node:test');
 const assert = require('node:assert/strict');
