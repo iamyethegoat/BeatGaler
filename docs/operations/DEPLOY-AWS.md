@@ -170,6 +170,9 @@ Vigila desde fuera de nuestra cuenta que el servicio responde y avisa por correo
 | Aviso | Tema SNS `beatgaler-disponibilidad` (`us-east-1`) con una suscripción de correo. |
 
 - Un fallo suelto no avisa: hacen falta unos 3–4 minutos de caída real.
-- No ve el Worker: si solo cae el Worker, las subidas no terminan y esto no avisa. Pendiente.
+- No ve el Worker ni lo que se queda atascado por dentro: eso lo vigila el propio Cloud cada 5 minutos (`cloud-server/stuck-watch.js`) y
+  avisa por correo a `BEATGALER_MODERATION_ALERT_TO` cuando un problema empieza y cuando se resuelve.
+- Ver qué está atascado: `bash scripts/aws/server.sh start moderation stuck`. Reintentar una cosa: `… start moderation retry job <id>
+  --moderator <nombre>`; sin `--apply --confirm <id>` solo simula.
 - Coste: unos 2 USD al mes.
 - Probar sin parar producción: `aws route53 update-health-check --health-check-id <id> --inverted`, esperar el correo de caída, y `--no-inverted` para el de recuperación.
