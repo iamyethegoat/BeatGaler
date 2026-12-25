@@ -64,6 +64,15 @@ const EMAIL_TEMPLATES = Object.freeze({
     moderation_appeal_decided: ['APPEAL_DECIDED', 'Your appeal was reviewed', 'We reviewed your appeal. Open BeatGaler to see the result.'],
     moderation_alert: ['MODERATION_ALERT', 'New item to review', 'There is a new report or appeal waiting for review in the moderation tool.'],
   }),
+  // Vigilancia de lo atascado (stuck-watch.js): solo para el propietario. El «token» son las líneas ya escritas, sin datos de nadie.
+  operations_alert: Object.freeze({
+    name: 'OPERATIONS_ALERT',
+    heading: 'BeatGaler status changed',
+    subject: 'BeatGaler: status changed',
+    intro: 'Something got stuck or was solved. The operator command “stuck” shows the details.',
+    requiresToken: false,
+    detail: true,
+  }),
 });
 
 function moderationTemplates(entries) {
@@ -160,12 +169,12 @@ function renderAccountEmail(kind, token, expiresAt) {
     throw error;
   }
   if (!template.requiresToken) {
-    const note = template.note || 'If you made this change, no action is required.';
+    const notes = template.detail ? rawToken.split('\n') : [template.note || 'If you made this change, no action is required.'];
     return {
       template_name: template.name,
       subject: template.subject,
-      text: [template.intro, template.link, note].filter(Boolean).join('\n\n'),
-      html: layoutHtml({ heading: template.heading, intro: template.intro, link: template.link && { href: template.link, label: template.link.replace(/^https:\/\//, '') }, notes: [note] }),
+      text: [template.intro, template.link, ...notes].filter(Boolean).join('\n\n'),
+      html: layoutHtml({ heading: template.heading, intro: template.intro, link: template.link && { href: template.link, label: template.link.replace(/^https:\/\//, '') }, notes }),
     };
   }
   if (kind === 'email_verification') return renderVerificationEmail(template, rawToken);

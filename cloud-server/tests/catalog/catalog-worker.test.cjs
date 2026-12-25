@@ -212,12 +212,14 @@ test('TRANSFER_COMMIT: 202 → retry (NOT_READY), 200 → done, conflicto → BL
   assert.throws(() => createCatalogWorker({ pool: h.pool }), /operations/);
 });
 
-test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryMs (no en cada pasada), cuenta las expiradas y un fallo no detiene el bucle', async () => {
+test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryMs (no en cada pasada), cuenta las expiradas y un fallo se registra sin detener el bucle', async (t) => {
   const f = fakeOps({ jobs: [] });
-  let clock = 0; const calls = []; const logs = [];
+  let clock = 0; const calls = [];
+  const printed = t.mock.method(console, 'error', () => {});
+  const sweepFailed = () => printed.mock.calls.some(({ arguments: [line] }) => /"code":"CATALOG_UNAVAILABLE".*"event":"sweep"/.test(line));
   let fail = false;
   f.ops.expireAbandonedImports = async ({ limit }) => { calls.push([clock, limit]); if (fail) throw Object.assign(new Error('db down'), { code: 'CATALOG_UNAVAILABLE' }); return { expired: 2, skipped: 1, failed: 0 }; };
-  const w = createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1', now: () => clock, log: (...a) => logs.push(a), options: { pollMs: 1, sweepEveryMs: 1000, sweepLimit: 7 } });
+  const w = createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1', now: () => clock, options: { pollMs: 1, sweepEveryMs: 1000, sweepLimit: 7 } });
   w.start();
   const until = async (cond) => { for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setTimeout(r, 2)); };
   await until(() => calls.length >= 1);
@@ -225,7 +227,7 @@ test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryM
   assert.deepEqual(calls, [[0, 7]], 'una sola pasada mientras no vence el intervalo, con el límite configurado');
   fail = true; clock = 1000;
   await until(() => calls.length >= 2);
-  await until(() => logs.some((l) => l[0] === '[catalog-worker] sweep error'));
+  await until(sweepFailed);
   fail = false; clock = 2000;
   await until(() => calls.length >= 3);
   const claimsBefore = f.log.filter((l) => l[0] === 'claim').length;
@@ -233,7 +235,7 @@ test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryM
   await w.stop();
   assert.deepEqual(calls.map((c) => c[0]), [0, 1000, 2000]);
   assert.equal(w.metrics.abandonedExpired, 4);
-  assert.ok(logs.some((l) => l[0] === '[catalog-worker] sweep error' && l[1] === 'CATALOG_UNAVAILABLE'));
+  assert.ok(sweepFailed());
 });
 
 test('verificación sin documento del proveedor: no se registra (VERIFY_INCONCLUSIVE, reintento)', async () => {

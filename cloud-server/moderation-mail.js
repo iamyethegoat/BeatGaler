@@ -20,12 +20,13 @@ const TEMPLATE_OF = Object.freeze({
   APPEAL_RECEIVED: 'moderation_appeal_received',
   APPEAL_DECIDED: 'moderation_appeal_decided',
   MODERATOR_ALERT: 'moderation_alert',
+  OPERATIONS_ALERT: 'operations_alert', // stuck-watch.js; el único con texto propio (`detail`)
 });
 const MAX_ATTEMPTS = 6;
 const CLAIM_MS = 60_000;
 const SEND_TIMEOUT_MS = 20_000;
 
-// send: el notificador de account-email-provider ({ kind, to, idempotency_key }, { signal }) → promesa.
+// send: el notificador de account-email-provider ({ kind, to, token, idempotency_key }, { signal }) → promesa.
 function createModerationMail({ pool, send, alertTo = getRuntimeEnv().BEATGALER_MODERATION_ALERT_TO, maxAttempts = MAX_ATTEMPTS, claimMs = CLAIM_MS,
   randomUUID = () => crypto.randomUUID(), alert = () => {} } = {}) {
   if (!pool || typeof pool.query !== 'function') throw new TypeError('createModerationMail requires a pool');
@@ -50,13 +51,13 @@ function createModerationMail({ pool, send, alertTo = getRuntimeEnv().BEATGALER_
     const row = (await pool.query(`UPDATE moderation_mail_outbox SET state = 'SENDING', claim_id = $1, claim_until = now() + ($2::bigint * interval '1 millisecond'), attempts = attempts + 1
       WHERE mail_id = (SELECT mail_id FROM moderation_mail_outbox WHERE (state = 'PENDING' OR (state = 'SENDING' AND claim_until < now())) AND attempts < $3
         ORDER BY created_at, mail_id FOR UPDATE SKIP LOCKED LIMIT 1)
-      RETURNING mail_id::text AS mail_id, kind, to_user_id, to_moderators, attempts, claim_id::text AS claim_id`, [randomUUID(), claimMs, maxAttempts])).rows[0];
+      RETURNING mail_id::text AS mail_id, kind, detail, to_user_id, to_moderators, attempts, claim_id::text AS claim_id`, [randomUUID(), claimMs, maxAttempts])).rows[0];
     if (!row) return null;
     const out = (outcome) => ({ mailId: row.mail_id, kind: row.kind, outcome });
     const to = await addressOf(row);
     if (!to) { await finish(row, 'SKIPPED'); return out('SKIPPED'); }
     try {
-      await send({ kind: TEMPLATE_OF[row.kind], to, idempotency_key: `moderation-${row.mail_id}` }, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
+      await send({ kind: TEMPLATE_OF[row.kind], to, ...(row.detail && { token: row.detail }), idempotency_key: `moderation-${row.mail_id}` }, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
     } catch (error) {
       report('MODERATION_MAIL_SEND_FAILED', error);
       if (row.attempts >= maxAttempts) { await finish(row, 'FAILED'); return out('FAILED'); }

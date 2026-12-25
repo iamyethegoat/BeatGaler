@@ -85,5 +85,8 @@ test('cada aviso tiene plantilla y no lleva token, datos de la otra parte ni dir
     assert.ok(out.subject.startsWith('BeatGaler: '), kind);
     assert.doesNotMatch(`${out.text}${out.html}`, /@|Telegram|undefined/, kind);
   }
+  const alert = renderAccountEmail(TEMPLATE_OF.OPERATIONS_ALERT, 'Needs attention: one.\nSolved: <two>.');
+  assert.match(alert.text, /Needs attention: one\.\n\nSolved: <two>\./);
+  assert.match(alert.html, /Solved: &lt;two&gt;\./);
   assert.match(renderAccountEmail(TEMPLATE_OF.OWNER_DECISION).text, /appeal within 30 days/);
 });

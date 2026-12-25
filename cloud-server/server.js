@@ -11,6 +11,7 @@ const { installHttpContainment } = require("./http-containment");
 const { resolveSecretEnvelopeKeyring } = require("./secret-envelope-provider");
 const { createAccountEmailNotifier } = require("./account-email-provider");
 const { createModerationMail } = require("./moderation-mail");
+const { createStuckWatch } = require("./stuck-watch");
 const { installProductiveTempAuthBoundary } = require("./productive-temp-auth-boundary");
 const { installSecurityHeaders } = require("./security-headers");
 const { postgresConfig } = require("./postgres-runtime-config");
@@ -54,6 +55,8 @@ async function start(boot) {
   let catalogGatewayRuntime = null;
   let stopCatalogTimers = null;
   let moderationMail = null;
+  let stopStuckWatch = null;
+  let billingOff = false;
   // The server keyring, resolved once: the account authority and the catalog file keys share it.
   let keyring = null;
   let account = null;
@@ -115,6 +118,7 @@ async function start(boot) {
       // The mail in flight reports to the authority: it ends first (5 s at most), or a sent mail would go out again.
       await Promise.race([account?.stopWorker(), delay(5000, null, { ref: false })]);
       identity?.close('SHUTDOWN');
+      await stopStuckWatch?.();
       await moderationMail?.stop();
       await stopCatalogTimers?.();
       await catalogGatewayRuntime?.close?.();
@@ -185,6 +189,7 @@ async function start(boot) {
     console.log(`[billing] reconciliation=${reconciliation.ready ? 'ready' : 'unavailable'} code=${reconciliation.failureCode || 'OK'}`);
     if (!billing.ready || !checkout.ready || !portal.ready || !webhook.ready || !lifecycle.ready || !reconciliation.ready) {
       operationsRuntime.recordCondition('provider_failure');
+      billingOff = serverEnv.isProduction();
     }
   }
   console.log(`[control-plane] authority=postgres accounts=${pool ? 'postgres' : 'injected-test'} email-delivery=${account.deliveryConfigured ? 'ses' : 'disabled'} direct-capabilities=${pool ? 'postgres' : 'injected-test'}`);
@@ -200,10 +205,11 @@ async function start(boot) {
   reconciliationRuntime.start();
   // B: the mail worker starts once writes are admitted, and stops before PostgreSQL closes (beforeClose).
   account.startWorker();
-  // Ola 4: moderation notices (reports, decisions, appeals) leave through the same mail notifier; only with the doors on.
-  if (pool && catalogServices.publicSide && typeof mailNotifier === 'function') {
+  // Moderation notices (reports, decisions, appeals) and the alerts of the stuck watch leave through the same mail notifier.
+  if (pool && typeof mailNotifier === 'function') {
     moderationMail = createModerationMail({ pool, send: mailNotifier, alertTo: catalogContext.config.moderationAlertTo }).start();
   }
+  if (pool) stopStuckWatch = createStuckWatch({ pool, billingOff: () => billingOff }).start();
 }
 
 const boot = { serving: false, closePools: null, stop: () => process.exit(1) };

@@ -7,13 +7,16 @@
 //  - dispatch incierto → RECONCILE: cero resultados no demuestra que no se envió; múltiples → BLOCKED; nunca reenvío automático;
 //  - backoff exponencial con jitter (≤15 min, FLOOD_WAIT/Retry-After manda), 8 transitorios → BLOCKED (OUTAGE_ATTEMPTS si es una caída
 //    durante la verificación), permanentes → BLOCKED inmediato;
+//  - cada heartbeatEveryMs deja su latido en worker_heartbeat;
 //  - shutdown deja checkpoint y lease (expiran solos); health: backlog, oldest_age, blocked, leased, running;
 //  - cada sweepEveryMs barre importaciones abandonadas (reserva vencida, ninguna parte pudo enviarse) → CANCELED; lo que pudo enviarse no se toca.
 // El transporte es una interfaz inyectada (gateway T11); aquí nunca se envía nada: solo verify/search sobre identidades ya persistidas.
 
 const crypto = require('crypto');
+const { recordError, withErrorContext } = require('../error-log');
 
-const DEFAULTS = Object.freeze({ claimMax: 10, leaseMs: 60_000, renewEveryMs: 20_000, globalConcurrency: 2, perLibraryConcurrency: 1, pollMs: 1000, stepsPerClaim: 4, sweepEveryMs: 60_000, sweepLimit: 20 });
+const DEFAULTS = Object.freeze({ claimMax: 10, leaseMs: 60_000, renewEveryMs: 20_000, globalConcurrency: 2, perLibraryConcurrency: 1, pollMs: 1000,
+  stepsPerClaim: 4, sweepEveryMs: 60_000, sweepLimit: 20, heartbeatEveryMs: 30_000 });
 const KINDS = Object.freeze(['TRANSFER_VERIFY', 'TRANSFER_COMMIT', 'TRANSFER_RECONCILE', 'QUERY_SET_BUILD', 'OPERATION_STEP', 'PURGE']);
 
 class WorkerJobError extends Error {
@@ -44,7 +47,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
   const running = new Map(); // jobId → { userId, kind, startedAt }
   const perLibrary = new Map(); // userId → count de efectos externos en curso
   const metrics = { claimed: 0, done: 0, failed: 0, waited: 0, blocked: 0, fenced: 0, renewals: 0, reconcileUncertain: 0, remoteCalls: 0, maxConcurrent: 0, abandonedExpired: 0 };
-  let lastSweepAt = -Infinity;
+  let lastSweepAt = -Infinity; let lastBeatAt = -Infinity;
 
   // Contexto de biblioteca (era/época) para las llamadas de módulo: se lee en una consulta corta; nunca se retiene conexión.
   async function libraryHeaders(userId) {
@@ -193,7 +196,8 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     t = setTimeoutImpl(tick, o.renewEveryMs);
     return () => { active = false; if (t) clearTimeoutImpl(t); };
   }
-  async function execute(job) {
+  const execute = (job) => withErrorContext({ jobId: job.jobId, kind: job.kind }, () => executeJob(job));
+  async function executeJob(job) {
     running.set(job.jobId, { userId: job.userId, kind: job.kind, startedAt: now() });
     metrics.maxConcurrent = Math.max(metrics.maxConcurrent, running.size);
     const stop = keepAlive(job);
@@ -208,6 +212,7 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     } catch (error) {
       if (error && error.code === 'LEASE_FENCED') { metrics.fenced++; return { jobId: job.jobId, outcome: 'fenced' }; }
       const transient = isTransient(error);
+      if (!(error instanceof WorkerJobError)) recordError('catalog-worker', error);
       try {
         const f = await operations.failJob({ jobId: job.jobId, lease: job.lease, error: `${error?.code || 'ERROR'}: ${error?.message || error}`, transient, retryAfterMs: retryAfterOf(error), waited: error?.code === 'LIBRARY_BUSY',
           ...(outlastsOutage(job, error) && { maxAttempts: OUTAGE_ATTEMPTS }) });
@@ -237,10 +242,18 @@ function createCatalogWorker({ pool, operations, queries = null, commands = null
     if (r.expired || r.failed) log('[catalog-worker] abandoned imports', r);
     return r;
   }
+  // Latido: lo escribe el propio bucle, así que un bucle atascado también deja de latir (lo mira stuck-watch.js).
+  async function beat() {
+    lastBeatAt = now();
+    await pool.query(`INSERT INTO worker_heartbeat(owner) VALUES ($1)
+      ON CONFLICT (singleton) DO UPDATE SET owner = EXCLUDED.owner, seen_at = now()`, [owner]);
+  }
   async function loop() {
+    const guarded = (event, run) => run().catch((error) => recordError('catalog-worker', error, { event }));
     while (!stopped) {
-      try { await runOnce(); } catch (error) { log('[catalog-worker] loop error', error?.message || error); }
-      if (!stopped && now() - lastSweepAt >= o.sweepEveryMs) { try { await sweep(); } catch (error) { log('[catalog-worker] sweep error', error?.code || error?.message || error); } }
+      if (now() - lastBeatAt >= o.heartbeatEveryMs) await guarded('heartbeat', beat);
+      await guarded('loop', runOnce);
+      if (!stopped && now() - lastSweepAt >= o.sweepEveryMs) await guarded('sweep', sweep);
       if (stopped) break;
       await new Promise((r) => { wake = r; timer = setTimeoutImpl(() => { timer = null; wake = null; r(); }, o.pollMs); });
     }

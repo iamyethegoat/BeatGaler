@@ -49,10 +49,10 @@ async function seedUsers(pool) {
 // T05-N: 0027_catalog_native.sql se aplica junto con 0026; las guardas de 0027 no actúan sin activación ni origin nativo,
 // así que estas pruebas (bibliotecas LEGACY, LEGACY→POSTGRES y DELETE de LEGACY) conservan su resultado.
 const MIGRATIONS = mig.listMigrations().length;
-test('fresh: todas las migraciones (0001–0055, 0060–0061, 0070–0073, 0080–0084, 0090–0094, 0110–0115, 0117, 0120, 0123–0125), idempotente y catálogo vacío en LEGACY', (t) => withDb(async (pool) => {
+test('fresh: todas las migraciones (0001–0055, 0060–0061, 0070–0073, 0080–0084, 0090–0094, 0110–0115, 0117, 0120, 0123–0126), idempotente y catálogo vacío en LEGACY', (t) => withDb(async (pool) => {
   const first = await mig.applyMigrations(pool);
-  assert.equal(MIGRATIONS, 82); // X80C: testigo, instalaciones e intentos de vault, aditivas de identidad; Ola 2: 0051–0055; Ola 3: 0060–0061; Ola 4: 0070–0073; Ola 5: 0080–0083; permiso de descarga fuera: 0084; Ola 6: 0090–0094; Ola 8: 0110–0113; beta: 0114; crecimiento: 0115; borrar cuenta: 0117; Ola 7 (tienda): 0120 y 0123–0125
-  assert.equal(first.applied.length, MIGRATIONS); assert.equal(first.applied.at(-1), '0125');
+  assert.equal(MIGRATIONS, 83); // el detalle por versión está en catalog-contract.test.cjs
+  assert.equal(first.applied.length, MIGRATIONS); assert.equal(first.applied.at(-1), '0126');
   const again = await mig.applyMigrations(pool);
   assert.equal(again.applied.length, 0); assert.equal(again.skipped.length, MIGRATIONS);
   const tables = await pool.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'catalog\\_%'");

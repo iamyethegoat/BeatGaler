@@ -320,6 +320,7 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
     './billing-reconciliation-runtime': {
       configure: configure('reconciliation'), start: () => outcome.resolve('started'), async stop() {},
     },
+    './stuck-watch': { createStuckWatch: () => ({ start: () => async () => {} }) },
     './account-email-ses': { createSesEmailNotifier: record('email notifier') },
     get './server-core'() {
       events.push('core loaded');
