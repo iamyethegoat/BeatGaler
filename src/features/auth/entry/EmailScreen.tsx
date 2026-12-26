@@ -76,7 +76,8 @@ export function EmailScreen({ entry, enter, oauth }: ScreenProps & { oauth: OAut
         <AuthField id="auth-register-name" label="Name" placeholder="yourname" autoFocus
           value={form.name} onChange={typed => fill({ name: accountNameOf(typed) })}
           autoComplete="nickname" autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={3} required
-          hint="Your @ is this name and 4 numbers." />
+          pattern=".*[a-z._]" title="A name can't end in a number."
+          hint="Your @ is this name and your number." />
         {/* Typed once: it can be seen. */}
         <AuthField id="auth-register-password" label="Password" type={form.passwordShown ? "text" : "password"}
           value={form.password} onChange={password => fill({ password })}

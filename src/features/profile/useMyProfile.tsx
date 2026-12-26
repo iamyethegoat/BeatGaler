@@ -43,7 +43,7 @@ export function useMyProfile({ api, notify, readXConnected, onConnectX, onOpenGa
     <ObjectLayer kind="share" onClose={close}>
       <MyProfile api={api} read={read} look={look} plan={plan} xConnected={showing.xConnected || Boolean(read.profile?.xVerified)} onClose={close} onStale={() => { void refresh(); }}
         onConnectX={() => { close(); onConnectX(); }} onOpenGallery={onOpenGallery}
-        onProfileSaved={(profile, etag) => { latest.current++; setRead({ profile, suggestion: read.suggestion, etag }); }}
+        onProfileSaved={(profile, etag) => { latest.current++; setRead({ ...read, profile, etag }); }}
         onSaved={() => notify(successNotice("Saved"))} />
     </ObjectLayer>
   );

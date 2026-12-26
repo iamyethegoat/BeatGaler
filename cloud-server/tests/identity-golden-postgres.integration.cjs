@@ -158,7 +158,7 @@ test('login, restauración, contraseña, MFA y logout', async () => {
     const login = await cloud.request('login', { body: loginBody(account), headers: browser });
     const loginJson = json(login, 200, null);
     accountPayload(loginJson, account, 'csrf_token session_transport');
-    assert.equal(loginJson.user.username, 'goldencredentials#0001');
+    assert.match(loginJson.user.username, /^goldencredentials#[0-9]+$/);
     assert.equal(loginJson.user.has_password, true);
     assert.equal(loginJson.user.mfa_enabled, false);
     const session = cookieSession(login, loginJson);
@@ -268,7 +268,7 @@ test('alta pendiente con el puente, MASTER y correo dobles', async () => {
     assert.equal(record.activated_user_id, id);
     const durable = await userRow(pool, id);
     assert.equal(durable.email, email);
-    assert.match(durable.username, /^goldensignup#\d{4}$/);
+    assert.match(durable.username, /^goldensignup#\d+$/);
     // Al activarse (0047), el alta limpia sus secretos; la clave vive solo en users.
     assert.equal(record.password_hash, null);
     assert.equal(record.password_salt, null);
@@ -441,7 +441,7 @@ test('OAuth Google/X, adopción, reconciliación de handle y desconexión', asyn
     await callback(a, 'x', xSecond, 'second');
     const oldOwner = await userRow(pool, first.id);
     assert.equal(oldOwner.username_source, 'beatgaler');
-    assert.match(oldOwner.username, /^goldenhandle#\d{4}$/);
+    assert.match(oldOwner.username, /^goldenhandle#\d+$/);
     assert.equal((await userRow(pool, second.id)).username, 'goldenhandle');
     const firstPoll = web(await a.request('oauth/poll', { body: { flowId: xFirst.flowId, beatgalerUserId: 'install_golden_x_first' }, headers: withFlow(xFirst) }), 200);
     accountPayload(firstPoll, first, 'csrf_token session_transport token linked', lifecycleUserKeys);
@@ -478,8 +478,9 @@ test('OAuth Google/X, adopción, reconciliación de handle y desconexión', asyn
     assert.deepEqual(await providers(second.id), []);
     const unlinked = await userRow(pool, second.id);
     assert.equal(unlinked.username_source, 'beatgaler');
-    // El nombre temporal de PostgreSQL usa la semilla del ID de la cuenta.
-    assert.equal(unlinked.username, 'stalehandle#' + String(Number.parseInt(sha256('x-recycle\0' + second.id).slice(0, 8), 16) % 10_000).padStart(4, '0'));
+    // El nombre temporal lleva el número de la cuenta.
+    const { rows: [{ number }] } = await pool.query('SELECT member_number AS number FROM users WHERE id = $1', [second.id]);
+    assert.equal(unlinked.username, `stalehandle#${number}`);
     const local = json(await a.request('account', { headers: secondAuth }), 200);
     assert.deepEqual(local.user.providers.x, { connected: false });
     assert.equal(local.user.username, unlinked.username);

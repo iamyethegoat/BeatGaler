@@ -454,17 +454,17 @@ describe("making a folder public", () => {
   });
 
   it("the first public folder creates its profile in the same server command", async () => {
-    const g = await mountGallery({ server: { profile: null, suggestion: "mika0042" } });
+    const g = await mountGallery({ server: { profile: null, suggestion: "mika42" } });
     await g.openFolder("Late nights");
     press(byText("Public", g.el.querySelector('[role="group"][aria-label="Folder visibility"]')!));
     const confirm = dialog("Make Late nights public?")!;
-    expect(confirm.textContent).toContain("beatgaler.com/mika0042");
+    expect(confirm.textContent).toContain("beatgaler.com/mika42");
     press(byText("Save", confirm));
     await flush(10);
     const writes = g.fakeServer.calls.filter((call) => call.method !== "GET");
     expect(writes.map((call) => `${call.method} ${call.path}`)).toEqual([`PATCH /catalog/v1/folders/${F1}`]);
     expect(writes[0].headers["If-Match"]).toBe('W/"f-1"');
-    expect(g.fakeServer.state.profile?.handle).toBe("mika0042");
+    expect(g.fakeServer.state.profile?.handle).toBe("mika42");
     expect(g.el.querySelector('.bgf-head button[aria-label="Copy link"]')).not.toBeNull();
     await g.teardown();
   });

@@ -120,7 +120,7 @@ test('HTTP disconnect and session revocation serialize in PostgreSQL', { timeout
   assert.equal((await firstRequest.response).status, 200);
   assert.equal(await revoking, 1);
   const after = await state(first.actor.userId);
-  assert.match(after.username, /^first#\d{4}$/);
+  assert.match(after.username, /^first#\d+$/);
   assert.deepEqual([after.username_source, after.providers], ['beatgaler', ['google']]);
 
   const second = await seed('second');

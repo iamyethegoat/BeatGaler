@@ -203,7 +203,7 @@ export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
     <Pane title="Account" footer={onLogOut && <Button icon="out" disabled={busy} onClick={onLogOut}>Log out</Button>}>
       <List>
         <Row hover={false}
-          title={<span data-beatgaler-username-target="true">{account?.official_username ? `@${account?.username || "…"}` : (account?.username || "…")}</span>}
+          title={<span data-beatgaler-username-target="true">{profile ? `@${profile.handle}` : account?.official_username ? `@${account.username}` : (account?.username || "…")}</span>}
           note={xConnected ? "Connected with X" : undefined}
           end={xConnected
             ? <Button size={36} disabled={busy} aria-expanded={m.openForm === "x"} onClick={xClick}>Disconnect</Button>

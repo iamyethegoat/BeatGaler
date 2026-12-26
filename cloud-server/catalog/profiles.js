@@ -2,9 +2,8 @@
 // Perfiles.
 //  - Toda cuenta tiene perfil: nace la primera vez que hace falta (PUT /me/profile o el primer paso a PUBLIC → ensureProfileInTx),
 //    con su puerta PROFILE (OPEN). Desde fuera se ve salvo retirada (public-visibility.visibleProfileSql).
-//  - El @ (handle-rules.js): el @ de X tal cual para las cuentas de X; cualquier otro termina en las 4 cifras de la cuenta, que asigna
-//    BeatGaler y no cambian nunca (propietario, 23-dic: como Discord). Se cambia solo el nombre de delante; el @ de X no se cambia
-//    (400 HANDLE_LOCKED). Nunca reservado ni igual al
+//  - El @ (handle-rules.js): el @ de X tal cual para las cuentas de X, que no se cambia (400 HANDLE_LOCKED); cualquier otro es un nombre
+//    y el número de la cuenta, que es suyo de por vida (propietario, 26-dic): se cambia solo el nombre. Nunca reservado ni igual al
 //    `username` de otra cuenta, ni al @ de otro perfil. Se toma con el cerrojo de nombres de la identidad (identity-keys.lockIdentityKeys
 //    sobre nameKey), el mismo que usa el alta, así un alta y un perfil no se cruzan.
 //  - Cambio de @: una vez cada 30 días (429 HANDLE_CHANGE_COOLDOWN {retryAt}); el anterior queda libre al momento, sin redirección ni reserva.
@@ -27,7 +26,6 @@ const { nameKey, lockIdentityKeys } = require('../identity-keys');
 const LINE_MAX = 80;
 const COLORS_MAX = 2;
 const COLOR_RE = /^#[0-9a-f]{6}$/;
-const HANDLE_TRIES = 20;
 const COOLDOWN = "interval '30 days'";
 const ETAG_RE = /^W\/"p-([1-9][0-9]{0,17})"$/;
 
@@ -51,8 +49,8 @@ const ownerDto = (r) => ({
 const readOwner = async (client, uid) => (await client.query(OWNER_SQL, [uid])).rows[0] || null;
 
 async function accountOf(client, uid) {
-  const u = (await client.query('SELECT username, username_source FROM users WHERE id = $1', [uid])).rows[0];
-  return { username: u?.username ?? null, usernameSource: u?.username_source ?? null };
+  const u = (await client.query('SELECT username, username_source, member_number FROM users WHERE id = $1', [uid])).rows[0];
+  return { username: u?.username ?? null, usernameSource: u?.username_source ?? null, number: u?.member_number ?? null };
 }
 
 // ¿Está libre h para uid? Forma permitida para su cuenta, sin otro perfil con ese @ y sin otra cuenta con ese username.
@@ -63,28 +61,22 @@ async function handleFree(client, uid, account, h) {
   return rows[0].taken !== true;
 }
 
-// Primer @ libre para la cuenta: su @ de X, o «nombre + sus 4 cifras» (las siguientes de la cuenta si está tomado, hasta 20 intentos).
-// `lock`: tomar el cerrojo de cada candidato.
+// Primer @ libre de los que la cuenta puede recibir. `lock`: tomar el cerrojo de cada candidato.
 async function pickHandle(client, uid, account, { lock }) {
-  const x = rules.xHandleOf(account);
-  const base = rules.handleBase(account.username);
-  const candidates = [...(x ? [x] : []), ...Array.from({ length: HANDLE_TRIES }, (_, attempt) => rules.withDigits(base, rules.assignedDigits(uid, account.username, attempt)))];
-  for (const h of candidates) {
+  for (const h of rules.handleCandidates(account)) {
     if (lock) await lockIdentityKeys(client, [nameKey(h)]);
     if (await handleFree(client, uid, account, h)) return h;
   }
   throw unavailable();
 }
 
-// Un @ bien formado que la cuenta no puede pasar a llevar → 400: su @ es su usuario de X (HANDLE_LOCKED) o no es «nombre + sus 4 cifras»
-// (HANDLE_DIGITS). `current`: el @ de su perfil, o null sin perfil; sus cifras son las de ese @ y, si no las tiene, las que se le asignan.
-// Uno reservado se trata como tomado.
+// Un @ bien formado que la cuenta no puede pasar a llevar → 400: su @ es su usuario de X (HANDLE_LOCKED) o no es un nombre y su número
+// (HANDLE_DIGITS). `current`: el @ de su perfil, o null sin perfil. Uno reservado se trata como tomado.
 async function assertMayTake(client, uid, account, h, current) {
   if (rules.isReserved(h)) return;
-  const own = current && (current === rules.xHandleOf(account) || rules.digitsOf(current)) ? current : await pickHandle(client, uid, account, { lock: false });
-  const refusal = rules.handleRefusal(h, account, own);
+  const refusal = rules.handleRefusal(h, account, current ?? await pickHandle(client, uid, account, { lock: false }));
   if (refusal === 'LOCKED') throw inputInvalid('HANDLE_LOCKED');
-  if (refusal) throw inputInvalid('HANDLE_DIGITS', { digits: rules.DIGITS });
+  if (refusal) throw inputInvalid('HANDLE_DIGITS', { number: account.number });
 }
 
 // El @ pedido, ya normalizado y permitido para la cuenta: libre bajo el cerrojo (si no, 409).
@@ -156,12 +148,12 @@ function createProfiles({ libraryTx, doorStore, randomUUID = () => crypto.random
   if (!doorStore || typeof doorStore.insertDoorInTx !== 'function') throw new Error('createProfiles requires doorStore.insertDoorInTx');
 
   // ---------- GET /me/profile ----------
-  // suggestion: el @ que tomaría ahora (su @ de X si está libre; si no, «nombre + sus 4 cifras»); no se reserva.
+  // suggestion: el @ que tomaría ahora (su @ de X si está libre; si no, su nombre y su número); no se reserva. number: el de la cuenta.
   async function getMine({ userId } = {}) {
     return libraryTx.read(userId, async ({ client, uid }) => {
       const row = await readOwner(client, uid);
-      const suggestion = await pickHandle(client, uid, await accountOf(client, uid), { lock: false });
-      return { profile: row ? ownerDto(row) : null, suggestion };
+      const account = await accountOf(client, uid);
+      return { profile: row ? ownerDto(row) : null, suggestion: await pickHandle(client, uid, account, { lock: false }), number: account.number };
     });
   }
 

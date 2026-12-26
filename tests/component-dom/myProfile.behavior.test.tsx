@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // «My profile» (owner, 23-dic): one window for the picture and its pieces, the name as Discord shows
-// it (the 4 numbers are the account's and are never written), the line, inviting and the way to the public gallery, with one
+// it (the number is the account's and is never written), the line, inviting and the way to the public gallery, with one
 // Save that shows only once something changed; the row in Settings → Account opens it. The @ is checked while it is written,
 // is written with its precondition (If-None-Match: * the first time, If-Match W/"p-<v>" afterwards) and every refusal of the
 // server is said where it belongs. Nothing is drawn and nothing is asked unless the server announces capabilities.profile.
@@ -10,7 +10,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
-import { MyProfile, handleParts, type MyProfileLook } from "../../src/features/profile/MyProfile";
+import { MyProfile, type MyProfileLook } from "../../src/features/profile/MyProfile";
+import { handleParts, memberName } from "../../src/features/profile/memberName";
 import { requestBeatEdit, requestMyProfile, takeMyProfileRequest } from "../../src/features/profile/galleryIntent";
 import { createMyProfileApi, type MyProfile as Profile } from "../../src/features/profile/myProfileApi";
 import type { LookLayer, LookPiece, LooksApi, LooksMe } from "../../src/features/looks/looksApi";
@@ -78,7 +79,7 @@ function mountWindow({ profile = profileOf() as Profile | null, suggestion = "pu
   const fakeServer = foldersProfileServer(undefined, { profile, suggestion, ...server });
   const api = createMyProfileApi({ fetchImpl: fakeServer.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
   const ports = { onProfileSaved: vi.fn(), onSaved: vi.fn(), onStale: vi.fn(), onConnectX: vi.fn(), onOpenGallery: vi.fn(), onClose: vi.fn() };
-  const el = mount(<div className="bg-root"><MyProfile api={api} read={{ profile, suggestion }} look={look} xConnected={xConnected} {...ports} /></div>);
+  const el = mount(<div className="bg-root"><MyProfile api={api} read={{ profile, suggestion, number: Number(/[0-9]+$/.exec(suggestion)?.[0] ?? 4821) }} look={look} xConnected={xConnected} {...ports} /></div>);
   // The name and the line are written where they show.
   const name = () => el.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
   const line = () => el.querySelector<HTMLInputElement>('input[aria-label="Line"]')!;
@@ -104,8 +105,11 @@ describe("My profile", () => {
     // «Save» has its place from the start, off until something changes.
     expect(o.save()!.disabled).toBe(true);
     expect(o.fakeServer.calls).toEqual([]);
-    expect(handleParts("purp4821")).toEqual({ name: "purp", digits: "4821" });
-    expect(handleParts("purp")).toEqual({ name: "purp", digits: "" });
+    expect(handleParts("purp4821", 4821)).toEqual({ name: "purp", digits: "4821" });
+    expect(handleParts("goat0", 0)).toEqual({ name: "goat", digits: "0" });
+    expect(handleParts("goat17", 7)).toEqual({ name: "goat17", digits: "" }); // an X username that ends in another number
+    expect([memberName("goat7", 7), memberName("goat", 0), memberName("goat", null)]).toEqual(["goat", "goat", "goat"]);
+    expect(handleParts("purp", 4821)).toEqual({ name: "purp", digits: "" });
   });
 
   it("only the name is written: the 4 numbers stay, whatever is typed, and the new @ is checked and saved with them", async () => {
@@ -135,9 +139,9 @@ describe("My profile", () => {
 
   it("a name that cannot be an @ is said at once, without asking the server, and cannot be saved", async () => {
     const o = mountWindow();
-    for (const bad of ["pu rp", "", ".purp", "pu..rp"]) {
+    for (const bad of ["pu rp", "", ".purp", "pu..rp", "purp9"]) {
       type(o.name(), bad);
-      expect(o.hint().textContent, bad).toBe("Letters, numbers, dots or _");
+      expect(o.hint().textContent, bad).toBe(bad === "purp9" ? "A name can't end in a number" : "Letters, numbers, dots or _");
       expect(o.hint().dataset.tone).toBe("bad");
       expect(o.save()!.disabled).toBe(true);
     }
@@ -178,7 +182,7 @@ describe("My profile", () => {
 
   it("uses the exact ETag supplied by the profile read", async () => {
     const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ profile: profileOf(), suggestion: "purp4821" }), { headers: { ETag: 'W/"p-17"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ profile: profileOf(), suggestion: "purp4821", number: 4821 }), { headers: { ETag: 'W/"p-17"' } }))
       .mockResolvedValueOnce(json(200, { profile: profileOf({ version: "18" }) }));
     const api = createMyProfileApi({ fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
     const read = await api.getMine();
@@ -211,17 +215,17 @@ describe("My profile", () => {
   });
 
   it("the first save creates the profile with the @ the account was given: If-None-Match *", async () => {
-    const o = mountWindow({ profile: null, suggestion: "mika0042" });
+    const o = mountWindow({ profile: null, suggestion: "mika42" });
     expect(o.name().value).toBe("mika");
-    expect(shownAt(o.el)).toBe("@mika0042");
+    expect(shownAt(o.el)).toBe("@mika42");
     expect(o.save()!.disabled).toBe(false);
     press(o.save());
     await flush(6);
     const [put] = o.puts();
     expect(put.headers["If-None-Match"]).toBe("*");
     expect(put.headers["If-Match"]).toBeUndefined();
-    expect(put.body).toEqual({ handle: "mika0042" });
-    expect(o.ports.onProfileSaved).toHaveBeenCalledWith(expect.objectContaining({ handle: "mika0042" }), undefined);
+    expect(put.body).toEqual({ handle: "mika42" });
+    expect(o.ports.onProfileSaved).toHaveBeenCalledWith(expect.objectContaining({ handle: "mika42" }), undefined);
   });
 
   it.each([
@@ -288,9 +292,9 @@ describe("My profile", () => {
 
   it("the account's plan is a small tag by the name, with «Beta tester» for one; without a known plan there is none", () => {
     const tags = (plan?: { label: string | null; betaTester?: boolean }) => {
-      const fakeServer = foldersProfileServer(undefined, { profile: profileOf(), suggestion: "purp4821" });
+      const fakeServer = foldersProfileServer(undefined, { profile: profileOf(), suggestion: "purp4821", number: 4821 });
       const api = createMyProfileApi({ fetchImpl: fakeServer.fetchImpl, baseUrl: () => BASE, token: () => "tok", csrf: () => "c", headers: () => ({ era: "e1", epoch: "1" }) });
-      const el = mount(<MyProfile api={api} read={{ profile: profileOf(), suggestion: "purp4821" }} plan={plan} xConnected={false} onProfileSaved={vi.fn()} onSaved={vi.fn()} onStale={vi.fn()} onOpenGallery={vi.fn()} onClose={vi.fn()} />);
+      const el = mount(<MyProfile api={api} read={{ profile: profileOf(), suggestion: "purp4821", number: 4821 }} plan={plan} xConnected={false} onProfileSaved={vi.fn()} onSaved={vi.fn()} onStale={vi.fn()} onOpenGallery={vi.fn()} onClose={vi.fn()} />);
       return [...el.querySelectorAll(".bgmp-id .bg-chip")].map((chip) => chip.textContent);
     };
     expect(tags({ label: "Producer", betaTester: true })).toEqual(["Producer", "Beta tester"]);
