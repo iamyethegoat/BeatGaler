@@ -1,6 +1,6 @@
 // Adding a whole folder of beats: read it, show what was found, and add it beat by beat with the normal import.
 // A beat never waits for the others, nor for the analysis: the BPM and key it lacks are listened for once it is in, one beat at a time.
-// Two beats travel at a time. One that fails does not stop the rest; one whose arrival could not be confirmed is never sent again.
+// Two beats travel at a time, but only one is got ready (converted, packed): that is work for the computer, not for the network. One that fails does not stop the rest; one whose arrival could not be confirmed is never sent again.
 import { sleep } from "../../../lib/async";
 import { codeOf } from "../../../lib/errorCode";
 import { reportError } from "../../analytics/analytics";
@@ -108,10 +108,17 @@ export function createBulkImport(ports: BulkPorts): BulkImport {
   // The analysis outlives the window: it belongs to beats that are already in the library.
   const life = new AbortController();
   let turn: Promise<void> = Promise.resolve();
+  let readying: Promise<unknown> = Promise.resolve();
   const empty = () => ({ ...EMPTY, listening: state.listening });
   const update = (patch: Partial<BulkState>) => { state = { ...state, ...patch }; for (const listener of listeners) listener(); };
 
-  async function filesOf(beat: BulkBeat, signal: AbortSignal) {
+  function filesOf(beat: BulkBeat, signal: AbortSignal) {
+    const job = readying.then(() => { signal.throwIfAborted(); return readyFiles(beat, signal); });
+    readying = job.catch(() => {});
+    return job;
+  }
+
+  async function readyFiles(beat: BulkBeat, signal: AbortSignal) {
     const mp3 = beat.mp3 ? source.files.get(beat.mp3)! : null, wav = beat.wav ? source.files.get(beat.wav)! : null;
     const tags = await readTags((mp3 ?? wav)!);
     const projectFile = beat.project && source.files.get(beat.project.files[0]);

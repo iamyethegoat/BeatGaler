@@ -1,24 +1,7 @@
 // ZIP sin compresión para «Download all» de un pack: los MP3 ya están comprimidos, así que basta con guardarlos uno tras
 // otro con su CRC-32. Nombres en UTF-8 (bit 11). ZIP32: el tope de la página (2 GB) queda por debajo de sus 4 GiB. Los bytes van en Blobs:
-// el navegador decide si los guarda en memoria o en disco; aquí solo se leen una vez, para el CRC.
-import { readBlobAsArrayBuffer } from "../lib/readBlob";
-
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-/** CRC-32 (IEEE) de `bytes`, continuando `crc` si se da. */
-export function crc32(bytes: Uint8Array, crc = 0): number {
-  let c = ~crc >>> 0;
-  for (let i = 0; i < bytes.length; i += 1) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-  return ~c >>> 0;
-}
+// el navegador decide si los guarda en memoria o en disco; aquí solo se leen una vez, por tramos, para el CRC.
+import { blobCrc32 } from "./blobCrc32";
 
 export interface ZipStore {
   /** Añade un archivo; espera a leerlo para su CRC. Llamarlas en orden, sin solaparlas. */
@@ -48,7 +31,7 @@ export function createZipStore(date = new Date()): ZipStore {
   return {
     async add(name, data) {
       const nameBytes = new TextEncoder().encode(name);
-      const crc = crc32(new Uint8Array(await readBlobAsArrayBuffer(data)));
+      const crc = await blobCrc32(data);
       if (offset + data.size + 30 + nameBytes.length > ZIP32_MAX || count >= 0xffff) throw new RangeError("ZIP too large");
       const local = new Uint8Array(30 + nameBytes.length);
       const l = new DataView(local.buffer);

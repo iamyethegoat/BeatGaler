@@ -3,7 +3,8 @@
 // descompresor reconoce (directorio central y fin de directorio coherentes).
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { crc32, createZipStore } from "../../src/share/zipStore";
+import { crc32, crc32OfBlob } from "../../src/share/crc32";
+import { createZipStore } from "../../src/share/zipStore";
 import { cleanName } from "../../src/share/downloads";
 
 const bytes = async (blob: Blob) => new Uint8Array(await blob.arrayBuffer());
@@ -12,6 +13,12 @@ describe("zipStore", () => {
   it("CRC-32 of the standard check string", () => {
     expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
     expect(crc32(new Uint8Array())).toBe(0);
+  });
+
+  it("the CRC of a large file, read piece by piece, is the one of the whole", async () => {
+    const data = new Uint8Array(2 * 1024 * 1024 + 7).map((_, i) => (i * 31) & 0xff);
+    expect(await crc32OfBlob(new Blob([data as BlobPart]))).toBe(crc32(data));
+    expect(await crc32OfBlob(new Blob([]))).toBe(0);
   });
 
   it("stores each file as it is, in order, with its UTF-8 name, CRC and sizes in both headers", async () => {

@@ -53,7 +53,7 @@ const MIGRATIONS = mig.listMigrations().length;
 test('fresh: todas las migraciones (0001–0055, 0060–0061, 0070–0073, 0080–0084, 0090–0094, 0110–0115, 0117, 0120, 0123–0130), idempotente y catálogo vacío en LEGACY', (t) => withDb(async (pool) => {
   const first = await mig.applyMigrations(pool);
   assert.equal(MIGRATIONS, 87); // el detalle por versión está en catalog-contract.test.cjs
-  assert.equal(first.applied.length, MIGRATIONS); assert.equal(first.applied.at(-1), '0128');
+  assert.equal(first.applied.length, MIGRATIONS); assert.equal(first.applied.at(-1), '0130');
   const again = await mig.applyMigrations(pool);
   assert.equal(again.applied.length, 0); assert.equal(again.skipped.length, MIGRATIONS);
   const tables = await pool.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'catalog\\_%'");

@@ -24,5 +24,5 @@
 
 .bgu-pill { position: fixed; z-index: var(--bg-z-add); right: 24px; bottom: 24px; }
 .bgu-pill[data-lifted] { bottom: 104px; }
-.bgu-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--bg-yellow); animation: bg-pulse 1.2s var(--bg-ease) infinite; }
-@media (prefers-reduced-motion: reduce) { .bgu-bar > i, .bgu-pill-dot { animation: none; transition: none; } }
+.bgu-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--bg-yellow); }
+@media (prefers-reduced-motion: reduce) { .bgu-bar > i { animation: none; transition: none; } }
