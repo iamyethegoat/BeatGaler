@@ -10,10 +10,10 @@ import { createCatalogServices } from "../../src/features/library/catalog/catalo
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import { inboxRow } from "../../src/features/social/inbox/inboxRows";
 import { SellingPane } from "../../src/features/store/seller/SellingPane";
-import { sellBeats, bulkText } from "../../src/features/store/seller/bulkSell";
+import { sellBeats, bulkText, type SaleBeat } from "../../src/features/store/seller/bulkSell";
 import { LICENSES } from "../../src/features/store/licenses";
 import { listingTiers, SUGGESTED } from "../../src/features/store/seller/prices";
-import { createSelectedBeatsReader, type SaleBeat } from "../../src/features/store/seller/selectedBeats";
+import { createSelectedBeatsReader } from "../../src/features/library/catalog/selectedBeats";
 import { createSellerApi, type Sale } from "../../src/features/store/seller/sellerApi";
 import { openSales } from "../../src/features/store/seller/storeReturn";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";

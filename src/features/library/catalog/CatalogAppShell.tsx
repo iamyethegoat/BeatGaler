@@ -163,7 +163,7 @@ export function CatalogAppShell({ services, accountId, context, viewportHeightFa
       {packs.dock || (selecting && !packs.onPage) && (
         <SelectionDock compact={phone} count={selectedCount} status={interaction.selection.status} onSelectAll={actions.onSelectAll}
           onSend={collections.onBulkSend} onAddToFolder={folders.handlers?.onBulkAddToFolder} onQuickPack={sharing.handlers?.onBulkQuickPack}
-          onPublic={owner.visibility.onBulkPublic} onPrivate={owner.visibility.onBulkPrivate} onSell={selling.onBulkSell} onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
+          onPublic={owner.visibility.onBulkPublic} onPrivate={owner.visibility.onBulkPrivate} onSell={selling.onBulkSell} onDownload={actions.onBulkDownload} onEdit={actions.onBulkEdit} onUpload={actions.onBulkUpload} onTrash={actions.onBulkDelete} />
       )}
       {scope.rename && <TagRenameDialog {...scope.rename} />}
       <div ref={scrollerRef} className="lab-gallery-main" data-library-scroll="true" aria-busy={scope.loading}>

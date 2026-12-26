@@ -45,6 +45,15 @@ export async function downloadBeatFiles({ files, kind, beatName, download, save,
   return { status: "done", saved };
 }
 
+/** What a downloaded MP3 carries: the beat's data, its current cover (asked for only when the MP3 is written) and its author. */
+export function mp3TagsOf({ name, bpm, key, tags, rating }: Beat, files: readonly CatalogBeatFile[], media: GalleryDownloadsPorts["media"], artist: string | null): Mp3TagSource {
+  const cover = files.find((file) => file.role === "ARTWORK" && file.current && file.status !== "DELETED");
+  return { metadata: { name, artist, bpm, key, tags, rating }, artwork: cover && (async () => {
+    const { blob } = await media.downloadFile(cover.fileId);
+    return { mimeType: blob.type || cover.mime || "image/png", bytes: await readBlobAsArrayBuffer(blob) };
+  }) };
+}
+
 interface GalleryDownloadFiles {
   beat: Beat;
   files: CatalogBeatFile[];
@@ -87,14 +96,8 @@ export function createGalleryDownloadsStore(ports: () => GalleryDownloadsPorts) 
     if (!snap.cloudFiles || snap.downloadBusy) return;
     set({ downloadBusy: kind });
     const { beat, files } = snap.cloudFiles;
-    const artFile = files.find((file) => file.role === "ARTWORK" && file.current && file.status !== "DELETED");
-    const { name, bpm, key, tags, rating } = beat;
-    const artwork = artFile ? async () => {
-      const { blob } = await media.downloadFile(artFile.fileId);
-      return { mimeType: blob.type || artFile.mime || "image/png", bytes: await readBlobAsArrayBuffer(blob) };
-    } : undefined;
-    const start = (artist: string | null) => downloadBeatFiles({ files, kind, beatName: name, download: (id) => media.downloadFile(id), save,
-      mp3Tags: { metadata: { name, artist, bpm, key, tags, rating }, artwork } });
+    const start = (artist: string | null) => downloadBeatFiles({ files, kind, beatName: beat.name, download: (id) => media.downloadFile(id), save,
+      mp3Tags: mp3TagsOf(beat, files, media, artist) });
     // Solo un MP3 lleva autor: los demás tipos empiezan sin esperar a nadie.
     const run = kind === "MP3" || kind === "ALL" ? ownerName().catch(() => null).then(start) : start(null);
     void run.then((result) => {

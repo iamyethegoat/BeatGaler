@@ -217,9 +217,10 @@ function createBulkStep({ libraryTx, archive, lookGate, trashOne, restoreOne }) 
               (payload.tagsOp.op === 'add' ? addTagsToDoc(after, payload.tagsOp.tags) : removeTagsFromDoc(after, payload.tagsOp.tags)) ??
               after;
           const shared = payload.sharing ? await writeSharing(client, uid, row.beat_id, payload.sharing) : { status: 'SAME' };
-          if (shared.status === 'FOLDER') {
+          // Una carpeta manda sobre sus beats y una copia guardada es siempre privada: ese beat se queda igual y los demás siguen.
+          if (shared.status === 'FOLDER' || shared.status === 'COPY') {
             it.result = 'NOT_EXECUTED';
-            it.detail = 'FOLDER_CONTROLS_VISIBILITY';
+            it.detail = shared.status === 'COPY' ? 'COPY_NOT_SHAREABLE' : 'FOLDER_CONTROLS_VISIBILITY';
             notExecuted++;
             continue;
           }

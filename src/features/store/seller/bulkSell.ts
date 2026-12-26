@@ -1,11 +1,14 @@
 // Puts many beats on sale: the store takes one beat at a time, so they go a few at once. A beat that cannot be sold never stops the rest.
+import type { CatalogBeatDto } from "../../library/catalog/catalogApi";
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
 import type { CatalogMutations } from "../../library/catalog/catalogMutations";
-import type { SaleBeat } from "./selectedBeats";
 import type { ListingTiers, SaleOptions, SellerApi } from "./sellerApi";
 import { beatsOf } from "../../../lib/words";
 
 const AT_ONCE = 4;
+export interface SaleBeat { id: string; version: string; public: boolean; copy: boolean; hasWav: boolean; hasStems: boolean }
+export const saleBeat = (beat: CatalogBeatDto): SaleBeat =>
+  ({ id: beat.id, version: beat.version, public: beat.visibility === "PUBLIC", copy: Boolean(beat.copy), hasWav: beat.hasWav, hasStems: beat.hasStems });
 export interface BulkResult { sold: number; /** Kept private by their folder. */ inFolder: number; failed: number }
 
 export async function sellBeats({ beats, tiers, options, api, mutations, onProgress, stopped = () => false }: {

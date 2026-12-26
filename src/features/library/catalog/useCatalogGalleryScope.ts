@@ -15,6 +15,8 @@ import { shownBeatId, useCatalogPlayback } from "./catalogPlaybackSession";
 import { createGalleryPlaybackCommands, linkPlayback, reportPlaybackFailure } from "./catalogPlaybackLink";
 import { createGalleryBeatEditor, dispatchWebDrawerSave } from "./catalogGalleryBeatEditor";
 import { appAlert, appConfirm } from "../../../lib/dialog";
+import { beatFromCatalogDetail } from "./catalogMutations";
+import { createBulkDownloadStore } from "./catalogBulkDownload";
 import { createGalleryDownloadsStore, saveBlobWithBrowser, type GalleryDownloadsPorts } from "./catalogDownloads";
 import { setBeatCloudUpdateBusy } from "../../cloud/beatCloudUpdateBusy";
 import { createGalleryQuerySession, queryFilters } from "./catalogQuerySession";
@@ -160,10 +162,22 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     ownerName: () => getBeatGalerAccountInfo().then((account) => account.username || null),
   };
   const [downloads] = useState(() => createGalleryDownloadsStore(() => downloadPorts.current!));
+  const [bulkDownloads] = useState(() => createBulkDownloadStore(() => downloadPorts.current!));
+  const bulkDownload = useSyncExternalStore(bulkDownloads.subscribe, bulkDownloads.getSnapshot, bulkDownloads.getSnapshot);
   const { cloudFiles, downloadBusy, downloaded } = useSyncExternalStore(downloads.subscribe, downloads.getSnapshot, downloads.getSnapshot);
   const publish = (beats: Beat[]) => {
     if (!beats.length) return;
     if (publisherFitsScreen()) setPublishing(beats); else void appAlert(PUBLISHER_NEEDS_COMPUTER);
+  };
+
+  /** Hands over every selected beat: the loaded ones at once, or the whole selection read from the server. */
+  const withSelected = (use: (beats: readonly Beat[]) => void) => {
+    const loaded = residentSelectedBeats();
+    if (loaded.length === interaction.selection.count) { use(loaded); return; }
+    void services.selectedBeats().then((all) => {
+      const known = new Map(loaded.map((beat) => [beat.id, beat]));
+      use(all.map((dto) => known.get(dto.id) ?? beatFromCatalogDetail(dto)));
+    }).catch(() => setNotice(errorNotice("Couldn't read your selection. Try again.")));
   };
 
   // ---- Acciones: una tabla de identidad fija para tarjetas, Playbar, Drawer, barra de selección y cabecera (nombres = sus props) ----
@@ -183,7 +197,9 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
       const first = residentSelectedBeats()[0] ?? (item && toBeat(item));
       if (first) setDrawer({ beat: first, mode: "edit" });
     },
-    onBulkUpload: CAPABILITIES.publish ? () => publish(selectedBeats.filter((beat) => !beat.copy)) : undefined,
+    onBulkUpload: CAPABILITIES.publish ? () => withSelected((beats) => publish(beats.filter((beat) => !beat.copy))) : undefined,
+    onBulkDownload: () => withSelected((beats) => { if (beats.length === 1) downloads.openDownloads(beats[0]); else bulkDownloads.open(beats); }),
+    withSelected,
     // what the Gallery shows
     setSearch, handleTagClick, clearTagFilters, setSortBy: querySession.setSort, openTagRename: interactionStore.openRename,
     openFolder: querySession.openFolder, openSharedFolder: querySession.openSharedFolder,
@@ -229,6 +245,9 @@ export function useCatalogGalleryScope({ services, accountId, context }: Catalog
     cloudFiles: cloudFiles && {
       beat: cloudFiles.beat, files: cloudFiles.files.map((file) => ({ file_type: file.role })), busyId: downloadBusy, downloadedIds: downloaded,
       onDownload: downloads.downloadKind, onClose: downloads.closeDownloads,
+    },
+    bulkDownload: bulkDownload.open && {
+      beats: bulkDownload.beats, busy: bulkDownload.busy, downloadedIds: bulkDownload.downloaded, onDownload: bulkDownloads.download, onClose: bulkDownloads.close,
     },
     imports: { showAdd, setShowAdd, addBeatsAndReview, review, cancelReview, cancelImport, uploads, pendingCards, folder },
     editor: { drawer, setDrawer, publishing, setPublishing, saveWebDrawer, replaceAudioByDrop, replaceArtworkByDrop },

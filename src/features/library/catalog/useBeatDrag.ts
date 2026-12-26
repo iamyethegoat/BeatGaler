@@ -32,6 +32,8 @@ interface BeatDragPorts {
   enabled: boolean;
   /** The beats a press on this card would carry; null when this card can't be dragged (a friend's beat, a beat uploading). */
   carry(beatId: string): readonly string[] | null;
+  /** How many beats that is: a selection can have more than the ones on this page. */
+  count(): number;
   /** The drop place a node of the page is, if any (a folder of mine, a Quick Pack of mine). */
   targetOf(node: Element): BeatDropTarget | null;
   drop(target: BeatDropTarget, beatIds: readonly string[]): void;
@@ -116,7 +118,7 @@ export function useBeatDrag(ports: BeatDragPorts) {
       const carried = new Set(ids);
       const cards = [...scroller.querySelectorAll<HTMLElement>("[data-beat-card-id]")].filter((card) => carried.has(card.dataset.beatCardId!));
       lifted = { pointerId: held.pointerId, touch: held.touch, ids, card: held.card, cards, picture: null, over: null, target: null, x, y, moved: false, frame: null };
-      if (!menu) { carryWith(ghostOf(held.card, ids.length)); place(x, y); }
+      if (!menu) { carryWith(ghostOf(held.card, live.current.count())); place(x, y); }
     };
     const end = (dropIt: boolean) => {
       const drag = lifted;
@@ -155,7 +157,7 @@ export function useBeatDrag(ports: BeatDragPorts) {
         const far = Math.hypot(event.clientX - lifted.x, event.clientY - lifted.y);
         if (lifted.picture) { if (far > 2) lifted.moved = true; }
         // Its menu is open: a finger that only trembles keeps it; one that moves takes the beat with it (if it can be carried).
-        else if (far > SLOP_PX && lifted.ids.length) { lifted.moved = true; carryWith(live.current.picture?.() ?? ghostOf(lifted.card, lifted.ids.length)); }
+        else if (far > SLOP_PX && lifted.ids.length) { lifted.moved = true; carryWith(live.current.picture?.() ?? ghostOf(lifted.card, live.current.count())); }
         else return;
         place(event.clientX, event.clientY);
         return;

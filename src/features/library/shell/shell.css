@@ -109,13 +109,12 @@
 
 /* Selection bar: a dock that floats at the bottom, in the playbar's place, or over it while it shows. */
 .bgs-dock { position: fixed; z-index: var(--bg-z-dock); left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px;
-  min-height: 52px; transition: bottom var(--bg-slow) var(--bg-ease); padding: 4px 4px 4px 20px; border-radius: var(--bg-r-pill); background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur);
+  flex-wrap: wrap; justify-content: center; width: max-content; /* two rows where one does not fit */
+  min-height: 52px; transition: bottom var(--bg-slow) var(--bg-ease); padding: 4px 4px 4px 20px; border-radius: 26px; background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur);
   -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu);
   animation: bgs-rise var(--bg-slow) var(--bg-ease) backwards; white-space: nowrap; max-width: calc(100vw - 24px); }
 @keyframes bgs-rise { from { opacity: 0; transform: translateX(-50%) translateY(14px); } }
 .bgs-page:has(.bg-playbar-frame) .bgs-dock { bottom: 118px; }
-/* Where one row does not fit, two. */
-@media (max-width: 1260px) { .bgs-dock { flex-wrap: wrap; justify-content: center; width: max-content; border-radius: 26px; } }
 .bgs-dock > b { font-weight: 600; margin-right: 4px; min-width: 84px; }
 .bgs-dock > .bgs-dock-all { margin-right: 8px; }
 .bgs-dock > hr { width: 1px; height: 20px; border: 0; background: var(--bg-fill-2); margin: 0 6px; }

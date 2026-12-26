@@ -160,8 +160,8 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     expect(dock.textContent).toContain("1 selected"); expect(dock.querySelector("[data-selection-count]")?.getAttribute("data-selection-status")).toBe("active");
     // El dock conserva el orden de las acciones y omite carpetas sin esa capacidad.
     const dockButtons = [...dock.querySelectorAll("button")];
-    expect(dockButtons.map((b) => b.textContent)).toEqual(["Select All", "Quick Pack", "Edit", "Download", "Move to Trash"]);
-    expect(dockButtons.map((b) => b.disabled)).toEqual([false, true, false, true, false]);
+    expect(dockButtons.map((b) => b.textContent)).toEqual(["Select All", "Edit", "Quick Pack", "Download", "Move to Trash"]);
+    expect(dockButtons.map((b) => b.disabled)).toEqual([false, false, true, false, false]); // a Quick Pack is of two or more
     // aviso condicional al cambiar filtros
     await act(async () => { await services.interaction.onFiltersChanged({ filters: { state: "ACTIVE", q: "Beat 1", includeTags: [], excludeTags: [], includeMode: "any" }, sort: "rating", revision: server.revision() }); }); await flush(2);
     expect(el.querySelector(".bg-catalog-notice")?.textContent).toContain("Selection cleared because the filters changed");

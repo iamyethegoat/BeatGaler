@@ -23,7 +23,7 @@ import { Collection } from "./Collection";
 import { audioClock, playerBeat } from "./playbarAudio";
 import { getProceduralBeatBackgroundDataUrl } from "../lib/proceduralBeatBackground";
 import { saveBlobWithBrowser } from "../lib/saveBlob";
-import { downloadMaster, mp3Of, packZip, ZIP_LIMIT_BYTES } from "./downloads";
+import { downloadMaster, mp3Of, packZip, ZIP_LIMIT_BYTES, lowMemoryDevice } from "./downloads";
 import type { SubmitReport } from "../features/moderation/reportForm";
 import { useVisitorLogin } from "../features/moderation/useVisitorLogin";
 import type { ShareBeat, SharePage } from "./shareApi";
@@ -60,7 +60,6 @@ const IDLE: SharePlayerState = { index: -1, mode: null, waiting: false, error: n
 const AUDIO_EVENTS = ["play", "pause", "playing", "ended", "emptied"] as const;
 
 /** A touch device (a phone or an iPad): less memory to build the ZIP in. */
-const lowMemoryDevice = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 /** BeatGaler on the visitor's page: its name leads to the Landing; Log in and Sign up open the app's entry. With a session in
  *  this browser (it may begin in another tab, from Report) there is nothing to enter: Open Gallery takes the visitor to theirs. */

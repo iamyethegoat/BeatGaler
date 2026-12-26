@@ -5,7 +5,7 @@ import { Button, GlassObject, List, Row, Switch } from "../../../design-system/c
 import { LicenseRows } from "./LicenseRows";
 import { fileWord, LICENSES, missingFiles, type FileClass } from "../licenses";
 import { anyOn, sellable, type Prices } from "./prices";
-import type { SaleBeat } from "./selectedBeats";
+import type { SaleBeat } from "./bulkSell";
 import type { SaleOptions, SellerStep } from "./sellerApi";
 import { beatsOf } from "../../../lib/words";
 

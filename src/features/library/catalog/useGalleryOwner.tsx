@@ -79,7 +79,7 @@ export function useGalleryOwner({ services, accountId, scope, phone, sharedOpen 
   });
   // Selling beats (Settings → Selling, «For sale» in Edit, «Sell» on a selection), where the store is on.
   const selling = useSelling({
-    service: services.selling ?? null, accountId, mutations: services.mutations, handle: profile.handle, requireProfile,
+    service: services.selling ?? null, selectedBeats: services.selectedBeats, accountId, mutations: services.mutations, handle: profile.handle, requireProfile,
     makePublic: useCallback((beat: Beat) => visibility.save(beat, "PUBLIC"), [visibility.save]),
     rejectOffline: actions.rejectOfflineMutation, settings: { open: Boolean(scope.settings.entry), show: actions.setShowSettings },
     closeEdit: useCallback(() => setDrawer(null), [setDrawer]),

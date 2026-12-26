@@ -2,19 +2,19 @@
 import { Button } from "../../../design-system/components";
 import type { IconName } from "../../../design-system/components";
 import { useState } from "react";
-import { COMING_SOON, Soon, soonItem, soonUnless } from "../../comingSoon";
+import { COMING_SOON, Soon, soonUnless } from "../../comingSoon";
 import { PhoneMenuSheet } from "../../phone/PhoneMenuSheet";
 import type { SoonFeature } from "../../comingSoon";
 import { PACK_BEATS_MIN } from "../../sharing/sharesApi";
 
-export function SelectionDock({ count, status, compact, onSelectAll, onAddToFolder, onQuickPack, onPublic, onPrivate, onSell, onSend, onEdit, onUpload, onTrash }: {
+export function SelectionDock({ count, status, compact, onSelectAll, onAddToFolder, onQuickPack, onPublic, onPrivate, onSell, onSend, onDownload, onEdit, onUpload, onTrash }: {
   onSend?: () => void;
   /** Phone: three actions in sight and the rest under «···»; the count goes up beside the header's «Done». */ compact?: boolean;
   count: number; /** State of the selection on the server; actions need it "active". */ status: string; onSelectAll: () => void;
   /** Present where the server has folders. */ onAddToFolder?: () => void;
   /** Present where the server shares (Quick Packs); absent, the action is "Coming soon". */ onQuickPack?: () => void;
   /** Present where the server has visibility and a selected beat would change. */ onPublic?: () => void; onPrivate?: () => void;
-  /** Present where the store is on. */ onSell?: () => void; onEdit: () => void;
+  /** Present where the store is on. */ onSell?: () => void; onDownload: () => void; onEdit: () => void;
   /** Absent where this build has no Publisher. */ onUpload?: () => void; onTrash: () => void;
 }) {
   const [more, setMore] = useState(false);
@@ -33,7 +33,7 @@ export function SelectionDock({ count, status, compact, onSelectAll, onAddToFold
   if (compact) {
     // The rest, as a sheet. «Upload to YouTube» is left out: the Publisher does not open on a phone.
     const rest: Record<string, (() => void) | undefined> = {
-      all: onSelectAll, edit: onEdit, pack: onQuickPack, public: onPublic, private: onPrivate, sell: onSell,
+      all: onSelectAll, edit: onEdit, pack: onQuickPack, public: onPublic, private: onPrivate, sell: onSell, download: onDownload,
     };
     return <>
       <div className="bgs-dock-count">{total}</div>
@@ -48,11 +48,11 @@ export function SelectionDock({ count, status, compact, onSelectAll, onAddToFold
         ...(onPublic ? [{ id: "public", label: "Make public", icon: "globe" as const, disabled: off() }] : []),
         ...(onPrivate ? [{ id: "private", label: "Make private", icon: "lock" as const, disabled: off() }] : []),
         ...(onSell ? [{ id: "sell", label: "Sell", icon: "tag" as const, disabled: off() }] : []),
-        soonItem("bulkDownload", { id: "download", label: "Download", icon: "download" }),
+        { id: "download", label: "Download", icon: "download", disabled: off() },
       ]} />}
     </>;
   }
-  // The order of the menus: Edit, the ways to send them, where they live and who sees them, YouTube, and removing them last, apart. Of the
+  // The order of the menus: Edit, the ways to send them, where they live and who sees them, Download, YouTube, and removing them last, apart. Of the
   // two visibilities only one has room here (the card menu has both).
   return (
     <div className="bgs-dock" role="toolbar" aria-label="Selection">
@@ -65,6 +65,7 @@ export function SelectionDock({ count, status, compact, onSelectAll, onAddToFold
       {folder}
       {onPublic ? action("globe", "Make public", onPublic) : onPrivate && action("lock", "Make private", onPrivate)}
       {onSell && action("tag", "Sell", onSell)}
+      {action("download", "Download", onDownload)}
       {onUpload && action("youtube", "Upload to YouTube", onUpload)}
       <hr />
       <Button className="bgs-dock-trash" variant="bare" size={36} icon="trash" disabled={idle} onClick={onTrash}>Move to Trash</Button>

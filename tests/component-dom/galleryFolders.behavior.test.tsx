@@ -54,9 +54,9 @@ function type(input: HTMLInputElement, value: string) {
   act(() => { input.dispatchEvent(new Event("input", { bubbles: true })); });
 }
 
-async function mountGallery({ folders = true, profile = true as boolean, visibility = true, server = {} as Parameters<typeof foldersProfileServer>[1] } = {}) {
+async function mountGallery({ folders = true, profile = true as boolean, visibility = true, beats = 6, server = {} as Parameters<typeof foldersProfileServer>[1] } = {}) {
   installDomPolyfills();
-  const catalog = createCatalogFakeCommands({ beats: fakeBeats(6) });
+  const catalog = createCatalogFakeCommands({ beats: fakeBeats(beats) });
   const changes: Array<{ path: string; body: Record<string, unknown>; ifMatch: string | null }> = [];
   const published = new Set(["g3"]);
   const fetchVisibility: typeof fetch = async (input, init) => {
@@ -80,7 +80,7 @@ async function mountGallery({ folders = true, profile = true as boolean, visibil
     return catalog.fetchImpl(input, init);
   };
   const fakeServer = foldersProfileServer(fetchVisibility, { folders: twoFolders(), profile: profileOf(), ...server });
-  const { api, lists } = fakeServer.withFolders(createCatalogFakeApi({ n: 6, generate: (i) => ({ name: `Beat ${i}` }) }));
+  const { api, lists } = fakeServer.withFolders(createCatalogFakeApi({ n: beats, generate: (i) => ({ name: `Beat ${i}` }) }));
   const list = api.listBeats;
   api.listBeats = async (...args) => {
     const page = await list(...args);
@@ -538,7 +538,7 @@ describe("beat visibility", () => {
     expect(g.changes[0].body).toMatchObject({ kind: "BULK_PATCH", sharing: { privacy: "PUBLIC" } });
     expect(g.changes[0].body.patch).toEqual({});
     expect(notice()).toContain("1/2 confirmed");
-    expect(notice()).toContain("Visibility is set by the folder");
+    expect(notice()).toContain("Beats in folders and saved copies keep their visibility.");
     await g.teardown();
   });
 
@@ -553,6 +553,33 @@ describe("beat visibility", () => {
     await flush(12);
     expect(g.changes.map((change) => change.body)).toEqual([expect.objectContaining({ kind: "BULK_PATCH", patch: {}, sharing: { privacy: "PUBLIC" } })]);
     expect(notice()).toContain("Made public:");
+    await g.teardown();
+  });
+
+  it("Select All acts on every beat, also the ones the page has not loaded", async () => {
+    const g = await mountGallery({ beats: 600, server: { folders: [] } });
+    const dock = () => document.querySelector('[role="toolbar"][aria-label="Selection"]')!;
+    await g.select("g0");
+    press(byText("Select All", dock()));
+    await flush(12);
+    expect(dock().textContent).toContain("600 selected");
+    expect(g.services.store.getSnapshot().blocks.flatMap((block) => block.items).length).toBeLessThan(600);
+
+    press(byText("Download", dock()));
+    await flush(12);
+    expect(dialog("Download")?.textContent).toContain("600 beats");
+    press(buttons(dialog("Download")!).find((b) => b.getAttribute("aria-label") === "Close download window"));
+
+    press(byText("Add to folder", dock()));
+    await flush(12);
+    expect(document.body.textContent).toContain("600 beats");
+    press(buttons().find((b) => b.getAttribute("aria-label") === "Close"));
+
+    press(byText("Make public", dock()));
+    expect(document.body.textContent).toContain("Make 600 beats public?");
+    press(byText("Save"));
+    await flush(12);
+    expect(g.changes.map((change) => change.body)).toEqual([expect.objectContaining({ kind: "BULK_PATCH", sharing: { privacy: "PUBLIC" } })]);
     await g.teardown();
   });
 

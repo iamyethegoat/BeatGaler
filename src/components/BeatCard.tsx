@@ -53,6 +53,7 @@ interface Props {
   onAddToFolder?: (beat: Beat) => void;
   onBulkAddToFolder?: () => void;
   /** Several selected beats: present where one of them would change. */ onBulkPublic?: () => void; onBulkPrivate?: () => void;
+  onBulkDownload?: () => void;
   /** Present inside an open folder: the menu can take the beat out of it. */
   onRemoveFromFolder?: (beat: Beat) => void;
   /** A friend's beat shared with me (`beat.sharedBy`): its menu is Play, Download, Save a copy, Edit and Leave. */
@@ -88,7 +89,7 @@ export default React.memo(BeatCard);
 function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
   onPlay, onEdit, onDelete, onSelect, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
-  shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onBulkPublic, onBulkPrivate, onRemoveFromFolder,
+  shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onBulkPublic, onBulkPrivate, onBulkDownload, onRemoveFromFolder,
   onKeepCopy, onLeave, onRate,
 }: Props) {
   const phone = usePhone();
@@ -217,7 +218,7 @@ function BeatCard({
     ...(onBulkAddToFolder ? [{ id: "folder", label: "Add to folder", icon: "folder", run: onBulkAddToFolder } as const] : []),
     ...(onBulkPublic ? [{ id: "public", label: "Make public", icon: "globe", run: onBulkPublic } as const] : []),
     ...(onBulkPrivate ? [{ id: "private", label: "Make private", icon: "lock", run: onBulkPrivate } as const] : []),
-    { id: "download", label: "Download", icon: "download", soon: "bulkDownload" },
+    { id: "download", label: "Download", icon: "download", run: onBulkDownload },
     ...(onBulkUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: onBulkUpload } as const] : []),
     { kind: "separator", id: "s" },
     { id: "remove", label: "Remove all", icon: "trash", danger: true, run: onBulkDelete },

@@ -47,7 +47,7 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
   api: SharesApi | null; route: PackRoute; shares: Shares | null; refresh: () => void; copy: (path: string) => void; notify: (notice: Notice) => void; planName: string | null;
   /** A folder (mine or a shared one) or the «Shared» view is open: the row steps aside. A search or a tag keeps it on top (owner's
    *  decision, 2026-12-19), so beats found can be dropped on a pack. */ hidden: boolean;
-  selection: { selectMode: boolean; count: number; status: string; beats: readonly Beat[]; enter: () => void; finish: () => void };
+  selection: { selectMode: boolean; count: number; status: string; /** Hands over every selected beat, loaded or not. */ withAll: (use: (beats: readonly Beat[]) => void) => void; enter: () => void; finish: () => void };
   playingId: string | null; play: (beat: CatalogBeatDto) => void;
   getBeat: (beatId: string) => Promise<CatalogBeatDto>; loadArtwork: (ref: CatalogFileRef, beatId: string) => Promise<string>; account: ReactNode;
 }) {
@@ -97,12 +97,7 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
       setBusy(false);
     }
   };
-  const addTo = async (pack: Pack) => {
-    const ids = selection.beats.map((beat) => beat.id);
-    // A pack takes the beats themselves; more selected than this page holds (Select All) cannot be listed here.
-    if (ids.length !== selection.count) { notify(errorNotice("Select the beats one by one to add them.")); return; }
-    await addBeats(pack, ids, true);
-  };
+  const addTo = (pack: Pack) => selection.withAll((beats) => { void addBeats(pack, beats.map((beat) => beat.id), true); });
 
   const open = (packId: string) => { setEditRequest(0); route.open(packId); };
   const pick = (pack: PackSummary, id: string) => {
@@ -125,6 +120,6 @@ export function useOwnerPacks({ api, route, shares, refresh, copy, notify, planN
     header: onPage && <PackHeader onBack={() => { setEditRequest(0); route.close(); }} account={account} />,
     page: onPage && <PackPage view={view} editRequest={editRequest} onMenu={pick} coverOf={covers.coverOf} playingId={playingId} onPlay={playBeat} onCopy={copy}
       onAddBeats={(pack) => { setAdding(pack); selection.finish(); selection.enter(); }} />,
-    dock: adding && <PackAddDock title={adding.title} count={selection.count} ready={!busy && selection.status === "active"} onAdd={() => { void addTo(adding); }} onDone={selection.finish} />,
+    dock: adding && <PackAddDock title={adding.title} count={selection.count} ready={!busy && selection.status === "active"} onAdd={() => addTo(adding)} onDone={selection.finish} />,
   };
 }

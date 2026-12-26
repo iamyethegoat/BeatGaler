@@ -37,7 +37,7 @@ export function useGalleryCollections({ services, scope, shared, owner, phone, s
     folderId: filters.folderId, changing: filters.changing, open: actions.openFolder,
     filtering: filters.filtering || shared.folders.inFolder, // a shared folder open is a folder too: my piles step aside
     visibility: services.visibility, revision: scope.snapshot.revision,
-    selection: { count: selectedCount, beats: selectedBeats, finish: actions.finishSelection }, notify: actions.notify,
+    selection: { withAll: actions.withSelected, finish: actions.finishSelection }, notify: actions.notify,
     refreshLibrary: actions.refreshAfterMutation, loadArtwork: services.media.loadArtwork,
     folderOfBeat: (beatId) => services.mutations.getBeat(beatId).then((beat) => beat.folder?.folderId ?? null),
   });
@@ -46,7 +46,7 @@ export function useGalleryCollections({ services, scope, shared, owner, phone, s
     api: services.shares ?? null, route: packRoute, shares: sharing.shares, refresh: sharing.refresh, copy: sharing.copy,
     notify: actions.notify, planName, hidden: folders.inFolder || shared.folders.inFolder || filters.sharedOnly,
     selection: {
-      selectMode, count: selectedCount, status: interaction.selection.status, beats: selectedBeats,
+      selectMode, count: selectedCount, status: interaction.selection.status, withAll: actions.withSelected,
       enter: () => actions.toggleSelection(null, false), finish: actions.finishSelection,
     },
     playingId: scope.audio.playingId,
@@ -55,21 +55,23 @@ export function useGalleryCollections({ services, scope, shared, owner, phone, s
   });
   // Hold a beat and drop it on a folder pile or a Quick Pack of the row.
   useGalleryBeatDrag({
-    phone, scrollerRef, enabled: !scope.snapshot.provisional && !packs.onPage && !scope.editor.drawer, notify: actions.notify,
+    phone, scrollerRef, enabled: !scope.snapshot.provisional && !packs.onPage && !scope.editor.drawer,
     rejectOffline: actions.rejectOfflineMutation,
     known: (beatId) => services.store.getSnapshot().blocks.some((block) => block.items.some((item) => item.id === beatId)),
-    selection: { count: selectedCount, isSelected: scope.isSelected, beatIds: selectedBeats.map((beat) => beat.id) },
+    selection: { count: selectedCount, isSelected: scope.isSelected, beatIds: selectedBeats.map((beat) => beat.id), withAll: actions.withSelected },
     isShared: shared.beats.isShared, folders: folders.handlers ? folders : null, packs: services.shares ? packs : null,
   });
 
   const send = services.inboxSend;
   const [sending, setSending] = useState<readonly Beat[] | null>(null);
   const onSend = useMemo(() => send && ((beat: Beat) => setSending([beat])), [send]);
-  const onBulkSend = useMemo(() => send && !selectedBeats.some((beat) => beat.copy) ? () => {
-    if (selectedCount > SEND_MAX || selectedBeats.length !== selectedCount) {
-      actions.notify(errorNotice(`Choose up to ${SEND_MAX} beats individually.`));
-    } else if (selectedCount) setSending(selectedBeats);
-  } : undefined, [send, selectedBeats, selectedCount, actions]);
+  // A saved copy is never sent on: the others go without it.
+  const sendable = selectedBeats.some((beat) => !beat.copy);
+  const onBulkSend = useMemo(() => send && sendable ? () => actions.withSelected((beats) => {
+    const mine = beats.filter((beat) => !beat.copy);
+    if (mine.length > SEND_MAX) actions.notify(errorNotice(`You can send up to ${SEND_MAX} beats at a time.`));
+    else if (mine.length) setSending(mine);
+  }) : undefined, [send, sendable, actions]);
   const sendLayer = send && sending && (
     <ObjectLayer kind="social" onClose={() => setSending(null)}>
       <SendToFriend beats={sending} send={send} onClose={() => setSending(null)} onSent={() => {

@@ -74,13 +74,11 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
     catch (error) { notify(errorNotice(messageOf(error))); return false; }
   }, [notify]);
   const bulkPublic = useCallback(() => {
-    const { beats, count } = latest.current.selection;
     if (rejectOffline("Changing visibility") || requireProfile?.()) return;
-    // One saved copy makes the server refuse them all, and only the loaded beats are known not to be one.
-    if (beats.some((beat) => beat.copy)) notify(errorNotice("Saved copies can't be public. Deselect them first."));
-    else if (beats.length !== count) notify(errorNotice("Choose the beats one by one to make them public."));
-    else if (count) setConfirming(count);
-  }, [rejectOffline, requireProfile, notify]);
+    // The server leaves saved copies and the beats of a folder as they are; the loaded copies are not counted.
+    const { beats, count } = latest.current.selection;
+    setConfirming(count - beats.filter((beat) => beat.copy).length);
+  }, [rejectOffline, requireProfile]);
   const bulkPrivate = useCallback(() => {
     if (!rejectOffline("Changing visibility")) void saveBulk("PRIVATE");
   }, [rejectOffline, saveBulk]);
@@ -102,7 +100,7 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
 
   return {
     fromMenu: enabled ? fromMenu : undefined, save, layer,
-    onBulkPublic: enabled && (partly || selection.beats.some((beat) => beat.visibility !== "PUBLIC")) ? bulkPublic : undefined,
+    onBulkPublic: enabled && (partly || selection.beats.some((beat) => !beat.copy && beat.visibility !== "PUBLIC")) ? bulkPublic : undefined,
     onBulkPrivate: enabled && (partly || selection.beats.some((beat) => beat.visibility === "PUBLIC")) ? bulkPrivate : undefined,
   };
 }

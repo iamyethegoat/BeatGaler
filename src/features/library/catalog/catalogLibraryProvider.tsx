@@ -3,7 +3,7 @@
 // Antes se resuelve GET /context: `ready` → servicios; cualquier otro estado → bloqueado (fail-closed). El cambio de cuenta
 // invalida y remonta: todos los servicios tienen teardown por cuenta.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createCatalogApi, DEFAULT_FILTERS, filtersKey, type CatalogApi, type CatalogContext } from "./catalogApi";
+import { createCatalogApi, DEFAULT_FILTERS, filtersKey, type CatalogApi, type CatalogBeatDto, type CatalogContext } from "./catalogApi";
 import { withFolderScope } from "./catalogQueryIdentity";
 import { createCatalogFoldersApi, type CatalogFoldersApi } from "./catalogFoldersApi";
 import { createCatalogHistoryApi, type CatalogHistoryApi } from "./catalogHistoryApi";
@@ -13,9 +13,8 @@ import { createSharedItems, isSharedKey, type SharedItems } from "./catalogShare
 import { createMyProfileApi, type MyProfileApi } from "../../profile/myProfileApi";
 import { createLooksApi, type LooksApi } from "../../looks/looksApi";
 import { createBuyerApi, type BuyerApi } from "../../store/buyerApi";
-import { createSellerApi } from "../../store/seller/sellerApi";
-import { createSelectedBeatsReader } from "../../store/seller/selectedBeats";
-import type { SellingService } from "../../store/seller/useSelling";
+import { createSellerApi, type SellerApi } from "../../store/seller/sellerApi";
+import { createSelectedBeatsReader } from "./selectedBeats";
 import { createReportApi, type ReportApi } from "../../moderation/reportApi";
 import { browserFirstBlockCache, identityOf, type FirstBlockCache } from "./catalogFirstBlockCache";
 import { parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
@@ -73,7 +72,8 @@ export interface CatalogServices {
   /** The account's BeatGaler picture; null unless the server announces `capabilities.looks`. */
   looks?: LooksApi | null;
   /** Selling beats, and my purchases; null unless the server announces `capabilities.store`. */
-  selling?: SellingService | null;
+  selling?: SellerApi | null;
+  /** Every beat of the current selection, also the ones the page has not loaded. */ selectedBeats(signal?: AbortSignal): Promise<CatalogBeatDto[]>;
   purchases?: BuyerApi | null;
   teardown(): Promise<void>;
 }
@@ -130,6 +130,8 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     loadArtwork: (ref, beatId, options) => (isSharedKey(beatId) ? sharedItems.loadArtwork(ref, beatId, options) : ownMedia.loadArtwork(ref, beatId, options)) } satisfies CatalogMediaClient) : ownMedia;
   const store = createCatalogQueryStore({ api: sharedItems ? sharedItems.wrapApi(api) : api, accountId, initialFilters: withFolderScope(DEFAULT_FILTERS, hasFolders(context)), onFirstPage: identity && firstBlockCache ? (page, q) => { if (page.authorityEra === identity.era && page.epoch === identity.epoch && page.generationId === identity.generationId) void firstBlockCache.write(identity, q.queryKey, page); } : undefined });
   const interaction = createCatalogInteractionStore({ commands, api, accountId: () => accountId });
+  const selectedBeats = createSelectedBeatsReader({ listBeats: api.listBeats, getSelection: commands.getSelection,
+    query: () => { const { filters, sort, order } = store.getSnapshot(); return { ...filters, sort, order }; }, selection: () => interaction.getSnapshot().selection });
   const onMasterPrepared = prefixCache ? (file: Blob, spec: { plainSha256: string; mime?: string | null; filename?: string | null }) => {
     if (isMp3Master(spec)) void prefixCache.putFromBlob({ account: accountId, fileSha256: spec.plainSha256, blob: file }).catch(() => {});
   } : undefined;
@@ -173,15 +175,14 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     playbackSets.dispose,
   ];
   return Object.freeze({
-    api, store, interaction, playback, media, mutations, firstBlockCache: firstBlockCache ?? null, mainPack,
+    api, store, interaction, playback, media, mutations, selectedBeats, firstBlockCache: firstBlockCache ?? null, mainPack,
     inboxSend: context.capabilities?.inboxSend ? createSharesApi(common).sendToFriend : undefined,
     shares: context.capabilities?.sharing === true ? createSharesApi(common) : null,
     visibility: context.capabilities?.visibility === true,
     folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,
     looks: context.capabilities?.looks === true ? createLooksApi(common) : null,
-    selling: context.capabilities?.store === true ? Object.freeze({ ...createSellerApi(common), selectedBeats: createSelectedBeatsReader({ listBeats: api.listBeats, getSelection: commands.getSelection,
-      query: () => { const { filters, sort, order } = store.getSnapshot(); return { ...filters, sort, order }; }, selection: () => interaction.getSnapshot().selection }) }) : null,
+    selling: context.capabilities?.store === true ? createSellerApi(common) : null,
     purchases: context.capabilities?.store === true ? createBuyerApi(common) : null,
     moderation: context.capabilities?.reports === true ? createReportApi(common) : undefined,
     history: context.capabilities?.history === true ? createCatalogHistoryApi(common) : null,

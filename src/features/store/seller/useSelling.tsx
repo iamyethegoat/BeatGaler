@@ -9,10 +9,10 @@ import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
 import type { CatalogMutations } from "../../library/catalog/catalogMutations";
 import { profileAddress } from "../../profile/myProfileApi";
 import type { BeatSaleEdit } from "./BeatSale";
-import { bulkText, sellBeats } from "./bulkSell";
+import type { CatalogBeatDto } from "../../library/catalog/catalogApi";
+import { bulkText, saleBeat, sellBeats, type SaleBeat } from "./bulkSell";
 import { listingTiers, readMyPrices, type Prices } from "./prices";
 import { storeRefusal } from "../storeClient";
-import type { SaleBeat, SelectedBeatsReader } from "./selectedBeats";
 import { countryOf, providerOf, sellerErrorText, sellerStep, type SaleOptions, type SellerApi, type SellerStatus } from "./sellerApi";
 import type { SellingView } from "./SellingPane";
 import type { Pending } from "./SellWindow";
@@ -28,10 +28,11 @@ export const SELLING_WINDOWS = [AcceptTerms, BeatSale, SellingPane, SellMany];
 
 const FINISH_AGAIN_MS = 2_000;
 
-export interface SellingService extends SellerApi { /** Every beat of the current selection. */ selectedBeats: SelectedBeatsReader }
+/** Every beat of the current selection. */
+type SelectedBeats = (signal?: AbortSignal) => Promise<CatalogBeatDto[]>;
 
-export function useSelling({ service, accountId, mutations, handle, requireProfile, makePublic, rejectOffline, settings, closeEdit, startSelecting, finishSelection, refresh, notify }: {
-  service: SellingService | null; accountId: string; mutations: Pick<CatalogMutations, "patchBeat">; /** The producer's @. */ handle: string | null;
+export function useSelling({ service, selectedBeats, accountId, mutations, handle, requireProfile, makePublic, rejectOffline, settings, closeEdit, startSelecting, finishSelection, refresh, notify }: {
+  service: SellerApi | null; selectedBeats: SelectedBeats; accountId: string; mutations: Pick<CatalogMutations, "patchBeat">; /** The producer's @. */ handle: string | null;
   requireProfile?: () => boolean; makePublic: (beat: Beat) => Promise<boolean>; rejectOffline: (action: string) => boolean;
   settings: { open: boolean; show: (open: boolean) => void }; closeEdit: () => void; startSelecting: () => void; finishSelection: () => void; refresh: () => void; notify: (notice: Notice) => void;
 }): {
@@ -94,14 +95,14 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
       <GlassObject size="small" title="Your store is paused" onClose={() => setTermsLater(true)}>
         <div className="bgsl-window"><AcceptTerms api={service} status={status} seller={seller} onStatus={(next) => { setStatus(next); notify(successNotice("Your store is open again")); }} go={(url) => window.location.assign(url)} /></div>
       </GlassObject>
-    </ObjectLayer> : bulk && <BulkSell service={service} mutations={mutations} accountId={accountId} requireProfile={requireProfile} connect={step && { ...step, run: connect }}
+    </ObjectLayer> : bulk && <BulkSell service={service} selectedBeats={selectedBeats} mutations={mutations} accountId={accountId} requireProfile={requireProfile} connect={step && { ...step, run: connect }}
       onClose={() => setBulk(false)} onDone={(notice) => { setBulk(false); finishSelection(); refresh(); notify(notice); }} />,
   };
 }
 
 /** «Sell» on a selection: reads every beat of it, says what will happen and does it. */
-function BulkSell({ service, mutations, accountId, requireProfile, connect, onClose, onDone }: {
-  service: SellingService; mutations: Pick<CatalogMutations, "patchBeat">; accountId: string; requireProfile?: () => boolean; connect?: Pending;
+function BulkSell({ service, selectedBeats, mutations, accountId, requireProfile, connect, onClose, onDone }: {
+  service: SellerApi; selectedBeats: SelectedBeats; mutations: Pick<CatalogMutations, "patchBeat">; accountId: string; requireProfile?: () => boolean; connect?: Pending;
   onClose: () => void; onDone: (notice: Notice) => void;
 }) {
   const [all, setAll] = useState<SaleBeat[] | null>(null);
@@ -112,9 +113,9 @@ function BulkSell({ service, mutations, accountId, requireProfile, connect, onCl
   useEffect(() => {
     const controller = new AbortController();
     closed.current = false;
-    service.selectedBeats(controller.signal).then(setAll, () => { if (!controller.signal.aborted) setError("Couldn't read your selection. Close this and try again."); });
+    selectedBeats(controller.signal).then((beats) => setAll(beats.map(saleBeat)), () => { if (!controller.signal.aborted) setError("Couldn't read your selection. Close this and try again."); });
     return () => { closed.current = true; controller.abort(); };
-  }, [service]);
+  }, [selectedBeats]);
   const mine = useMemo(() => all?.filter((beat) => !beat.copy) ?? null, [all]);
   const sell = async (prices: Prices, { makePublic, ...options }: SaleOptions & { makePublic: boolean }) => {
     const beats = mine?.filter((beat) => beat.public || makePublic) ?? [];

@@ -58,7 +58,7 @@ export function createGallerySelection({ store: interactionStore, query, ordinal
       void interactionStore.startBulk("BULK_PATCH", patch, tagsOp, sharing, onAccepted).then((r) => {
         const report = bulkNotice(action, r);
         setNotice(sharing && r.report.notExecuted > 0 && report
-          ? errorNotice(report.text + " Visibility is set by the folder for beats in folders.")
+          ? errorNotice(report.text + " Beats in folders and saved copies keep their visibility.")
           : report);
         setSelectMode(false);
         refreshAfterMutation();

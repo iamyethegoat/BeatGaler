@@ -10,6 +10,9 @@ import type { ShareMedia } from "./shareMedia";
 
 export const ZIP_LIMIT_BYTES = { phone: 300 * 1024 * 1024, computer: 2 * 1024 * 1024 * 1024 } as const;
 
+/** Un teléfono o una tableta: el ZIP se arma en memoria y ahí hay menos. */
+export const lowMemoryDevice = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+
 /** El MASTER verificado del beat (tamaño para el ZIP), o null si aún no está listo. */
 export const mp3Of = (beat: ShareBeat): ShareFileInfo | null => beat.files.find((file) => file.slot === "MASTER") ?? null;
 
@@ -85,7 +88,7 @@ export async function packZip(title: string, all: readonly ShareBeat[], ports: S
 }
 
 /** Dos beats con el mismo nombre no se pisan dentro del ZIP: «Name (2).mp3». */
-function uniqueName(filename: string, used: Set<string>): string {
+export function uniqueName(filename: string, used: Set<string>): string {
   const dot = filename.lastIndexOf(".");
   const [base, ext] = dot > 0 ? [filename.slice(0, dot), filename.slice(dot)] : [filename, ""];
   let name = filename;

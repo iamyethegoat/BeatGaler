@@ -29,7 +29,7 @@ export function galleryCardRenderer({ services, scope, shared, owner, collection
       <CatalogBeatCard onSend={onSend} onBulkSend={onBulkSend} onSelect={phone ? selectOnly : undefined} {...actions} {...sharing.handlers}
         onAddToFolder={folders.handlers?.onAddToFolder} onBulkAddToFolder={folders.handlers?.onBulkAddToFolder}
         onRemoveFromFolder={folders.inFolder ? folders.handlers?.onRemoveFromFolder : undefined} onVisibility={owner.visibility.fromMenu}
-        onBulkPublic={owner.visibility.onBulkPublic} onBulkPrivate={owner.visibility.onBulkPrivate}
+        onBulkPublic={owner.visibility.onBulkPublic} onBulkPrivate={owner.visibility.onBulkPrivate} onBulkDownload={actions.onBulkDownload}
         showPublic={publicShown && !beat.copy && item.visibility === "PUBLIC" && !owner.moderation.hiddenBeatIds.has(beat.id)}
         shared={!beat.copy && (sharing.sharedBeatIds.has(beat.id) || (publicShown && item.shared))}
         {...state} selected={scope.isSelected(beat.id)} />

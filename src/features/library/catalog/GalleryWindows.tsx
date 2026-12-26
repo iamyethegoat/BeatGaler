@@ -5,7 +5,7 @@ import AddBeatModal from "../../../components/AddBeatModal";
 import { later } from "../../../components/later";
 import { BEAT_NAME_MAX } from "../../../lib/metadataValidation";
 import { PeoplePlace } from "../../design/GALLERY/GalleryChrome";
-import DownloadWindow from "../../downloads/DownloadWindow";
+import DownloadWindow, { BulkDownloadWindow } from "../../downloads/DownloadWindow";
 import { BulkWindow } from "../../import/bulk/BulkWindow";
 import { MyProfile } from "../../profile/useMyProfile";
 import { publisherEnabled } from "../../publishing/publisherSwitch";
@@ -49,6 +49,7 @@ export function GalleryWindows({ services, accountId, scope, shared, owner, addB
 
   return <>
     {scope.cloudFiles && <DownloadWindow {...scope.cloudFiles} />}
+    {scope.bulkDownload && <BulkDownloadWindow {...scope.bulkDownload} />}
     {PublisherPanel && publishing && (
       <PublisherPanel beats={publishing} accountId={accountId} catalog={services} hidden={Boolean(settings.entry)}
         onSeePlans={() => settings.openPlans("video_limit")} onClose={() => editor.setPublishing(null)} />

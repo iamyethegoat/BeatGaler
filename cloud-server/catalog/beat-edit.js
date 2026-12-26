@@ -32,6 +32,8 @@ async function writeSharing(client, uid, beatId, share) {
   const { privacy } = share;
   if (privacy === cur.privacy) return { status: 'SAME' };
   if (cur.folder_id !== null) return { status: 'FOLDER', folderId: cur.folder_id };
+  if (privacy === 'PUBLIC' && (await client.query('SELECT catalog_is_saved_copy($1, $2) AS copy', [uid, beatId])).rows[0].copy)
+    return { status: 'COPY' };
   await client.query(
     `INSERT INTO catalog_beat_sharing(owner_user_id, beat_id, privacy)
       VALUES ($1, $2, $3)
@@ -151,6 +153,7 @@ async function patchBeatInTx(
     await assertNameFree(client, uid, gen, set.name, beatId, { revealOwner: actor === uid });
   const shared = share ? await writeSharing(client, uid, beatId, share) : { status: 'SAME' };
   if (shared.status === 'FOLDER') throw folderControls(shared.folderId);
+  if (shared.status === 'COPY') throw new CatalogQueryError('COPY_NOT_SHAREABLE', 409, 'a saved copy is always private', { beatId });
   const sharingChanged = shared.status === 'CHANGED';
   if (sharingChanged && share.privacy === 'PUBLIC' && lookGate) await lookGate.assertInTx(client, uid);
   const profile = sharingChanged && share.privacy === 'PUBLIC' ? await profileCreated(client, uid) : null;
