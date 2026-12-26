@@ -151,7 +151,7 @@ describe("entrada «Upload to YouTube» de la tarjeta", () => {
   it("con varios beats seleccionados, el menú publica la selección entera", async () => {
     const onUpload = vi.fn(), bulk = vi.fn();
     const menu = await menuLabels(onUpload, bulk);
-    expect(menu.labels).toEqual(["Edit all", "Upload to YouTube", "Remove all"]);
+    expect(menu.labels).toEqual(["Edit all", "Download", "Upload to YouTube", "Remove all"]);
     await menu.click("Upload to YouTube");
     expect(bulk).toHaveBeenCalledOnce();
     expect(onUpload).not.toHaveBeenCalled();
