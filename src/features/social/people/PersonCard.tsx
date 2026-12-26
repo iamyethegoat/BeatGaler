@@ -8,6 +8,7 @@ import { FriendRequestButton } from "../FriendRequestButton";
 import { parsePublicProfileRoute, publicProfilePath } from "../../profile/publicProfileApi";
 import type { PersonItem, Relationship, SocialApi } from "../socialApi";
 import { UserFace } from "../UserFace";
+import { memberName } from "../../profile/memberName";
 
 export function PersonCard({ item, api, onClose, onRelationship, onNotice }: {
   item: PersonItem; api: SocialApi; onClose: () => void; onRelationship: (relationship: Relationship) => void; onNotice: (notice: Notice) => void;
@@ -28,7 +29,7 @@ export function PersonCard({ item, api, onClose, onRelationship, onNotice }: {
   return (
     <GlassObject size="small" labelledBy={heading} onClose={onClose}>
       <div className="bgs-person">
-        <UserFace userId={user.userId} size={96} /><h2 id={heading}>{user.handle}{user.number ? <span className="bgs-number"> #{user.number}</span> : null}</h2>
+        <UserFace userId={user.userId} size={96} /><h2 id={heading}>{memberName(user.handle, user.number)}{user.number != null && <span className="bgs-number"> #{user.number}</span>}</h2>
         {user.line && <p>{user.line}</p>}
         {status && <p>{status.text}</p>}
         <div className="bgs-counts"><div><b>{counts.friends}</b><span>{counts.friends === 1 ? "Friend" : "Friends"}</span></div>{counts.beats !== undefined && <div><b>{counts.beats}</b><span>{counts.beats === 1 ? "Beat" : "Beats"}</span></div>}</div>

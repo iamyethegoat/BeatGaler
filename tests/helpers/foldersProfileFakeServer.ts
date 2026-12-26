@@ -17,6 +17,7 @@ export const profileOf = (patch: Partial<MyProfile> = {}): MyProfile => ({ profi
 
 export function foldersProfileServer(inner: typeof fetch = async () => json(404, {}), { folders = [] as FakeFolder[], profile = null as MyProfile | null, suggestion = "purp4821", taken = [] as string[],
   putRefusal = null as Response | null, createRefusal = null as Response | null } = {}) {
+  const number = Number(/[0-9]+$/.exec(suggestion)?.[0]);
   const calls: Call[] = [];
   const state = { folders: folders.map((f) => ({ ...f, beatIds: [...f.beatIds] })), profile, next: folders.length + 1, putRefusal, createRefusal };
   const dto = (f: FakeFolder): CatalogFolder => ({ folderId: f.folderId, name: f.name, visibility: f.visibility, version: String(f.version), beatCount: f.beatIds.length,
@@ -42,11 +43,11 @@ export function foldersProfileServer(inner: typeof fetch = async () => json(404,
 
     if (path === "/catalog/v1/me/profile/handle-check") {
       const handle = url.searchParams.get("handle") ?? "";
-      if (!/[0-9]{4}$/.test(handle)) return refuse(400, "INPUT_INVALID", { reason: "HANDLE_DIGITS", digits: 4 });
+      if (/[0-9]+$/.exec(handle)?.[0] !== String(number)) return refuse(400, "INPUT_INVALID", { reason: "HANDLE_DIGITS", number });
       return json(200, { handle, available: !taken.includes(handle) });
     }
     if (path === "/catalog/v1/me/profile") {
-      if (method === "GET") return json(200, { profile: state.profile, suggestion });
+      if (method === "GET") return json(200, { profile: state.profile, suggestion, number });
       if (state.putRefusal) return state.putRefusal.clone();
       const create = headers["If-None-Match"] === "*";
       if (!create && !headers["If-Match"]) return refuse(428, "PRECONDITION_REQUIRED");

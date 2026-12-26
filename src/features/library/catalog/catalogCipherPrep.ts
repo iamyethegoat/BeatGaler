@@ -7,9 +7,18 @@ import { digestEncryptedPart, type CipherPrepRequest, type CipherPrepResponse, t
 
 export type { EncryptedPartPrep };
 
-/** Tamaños y SHA-256 (en claro y cifrado) de la parte `partIndex` cifrada con `key`. Sin Worker (pruebas), en este hilo. */
+let turn: Promise<unknown> = Promise.resolve();
+
+/** Tamaños y SHA-256 (en claro y cifrado) de la parte `partIndex` cifrada con `key`. De una en una: cada una ocupa un núcleo entero, y dos a la vez
+ * dejaban sin aire a un equipo de dos núcleos; lo que tarda en subir es la red. */
 export function prepareEncryptedPart(file: Blob, key: CryptoKey, keyId: string, partIndex = 0): Promise<EncryptedPartPrep> {
-  const request: CipherPrepRequest = { file, key, keyId, partIndex };
+  const job = turn.then(() => prepare({ file, key, keyId, partIndex }));
+  turn = job.catch(() => {});
+  return job;
+}
+
+/** Sin Worker (pruebas), en este hilo. */
+function prepare(request: CipherPrepRequest): Promise<EncryptedPartPrep> {
   if (typeof Worker === "undefined") return digestEncryptedPart(request);
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./catalogCipherPrep.worker.ts", import.meta.url), { type: "module" });

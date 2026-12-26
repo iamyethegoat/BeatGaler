@@ -43,15 +43,16 @@ async function allPages(fn, args) {
 
 // ---------- perfiles y @ ----------
 
+// Una cuenta con el número pedido: su nombre de usuario lo lleva detrás (0130).
+const setNumber = (pool, lib, name, number) => pool.query("UPDATE users SET member_number = $2, username = $3 || '#0', username_source = 'beatgaler' WHERE id = $1", [lib.userId, number, name]);
 const numberOf = async (pool, lib) => (await pool.query('SELECT member_number AS n FROM users WHERE id = $1', [lib.userId])).rows[0].n;
 
-test('el perfil nace con una puerta PROFILE (OPEN); @ de X tal cual, el resto nombre + 4 cifras; idempotencia y If-Match', () => withDb(async (pool) => {
+test('el perfil nace con una puerta PROFILE (OPEN); @ de X tal cual, el resto nombre + su número; idempotencia y If-Match', () => withDb(async (pool) => {
   const m = lab(pool);
   const X = await nativeLibrary(pool); await setUsername(pool, X, 'PurpX', 'x');
-  const G = await nativeLibrary(pool); await setUsername(pool, G, 'purp#4821', 'beatgaler');
+  const G = await nativeLibrary(pool); await setNumber(pool, G, 'purp', 4821);
   const before = await m.profiles.getMine({ userId: G.userId });
   assert.equal(before.profile, null);
-  assert.match(before.suggestion, /^purp[0-9]{4}$/);
   assert.equal((await m.profiles.getMine({ userId: X.userId })).suggestion, 'purpx');
 
   const h = hdr(X);
@@ -79,27 +80,26 @@ test('el perfil nace con una puerta PROFILE (OPEN); @ de X tal cual, el resto no
   assert.equal(same.profile.version, '2', 'sin cambios no sube la versión');
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM access_doors WHERE owner_user_id = $1', [X.userId])).rows[0].n, 1, 'una sola puerta');
 
-  assert.equal(before.suggestion, 'purp4821', 'las 4 cifras son las de la cuenta');
+  assert.deepEqual([before.suggestion, before.number], ['purp4821', 4821], 'el número es el de la cuenta');
   const g = await create(m, G);
   assert.equal(g.profile.handle, 'purp4821'); assert.equal(g.profile.xVerified, false);
   assert.equal((await m.profiles.getMine({ userId: G.userId })).profile.handle, g.profile.handle);
 }));
 
-test('@ tomado (otro perfil o el username de otra cuenta), reservado o sin las 4 cifras de la cuenta; checkHandle; cambio cada 30 días sin reserva del viejo; retirada', () => withDb(async (pool) => {
+test('@ tomado (otro perfil o el username de otra cuenta), reservado o sin el número de la cuenta; checkHandle; cambio cada 30 días sin reserva del viejo; retirada', () => withDb(async (pool) => {
   const m = lab(pool);
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool); const R = await nativeLibrary(pool);
-  // A y B tienen las mismas 4 cifras (las de su nombre de usuario), así uno puede pedir el @ que deja el otro; C tiene otras.
-  await setUsername(pool, A, 'aaa#1234', 'beatgaler'); await setUsername(pool, B, 'bbb#1234', 'beatgaler');
-  const C = await nativeLibrary(pool); await setUsername(pool, C, 'ccc#0042', 'beatgaler');
-  await setUsername(pool, R, 'Taken1234', 'beatgaler');
-  for (const handle of ['first0042', 'first9999']) {
+  await setNumber(pool, A, 'aaa', 1234); await setNumber(pool, B, 'bbb', 77);
+  const C = await nativeLibrary(pool); await setNumber(pool, C, 'ccc', 0);
+  await setUsername(pool, R, 'Taken1234', 'x');
+  for (const handle of ['first0', 'first9999', 'first01234']) {
     const digits = await errorOf(create(m, A, { handle }));
     assert.deepEqual([digits.code, digits.status, digits.detail.reason], ['INPUT_INVALID', 400, 'HANDLE_DIGITS'], handle);
   }
-  assert.equal((await m.profiles.getMine({ userId: A.userId })).profile, null, 'un @ con otras cifras no crea el perfil');
+  assert.equal((await m.profiles.getMine({ userId: A.userId })).profile, null, 'un @ con otro número no crea el perfil');
   await rejects(create(m, A, { handle: 'taken1234' }), 'HANDLE_UNAVAILABLE', 409);
   await rejects(create(m, A, { handle: 'purp' }), 'INPUT_INVALID', 400);
-  assert.deepEqual(await m.profiles.checkHandle({ userId: B.userId, handle: '@Taken1234' }), { handle: 'taken1234', available: false });
+  assert.deepEqual(await m.profiles.checkHandle({ userId: A.userId, handle: '@Taken1234' }), { handle: 'taken1234', available: false });
   await rejects(m.profiles.checkHandle({ userId: B.userId, handle: 'purp' }), 'INPUT_INVALID', 400);
   const X = await nativeLibrary(pool); await setUsername(pool, X, 'admin', 'x');
   await rejects(create(m, X, { handle: 'admin' }), 'HANDLE_UNAVAILABLE', 409); // reservado: igual que tomado
@@ -108,21 +108,22 @@ test('@ tomado (otro perfil o el username de otra cuenta), reservado o sin las 4
   const a = await create(m, A, { handle: 'first1234' });
   assert.equal(a.profile.handle, 'first1234');
   assert.deepEqual(await m.profiles.checkHandle({ userId: A.userId, handle: 'first1234' }), { handle: 'first1234', available: true }, 'el suyo cuenta como libre');
-  assert.deepEqual(await m.profiles.checkHandle({ userId: B.userId, handle: 'first1234' }), { handle: 'first1234', available: false });
-  await rejects(create(m, B, { handle: 'FIRST1234' }), 'HANDLE_UNAVAILABLE', 409);
+  await rejects(create(m, B, { handle: 'FIRST1234' }), 'INPUT_INVALID', 400);
 
-  // Las 4 cifras no cambian nunca: ni al cambiar de nombre, ni para tomar el @ libre de otro.
-  const digits = await errorOf(m.profiles.putMine({ ...hdr(A), ifMatch: 'W/"p-1"', handle: 'second0042' }));
+  // El número no cambia nunca, tampoco al cambiar de nombre.
+  const digits = await errorOf(m.profiles.putMine({ ...hdr(A), ifMatch: 'W/"p-1"', handle: 'second0' }));
   assert.deepEqual([digits.code, digits.detail.reason], ['INPUT_INVALID', 'HANDLE_DIGITS']);
   await rejects(m.profiles.checkHandle({ userId: C.userId, handle: 'free1234' }), 'INPUT_INVALID', 400);
-  assert.deepEqual(await m.profiles.checkHandle({ userId: C.userId, handle: 'free0042' }), { handle: 'free0042', available: true });
+  assert.deepEqual(await m.profiles.checkHandle({ userId: C.userId, handle: 'free0' }), { handle: 'free0', available: true });
   assert.equal((await m.profiles.getMine({ userId: A.userId })).profile.handle, 'first1234');
   // Primer cambio libre; el viejo queda libre al momento (sin reserva de 90 días) y el siguiente cambio espera 30 días.
   const changed = await m.profiles.putMine({ ...hdr(A), ifMatch: 'W/"p-1"', handle: 'second1234' });
   assert.equal(changed.profile.handle, 'second1234'); assert.equal(changed.profile.version, '2');
   assert.ok(Date.parse(changed.profile.handleChangeAvailableAt) > Date.now() + 29 * 86400e3);
-  assert.equal(await resolveHandle(pool, 'first1234'), null);
-  assert.equal((await create(m, B, { handle: 'first1234' })).profile.handle, 'first1234', 'otro usuario toma el @ viejo al momento');
+  assert.equal((await resolveHandle(pool, 'first1234')).handle, 'second1234', 'el @ que dejó sigue llevando a él (0129)');
+  const N = await nativeLibrary(pool); await setUsername(pool, N, 'First1234', 'x');
+  assert.equal((await create(m, N)).profile.handle, 'first1234', 'quien se llama así en X toma el @ viejo al momento');
+  assert.equal((await pool.query("SELECT catalog_handle_owner('first1234') AS u")).rows[0].u, N.userId, 'y entonces lleva a quien lo tiene ahora');
   const cool = await errorOf(m.profiles.putMine({ ...hdr(A), ifMatch: 'W/"p-2"', handle: 'third1234' }));
   assert.equal(cool.code, 'HANDLE_CHANGE_COOLDOWN'); assert.equal(cool.status, 429);
   assert.equal(cool.detail.retryAt, changed.profile.handleChangeAvailableAt);
@@ -131,23 +132,20 @@ test('@ tomado (otro perfil o el username de otra cuenta), reservado o sin las 4
   assert.equal((await m.profiles.putMine({ ...hdr(A), ifMatch: 'W/"p-3"', handle: 'third1234' })).profile.handle, 'third1234');
 
   // Con una retirada PROFILE activa no se cambia el @.
-  await pool.query("UPDATE catalog_public_profiles SET handle_changed_at = NULL WHERE user_id = $1", [B.userId]);
-  const bp = (await m.profiles.getMine({ userId: B.userId })).profile;
+  const bp = (await create(m, B)).profile;
   await hold(pool, B, 'PROFILE', bp.profileId);
   assert.equal((await m.profiles.getMine({ userId: B.userId })).profile.held, true);
-  await rejects(m.profiles.putMine({ ...hdr(B), ifMatch: `W/"p-${bp.version}"`, handle: 'fourth1234' }), 'PROFILE_HELD', 409);
+  await rejects(m.profiles.putMine({ ...hdr(B), ifMatch: `W/"p-${bp.version}"`, handle: 'fourth77' }), 'PROFILE_HELD', 409);
 }));
 
-test('dos altas simultáneas del mismo @ en PostgreSQL → gana una', () => withDb(async (pool) => {
+test('altas simultáneas del perfil de una cuenta → gana una', () => withDb(async (pool) => {
   const m = lab(pool);
-  const libs = [];
-  // Las tres cuentas tienen las mismas 4 cifras: las tres pueden pedir «same1234».
-  for (let i = 0; i < 3; i++) { libs.push(await nativeLibrary(pool)); await setUsername(pool, libs[i], `race${i}#1234`, 'beatgaler'); }
-  const results = await Promise.allSettled(libs.map((lib) => create(m, lib, { handle: 'same1234' })));
+  const A = await nativeLibrary(pool); await setNumber(pool, A, 'race', 1234);
+  const results = await Promise.allSettled(['one1234', 'two1234', 'three1234'].map((handle) => create(m, A, { handle })));
   const won = results.filter((r) => r.status === 'fulfilled');
   assert.equal(won.length, 1, JSON.stringify(results.map((r) => r.reason?.code ?? 'ok')));
-  for (const r of results.filter((x) => x.status === 'rejected')) assert.equal(r.reason.code, 'HANDLE_UNAVAILABLE');
-  assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_public_profiles WHERE handle = 'same1234'")).rows[0].n, 1);
+  for (const r of results.filter((x) => x.status === 'rejected')) assert.equal(r.reason.code, 'VERSION_CONFLICT');
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_public_profiles WHERE user_id = $1', [A.userId])).rows[0].n, 1);
 }));
 
 // ---------- galería pública ----------
@@ -273,10 +271,10 @@ test('propiedades — ninguna lectura pública deja ver un beat que no sale', ()
     const profileHeld = round === 4;
     if (profileHeld) await hold(pool, lib, 'PROFILE', (await m.profiles.getMine({ userId: lib.userId })).profile.profileId);
     let oldHandle = null;
-    if (round % 2 === 1) { // @ cambiado: el viejo deja de resolver al momento
+    if (round % 2 === 1) { // @ cambiado: el viejo sigue llevando a su perfil, y a nada más
       oldHandle = handle;
       const p = (await m.profiles.getMine({ userId: lib.userId })).profile;
-      if (!p.held) handle = (await m.profiles.putMine({ ...hdr(lib), ifMatch: `W/"p-${p.version}"`, handle: `moved${round}${handle.slice(-4)}` })).profile.handle;
+      if (!p.held) handle = (await m.profiles.putMine({ ...hdr(lib), ifMatch: `W/"p-${p.version}"`, handle: `moved_${'abcdef'[round]}${await numberOf(pool, lib)}` })).profile.handle;
       else oldHandle = null;
     }
 
@@ -297,7 +295,7 @@ test('propiedades — ninguna lectura pública deja ver un beat que no sale', ()
 
     const seen = [];
     const record = (x) => { seen.push(JSON.stringify(x)); return x; };
-    if (oldHandle) assert.equal((await errorOf(m.gallery.profile({ handle: oldHandle }))).status, 404);
+    if (oldHandle) assert.deepEqual(record(await m.gallery.profile({ handle: oldHandle })), await m.gallery.profile({ handle }));
     if (profileHeld) {
       for (const call of [() => m.gallery.profile({ handle }), () => m.gallery.beats({ handle }), () => m.gallery.tags({ handle }), () => m.gallery.folders({ handle }),
         () => m.gallery.access({ handle, viewerId: viewer.userId, items: [{ beatId: ids[0], slotKey: 'ARTWORK' }] })]) assert.equal((await errorOf(call())).status, 404, `round ${round}`);

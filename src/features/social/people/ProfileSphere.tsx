@@ -5,6 +5,7 @@ import type {PointerEvent as ReactPointerEvent} from "react";
 import type {Person} from "./peopleData";
 import {UserFace} from "../UserFace";
 import {dragRotation,fibonacci,projectRing,projectSphere,ring,IDENTITY} from "./sphereMath";
+import { memberName } from "../../profile/memberName";
 import type {Q} from "./sphereMath";
 
 const RING_MAX=8;
@@ -64,7 +65,7 @@ export default function ProfileSphere({people,paused,now,onOpen}:{people:Person[
  };
  const end=(e:ReactPointerEvent<HTMLDivElement>)=>{const g=gesture.current;if(!g||g.id!==e.pointerId)return;gesture.current=null;if(!g.dragged||e.type==="pointercancel"||e.timeStamp-g.t>100)velocity.current={x:0,y:0};if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);wake.current()};
  return <div ref={host} className="lab-people-canvas lab-people-sphere" data-paused={paused} data-few={few||undefined} aria-label="People" onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onPointerLeave={e=>{if(gesture.current&&!gesture.current.dragged)end(e)}}>
- {people.map(p=><button key={p.username} ref={node=>{if(node)nodes.current.set(p.username,node);else nodes.current.delete(p.username)}} className="lab-people-orb" data-person={p.username} aria-label={[p.username,p.number&&`#${p.number}`,p.line,p.friend&&"friend"].filter(Boolean).join(", ")} onClick={e=>{if(suppress.current){suppress.current=false;return}onOpen(p,e.currentTarget)}} onContextMenu={e=>{e.preventDefault();onOpen(p,e.currentTarget)}}>{p.expiresAt>now&&p.message&&<span className="lab-person-status">{p.message}</span>}<span className={"lab-person-avatar"+(p.friend?" is-friend":"")}><UserFace userId={p.userId} size={96}/></span>
-  <span className="lab-person-label"><b>{p.username}{p.number?<i> #{p.number}</i>:null}</b>{p.line&&<small>{p.line}</small>}</span></button>)}
+ {people.map(p=><button key={p.username} ref={node=>{if(node)nodes.current.set(p.username,node);else nodes.current.delete(p.username)}} className="lab-people-orb" data-person={p.username} aria-label={[memberName(p.username,p.number),p.number!=null&&`#${p.number}`,p.line,p.friend&&"friend"].filter(Boolean).join(", ")} onClick={e=>{if(suppress.current){suppress.current=false;return}onOpen(p,e.currentTarget)}} onContextMenu={e=>{e.preventDefault();onOpen(p,e.currentTarget)}}>{p.expiresAt>now&&p.message&&<span className="lab-person-status">{p.message}</span>}<span className={"lab-person-avatar"+(p.friend?" is-friend":"")}><UserFace userId={p.userId} size={96}/></span>
+  <span className="lab-person-label"><b>{memberName(p.username,p.number)}{p.number!=null&&<i> #{p.number}</i>}</b>{p.line&&<small>{p.line}</small>}</span></button>)}
  </div>
 }

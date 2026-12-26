@@ -72,7 +72,7 @@ const CATALOG_REQUIRED_TABLES = Object.freeze([
   // BGE1 file keys and a beat's sharing facts.
   'catalog_operation_keys', 'catalog_file_keys', 'catalog_key_holds', 'catalog_beat_sharing',
   // Public profiles, idempotent requests, folders and the profile photo.
-  'catalog_public_profiles', 'catalog_requests', 'catalog_folders', 'catalog_profile_images',
+  'catalog_public_profiles', 'catalog_past_handles', 'catalog_requests', 'catalog_folders', 'catalog_profile_images',
   // Saved copies and their idempotency.
   'catalog_beat_history', 'catalog_history_files', 'catalog_edit_audit',
   'catalog_cowork', 'catalog_cowork_operations', 'catalog_cowork_requests', 'catalog_personal_ratings',

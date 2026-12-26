@@ -241,18 +241,18 @@ describe("header and People", () => {
 
   it("People: each person wears their own picture (the plain silhouette until they make one), with name, number and line", async () => {
     const mika = person("mika"), nine = person("nine");
-    Object.assign(mika.user, { line: "Producer", number: 1 });
+    Object.assign(mika.user, { line: "Producer", number: 0 });
     fake.state.people = [mika, nine];
     setOwnerLooksSource({ users: async () => ({ "u-mika": { layers: [{ slot: "BACKGROUND", itemId: "red", asset: { kind: "COLOR", color: "#ff0000" } }] } }) });
     await render(<PeoplePlace header={null} />);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
     const orb = (name: string) => host.querySelector(`[data-person="${name}"]`)!;
     expect(orb("mika").querySelector('.bgl-look rect[fill="#ff0000"]')).not.toBeNull();
-    expect(orb("mika").textContent).toBe("mika #1Producer");
+    expect(orb("mika").textContent).toBe("mika #0Producer");
     expect(orb("nine").querySelector(".bgl-look[data-empty]")).not.toBeNull();
     expect(orb("nine").textContent).toBe("nine");
     await click(orb("mika"));
-    expect(document.querySelector(".bgs-person")!.textContent).toContain("mika #1Producer");
+    expect(document.querySelector(".bgs-person")!.textContent).toContain("mika #0Producer");
     setOwnerLooksSource(null);
   });
 

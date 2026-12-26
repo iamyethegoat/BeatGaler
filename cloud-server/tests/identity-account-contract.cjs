@@ -540,7 +540,7 @@ covers(['disconnectProvider'], 'disconnecting X gives the account a temporary na
   await f.port.accounts.disconnectProvider({ provider: 'x', actor: await permit(f.port, actor) });
   const { user } = await f.port.accounts.profile(actor);
   assert.equal(user.providers.x, undefined);
-  assert.match(user.username, new RegExp(`^${handle}#[0-9]{4}$`));
+  assert.match(user.username, new RegExp(`^${handle}#[0-9]+$`));
   assert.equal(user.usernameSource, 'beatgaler');
   assert.ok(await f.port.sessions.resolve(actor.sessionHash));
 });

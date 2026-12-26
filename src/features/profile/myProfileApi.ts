@@ -1,6 +1,6 @@
 // Client of the owner's profile (/catalog/v1/me/profile).
-// The @ is the account's X username when X is connected, and then it does not change; any other ends in the 4 numbers
-// BeatGaler gave the account, which never change: only the name before them does, once every 30 days, and the old one is free at once. The profile is written with a precondition: `If-None-Match: *` the first time
+// The @ is the account's X username when X is connected, and then it does not change; any other is a name and the account's number,
+// which never changes: only the name before it does, once every 30 days, and the old one keeps leading to the profile. The profile is written with a precondition: `If-None-Match: *` the first time
 // (it does not exist yet) and `If-Match: W/"p-<version>"` afterwards.
 import { CatalogApiError, createCatalogHttp, type CatalogHttpOptions, type LibraryEra, type SignedRequest } from "../library/catalog/catalogHttp";
 
@@ -11,7 +11,7 @@ export interface MyProfile {
   publicBeats: number; publicFolders: number; /** Hidden from others after a report. */ held: boolean;
 }
 /** `profile` null: nothing was made public or edited yet. `suggestion`: the @ the account would get now. */
-export interface MyProfileRead { profile: MyProfile | null; suggestion: string; etag?: string }
+export interface MyProfileRead { profile: MyProfile | null; suggestion: string; /** The account's own, for life. */ number: number | null; etag?: string }
 
 export function createMyProfileApi(options: CatalogHttpOptions & { headers: () => LibraryEra }) {
   const http = createCatalogHttp(options, 20_000);

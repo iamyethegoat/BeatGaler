@@ -1,7 +1,7 @@
 // «My profile» (owner, 23-dic): one window for everything that is yours to show, no larger than the uploader's, laid out as it is
 // (a sunk card on the left, the work on the right, the foot with the one action) and without scrolling.
 // In the card the picture and, right under it, the way to your public gallery and to X; your name as Discord shows it — the name
-// large and, under it, always, the whole @ with the 4 numbers BeatGaler gave the account, which never change (the server holds that
+// large and, under it, always, the whole @ with the account's number, which never changes (the server holds that
 // rule; with X the @ is the X username and does not change either) — with your plan beside it; and your line. On the right
 // the picture's pieces, with everything still to unlock, inviting in a card of its own, and «Save» in the foot. The name and the line are written right where they show, in
 // the room they already have (nothing moves), and what is not saved yet carries an asterisk. «Save» has its own place and waits,
@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, GlassObject, Icon } from "../../design-system/components";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 import { profileRefusalOf, type MyProfile as Profile, type MyProfileApi, type MyProfileRead } from "./myProfileApi";
+import { handleParts } from "./memberName";
 import { InvitePanel } from "../looks/InvitePanel";
 import { LookPieces, useLookDraft, type LookDraft } from "../looks/LookEditor";
 import { ProfileLook } from "../looks/ProfileLook";
@@ -19,17 +20,10 @@ import "./profile.css";
 
 /** The shape of an @ (the server's own rule): 3–20 of a–z, 0–9, dot and _, no dot at the ends and no two dots together. */
 const HANDLE = /^[a-z0-9_][a-z0-9._]{1,18}[a-z0-9_]$/;
-const FOUR_NUMBERS = /[0-9]{4}$/;
 const CHECK_DELAY_MS = 400;
 const LINE_MAX = 80;
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 type Check = { handle: string; result: "free" | "taken" | "shape" };
-
-/** An @ in its two parts: the name, and the account's 4 numbers ("" in an X username, which has none). */
-export function handleParts(handle: string): { name: string; digits: string } {
-  const digits = FOUR_NUMBERS.exec(handle)?.[0] ?? "";
-  return { name: handle.slice(0, handle.length - digits.length), digits };
-}
 
 /** The account's picture, with the server's pictures: what the window edits and where it invites from. */
 export interface MyProfileLook {
@@ -56,11 +50,11 @@ function WithPicture(props: Props & { look: MyProfileLook }) {
 function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onStale, onSaved, onConnectX, onOpenGallery, onClose }: Props & { draft: LookDraft | null }) {
   const { profile } = read;
   const current = profile?.handle ?? read.suggestion;
-  const own = handleParts(current);
-  // The @ is the X username: nothing to write. Before the profile exists, an @ without numbers can only be that.
+  const own = handleParts(current, read.number);
+  // The @ is the X username: nothing to write. Before the profile exists, an @ without the account's number can only be that.
   const xName = Boolean(profile?.xVerified || (!profile && !own.digits));
-  // X was connected after the profile was made: the account may take its X username in place of «name + numbers».
-  const xOffer = profile && !xName && !FOUR_NUMBERS.test(read.suggestion) && read.suggestion !== current ? read.suggestion : null;
+  // X was connected after the profile was made: the account may take its X username in place of «name + number».
+  const xOffer = profile && !xName && !handleParts(read.suggestion, read.number).digits && read.suggestion !== current ? read.suggestion : null;
   const [name, setName] = useState(own.name);
   const [useX, setUseX] = useState(false);
   const [line, setLine] = useState(profile?.line ?? "");
@@ -75,7 +69,8 @@ function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onSt
   const changed = next !== current;
   const coolingUntil = profile?.handleChangeAvailableAt && Date.parse(profile.handleChangeAvailableAt) > Date.now() ? profile.handleChangeAvailableAt : null;
   const locked = Boolean(xName || coolingUntil || profile?.held);
-  const shaped = !changed || useX || (typed.length > 0 && HANDLE.test(next) && !next.includes(".."));
+  const endsInNumber = changed && !useX && /[0-9]$/.test(typed);
+  const shaped = !changed || useX || (typed.length > 0 && !endsInNumber && HANDLE.test(next) && !next.includes(".."));
   const known = check?.handle === next ? check.result : null;
   useEffect(() => {
     if (!changed || !shaped) return;
@@ -93,6 +88,7 @@ function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onSt
     profile?.held ? { text: "Hidden from others after a report. Your name can't change now." }
     : xName ? { text: "" }
     : coolingUntil ? { text: `You can change it again on ${day(coolingUntil)}.` }
+    : endsInNumber ? { text: "A name can't end in a number", tone: "bad" }
     : badShape ? { text: "Letters, numbers, dots or _", tone: "bad" }
     : !changed ? { text: "" }
     : known === "taken" ? { text: "Taken", tone: "bad" }
@@ -114,7 +110,7 @@ function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onSt
         const body = JSON.stringify([patch, read.etag ?? profile?.version ?? null]);
         if (attempt.current?.body !== body) attempt.current = { body, key: defaultIdempotencyKey() };
         const saved = await api.putMine(patch, { idempotencyKey: attempt.current.key, expectedVersion: profile?.version ?? null, etag: read.etag });
-        setName(handleParts(saved.profile.handle).name); setLine(saved.profile.line); setUseX(false);
+        setName(handleParts(saved.profile.handle, read.number).name); setLine(saved.profile.line); setUseX(false);
         onProfileSaved(saved.profile, "etag" in saved ? saved.etag : undefined);
       }
       onSaved();
@@ -144,7 +140,7 @@ function Window({ api, read, look, draft, plan, xConnected, onProfileSaved, onSt
         <div className="bgmp-me">
           {look && draft ? <ProfileLook layers={draft.layers} size={380} label="Your picture" className="bgl-editor-look" />
             : <span className="bgmp-letter" aria-hidden="true">{current.slice(0, 1)}</span>}
-          {/* The name is the whole @, as Discord shows it: only the part before the account's 4 numbers is written. */}
+          {/* The name is the whole @, as Discord shows it: only the part before the account's number is written. */}
           <label className="bgmp-name" title={xName ? "Your X username. It can't be changed." : undefined}>
             <span aria-hidden="true">@</span>
             <input aria-label="Name" size={Math.max(name.length, 1)} value={useX && xOffer ? xOffer : xName ? current : name} disabled={locked || useX} maxLength={20 - own.digits.length} autoCapitalize="none" autoComplete="off" spellCheck={false}

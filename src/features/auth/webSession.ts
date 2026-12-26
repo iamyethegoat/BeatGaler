@@ -170,7 +170,7 @@ async function storeSession(result: AuthResponse): Promise<BeatGalerAccount> {
   return result.user;
 }
 
-/** What a new account's name can hold: its @ is this name and the 4 numbers BeatGaler gives it (20 characters in all). */
+/** What a new account's name can hold: its @ is this name and the account's number (20 characters in all). */
 const NAME_MAX = 16;
 export const accountNameOf = (typed: string) => typed.toLowerCase().replace(/[^a-z0-9._]/g, "").slice(0, NAME_MAX);
 

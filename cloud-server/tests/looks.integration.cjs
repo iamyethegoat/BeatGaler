@@ -420,12 +420,14 @@ test('el conteo se reinicia cada mes (UTC) y los premios rotan; lo ganado se que
   await inTx((client) => syncCatalogInTx(client, catalog()));
 });
 
-test('si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo deja de servir', async () => {
+test('si el invitador cambia su @, lo contado sigue siendo suyo y el link viejo sigue llevando a él hasta que otro toma ese nombre', async () => {
   const host = (await pool.query("SELECT user_id FROM catalog_public_profiles WHERE handle = 'goat_host'")).rows[0].user_id;
   await pool.query("UPDATE catalog_public_profiles SET handle = 'goat_new' WHERE user_id = $1", [host]);
   assert.equal((await looks.me(host)).invite.joined, 4, 'las 3 del mes pasado y 1 de este');
-  await rejectsCode(looks.claimInvite(await user(), 'goat_host'), 'INVITE_NOT_FOUND');
+  assert.deepEqual(await looks.claimInvite(await user(), 'goat_host'), { claimed: true, counted: false, freeMonth: true });
+  await rejectsCode(looks.claimInvite(host, 'goat_host'), 'INVITE_NOT_VALID');
   assert.deepEqual(await looks.claimInvite(await user(), 'goat_new'), { claimed: true, counted: false, freeMonth: true });
+  assert.equal((await looks.me(host)).invite.pending, 2, 'las dos son suyas');
 });
 
 test('la paleta para la Web: los 48 tonos del sorteo (fondo y silueta) y las piezas dibujadas activas, sin nada de ninguna cuenta', async () => {

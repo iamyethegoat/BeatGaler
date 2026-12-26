@@ -1011,11 +1011,11 @@
       "task": "Ola 4 (perfiles, carpetas, denuncias y galería pública, BEATGALER_DOORS_ENABLED; apagada → 404 NOT_FOUND)",
       "method": "GET",
       "path": "/me/profile",
-      "response": "200 {profile: OwnerProfile|null, suggestion} + ETag W/\"p-<version>\"",
+      "response": "200 {profile: OwnerProfile|null, suggestion, number} + ETag W/\"p-<version>\"",
       "errors": [
         "404 LIBRARY_NOT_PROVISIONED"
       ],
-      "notes": "OwnerProfile = {profileId pf-…, handle, line, colors[≤2 #rrggbb], xVerified, version, handleChangeAvailableAt, publicBeats, publicFolders, held}. suggestion: el @ que tomaría ahora (su @ de X, o nombre + 4 cifras); no se reserva."
+      "notes": "OwnerProfile = {profileId pf-…, handle, line, colors[≤2 #rrggbb], xVerified, version, handleChangeAvailableAt, publicBeats, publicFolders, held}. suggestion: el @ que tomaría ahora (su @ de X, o su nombre y su número); no se reserva. number: el de la cuenta, de por vida (el primero es 0)."
     },
     {
       "status": "delivered",
@@ -1034,7 +1034,7 @@
         "429 HANDLE_CHANGE_COOLDOWN (detail retryAt; Retry-After)",
         "428 PRECONDITION_REQUIRED"
       ],
-      "notes": "El @ real solo existe conectando X y no se cambia (HANDLE_LOCKED); cualquier otro termina en las 4 cifras que BeatGaler asigna a la cuenta, que no cambian nunca: solo se cambia el nombre de delante (HANDLE_DIGITS). Un cambio cada 30 días; el anterior queda libre al momento. El perfil nace con su puerta PROFILE (OPEN)."
+      "notes": "El @ real solo existe conectando X y no se cambia (HANDLE_LOCKED); cualquier otro es un nombre y el número de la cuenta, que no cambia nunca: solo se cambia el nombre, que no acaba en cifra (HANDLE_DIGITS). Un cambio cada 30 días; el anterior queda libre al momento y, mientras nadie lo tome, sigue llevando a este perfil. El perfil nace con su puerta PROFILE (OPEN)."
     },
     {
       "status": "delivered",

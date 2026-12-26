@@ -27,24 +27,24 @@ test('forma del @, normalización, reservadas', () => {
   assert.equal(rules.isReserved('purp4821'), false);
 });
 
-test('el @ real solo viene de X; el resto lleva nombre + 4 cifras', () => {
-  const x = { username: 'Purp', usernameSource: 'x' };
-  const google = { username: 'purp#4821', usernameSource: 'beatgaler' };
+test('el @ real solo viene de X; el resto es un nombre y el número de la cuenta', () => {
+  const x = { username: 'Purp', usernameSource: 'x', number: 12 };
+  const google = { username: 'purp#7', usernameSource: 'beatgaler', number: 7 };
   assert.equal(rules.xHandleOf(x), 'purp');
   assert.equal(rules.xHandleOf(google), null);
-  assert.equal(rules.xHandleOf({ username: 'purp#1234', usernameSource: 'x' }), null, 'X reasignado: no es un @');
+  assert.equal(rules.xHandleOf({ username: 'purp#12', usernameSource: 'x' }), null, 'X reasignado: no es un @');
   assert.equal(rules.xHandleOf({ username: 'admin', usernameSource: 'x' }), null, 'reservado');
-  assert.equal(rules.handleShapeAllowed('purp', x), true);
-  assert.equal(rules.handleShapeAllowed('purp', google), false);
-  assert.equal(rules.handleShapeAllowed('other', x), false, 'una cuenta de X solo usa su @ de X sin cifras');
-  assert.equal(rules.handleShapeAllowed('purp4821', google), true);
-  assert.equal(rules.handleShapeAllowed('newname0001', x), true);
-  assert.equal(rules.handleShapeAllowed('purp482', google), false);
-  for (const [username, base] of [['purp#4821', 'purp'], ['Google.Name#0001', 'google.name'], ['..a..b..', 'a.b'], ['#1', 'user'], [null, 'user'], ['ñ', 'user'], ['x'.repeat(30), 'x'.repeat(16)]]) {
-    assert.equal(rules.handleBase(username), base, String(username));
-    assert.ok(rules.normalizeHandle(rules.withDigits(base, 7)), `${base} + cifras es un @ válido`);
+  for (const [h, account, allowed] of [['purp', x, true], ['purp', google, false], ['other', x, false], ['purp7', google, true], ['newname12', x, true],
+    ['purp17', google, false], ['purp07', google, false], ['777', google, false], ['purp0', { ...google, number: 0 }, true], ['purp7', { ...google, number: null }, false]]) {
+    assert.equal(rules.handleShapeAllowed(h, account), allowed, `${h} para el número ${account.number}`);
   }
-  assert.equal(rules.withDigits('purp', 7), 'purp0007');
+  for (const [username, base] of [['purp#7', 'purp'], ['Google.Name#1', 'google.name'], ['..a..b..', 'a.b'], ['beats808#7', 'beats'], ['#1', 'user'], ['a', 'user'],
+    [null, 'user'], ['ñ', 'user'], ['x'.repeat(30), 'x'.repeat(16)]]) {
+    assert.equal(rules.handleBase(username), base, String(username));
+    for (const h of rules.handleCandidates({ username, usernameSource: 'beatgaler', number: 0 })) assert.ok(rules.normalizeHandle(h), `${h} es un @ válido`);
+  }
+  assert.deepEqual(rules.handleCandidates(x), ['purp', 'purp12', 'purp_12', 'user12', 'user_12']);
+  assert.deepEqual(rules.handleCandidates({ ...google, number: null }), []);
 });
 
 test('putMine y checkHandle rechazan la entrada antes de abrir la transacción', async () => {
@@ -63,29 +63,18 @@ test('putMine y checkHandle rechazan la entrada antes de abrir la transacción',
   assert.throws(() => createProfiles({ libraryTx: closedTx, doorStore: {} }), /insertDoorInTx/);
 });
 
-test('las 4 cifras las asigna BeatGaler y son siempre las mismas; el @ solo cambia de nombre, y el de X no cambia', () => {
-  const google = { username: 'purp#4821', usernameSource: 'beatgaler' };
-  const x = { username: 'Purp', usernameSource: 'x' };
-  assert.equal(rules.assignedDigits('u1', 'purp#4821'), 4821, 'las de su nombre de usuario');
-  assert.equal(rules.assignedDigits('u1', 'purp#0007'), 7);
-  const next = rules.assignedDigits('u1', 'purp#4821', 1);
-  assert.equal(rules.assignedDigits('u1', 'purp#4821', 1), next, 'las siguientes tampoco se eligen: salen de la cuenta');
-  assert.equal(rules.assignedDigits('u1', 'purp', 0), rules.assignedDigits('u1', null, 0), 'sin cifras en el nombre: las de su id');
-  assert.ok(next >= 0 && next < 10000);
-  assert.equal(rules.handleRefusal('mika4821', google, 'purp4821'), null, 'otro nombre, mismas cifras');
-  assert.equal(rules.handleRefusal('purp1234', google, 'purp4821'), 'DIGITS', 'otras cifras');
-  assert.equal(rules.handleRefusal('purp48214821', google, 'purp4821'), null);
-  assert.equal(rules.handleRefusal('purp', google, 'purp4821'), 'DIGITS');
-  assert.equal(rules.handleRefusal('4821', google, 'purp4821'), 'DIGITS', 'hace falta un nombre delante');
-  assert.equal(rules.handleRefusal('other', x, 'purp'), 'LOCKED');
-  assert.equal(rules.handleRefusal('purp4821', x, 'purp'), 'LOCKED', 'ni siquiera a uno con cifras');
-  assert.equal(rules.handleRefusal('purp', x, 'old4821'), null, 'conectó X después: puede pasar a su @ de X');
-  assert.equal(rules.handleRefusal('new4821', x, 'old4821'), null);
-  assert.equal(rules.handleRefusal('new0001', x, 'old4821'), 'DIGITS');
+test('el número no cambia nunca: el @ solo cambia de nombre, y el de X no cambia', () => {
+  const google = { username: 'purp#7', usernameSource: 'beatgaler', number: 7 };
+  const x = { username: 'Purp', usernameSource: 'x', number: 7 };
+  for (const [h, account, current, refusal] of [['mika7', google, 'purp7', null], ['purp8', google, 'purp7', 'DIGITS'], ['purp17', google, 'purp7', 'DIGITS'],
+    ['purp', google, 'purp7', 'DIGITS'], ['7', google, 'purp7', 'DIGITS'], ['other', x, 'purp', 'LOCKED'], ['purp7', x, 'purp', 'LOCKED'],
+    ['purp', x, 'old7', null], ['new7', x, 'old7', null], ['new8', x, 'old7', 'DIGITS']]) {
+    assert.equal(rules.handleRefusal(h, account, current), refusal, `${current} → ${h}`);
+  }
 });
 
 // Una cuenta sobre un cliente SQL doble: lo que profiles.js lee y escribe de `users`, `catalog_public_profiles` y `catalog_requests`.
-function fakeAccount({ username, source = 'beatgaler', handle = null, taken = [] }) {
+function fakeAccount({ username, source = 'beatgaler', number = 4821, handle = null, taken = [] }) {
   const state = { profile: handle ? { handle, version: 1 } : null };
   const owner = () => ({ profile_id: 'pf-1', handle: state.profile.handle, line: '', colors: '', version: String(state.profile.version), change_at: null,
     x_verified: false, held: false, public_beats: 0, public_folders: 0 });
@@ -93,7 +82,7 @@ function fakeAccount({ username, source = 'beatgaler', handle = null, taken = []
     if (sql.includes('FROM catalog_requests') || sql.startsWith('INSERT INTO catalog_requests') || sql.includes('pg_advisory_xact_lock')) return { rows: [] };
     if (sql.includes('hashtext')) return { rows: args[0].map((_, i) => ({ hash: i + 1 })) };
     if (sql.includes(' AS taken')) return { rows: [{ taken: taken.includes(args[1]) }] };
-    if (sql.startsWith('SELECT username, username_source FROM users')) return { rows: [{ username, username_source: source }] };
+    if (sql.startsWith('SELECT username, username_source, member_number FROM users')) return { rows: [{ username, username_source: source, member_number: number }] };
     if (sql.startsWith('SELECT handle FROM catalog_public_profiles')) return { rows: state.profile ? [{ handle: state.profile.handle }] : [] };
     if (sql.startsWith('SELECT 1 FROM catalog_public_profiles')) return { rows: state.profile ? [{}] : [] };
     if (sql.startsWith('SELECT p.handle, p.line')) return { rows: state.profile ? [{ ...owner(), cooling: false, retry_at: null }] : [] };
@@ -111,7 +100,7 @@ function fakeAccount({ username, source = 'beatgaler', handle = null, taken = []
   return { state, profiles, put, check: (handle) => profiles.checkHandle({ userId: 'u1', handle }) };
 }
 
-test('un cambio de @ conserva las 4 cifras de la cuenta; otras cifras → 400 HANDLE_DIGITS y nada cambia', async () => {
+test('un cambio de @ conserva el número de la cuenta; otro número → 400 HANDLE_DIGITS y nada cambia', async () => {
   const a = fakeAccount({ username: 'purp#4821', handle: 'purp4821' });
   await rejects(a.put({ handle: 'purp0001' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
   await rejects(a.put({ handle: 'mika9999' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
@@ -124,7 +113,7 @@ test('un cambio de @ conserva las 4 cifras de la cuenta; otras cifras → 400 HA
   assert.equal((await a.put({ line: 'only the line' })).profile.handle, 'mika4821');
 });
 
-test('sin perfil todavía, las cifras son las asignadas a la cuenta (las de la sugerencia) y se respetan al crearlo', async () => {
+test('sin perfil todavía, el número es el de la cuenta y se respeta al crearlo', async () => {
   const a = fakeAccount({ username: 'purp#4821' });
   assert.equal((await a.profiles.getMine({ userId: 'u1' })).suggestion, 'purp4821');
   assert.equal((await a.profiles.getMine({ userId: 'u1' })).suggestion, 'purp4821', 'la misma cada vez: no es al azar');
@@ -132,12 +121,10 @@ test('sin perfil todavía, las cifras son las asignadas a la cuenta (las de la s
   await rejects(a.check('cool0001'), 'INPUT_INVALID', 'HANDLE_DIGITS');
   assert.equal(a.state.profile, null);
   assert.equal((await a.put({ handle: 'mika4821' })).profile.handle, 'mika4821');
-  // «purp4821» ya es de otro: se le asignan las siguientes de su cuenta, y son esas las que valen.
+  // «purp4821» es ya el @ de X de otro: se le sugiere otro nombre con el mismo número.
   const b = fakeAccount({ username: 'purp#4821', taken: ['purp4821'] });
-  const { suggestion } = await b.profiles.getMine({ userId: 'u1' });
-  assert.equal(suggestion, rules.withDigits('purp', rules.assignedDigits('u1', 'purp#4821', 1)));
-  await rejects(b.put({ handle: 'mika4821' }), 'INPUT_INVALID', 'HANDLE_DIGITS');
-  assert.equal((await b.put({ handle: `mika${suggestion.slice(-4)}` })).profile.handle, `mika${suggestion.slice(-4)}`);
+  assert.equal((await b.profiles.getMine({ userId: 'u1' })).suggestion, 'purp_4821');
+  assert.equal((await b.put({ handle: 'mika4821' })).profile.handle, 'mika4821');
   assert.equal((await fakeAccount({ username: 'purp#4821' }).put({})).profile.handle, 'purp4821', 'sin pedir @: el asignado');
 });
 
@@ -252,6 +239,7 @@ test('ensureProfileInTx creates one open PROFILE door', async () => {
   const client = { async query(sql, args) {
     if (sql.includes('hashtext')) return { rows: [{ hash: 1 }] };
     if (sql.includes(' AS taken')) return { rows: [{ taken: false }] };
+    if (sql.includes('member_number FROM users')) return { rows: [{ username: 'mika#1234', username_source: 'beatgaler', member_number: 1234 }] };
     if (sql.startsWith('INSERT INTO catalog_public_profiles')) {
       profile = { profile_id: args[1], handle: args[2], profile_door_id: args[3] };
     }

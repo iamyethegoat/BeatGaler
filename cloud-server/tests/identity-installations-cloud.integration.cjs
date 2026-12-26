@@ -324,7 +324,7 @@ test('si la reserva vence durante el proveedor, OAuth no crea ni cambia cuenta, 
       }
     }
     const { rows: [{ username }] } = await pool.query('SELECT username FROM users WHERE id = $1', [linking.id]);
-    assert.equal(username, 'renewallinking#0001', 'la cuenta existente no cambió');
+    assert.match(username, /^renewallinking#[0-9]+$/, 'la cuenta existente no cambió');
     vault.release();
   });
 });
