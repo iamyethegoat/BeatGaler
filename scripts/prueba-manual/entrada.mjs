@@ -34,6 +34,7 @@ export async function register(browser, { email, password }) {
   await emailStep(browser, '#auth-register-email');
   await browser.$('#auth-register-email').setValue(email);
   await browser.$(SUBMIT).click();
+  await browser.$('#auth-register-name').setValue('prueba');
   await (await appear(browser, '#auth-register-password', 'la contraseña del alta')).setValue(password);
   await browser.$(SUBMIT).click();
   await appear(browser, '#auth-signup-code', 'el paso del código', 30_000);
