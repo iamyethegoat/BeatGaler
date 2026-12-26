@@ -8,7 +8,7 @@ import { Button, GlassObject, List, Row } from "../../../design-system/component
 import { ObjectLayer } from "../../../components/ObjectLayer";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { createCatalogCoworkApi, type CatalogCoworkApi, type CoworkLinkPreview } from "../../library/catalog/catalogCoworkApi";
-import { userAvatar } from "../userAvatar";
+import { UserFace } from "../UserFace";
 import { coworkGalleryLocation } from "./coworkOpen";
 import { codeOf } from "../../../lib/errorCode";
 import { CoworkCan } from "./CoworkCan";
@@ -70,7 +70,7 @@ export function CollabPrompt({ api: given, token = tokenOf(window.location.hash)
   return (
     <GlassObject size="small" title="Invite to collaborate" onClose={close}>
       <List style={{ marginBottom: 12 }}>
-        <Row hover={false} image={owner ? userAvatar(owner) : null} round title={<span style={{ fontWeight: 500 }}><b>{ownerName}</b> invited you to <b>{preview.name}</b></span>}
+        <Row hover={false} image={owner && <UserFace userId={owner.userId} size={40} />} title={<span style={{ fontWeight: 500 }}><b>{ownerName}</b> invited you to <b>{preview.name}</b></span>}
           note={folder ? "A folder · everything in it, now and later" : "A beat"} />
       </List>
       <CoworkCan title="You'll be able to" folder={folder} />

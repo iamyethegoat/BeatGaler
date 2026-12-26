@@ -11,7 +11,7 @@ import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import type { CatalogCoworkApi, CoworkGrant, CoworkScope } from "../../library/catalog/catalogCoworkApi";
 import { actionKeys, socialApi, type SocialApi, type UserCard } from "../socialApi";
 import { loadFriends } from "../send/sendToFriend";
-import { userAvatar } from "../userAvatar";
+import { UserFace } from "../UserFace";
 import { codeOf } from "../../../lib/errorCode";
 import { CoworkCan } from "./CoworkCan";
 import { COWORK_OWNER_ONLY, coworkErrorText, type CoworkTargetKind } from "./coworkText";
@@ -118,10 +118,10 @@ export function InviteToCollaborate({ api, subject, social = socialApi(), notify
       <List style={{ maxHeight: 268, overflow: "auto" }}>
         {matches?.map((user) => {
           const grant = byGuest.get(user.userId);
-          if (grant) return <Row key={user.userId} hover={false} image={userAvatar(user)} round title={nameOf(user)} note={grant.state === "ACTIVE" ? "Collaborating" : "Invited · waiting for an answer"}
+          if (grant) return <Row key={user.userId} hover={false} image={<UserFace userId={user.userId} size={40} />} title={nameOf(user)} note={grant.state === "ACTIVE" ? "Collaborating" : "Invited · waiting for an answer"}
             end={<Button size={36} disabled={Boolean(busy)} onClick={() => void close(grant, nameOf(user))}>{grant.state === "ACTIVE" ? "Remove" : "Cancel"}</Button>} />;
           const current = picked?.userId === user.userId;
-          return <Row key={user.userId} image={userAvatar(user)} round title={nameOf(user)} note={user.line?.trim() || undefined} current={current}
+          return <Row key={user.userId} image={<UserFace userId={user.userId} size={40} />} title={nameOf(user)} note={user.line?.trim() || undefined} current={current}
             end={current ? <Icon name="check" /> : undefined} onClick={() => { if (!busy) { setError(""); setPicked(current ? null : user); } }} />;
         })}
         {!matches?.length && <Row hover={false} title={friends ? (friends.length ? "No friends found" : "Add friends in People to invite them") : "Loading friends…"} />}

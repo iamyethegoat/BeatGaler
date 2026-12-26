@@ -4,6 +4,8 @@ import { ShareApiError, shareVisitor, type ShareApi, type ShareMediaAccess } fro
 
 export interface PublicProfile {
   handle: string;
+  /** The order they joined BeatGaler: the first account is #1. */
+  number?: number | null;
   line: string;
   colors: string[];
   xVerified: boolean;

@@ -40,7 +40,7 @@ const hidden = () => notFound('public content');
 const cursorInvalid = (reason) => new CatalogQueryError('CURSOR_INVALID', 400, 'cursor is invalid', { reason });
 
 // $1 = dueño, $2 = profile_id resuelto. Vacío si el perfil dejó de verse entre la resolución y la instantánea.
-const PROFILE_SQL = `SELECT p.profile_id, p.handle, p.line, p.colors,
+const PROFILE_SQL = `SELECT p.profile_id, p.handle, p.line, p.colors, u.member_number,
   (u.username_source = 'x' AND lower(u.username) = p.handle) AS x_verified,
   (SELECT count(*) FROM catalog_beat_sharing s
     JOIN catalog_beats b ON ${publicBeatSql('b', 's')}
@@ -70,6 +70,7 @@ const FOLDER_SQL = `SELECT f.folder_id, f.name,
 
 const profileDto = (r) => ({
   handle: r.handle,
+  number: r.member_number,
   line: r.line,
   colors: r.colors ? r.colors.split(',') : [],
   xVerified: r.x_verified === true,

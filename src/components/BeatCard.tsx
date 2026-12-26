@@ -10,7 +10,7 @@ import { CardMenu, closeCardMenus } from "./CardMenu";
 import { useTagColors } from "../lib/tagColors";
 import { playTrace } from "../features/playback/playTrace";
 import { soonItem, type SoonFeature } from "../features/comingSoon";
-import { OwnerFace } from "../features/social/ownerAvatar";
+import { OwnerFace } from "../features/social/UserFace";
 import { LicensedMark } from "../features/store/orders/Purchased";
 import { usePhone } from "../lib/phone";
 import { Dot, Icon, Stars, shortKey, type IconName, type MenuItem } from "../design-system/components";

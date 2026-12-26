@@ -100,13 +100,14 @@ test('por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; lo 
     const stale = await c.call('PUT', '/me/profile', { ...owner, headers: { 'if-match': 'W/"p-1"' }, body: { line: 'Old' } });
     assert.deepEqual([stale.status, stale.body.code], [409, 'VERSION_CONFLICT']);
     const P = '/public/profiles/purp4821';
+    const { number } = (await pool.query('SELECT member_number AS number FROM users WHERE id = $1', [O.userId])).rows[0];
     const session = (path = P, as = null) => c.call('POST', path + '/session', { as, body: { visitor: 'A'.repeat(43) } });
     const hidden = await c.call('GET', '/public/profiles/nobody0000');
     assert.deepEqual([hidden.status, hidden.body, hidden.headers.get('cache-control')], [404, NOT_FOUND_BODY, 'no-store']);
     for (const path of [P, '/public/profiles/nobody0000']) assert.equal((await session(path)).text, hidden.text);
     for (const as of [null, O.userId]) {
       const empty = ok(await c.call('GET', P, { as })).body;
-      assert.deepEqual(empty, { profile: { handle: 'purp4821', line: 'Beats', colors: ['#112233'], xVerified: false, publicBeats: 0, publicFolders: 0 }, viewer: { isOwner: as === O.userId } });
+      assert.deepEqual(empty, { profile: { handle: 'purp4821', number, line: 'Beats', colors: ['#112233'], xVerified: false, publicBeats: 0, publicFolders: 0 }, viewer: { isOwner: as === O.userId } });
     }
     assert.deepEqual(ok(await c.call('GET', P + '/beats')).body, { items: [], nextCursor: null });
 
@@ -130,7 +131,7 @@ test('por HTTP: el dueño publica y un visitante sin sesión lo ve por el @; lo 
 
     // ----- el visitante sin sesión -----
     const seen = ok(await c.call('GET', P));
-    assert.deepEqual(seen.body, { profile: { handle: 'purp4821', line: 'Beats', colors: ['#112233'], xVerified: false, publicBeats: 3, publicFolders: 1 }, viewer: { isOwner: false } });
+    assert.deepEqual(seen.body, { profile: { handle: 'purp4821', number, line: 'Beats', colors: ['#112233'], xVerified: false, publicBeats: 3, publicFolders: 1 }, viewer: { isOwner: false } });
     assert.equal(seen.headers.get('cache-control'), 'no-store');
     assert.equal(ok(await c.call('GET', P, { as: O.userId })).body.viewer.isOwner, true);
     ok(await session());

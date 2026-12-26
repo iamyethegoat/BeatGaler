@@ -31,11 +31,12 @@ test('0026, 0027 y 0028 son las migraciones del catálogo y el guard reconoce el
   // Beta testers (0114): personal beta links and one beta grant per account for life. Crecimiento (0115): meses gratis por invitar. Tienda (0120): la tienda de beats.
   // Borrar cuenta (0117): lo que termina con la cuenta y la cancelación de su suscripción.
   // Tienda (0123): los samples sin limpiar que declara el productor. (0124): PayPal como segundo proveedor de pago. (0125): el impuesto del comprador y sus dos cobros.
-  // Vigilancia de lo atascado (0126): el latido del worker, los problemas abiertos y su correo. (0127): el impuesto que vuelve, listo ya.
-  assert.equal(all.length, 84);
-  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083', '0084', '0090', '0091', '0092', '0093', '0094', '0110', '0111', '0112', '0113', '0114', '0115', '0117', '0120', '0123', '0124', '0125', '0126', '0127']);
+  // Vigilancia de lo atascado (0126): el latido del worker, los problemas abiertos y su correo. (0127): el impuesto que vuelve, listo ya. (0128): el número de cada cuenta.
+  assert.equal(all.length, 85);
+  assert.deepEqual(all.map((m) => m.version), [...Array.from({ length: 55 }, (_, i) => String(i + 1).padStart(4, '0')), '0060', '0061', '0070', '0071', '0072', '0073', '0080', '0081', '0082', '0083', '0084', '0090', '0091', '0092', '0093', '0094', '0110', '0111', '0112', '0113', '0114', '0115', '0117', '0120', '0123', '0124', '0125', '0126', '0127', '0128']);
   const named = new Set(all.map((m) => m.name));
   const expected = [
+    '0128_member_numbers.sql',
     '0127_store_tax_back_due.sql',
     '0126_operations_watch.sql',
     '0117_account_close.sql',

@@ -61,7 +61,8 @@ test('por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inbox 
   const social = buildSocial({ pool, doorStore: base.doors.doorStore, profiles });
   const copies = createSavedCopies({ pool, authority: m.a, fileKeys: m.fileKeys, resolveAccess: async () => ({ maxBeats: 20 }), inbox: social.inbox });
   const write = (lib) => ({ 'idempotency-key': key(), 'x-catalog-era': lib.era, 'x-catalog-epoch': lib.epoch });
-  const cardOf = (lib) => ({ userId: lib.userId, handle: `user${lib.userId}`, displayName: `user${lib.userId}`, line: '' });
+  const cardOf = async (lib) => ({ userId: lib.userId, handle: `user${lib.userId}`, displayName: `user${lib.userId}`, line: '',
+    number: (await pool.query('SELECT member_number AS n FROM users WHERE id = $1', [lib.userId])).rows[0].n });
 
   // Bandera apagada: ni /social/v1 ni guardar existen, y /context lo dice
   const off = await serveCloud(base);
@@ -115,7 +116,7 @@ test('por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inbox 
     // El autor lo ve en su Inbox, con quien guardó
     assert.equal((await on.call(A, 'GET', '/social/v1/inbox/summary')).body.unread, 1);
     const inbox = await on.call(A, 'GET', '/social/v1/inbox');
-    assert.deepEqual(inbox.body.items.map((n) => [n.kind, n.count, n.subject, n.actions]), [['COPY_SAVED', 1, { beatId: beat, name: 'Haze', actors: [cardOf(V)] }, []]]);
+    assert.deepEqual(inbox.body.items.map((n) => [n.kind, n.count, n.subject, n.actions]), [['COPY_SAVED', 1, { beatId: beat, name: 'Haze', actors: [await cardOf(V)] }, []]]);
 
     // Dejan de ser amigos: la copia se queda y sigue sonando
     assert.equal((await on.call(V, 'DELETE', `/social/v1/friends/${A.userId}`)).status, 204);

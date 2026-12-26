@@ -41,7 +41,7 @@ export function GalleryWindows({ services, accountId, scope, shared, owner, addB
   // What Edit adds: the conflict window and, where the server keeps it, the version history. A friend's beat uses the same window: its save
   // and its conflict come from the grant (shared.beats.editOf), and its history too.
   const ownerEdit = useOwnerBeatEdit({
-    services, accountId, viewerName: profile.handle, editing: drawer?.mode === "edit" && !drawer.beat.copy,
+    services, accountId, editing: drawer?.mode === "edit" && !drawer.beat.copy,
     shared: shared.editing && drawer ? shared.beats.historyOf(drawer.beat.id) : null, pauseGallery,
     refresh: actions.refreshAfterMutation, notify: actions.notify, close: () => setDrawer(null),
   });

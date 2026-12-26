@@ -55,7 +55,7 @@ export interface CatalogBeatDto {
   grant?: CatalogItemGrant | null;
   ownerBeatId?: string;
 }
-/** The owner's public card (never an e-mail; no profile picture is served yet: ownerAvatar draws the initial). */
+/** The owner's public card (never an e-mail). */
 interface CatalogOwnerCard { userId: string; handle: string; displayName: string }
 /** What a collaborator's edit of a shared beat names: the grant, its version and the era/epoch of the OWNER's library. */
 interface CatalogItemGrant { grantId: string; grantVersion: string; era: string; epoch: string }

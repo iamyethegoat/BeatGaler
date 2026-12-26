@@ -4,3 +4,4 @@
 # si quita, renombra o endurece algo que el código anterior lee o escribe. Este archivo no cambia la suma de ningún .sql.
 0126_operations_watch.sql
 0127_store_tax_back_due.sql
+0128_member_numbers.sql

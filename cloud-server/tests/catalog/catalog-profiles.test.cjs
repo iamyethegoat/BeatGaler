@@ -235,14 +235,14 @@ test('la página pública dice el plan del dueño (solo su nombre y si es beta t
 
 test('People: public card projection, pagination and private username fallback', async () => {
   const { searchDiscoverable, loadUserCards } = require('../../catalog/social-profiles');
-  const rows = [{ id: 'a', handle: 'mika', line: 'Producer', email: 'private', profile_id: 'hidden' },
+  const rows = [{ id: 'a', handle: 'mika', line: 'Producer', member_number: 1, email: 'private', profile_id: 'hidden' },
     { id: 'b', username: 'friend' }];
   const client = { query: async () => ({ rows }) };
   const page = await searchDiscoverable(client, { q: 'mi', limit: 1, excludeIds: ['self'] });
-  assert.deepEqual(page, { cards: [{ userId: 'a', handle: 'mika', displayName: 'mika', line: 'Producer' }], next: 'mika' });
+  assert.deepEqual(page, { cards: [{ userId: 'a', handle: 'mika', displayName: 'mika', line: 'Producer', number: 1 }], next: 'mika' });
   const cards = await loadUserCards(client, ['a', 'b']);
   assert.deepEqual(cards.get('a'), page.cards[0]);
-  assert.deepEqual(cards.get('b'), { userId: 'b', handle: 'friend', displayName: 'friend', line: '' });
+  assert.deepEqual(cards.get('b'), { userId: 'b', handle: 'friend', displayName: 'friend', line: '', number: null });
 });
 
 test('ensureProfileInTx creates one open PROFILE door', async () => {

@@ -22,7 +22,7 @@ import { actionKeys, socialApi, socialErrorText } from "../socialApi";
 import type { Notification, SocialApi } from "../socialApi";
 import { inboxSummary } from "../inboxSummary";
 import { socialView } from "../socialView";
-import { userAvatar } from "../userAvatar";
+import { UserFace } from "../UserFace";
 import { useInboxPlayer, type AcquireInbox, type InboxFile } from "./useInboxPlayer";
 import { openSales } from "../../store/seller/storeReturn";
 import { inboxRows } from "./inboxRows";
@@ -175,12 +175,12 @@ export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, 
         <List style={{ maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" }}>
           {notices}
           {rows.map((row) => invitations.accepted.has(row.seq) ? (
-            <Row key={row.seq} wrap image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={["You're collaborating on ", { bold: row.cowork!.name }]} />}
+            <Row key={row.seq} wrap image={row.actor && <UserFace userId={row.actor.userId} size={40} />} title={<Title parts={["You're collaborating on ", { bold: row.cowork!.name }]} />}
               note={`With ${row.actor ? row.actor.displayName || row.actor.handle : "your friend"} · In your gallery`} end={<Button size={36} onClick={() => open(row.seq)}>Open</Button>}
               // Accepting already took the invitation out of the Inbox in Galer Cloud: removing it here is only local.
               onRemove={() => { take(row.seq); }} />
           ) : (
-            <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? userAvatar(row.actor) : row.image ?? null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
+            <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? <UserFace userId={row.actor.userId} size={40} /> : row.image} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
               end={player.gone.has(row.seq) || invitations.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
                 : row.orderId ? <Button size={36} variant="primary" onClick={() => { socialView.go("gallery"); onClose(); openPurchase(row.orderId!); }}>Open</Button>
                 : row.sale ? <Button size={36} onClick={() => { onClose(); openSales(); }}>View</Button>

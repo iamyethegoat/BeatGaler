@@ -271,7 +271,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       </Collection> :
         <div className="bgp-hero">
           {face(112)}
-          <div className="bgp-name"><h1>{owner.handle}</h1><PlanTags plan={owner.plan} /></div>
+          <div className="bgp-name"><h1>{owner.handle}</h1>{owner.number ? <span className="bgp-number">#{owner.number}</span> : null}<PlanTags plan={owner.plan} /></div>
           <p>{[owner.line, !empty && `${owner.publicBeats} public ${owner.publicBeats === 1 ? "beat" : "beats"}`,
             visitorPerson && `${visitorPerson.counts.friends} ${visitorPerson.counts.friends === 1 ? "friend" : "friends"}`].filter(Boolean).join(" · ")}</p>
           {data.viewer.isOwner && <div className="public-owner-actions">

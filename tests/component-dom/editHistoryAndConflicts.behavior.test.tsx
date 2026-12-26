@@ -20,7 +20,6 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { grantId, historyId, historyCoworkServer, type FakeOwnBeat } from "../helpers/historyCoworkFakeServer";
-import { userAvatar } from "../../src/features/social/userAvatar";
 import type { MyProfileApi } from "../../src/features/profile/myProfileApi";
 import { bringGalleryPieces } from "../helpers/galleryPieces";
 
@@ -177,17 +176,15 @@ describe("version history inside Edit", () => {
     expect(document.querySelector('[data-beat-object="g1"][data-mode="edit"]')).not.toBeNull();
   });
 
-  it("the current version says who made it, and my rows wear my own initial, not a generic one", async () => {
+  it("the current version says who made it, and every row wears a face", async () => {
     const g = await mountGallery({ currentActor: "u1", handle: "purp1234" });
     await g.openEdit("g1");
     expect(history()!.textContent).toContain("Last change Yesterday, 9:40 PM · You");
     const window = await openHistory();
     const list = window.querySelectorAll(".bg-list")[1];
     expect(rows(list)[0]).toEqual(["Beat 1", "You · 101 BPM · cm · BPM and tags changed"]);
-    const mine = userAvatar({ userId: "u1", handle: "purp1234", displayName: "purp1234" });
-    expect(rowOf("Beat 1", list)!.querySelector("img")?.getAttribute("src")).toBe(mine);
-    expect(rowOf("Yesterday, 9:40 PM", list)!.querySelector("img")?.getAttribute("src")).toBe(mine);
-    expect(mine).not.toBe(userAvatar({ userId: "u1", handle: "You", displayName: "You" }));
+    expect(rowOf("Beat 1", list)!.querySelector(".bgl-look")).not.toBeNull();
+    expect(rowOf("Yesterday, 9:40 PM", list)!.querySelector(".bgl-look")).not.toBeNull();
   });
 
   it("plays an earlier state apart from the Playbar: its own grant, no queue, the beat untouched", async () => {

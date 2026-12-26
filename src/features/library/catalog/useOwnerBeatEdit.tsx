@@ -34,9 +34,8 @@ function friendNames(): (userId: string) => Promise<string | null> {
   };
 }
 
-export function useOwnerBeatEdit({ services, accountId, viewerName = null, editing, shared = null, pauseGallery, refresh, notify, close }: {
+export function useOwnerBeatEdit({ services, accountId, editing, shared = null, pauseGallery, refresh, notify, close }: {
   services: CatalogServices; accountId: string;
-  /** My @ (my own face on my rows of the history); null while unknown. */ viewerName?: string | null;
   /** Whether an Edit is open on one beat (never a saved copy). */
   editing: boolean;
   /** The open Edit is a shared beat: its history through the grant (restore included). */
@@ -55,13 +54,13 @@ export function useOwnerBeatEdit({ services, accountId, viewerName = null, editi
   const nameOf = useMemo(() => (cowork ? friendNames() : undefined), [cowork]);
   const onRestored = useMemo(() => () => { refresh(); close(); notify(successNotice("Restored. The version it replaced is in the history.")); }, [refresh, close, notify]);
   const renderHistory = useMemo(() => history ? ({ beat, dirty }: { beat: Beat; dirty: boolean }) => (
-    <BeatHistory key={beat.id} beat={beat} dirty={dirty} api={history} media={media} viewerId={accountId} viewerName={viewerName} nameOf={nameOf} pauseGallery={pauseGallery}
+    <BeatHistory key={beat.id} beat={beat} dirty={dirty} api={history} media={media} viewerId={accountId} nameOf={nameOf} pauseGallery={pauseGallery}
       onRestored={onRestored} />
-  ) : undefined, [history, media, accountId, viewerName, nameOf, pauseGallery, onRestored]);
+  ) : undefined, [history, media, accountId, nameOf, pauseGallery, onRestored]);
   const renderShared = useMemo(() => history && shared ? ({ beat, dirty }: { beat: Beat; dirty: boolean }) => (
-    <BeatHistory key={beat.id} beat={beat} dirty={dirty} shared api={shared} media={media} viewerId={accountId} viewerName={viewerName} nameOf={nameOf} pauseGallery={pauseGallery}
+    <BeatHistory key={beat.id} beat={beat} dirty={dirty} shared api={shared} media={media} viewerId={accountId} nameOf={nameOf} pauseGallery={pauseGallery}
       onRestored={onRestored} />
-  ) : undefined, [history, shared, media, accountId, viewerName, nameOf, pauseGallery, onRestored]);
+  ) : undefined, [history, shared, media, accountId, nameOf, pauseGallery, onRestored]);
   if (!editing) return {};
   return shared ? { renderHistory: renderShared } : { conflict, renderHistory };
 }

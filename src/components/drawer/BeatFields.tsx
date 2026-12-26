@@ -1,7 +1,7 @@
 // What a beat says, on the right of the beat object: its fields open (Edit and review), or read as they are (a saved copy).
 import { Chip, PriceField, Stars } from "../../design-system/components";
 import { COMING_SOON, Soon } from "../../features/comingSoon";
-import { userAvatar } from "../../features/social/userAvatar";
+import { UserFace } from "../../features/social/UserFace";
 import { PurchasedLicense } from "../../features/store/orders/Purchased";
 import { normalizeTag, validateBpm, validateMusicKey } from "../../lib/metadataValidation";
 import { useTagColors } from "../../lib/tagColors";
@@ -60,7 +60,7 @@ export function EditFields({ edit, tagSuggestions, price }: {
 function CopySource({ copy }: { copy: NonNullable<Beat["copy"]> }) {
   const { source } = copy;
   return <div className="bgo-by">
-    {source && <img src={userAvatar({ userId: source.userId, handle: source.handle, displayName: source.handle })} alt="" />}
+    {source && <UserFace userId={source.userId} size={24} />}
     {source ? `Saved from ${source.handle.replace(/^@/, "")}` : source === null ? "Saved from a deleted account" : "Saved copy"}
   </div>;
 }

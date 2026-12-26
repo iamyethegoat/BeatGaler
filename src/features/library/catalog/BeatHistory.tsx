@@ -17,7 +17,7 @@ import { codeOf } from "../../../lib/errorCode";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { saveBlobWithBrowser } from "../../../lib/saveBlob";
 import { useLeasePlayer } from "../../playback/useLeasePlayer";
-import { userAvatar } from "../../social/userAvatar";
+import { UserFace } from "../../social/UserFace";
 import type { CatalogHistoryApi, HistoryChanged, HistoryDetail, HistoryPage, HistoryRestoreResult } from "./catalogHistoryApi";
 import type { CatalogMediaClient, MediaGrant } from "./catalogMediaClient";
 import "./beatHistory.css";
@@ -28,8 +28,6 @@ export interface BeatHistoryPorts {
   media: Pick<CatalogMediaClient, "acquireGranted" | "grantedFile">;
   /** The signed-in account: its own states read «You». */
   viewerId: string;
-  /** The signed-in account's own name (its @), for its own face on its rows; without it, «You». */
-  viewerName?: string | null;
   /** Another account's public name (a collaborator), when it can be found. */
   nameOf?: (userId: string) => Promise<string | null>;
   /** Pauses the Playbar before an earlier version plays. */
@@ -71,7 +69,7 @@ function whenLabel(iso: string, now = new Date()): string {
 
 const metaText = (m: HistoryDetail["metadata"]) => [m.bpm ? `${m.bpm} BPM` : "", m.key ?? "", (m.tags ?? []).join(", ")].filter(Boolean).join(" · ");
 
-export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nameOf, pauseGallery, onRestored, newKey = defaultIdempotencyKey, shared = false }: BeatHistoryPorts & { beat: Beat; dirty: boolean }) {
+export function BeatHistory({ beat, dirty, api, media, viewerId, nameOf, pauseGallery, onRestored, newKey = defaultIdempotencyKey, shared = false }: BeatHistoryPorts & { beat: Beat; dirty: boolean }) {
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [failed, setFailed] = useState(false);
   const [reads, setReads] = useState(0);
@@ -176,11 +174,7 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
     const what = older ? describeChange(older.changed) : !page?.next ? "First version" : "";
     return [who(items[index].actor), what].filter(Boolean).join(" · ");
   };
-  // My own rows wear my own face (my @'s initial), as friends see it on my beats; the label stays «You».
-  const face = (actor: string | null) => {
-    const name = actor === viewerId ? viewerName?.replace(/^@/, "") || who(actor) : who(actor);
-    return name ? userAvatar({ userId: actor ?? "", handle: name, displayName: name }) : null;
-  };
+  const face = (actor: string | null) => who(actor) && <UserFace userId={actor} size={40} />;
   const opened = (entry: Entry) => {
     const detail = details[entry.historyId];
     if (!detail) return <div className="bgo-history-open"><small>Loading…</small></div>;
@@ -228,14 +222,14 @@ export function BeatHistory({ beat, dirty, api, media, viewerId, viewerName, nam
                 : !page ? <p className="bgo-note" data-align="left">Loading…</p>
                 : items.length === 0 ? <List><div className="bgo-history-empty"><b>No earlier versions yet</b>They'll appear here when something changes: a file, the cover, the name, BPM, key or tags.</div></List>
                 : <List>
-                  <Row hover={false} image={face(page.currentActor ?? null)} round title={beat.name} note={[who(page.currentActor ?? null), beat.bpm ? `${beat.bpm} BPM` : "", beat.key, describeChange(items[0].changed)].filter(Boolean).join(" · ")} end={<Chip>Current</Chip>} />
+                  <Row hover={false} image={face(page.currentActor ?? null)} title={beat.name} note={[who(page.currentActor ?? null), beat.bpm ? `${beat.bpm} BPM` : "", beat.key, describeChange(items[0].changed)].filter(Boolean).join(" · ")} end={<Chip>Current</Chip>} />
                   {items.map((entry, index) => {
                     const when = whenLabel(entry.archivedAt);
                     const on = playing === entry.historyId;
                     const known = details[entry.historyId];
                     const hasMaster = !known || known === "failed" || known.files.some((f) => f.slotKey === "MASTER");
                     return <div key={entry.historyId}>
-                      <Row image={face(entry.actor)} round title={when} note={noteOf(index)} current={open === entry.historyId} onClick={() => choose(entry)}
+                      <Row image={face(entry.actor)} title={when} note={noteOf(index)} current={open === entry.historyId} onClick={() => choose(entry)}
                         end={<Button size={36} variant={on ? "primary" : "normal"} icon={on ? "pause" : "play"} disabled={!hasMaster}
                           label={on ? `Pause the ${when} version` : `Listen to the ${when} version`}
                           onClick={(event) => { event.stopPropagation(); listen(entry.historyId); }} />} />

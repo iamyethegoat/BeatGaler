@@ -129,8 +129,8 @@ it("a friend's beat with the same id as one of mine gets its own card: the Galle
 it("a shared card shows MY stars like my own cards, then its owner's face, small, on the same line; only the shared card has a face", async () => {
   const g = await mountGallery();
   const line = g.card(THEIR_G1)!.querySelector<HTMLElement>(".bg-card-line")!;
-  const face = line.querySelector<HTMLImageElement>(".bg-card-owner");
-  expect(face?.getAttribute("alt")).toBe("Shared by Maya");
+  const face = line.querySelector(".bg-card-owner");
+  expect(face?.getAttribute("aria-label")).toBe("Shared by Maya");
   expect(face?.getAttribute("title")).toBe("Shared by @maya");
   const stars = line.querySelector<HTMLElement>(".bg-stars")!;
   expect(stars.getAttribute("aria-label")).toBe("Your rating: 0 of 5 stars");
@@ -348,9 +348,9 @@ it("with folders, the plain Gallery never shows shared beats loose: a shared fol
   expect(piles).toEqual(["Open Late nights", "Open Night pack"]);
   expect(pile.textContent).toContain("Night pack");
   expect(pile.querySelector(".bg-card-sub")!.textContent).toBe("@owner · 1 beat");
-  const face = pile.querySelector<HTMLImageElement>(".bg-card-owner")!;
-  expect(face.getAttribute("alt")).toBe("Shared by Owner");
-  expect(face.getAttribute("src")).toMatch(/^data:image\/svg\+xml/); // no profile picture is served yet: the initial
+  const face = pile.querySelector(".bg-card-owner")!;
+  expect(face.getAttribute("aria-label")).toBe("Shared by Owner");
+  expect(face.querySelector(".bgl-look")).not.toBeNull();
   expect(g.sharedPile(G1)).toBeNull(); // an older grant on one beat is no folder
   // Its cover is read through the folder's grant, never through my library.
   await flush(6);

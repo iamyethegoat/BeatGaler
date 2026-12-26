@@ -43,6 +43,8 @@ async function allPages(fn, args) {
 
 // ---------- perfiles y @ ----------
 
+const numberOf = async (pool, lib) => (await pool.query('SELECT member_number AS n FROM users WHERE id = $1', [lib.userId])).rows[0].n;
+
 test('el perfil nace con una puerta PROFILE (OPEN); @ de X tal cual, el resto nombre + 4 cifras; idempotencia y If-Match', () => withDb(async (pool) => {
   const m = lab(pool);
   const X = await nativeLibrary(pool); await setUsername(pool, X, 'PurpX', 'x');
@@ -171,7 +173,7 @@ test('orden estable con una publicación nueva entre páginas; carpetas y sus be
   await rawSharing(pool, B, 'z000', 'PUBLIC');
 
   const prof = await m.gallery.profile({ handle: `@${handle.toUpperCase()}`, viewerId: B.userId });
-  assert.deepEqual(prof.profile, { handle, line: '', colors: [], xVerified: false, publicBeats: 7, publicFolders: 1 });
+  assert.deepEqual(prof.profile, { handle, number: await numberOf(pool, A), line: '', colors: [], xVerified: false, publicBeats: 7, publicFolders: 1 });
   assert.deepEqual(prof.viewer, { isOwner: false });
   assert.equal((await m.gallery.profile({ handle, viewerId: A.userId })).viewer.isOwner, true);
 

@@ -13,7 +13,7 @@ import { beatsOf } from "../../../lib/words";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
 import { useLiveRead } from "../../../lib/useLiveRead";
-import { OwnerFace } from "../../social/ownerAvatar";
+import { OwnerFace } from "../../social/UserFace";
 import { FolderHead } from "./CatalogFolderHeader";
 import { isCatalogApiError } from "./catalogApi";
 import type { CatalogCoworkApi, SharedFolder } from "./catalogCoworkApi";

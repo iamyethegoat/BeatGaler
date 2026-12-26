@@ -12,7 +12,7 @@
     "error": "{error, code, detail}",
     "idempotency": "Idempotency-Key (1..128 [A-Za-z0-9_.:-]) en las órdenes marcadas idempotencyKey; sin ella → 428 PRECONDITION_REQUIRED. Repetir con la misma clave devuelve el mismo resultado (replay:true); con otra orden → 409 IDEMPOTENCY_MISMATCH. Las demás escrituras son idempotentes por naturaleza.",
     "rateLimited": "429 RATE_LIMITED con Retry-After (segundos) y detail.retryAfterMs",
-    "UserCard": "{userId, handle, displayName, line}",
+    "UserCard": "{userId, handle, displayName, line, number} (number: el orden en que se unió a BeatGaler, 1 = la primera cuenta)",
     "invisibleUser": "404 USER_NOT_FOUND: no existe, cuenta provisional o bloqueo en cualquier sentido, sin distinguir el caso"
   },
   "limits": {

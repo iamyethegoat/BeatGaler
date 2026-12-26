@@ -32,13 +32,14 @@ export function fibonacci(count:number,random= Math.random):Vec[]{
  });
 }
 // Scale/fade/collision rules from supplied SphereImageGrid, expressed in pixels.
-export function projectSphere(points:Vec[],q:Q,radius:number,baseSize:number){
+/** `stretch`: how much wider than tall, to use the width of the page. */
+export function projectSphere(points:Vec[],q:Q,radius:number,baseSize:number,stretch=1){
  const positions=points.map(p=>{
-  const v=rotate(q,p),x=v.x*radius,y=v.y*radius,z=v.z*radius;
+  const v=rotate(q,p),x=v.x*radius*stretch,y=v.y*radius,z=v.z*radius;
   // The old fixed pole exception (.4 vs .7) made the same identities
   // permanently larger, even at identical projected depth and distance.
   // Use one projection scale for every avatar; retain pole placement.
-  const distanceRatio=Math.min(Math.hypot(x,y)/radius,1);
+  const distanceRatio=Math.min(Math.hypot(v.x,v.y),1);
   const centerScale=Math.max(.3,1-distanceRatio*.7);
   const depthScale=(z+radius)/(2*radius);
   return {x,y,z,scale:centerScale*Math.max(.5,.8+depthScale*.3),opacity:z>-10?1:Math.max(0,(z+30)/20),visible:z>-30};
@@ -56,4 +57,12 @@ export function projectSphere(points:Vec[],q:Q,radius:number,baseSize:number){
   p.scale=Math.max(.25,scale);
  }
  return adjusted;
+}
+/** A few people: a ring around the middle. */
+export function ring(count:number):Vec[]{
+ return Array.from({length:count},(_,i)=>{const a=2*Math.PI*i/count;return {x:Math.sin(a),y:0,z:Math.cos(a)}});
+}
+/** The ring seen from a little above: whoever is behind is higher, smaller and dimmer, never gone nor covered. */
+export function projectRing(points:Vec[],q:Q,radiusX:number,radiusY:number){
+ return points.map(p=>{const v=rotate(q,p),depth=(Math.max(-1,Math.min(1,v.z))+1)/2;return {x:v.x*radiusX,y:(v.y+v.z)*radiusY,z:v.z*100,scale:.6+.4*depth,opacity:.45+.55*depth,visible:true}});
 }

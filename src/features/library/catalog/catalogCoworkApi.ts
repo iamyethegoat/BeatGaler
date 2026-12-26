@@ -56,8 +56,8 @@ export const coworkTarget = ({ grantId, grantVersion, ownerId, era, epoch }: Cow
 
 /** What a grant covers: a folder with everything it holds now and later (only folders are shared; older beat grants are still read). */
 export type CoworkScope = { folderId: string };
-/** The owner's public card. `avatar`: their profile picture, once the server serves one (none does yet); ownerAvatar draws the initial. */
-interface CoworkOwnerCard { userId: string; handle: string; displayName: string; avatar?: string | null }
+/** The owner's public card. */
+interface CoworkOwnerCard { userId: string; handle: string; displayName: string }
 /** A folder shared with me, as its card next to mine shows it: its first covers (read through the grant) and its owner. */
 export interface SharedFolder extends CoworkGrantHead { folderId: string; name: string; beatCount: number; covers: Array<{ beatId: string; artwork: { fileId: string; revision: string } | null }>; owner: CoworkOwnerCard }
 interface Write { era: string; epoch: string; idempotencyKey: string; ifMatch?: string }
