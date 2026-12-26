@@ -1,16 +1,16 @@
 'use strict';
 
-// E5 · P8-A. Memory adapter of the `sessions` + `sessions.accounts` port, for tests only. It follows the rules of
-// P2-A/P2-B as observable results: one command = one atomic change of the store (a failed command leaves nothing).
+// Memory adapter of the `sessions` + `sessions.accounts` port, for tests only. It follows the rules of
+// the PostgreSQL port as observable results: one command = one atomic change of the store (a failed command leaves nothing).
 // It has NO locks and NO concurrency: it does not prove lock order, waits, timeouts or races (only PostgreSQL does).
 // Methods it leaves PENDING (MEMORY_PENDING of identity-account-contract.cjs) fail closed. Errors leave through the same
-// contract translation as the PostgreSQL adapter (identity-accounts.contractError).
+// contract translation as the PostgreSQL adapter (identity-contract-error).
 
 const { randomBytes } = require('node:crypto');
 const { sha256String } = require('../../auth-helpers');
 const { failure } = require('../../identity-command');
 const { deterministicId } = require('../../identity-primitives');
-const { contractError } = require('../../identity-accounts');
+const { contractError } = require('../../identity-contract-error');
 const { accountExport } = require('../../account-projection');
 const { SESSION_MAX_AGE_MS, SESSION_TTL_MS } = require('../../session-authority');
 
@@ -113,7 +113,7 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
         expires_at: new Date(session.expiresAt), installation_id: session.installationId,
         client_name: session.clientName ?? null,
         last_seen_at: new Date(session.lastSeenAt) }))),
-    // The login links a free installation or keeps its own link; another owner keeps it (§2.1/§2.5).
+    // The login links a free installation or keeps its own link; another owner keeps it.
     issue: ({ userId, proof, installationId = null }) => command(s => {
       if (proof?.userId !== userId || proof.kind !== 'password') throw failure('IDENTITY_PROOF_INVALID');
       requireProof(s, proof);
@@ -153,15 +153,6 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
       session.expiresAt = Math.max(session.expiresAt, Math.min(now() + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS));
       return true;
     }),
-    unlink: ({ actor, installationId }) => command(s => {
-      requireSession(s, actor);
-      if (s.sessions.get(actor.sessionHash).installationId !== installationId) throw failure('INSTALLATION_NOT_AUTHORIZED');
-      const owner = s.installations.get(installationId)?.userId;
-      if (owner != null && owner !== actor.userId) throw failure('INSTALLATION_CONFLICT');
-      if (owner == null) return false;
-      s.installations.delete(installationId);
-      return true;
-    }),
     revokeAll: ({ actor }) => command(s => {
       requireSession(s, actor);
       let count = 0;
@@ -188,7 +179,7 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
       return { user: { id: user.id, username: user.username, usernameSource: user.usernameSource, email: user.email,
         createdAt: user.createdAt, hasPassword: Boolean(user.password), mfaEnabled: false, providers: {} },
       vault: vault ? { id: vault.id, title: vault.title } : null,
-      // Como el puerto PostgreSQL (identity-accounts.profile): la fecha de la verificación vigente, o null.
+      // Como el puerto PostgreSQL (identity-account-profile.profile): la fecha de la verificación vigente, o null.
       status: { email_verified: verified(s, user),
         email_verified_at: verified(s, user) ? new Date(user.verifiedAt ?? 0).toISOString() : null, mfa_recovery_remaining: 0 } };
     }),
@@ -218,13 +209,6 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
       s.tokens.set(sha256String(token), { userId: actor.userId, kind: 'reauth', sessionHash: actor.sessionHash,
         method: 'password', expiresAt: now() + REAUTH_TTL_MS });
       return { ok: true, reauth_token: token, expires_in_ms: REAUTH_TTL_MS };
-    }),
-    notices: actor => read(s => {
-      requireSession(s, actor);
-      return s.notices.filter(notice => notice.userId === actor.userId)
-        .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1)).slice(0, 50)
-        .map(({ id, type, details, createdAt }) => ({ id, type, details: structuredClone(details),
-          created_at: new Date(createdAt).toISOString() }));
     }),
     exportAccount: ({ actor, receiptId }) => command(s => {
       requireSession(s, actor);
@@ -257,11 +241,16 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
         purge_at: new Date(deletedAt + days * 86_400_000).toISOString(), retention_days: days,
         provider_cleanup: 'local_credentials_removed' } };
     }),
+    cleanup: () => command(s => {
+      const expired = [...s.tokens].filter(([, token]) => token.expiresAt <= now());
+      for (const [hash] of expired) s.tokens.delete(hash);
+      return expired.length;
+    }),
   };
   for (const name of pending) {
     accounts[name] = async () => { throw failure('SESSION_AUTHORITY_UNAVAILABLE'); };
   }
-  // A REAUTH_REQUIRED whose permit belongs to another live session of the same user is REAUTH_SCOPE_DENIED (§10).
+  // A REAUTH_REQUIRED whose permit belongs to another live session of the same user is REAUTH_SCOPE_DENIED.
   const elsewhere = actor => async () => {
     const permit = store.data.tokens.get(actor?.permitHash);
     return permit?.kind === 'reauth' && permit.userId === actor.userId && permit.sessionHash !== actor.sessionHash &&
@@ -274,7 +263,7 @@ function createMemoryAccounts({ store, now = Date.now, pending = [] }) {
 }
 
 // Fixture for identity-account-contract.cjs. `reopen` gives a new port over the same stored data (restart, or a second
-// writer when both are kept). `seed` writes what the port has no command for yet (P4 creates users).
+// writer when both are kept). `seed` writes what the port has no command for (it does not register users).
 function createMemoryFixture({ pending = [] } = {}) {
   let clock = Date.UTC(2026, 11, 2);
   const now = () => clock;
@@ -298,6 +287,11 @@ function createMemoryFixture({ pending = [] } = {}) {
     dropVault(userId) {
       store.data.vaults.delete(userId);
     },
+    token(userId, { expired }) {
+      const hash = sha256String(`mem-token-${++ids}`);
+      store.data.tokens.set(hash, { userId, kind: 'password_reset', expiresAt: clock + (expired ? -1 : 1) * 3_600_000 });
+      return hash;
+    },
     capability(userId, sessionHash) {
       const id = `mem-cap-${++ids}`;
       store.data.capabilities.set(id, { userId, sessionHash, status: 'ACTIVE', reason: null });
@@ -309,6 +303,9 @@ function createMemoryFixture({ pending = [] } = {}) {
     port: open(),
     reopen: open,
     seed,
+    notices: async userId => store.data.notices.filter(notice => notice.userId === userId)
+      .map(({ type, details }) => ({ type, details: structuredClone(details) })),
+    tokenExists: async hash => store.data.tokens.has(hash),
     capabilityStatus: id => store.data.capabilities.get(id)?.status ?? null,
     ageSession: async (sessionHash, { startedMsAgo, expiresInMs }) => {
       const session = store.data.sessions.get(sessionHash);

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// T16 / V08 — Composición por autoridad: /context antes de
-// montar: POSTGRES monta el workspace del catálogo (sin pager, sin INDEX, servicios por cuenta); bloqueado/desconocido → estado visible,
-// nunca LEGACY; cambio de cuenta → teardown de los servicios anteriores y remontaje con clave nueva. Workspace POSTGRES: tarjetas
+// Qué monta la galería: /context antes de
+// montar; listo → el workspace del catálogo (sin páginas, servicios por cuenta); bloqueado/desconocido → estado visible;
+// cambio de cuenta → teardown de los servicios anteriores y remontaje con clave nueva. En el workspace: tarjetas
 // virtualizadas desde el store acotado, selección por toggle y aviso condicional.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LibraryCompositionGate, type LibraryCompositionState } from "../../src/features/library/catalog/LibraryCompositionGate";
 import { createCatalogServices, useLibraryComposition } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
@@ -14,6 +14,9 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { platform } from "../../src/platform";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let roots: Root[] = [];
@@ -93,7 +96,7 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     act(() => button!.click());
   }
 
-  it("B11: Escape cierra Add beat tras un fallo y el siguiente drop se procesa", async () => {
+  it("Escape cierra Add beat tras un fallo y el siguiente drop se procesa", async () => {
     const message = "No se pudo preparar el audio";
     const fromFile = vi.spyOn(platform.importer, "fromFile").mockImplementation(() => { throw new Error(message); });
     const { el, services } = await mountCatalog(1);
@@ -118,7 +121,7 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     }
   });
 
-  it("X62: Edit metadata usa la selección global (241), no solo los bloques residentes", async () => {
+  it("Edit metadata usa la selección global (241), no solo los bloques residentes", async () => {
     const { el, services, server } = await mountCatalog(241, 400);
     try {
       const cards = el.querySelectorAll("[data-card]");
@@ -138,7 +141,7 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     }
   });
 
-  it("monta GalleryChrome + BeatCards virtualizadas desde el store (sin pager ni INDEX), la selección del servidor marca las tarjetas y la barra de selección, el aviso condicional aparece al cambiar filtros y la sesión musical marca la tarjeta en reproducción; espías legacy = 0", async () => {
+  it("monta GalleryChrome + BeatCards virtualizadas desde el store, la selección del servidor marca las tarjetas y la barra de selección, el aviso condicional aparece al cambiar filtros y la sesión musical marca la tarjeta en reproducción; espías legacy = 0", async () => {
     const { el, services, server, api } = await mountCatalog(30);
     // chrome aprobado y scroller único
     expect(el.querySelector(".bg-gallery-chrome")).not.toBeNull(); expect(el.querySelector(".lab-gallery-main[data-library-scroll]")).not.toBeNull();
@@ -157,9 +160,9 @@ describe("CatalogAppShell (shell aprobado sobre servicios del catálogo)", () =>
     expect(dock.textContent).toContain("1 selected"); expect(dock.querySelector("[data-selection-count]")?.getAttribute("data-selection-status")).toBe("active");
     // El dock conserva el orden de las acciones y omite carpetas sin esa capacidad.
     const dockButtons = [...dock.querySelectorAll("button")];
-    expect(dockButtons.map((b) => b.textContent)).toEqual(["Select All", "Quick Pack", "Edit", "Download", "Move to Trash"]);
-    expect(dockButtons.map((b) => b.disabled)).toEqual([false, true, false, true, false]);
-    // aviso condicional r4 al cambiar filtros
+    expect(dockButtons.map((b) => b.textContent)).toEqual(["Select All", "Edit", "Quick Pack", "Download", "Move to Trash"]);
+    expect(dockButtons.map((b) => b.disabled)).toEqual([false, false, true, false, false]); // a Quick Pack is of two or more
+    // aviso condicional al cambiar filtros
     await act(async () => { await services.interaction.onFiltersChanged({ filters: { state: "ACTIVE", q: "Beat 1", includeTags: [], excludeTags: [], includeMode: "any" }, sort: "rating", revision: server.revision() }); }); await flush(2);
     expect(el.querySelector(".bg-catalog-notice")?.textContent).toContain("Selection cleared because the filters changed");
     // reproducción: la sesión decide y la tarjeta refleja el beat actual

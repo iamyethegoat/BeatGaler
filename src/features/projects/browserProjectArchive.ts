@@ -1,4 +1,3 @@
-import JSZip from "jszip";
 import { readBlobAsArrayBuffer } from "../audio/mp3Metadata";
 import { isProjectDawExtension, projectExtensionFromName } from "./projectFileTypes";
 
@@ -45,6 +44,8 @@ export async function prepareBrowserProjectArchive(
   }
   if (!isProjectDawExtension(extension)) throw new Error("Choose a supported DAW project file or PROJECT ZIP.");
 
+  // Only a loose project file needs it: it comes the first time one is saved.
+  const { default: JSZip } = await import("jszip");
   const zip = existingProject ? await JSZip.loadAsync(await readBlobAsArrayBuffer(existingProject)) : new JSZip();
   const existingNames = Object.keys(zip.files);
   if (existingNames.length > MAX_PROJECT_ZIP_ENTRIES) throw new Error("The PROJECT ZIP contains too many files.");

@@ -1,8 +1,8 @@
 'use strict';
-// T07 — Reglas de validación de metadata compartidas con Cloud (CONTRATO C5 "Validación de nuevos valores").
+// Reglas de validación de metadata compartidas con Cloud.
 // Port exacto de src/lib/metadataValidation.ts (validateTag/validateBpm/validateMusicKey); la paridad se prueba contra el TS real.
 // Nunca "limpia" en silencio: una lista de tags inválida se rechaza con detalle por posición (no cleanTags en servidor).
-// Rating: entero 0–255 (dominio del lector actual). Name: string no vacío tras trim. Colores y crop: contrato UI inventariado en T01.
+// Rating: entero 0–255 (dominio del lector actual). Name: string no vacío tras trim. Colores y crop: los que dibuja la Web.
 // Sin DB ni red.
 
 const TAG_MAX = 40;
@@ -10,7 +10,7 @@ const TAGS_MAX = 30;
 // Nombre de beat: máximo 50 caracteres (code points). Se rechaza con detalle; nunca se recorta. Espejo de src/lib/metadataValidation.ts (BEAT_NAME_MAX).
 const NAME_MAX_CHARS = 50;
 const COLOR_MAX = 64;
-// Texto libre que se pinta a otros (línea del perfil, nombre de carpeta; DISENO-OLA4 §4 Texto): sin controles, marcas bidi ni caracteres de ancho cero.
+// Texto libre que se pinta a otros (línea del perfil, nombre de carpeta): sin controles, marcas bidi ni caracteres de ancho cero.
 const FORBIDDEN_TEXT = /[\p{Cc}\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/u;
 
 function normalizeTag(value) { return String(value).trim().toLowerCase().replace(/\s+/g, ' '); }
@@ -49,7 +49,7 @@ function validateMusicKey(value) {
 const PATCH_FIELDS = Object.freeze(['name', 'bpm', 'key', 'tags', 'rating', 'color', 'color2', 'crop']);
 const hasControl = (s) => /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s);
 
-// Valida un patch (solo campos presentes, C5: "transmite únicamente campos modificados"). Devuelve {ok, set, errors[]}.
+// Valida un patch (solo campos presentes: el cliente envía únicamente lo que cambió). Devuelve {ok, set, errors[]}.
 // `set` contiene los valores normalizados que se escriben; los tags deben venir ya en su forma normalizada (el cliente
 // normaliza antes de enviar; el servidor no corrige en silencio).
 // `allowArtworkRemoval` (solo PATCH individual de un beat, decisión del propietario 2026-11-17): admite `artwork: null` = desvincular la

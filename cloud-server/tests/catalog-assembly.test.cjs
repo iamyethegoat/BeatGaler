@@ -8,16 +8,15 @@ const assemblyPath = require.resolve('../catalog-assembly');
 const gateway = require('../catalog-gateway-runtime');
 const { readCatalogConfig } = require('../catalog/config');
 
-function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activationRows = [] } = {}) {
+function fixture(t, { activationRows = [] } = {}) {
   const limits = { maxBeats: 7, youtubePerDay: 30, youtubePerMonth: 300 };
   const calls = [];
   const record = (name, result) => (...args) => {
     calls.push([name, ...args]);
     return result;
   };
-  const cutover = { authority: cutoverAuthority };
   const pool = { query: record('query', { rows: activationRows }), end: record('end') };
-  const authority = { config: { nativeEnabled }, availability: record('availability') };
+  const authority = { availability: record('availability') };
   const queries = { keySource: 'fake' };
   const commands = {};
   const operations = {};
@@ -42,9 +41,7 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
     return { port: { closedSignal }, close: async () => { master.closes++; fail(new Error('MASTER closed')); } };
   };
   const createDrawerOperator = ({ master: port }) => ({ monitorOnce: () => (master.pending ? port.closedSignal : Promise.resolve({ drawers: 0 })) });
-  const prepareControlPlaneCutover = record('cutover', cutover);
   const stubs = {
-    './control-plane-cutover-runtime': { prepareControlPlaneCutover },
     './access-runtime': { configure: record('access'), catalogAccess: record('catalogAccess', limits), projectAccess: record('projectAccess') },
     './catalog/authority': { createCatalogAuthority: record('authority', authority) },
     './catalog/queries': { buildCatalogQueries: record('queries', queries) },
@@ -85,11 +82,11 @@ function fixture(t, { cutoverAuthority = 'postgres', nativeEnabled = true, activ
   const assembly = require(assemblyPath);
   const ownerNameOf = async () => 'purp';
   const runServer = (env = {}, { pool: serverPool = pool } = {}) => assembly.assembleServerCatalog({
-    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, cutover, onGatewayConfigured: record('publishGateway'), keyring, ownerNameOf,
+    ctx: { pool: serverPool, config: readCatalogConfig(env) }, env, onGatewayConfigured: record('publishGateway'), keyring, ownerNameOf,
   });
   return {
-    assembly, calls, master, pool, visitorDirect, prewarmed, authority, queries, commands, operations, purge, worker, cutover, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor, social, copies, stopSweep,
-    prepareControlPlaneCutover, runServer, ownerNameOf,
+    assembly, calls, master, pool, visitorDirect, prewarmed, authority, queries, commands, operations, purge, worker, limits, keyring, fileKeys, drawerSql, drawers, stopMonitor, social, copies, stopSweep,
+    runServer, ownerNameOf,
     order: () => calls.map(([name]) => name),
     input: (label) => calls.find(([name]) => name === label)?.[1],
   };
@@ -125,14 +122,14 @@ test('Ensamblado HTTP: conserva orden, catálogo sin gateway ni journal y estado
   assert.deepEqual(await f.input('publishPermits').resolveAccess('user-2'), f.limits, 'los permisos de publicación usan la misma cuota de Access');
 });
 
-test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de membresía; puertas según su bandera', async (t) => {
+test('con Direct: cajones para la sesión, el ticket y el MAIN; monitor de membresía; puertas según su bandera', async (t) => {
   const f = fixture(t);
-  const services = await f.runServer({ BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_PREFIX_PACKS_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0', BEATGALER_DOORS_ENABLED: 'true' });
+  const services = await f.runServer({ BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0', BEATGALER_DOORS_ENABLED: 'true' });
   assert.deepEqual(f.order(), [
     'authority', 'fileKeys', 'queries', 'commands', 'operations', 'gateway', 'publishGateway',
     'playback', 'media', 'purge', 'drawers', 'prefixPacks', 'publisherPresets', 'publishPermits', 'direct', 'drawers', 'visitorDirect', 'doors', 'monitor', 'log',
   ]);
-  // Ola 3: los visitantes tienen sus propios cajones (bots VISITOR) y su Direct B con la misma sesión de bot y el mismo vínculo que el dueño.
+  // Los visitantes tienen sus propios cajones (bots VISITOR) y su Direct B con la misma sesión de bot y el mismo vínculo que el dueño.
   const visitorDrawers = f.calls.filter(([name]) => name === 'drawers')[1][1];
   assert.equal(visitorDrawers.principal, 'VISITOR');
   const visitor = f.input('visitorDirect');
@@ -153,7 +150,7 @@ test('Ola 2 con Direct: cajones para la sesión, el ticket y el MAIN; monitor de
   assert.equal(f.input('log'), '[catalog] native=enabled cursor-keys=fake gateway=none journal=none drawers=on doors=off share=off social=off history=off cowork=off looks=off');
 });
 
-test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISITOR; 0 apaga los dos y sin puertas no hay visitantes', async (t) => {
+test('al arrancar se precalientan los bots TRANSPORT y después los VISITOR; 0 apaga los dos y sin puertas no hay visitantes', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const f = fixture(t);
   const order = [];
@@ -166,7 +163,7 @@ test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISIT
   });
   delete require.cache[assemblyPath];
   const assembly = require(assemblyPath);
-  const run = (env) => assembly.assembleServerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig(env) }, env, cutover: f.cutover, onGatewayConfigured() {}, keyring: f.keyring });
+  const run = (env) => assembly.assembleServerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig(env) }, env, onGatewayConfigured() {}, keyring: f.keyring });
   const on = { BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '2' };
   await run(on);
   assert.deepEqual(order, [], 'nada antes de 3 s: el arranque no espera');
@@ -181,7 +178,7 @@ test('Ola 3: al arrancar se precalientan los bots TRANSPORT y después los VISIT
   assert.deepEqual(order, ['TRANSPORT:2'], 'con 0 no hay precalentado; sin puertas solo los TRANSPORT');
 });
 
-test('Ola 5: amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL_ENABLED y las puertas, sobre el pool del Cloud', async (t) => {
+test('amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL_ENABLED y las puertas, sobre el pool del Cloud', async (t) => {
   for (const [env, on] of [[{ BEATGALER_SOCIAL_ENABLED: 'true' }, false], [{ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' }, true]]) {
     const f = fixture(t);
     const services = await f.runServer(env);
@@ -196,8 +193,8 @@ test('Ola 5: amigos, Inbox, copias guardadas y barrido solo con BEATGALER_SOCIAL
     assert.equal(f.input('sweep').inbox, f.social.inbox);
     assert.match(f.input('log'), / doors=off share=off social=on history=off cowork=off looks=off$/);
   }
-  const off = fixture(t, { cutoverAuthority: 'json' });
-  assert.equal((await off.runServer({ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' })).social, null, 'sin autoridad PostgreSQL no se monta');
+  const off = fixture(t);
+  assert.equal((await off.runServer({ BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true' }, { pool: null })).social, null, 'sin autoridad PostgreSQL no se monta');
 });
 
 test('monitor: cada pasada abre MASTER con el pool del Cloud y lo cierra; al vencer su plazo cierra MASTER y la pasada termina', async (t) => {
@@ -233,7 +230,7 @@ test('G-a: rechaza riesgo aceptado sin autoridad habilitada o sin activación SQ
   assert.equal(f.input('query'), 'SELECT transport_bot_ids, direct_token_exposure FROM catalog_native_activation');
 });
 
-test('G-b: Direct en producción sin G2 aborta después de purge', async (t) => {
+test('Direct en producción sin G2 aborta después de purge', async (t) => {
   const f = fixture(t);
   await assert.rejects(f.runServer({ NODE_ENV: 'prod', BEATGALER_CATALOG_DIRECT_ENABLED: 'true' }), {
     message: 'STOP-GATE: BEATGALER_CATALOG_DIRECT_ENABLED=true in production requires proven G2 or owner-accepted unrotated-bot risk; refusing to start.',
@@ -241,7 +238,7 @@ test('G-b: Direct en producción sin G2 aborta después de purge', async (t) => 
   assert.deepEqual(f.order().slice(-4), ['publishGateway', 'playback', 'media', 'purge']);
 });
 
-test('G-c: pasa el entorno al gateway y su rechazo precede a G-b', async (t) => {
+test('pasa el entorno al gateway y su rechazo precede a G-b', async (t) => {
   const f = fixture(t);
   await assert.rejects(f.runServer({
     BEATGALER_DEPLOYMENT_ENV: 'production',
@@ -253,14 +250,13 @@ test('G-c: pasa el entorno al gateway y su rechazo precede a G-b', async (t) => 
   assert.deepEqual(f.order(), ['authority', 'fileKeys', 'queries', 'commands', 'operations', 'gateway']);
 });
 
-test('Ensamblado del worker: sin cutover ni lectura de cuentas; conserva disponibilidad, Access y dependencias del runner', async (t) => {
+test('Ensamblado del worker: sin lectura de cuentas; conserva disponibilidad, Access y dependencias del runner', async (t) => {
   const f = fixture(t);
   const env = { BEATGALER_CATALOG_JOURNAL_DIR: ' fake-journal ' };
   const ctx = { pool: f.pool, config: readCatalogConfig(env) };
   const catalog = await f.assembly.assembleWorkerCatalog({ ctx, env });
-  assert.equal(f.assembly.prepareControlPlaneCutover, undefined, 'E6: the retired account cutover is not exported');
   assert.deepEqual(f.order(), ['authority', 'availability', 'access', 'queries', 'commands', 'operations', 'gateway', 'journal', 'purge', 'worker']);
-  assert.equal(f.input('authority').controlPlaneAuthority, 'postgres');
+  assert.deepEqual(f.input('authority'), { pool: f.pool });
   assert.deepEqual(f.input('journal'), { dir: 'fake-journal' });
   const runner = f.input('worker');
   assert.deepEqual({ ...runner, log: undefined }, {
@@ -268,17 +264,16 @@ test('Ensamblado del worker: sin cutover ni lectura de cuentas; conserva disponi
     transport: null, purge: f.purge, options: { pollMs: 1000 }, log: undefined,
   });
   assert.deepEqual(catalog, { worker: f.worker, gatewayRuntime: null, mediaGateway: null });
-  // Ola 2: el worker no tiene anillo de claves; sus operaciones solo usan el SQL de los cajones.
+  // El worker no tiene anillo de claves; sus operaciones solo usan el SQL de los cajones.
   assert.deepEqual([f.input('operations').drawers, f.input('operations').fileKeys], [f.drawerSql, null]);
-  // P5: la cuota del catálogo es la de Access (el tope de uso razonable D11 se prueba en access-runtime-consumers.test.cjs).
+  // La cuota del catálogo es la de Access (el tope de uso razonable se prueba en access-runtime-consumers.test.cjs).
   assert.deepEqual(await f.input('operations').resolveAccess('user-1'), f.limits);
   assert.equal(f.input('catalogAccess'), 'user-1');
 });
 
-test('X120: el worker acepta las banderas G2 sin consultar la exposición de la fila SQL', async (t) => {
+test('el worker acepta las banderas G2 sin consultar la exposición de la fila SQL', async (t) => {
   const f = fixture(t, { activationRows: [{ direct_token_exposure: 'ROTATED' }] });
   const env = {
-    BEATGALER_CATALOG_NATIVE_ENABLED: 'true',
     BEATGALER_CATALOG_GATEWAY_ENABLED: 'true',
     BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED: 'true',
     NODE_ENV: 'production',
@@ -287,13 +282,13 @@ test('X120: el worker acepta las banderas G2 sin consultar la exposición de la 
   const catalog = await f.assembly.assembleWorkerCatalog({ ctx: { pool: f.pool, config }, env: {} });
   assert.ok(catalog.mediaGateway);
   assert.equal(f.order().includes('query'), false);
-  for (const consumer of ['authority', 'queries', 'gateway']) {
+  for (const consumer of ['queries', 'gateway']) {
     assert.equal(f.input(consumer).catalogConfig, config);
   }
   await assert.rejects(f.runServer(env), /requires REUSED_UNROTATED SQL activation/);
 });
 
-test('Ola 4: perfiles, carpetas, galería pública y denuncias solo existen con las puertas, sobre sus mismos servicios', async (t) => {
+test('perfiles, carpetas, galería pública y denuncias solo existen con las puertas, sobre sus mismos servicios', async (t) => {
   const f = fixture(t);
   assert.equal((await f.runServer({ BEATGALER_DOORS_ENABLED: 'true' })).publicSide, null, 'sin puertas construidas no hay lado público');
   const doors = { sharedMedia: { issueSharedAccessMany: async () => [] }, doorStore: { loadFacts: async () => ({}) } };
@@ -307,7 +302,7 @@ test('Ola 4: perfiles, carpetas, galería pública y denuncias solo existen con 
   f.queries.signer = { sign: () => 'cursor', verify: () => ({ payload: {} }) };
   f.authority.requireLibraryForMutation = async () => ({});
   const pool = { ...f.pool, connect: async () => assert.fail('assembling opens no connection') };
-  const run = (env) => assembly.assembleServerCatalog({ ctx: { pool, config: readCatalogConfig(env) }, env, cutover: f.cutover, onGatewayConfigured() {}, keyring: f.keyring });
+  const run = (env) => assembly.assembleServerCatalog({ ctx: { pool, config: readCatalogConfig(env) }, env, onGatewayConfigured() {}, keyring: f.keyring });
   assert.equal((await run({})).publicSide, null, 'bandera apagada: null y sus rutas responden 404');
   const { publicSide, doors: mounted } = await run({ BEATGALER_DOORS_ENABLED: 'true' });
   assert.equal(mounted, doors);
@@ -318,7 +313,7 @@ test('Ola 4: perfiles, carpetas, galería pública y denuncias solo existen con 
   for (const name of ['report', 'mine', 'appeal']) assert.equal(typeof publicSide.moderation[name], 'function', name);
 });
 
-test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puertas; operaciones delegadas en el Cloud y en el worker', async (t) => {
+test('historial con su bandera; Cowork solo con historial, amigos y puertas; operaciones delegadas en el Cloud y en el worker', async (t) => {
   const COWORK_ENV = { BEATGALER_HISTORY_ENABLED: 'true', BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_DOORS_ENABLED: 'true', BEATGALER_COWORK_ENABLED: 'true' };
   const f = fixture(t);
   Object.assign(f.keyring, { activeKeyVersion: 1, resolveKey: () => Buffer.alloc(32, 7) });
@@ -335,7 +330,7 @@ test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puert
   const assembly = require(assemblyPath);
   const run = async (env) => {
     f.calls.length = 0;
-    const services = await assembly.assembleServerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig(env) }, env, cutover: f.cutover, onGatewayConfigured() {}, keyring: f.keyring });
+    const services = await assembly.assembleServerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig(env) }, env, onGatewayConfigured() {}, keyring: f.keyring });
     return { services, operations: f.input('operations'), log: f.input('log') };
   };
 
@@ -367,7 +362,7 @@ test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puert
   assert.equal(f.input('doors').catalogConfig.coworkEnabled, true);
   assert.match(r.log, / history=on cowork=on looks=off$/);
 
-  // Ola 8: la foto de perfil por capas solo con BEATGALER_LOOKS_ENABLED; apagada, /looks/v1 responde 404 (services.looks null).
+  // La foto de perfil por capas solo con BEATGALER_LOOKS_ENABLED; apagada, /looks/v1 responde 404 (services.looks null).
   assert.equal(r.services.looks, null);
   r = await run({ BEATGALER_LOOKS_ENABLED: 'true' });
   assert.deepEqual(Object.keys(r.services.looks).sort(), ['claimInvite', 'createCodeInTx', 'equip', 'finish', 'giftInTx', 'looksOf', 'markSeen', 'me', 'palette', 'redeem', 'start']);
@@ -376,7 +371,7 @@ test('Ola 6: historial con su bandera; Cowork solo con historial, amigos y puert
   // El worker instala las operaciones delegadas: también recibe las piezas de Cowork con las banderas encendidas, y ninguna sin ellas.
   for (const [env, on] of [[COWORK_ENV, true], [{}, false]]) {
     f.calls.length = 0;
-    await assembly.assembleWorkerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig({ ...env, BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }) }, env });
+    await assembly.assembleWorkerCatalog({ ctx: { pool: f.pool, config: readCatalogConfig(env) }, env });
     const cowork = f.input('operations').cowork;
     assert.equal(cowork === null, !on);
     if (on) assert.equal(cowork.lockUsers, require('../social/graph').lockUsers);

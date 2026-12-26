@@ -69,7 +69,7 @@ test('H10: an unacknowledged claim sends nothing and is retried after its lease'
   assert.deepEqual(sent, [{ id: 'out-test', kind: 'email_changed_notice', secret: f.secret }]);
   assert.equal(f.completions.length, 1);
   assert.notEqual(f.completions[0].claim.claimId, firstClaim);
-  assert.deepEqual(f.count(), [2, 2]);
+  assert.deepEqual(f.count(), [1, 1]);
 });
 
 for (const applied of [true, false]) {
@@ -143,27 +143,28 @@ test('H10: an ACTIVE signup never sends a stale verification or returns to CODE_
   assert.equal(current.status, 'ACTIVE');
 });
 
-test('worker sweeps its setup cache and token port every 60000 ms even without SES', async t => {
+test('worker sweeps its setup cache and token port every 60000 ms, never at boot, even without SES', async t => {
   const f = fixture();
   let ticks = 0;
   const worker = f.run({ send: null, now: () => { ticks += 1; return f.time(); } });
   t.after(worker.stop);
   await until(() => ticks >= 4);
-  assert.deepEqual(f.count(), [1, 1]);
-  f.advance(59_999);
-  const prior = ticks;
-  await until(() => ticks > prior + 1);
-  assert.deepEqual(f.count(), [1, 1]);
-  f.advance(1);
-  await until(() => f.count()[0] === 2);
+  for (const sweeps of [0, 1]) {
+    f.advance(59_999);
+    const prior = ticks;
+    await until(() => ticks > prior + 1);
+    assert.deepEqual(f.count(), [sweeps, sweeps]);
+    f.advance(1);
+    await until(() => f.count()[0] === sweeps + 1);
+  }
   await worker.stop();
   assert.deepEqual(f.count(), [2, 2]);
 });
 
 test('the SES sender mails the signup code as main did (NNN-NNN) and never sends one that is not six digits', async () => {
-  const { sesSender } = require('../cloud-account-composition');
+  const { createMailSender } = require('../account-mail-worker');
   const sent = [];
-  const send = sesSender(async message => { sent.push(message); });
+  const send = createMailSender(async message => { sent.push(message); });
   const signal = new AbortController().signal;
   await send({ id: 'o1', kind: 'signup_verification', secret: { email: 'new@example.test', manual_code: '244478', link_token: 'l' } }, { signal });
   await send({ id: 'o2', kind: 'password_reset', secret: { email: 'old@example.test', token: 'prt_x' } }, { signal });
@@ -173,7 +174,7 @@ test('the SES sender mails the signup code as main did (NNN-NNN) and never sends
   assert.equal(sent.length, 2);
 });
 
-test('H5 (corte R1): a refused SES send reaches the composed alert limiter with its own code', async t => {
+test('a refused SES send reaches the composed alert limiter with its own code', async t => {
   const { createPortAlerts } = require('../identity-port-alerts');
   const f = fixture();
   const logged = [];

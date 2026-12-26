@@ -1,8 +1,11 @@
 // Plan de la cuenta, catálogo de planes, compra y portal del suscriptor. Una sola copia por galería: la crea el shell y Settings la recibe.
 // La compra vive aquí y no en la pantalla de planes para que cerrarla no interrumpa la confirmación de un pago.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog, type BeatGalerBillingInterval, type BeatGalerPlanDefinition, type BeatGalerPlanId } from "../auth/webSession";
+import { claimBeatGalerBeta, getBeatGalerCurrentPlan, getBeatGalerPlanCatalog } from "../auth/accountApi";
+import type { BeatGalerBillingInterval, BeatGalerPlanDefinition, BeatGalerPlanId } from "../auth/accountTypes";
 import { failureReason, track } from "../analytics/analytics";
+import { usePageReturn } from "../../lib/pageReturn";
+import { codeOf } from "../../lib/errorCode";
 import { claimPendingBeta, type BetaClaim } from "./betaLink";
 import { beatGalerPortalAvailable, openBeatGalerPortal } from "./billingPortal";
 import { betaCatalog, planOffer, type CurrentPlan } from "./billingPresentation";
@@ -84,7 +87,7 @@ export function usePlans(accountId: string) {
       paid.current = (next) => next.effective_plan_id === plan.id;
       await confirmPayment();
     } catch (e) {
-      const code = (e as { code?: unknown } | null)?.code;
+      const code = codeOf(e);
       track("checkout_ended", { plan: plan.id, interval, outcome: "failed", reason: failureReason(e) });
       // The yearly price changed in Polar since the screen loaded: nothing was charged; show the new one.
       if (code === "BILLING_OFFER_PRICE_CHANGED") void refreshCatalog();
@@ -96,6 +99,7 @@ export function usePlans(accountId: string) {
     } finally { setBuying(null); }
   }, [accountId, confirmPayment, refreshCatalog]);
 
+  usePageReturn(() => setPortalBusy(false));
   const openPortal = useCallback(async () => {
     setPortalBusy(true); setError(null);
     try { window.location.assign(await openBeatGalerPortal()); }

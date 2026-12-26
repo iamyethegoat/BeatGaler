@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canUpgrade, planFeatures, planOffer, planPrice, planDiscount, planPriceParts, planStatus, yearlyAvailable } from "../../src/features/billing/billingPresentation";
-import type { BeatGalerAccount, BeatGalerPlanDefinition } from "../../src/features/auth/webSession";
+import type { BeatGalerAccount, BeatGalerPlanDefinition } from "../../src/features/auth/accountTypes";
 
 const catalog: BeatGalerPlanDefinition[] = [
   { id: "free", label: "Free", price: { amount_minor: 0, currency: "usd", interval: null, offer_id: null }, entitlements: { upload_project: false, early_access: false }, quotas: { max_beats: 20, max_project_zip_bytes: 0, max_quick_packs: 3, youtube_uploads_per_month: 31 } },

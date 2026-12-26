@@ -8,7 +8,7 @@ import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 
 type Scope = ReturnType<typeof useCatalogGalleryScope>;
-// Ola 2: el audio llega cifrado (BGE1) y el acceso y el descifrado usan WebCrypto, que termina fuera de la cola de microtareas. Para que la
+// El audio llega cifrado (BGE1) y el acceso y el descifrado usan WebCrypto, que termina fuera de la cola de microtareas. Para que la
 // reproducción arranque se deja pasar tiempo REAL (los temporizadores falsos de la prueba no se mueven) hasta que el estado sea «playing».
 const realSetTimeout = globalThis.setTimeout;
 const untilPlaying = async (status: () => string) => { for (let i = 0; i < 500 && status() !== "playing"; i++) await act(() => new Promise<void>((r) => { realSetTimeout(r, 2); })); };
@@ -56,8 +56,6 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
       ({ state: "ACTIVE", q, includeTags, excludeTags, includeMode, sort, order: "asc", limit: 240, includeTotal: true, cursor: null, edge: null });
     const checkFacets = (entries: [string, number][]) => {
       expect(scope.filters.allTags).toEqual(entries.map(([tag]) => tag));
-      expect(scope.filters.tagSuggestions).toEqual(scope.filters.allTags);
-      expect([...scope.filters.tagFrequency]).toEqual(entries);
     };
 
     try {
@@ -81,7 +79,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
       expect(list).toHaveBeenCalledTimes(2);
       checkFacets(originalFacets);
 
-      await act(async () => { await services.store.setQuery({ ...scope.filters.query.filters, includeMode: "all" }, scope.filters.sortBy); });
+      await act(async () => { await services.store.setQuery({ ...scope.snapshot.filters, includeMode: "all" }, scope.filters.sortBy); });
       await act(async () => {
         scope.filters.handleTagClick("odd", {});
         scope.filters.handleTagClick("even", { altKey: true });
@@ -296,7 +294,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
         expect(scope.snapshot.status).toBe("ready");
         const dto = scope.snapshot.blocks.flatMap((block) => block.items).find((item) => item.id === "g0")!;
         const beat = scope.toBeat(dto);
-        await act(async () => { scope.selection.toggleSelection(beat, false); scope.transport.handlePlay(beat); });
+        await act(async () => { scope.actions.toggleSelection(beat, false); scope.actions.onPlay(beat); });
         await untilPlaying(() => scope.playback.status);
         expect(scope.isSelected(beat.id)).toBe(true);
         const selectionId = scope.interaction.selection.selectionId;
@@ -309,7 +307,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
           audio.currentTime = 37;
           audio.dispatchEvent(new Event("timeupdate"));
         });
-        expect(scope.audio).toMatchObject({ playingId: beat.id, isPlaying: true }); expect(scope.transport.clock.get().progress).toBe(0.37); // la posición vive en el reloj del motor
+        expect(scope.audio).toMatchObject({ playingId: beat.id, isPlaying: true }); expect(scope.playbar.clock.get().progress).toBe(0.37); // la posición vive en el reloj del motor
         const loadCount = load.mock.calls.length;
         const pauseCount = pause.mock.calls.length;
         expect(play).toHaveBeenCalledTimes(1);
@@ -336,7 +334,7 @@ describe("R-002 · orden y filtros diferidos de Gallery", () => {
         expect(scope.playback.source).toBe(source);
         expect(services.media.refcount(source.cacheKey)).toBe(1);
         expect(revokeObjectURL).not.toHaveBeenCalled();
-        expect(scope.audio).toMatchObject({ playingId: beat.id, isPlaying: true }); expect(scope.transport.clock.get().progress).toBe(0.37); // la posición vive en el reloj del motor
+        expect(scope.audio).toMatchObject({ playingId: beat.id, isPlaying: true }); expect(scope.playbar.clock.get().progress).toBe(0.37); // la posición vive en el reloj del motor
         expect(audio.src).toBe(source.url);
         expect(audio.currentTime).toBe(37);
         expect(play).toHaveBeenCalledTimes(1);

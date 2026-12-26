@@ -3,17 +3,6 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const platformMocks = vi.hoisted(() => ({
-  disconnect: vi.fn(async () => {}),
-}));
-
-vi.mock("../../src/platform", () => ({
-  platform: {
-    kind: "web",
-    account: { getInstallationId: async () => "installation-test" },
-    cloudData: { disconnect: platformMocks.disconnect },
-  },
-}));
 vi.mock("../../src/features/library/catalog/catalogDirectPort", () => ({
   prewarmDirectRuntime: vi.fn(),
   discardPrewarmedDirectRuntime: vi.fn(async () => {}),
@@ -60,7 +49,6 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   setActiveWebAccountId(null);
-  platformMocks.disconnect.mockClear();
   localStorage.setItem("beatgaler:web-session-present:v1", "1");
 });
 

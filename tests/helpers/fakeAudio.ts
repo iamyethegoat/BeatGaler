@@ -5,13 +5,9 @@ import { vi } from "vitest";
 export class FakeAudio extends EventTarget {
   static instances: FakeAudio[] = [];
   src = "";
-  currentSrc = "";
   currentTime = 0;
   duration = 120;
   volume = 0.75;
-  muted = false;
-  loop = false;
-  preload = "";
   paused = true;
   ended = false;
   readyState = 4;

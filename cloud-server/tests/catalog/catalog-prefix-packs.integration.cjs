@@ -1,5 +1,5 @@
 'use strict';
-// E75/Ola 2 — MAIN de prefijos sobre PostgreSQL real aislado y Telegram FAKE. El «navegador» (sesión propia del fake) cifra con BGE1 y sube los
+// MAIN de prefijos sobre PostgreSQL real aislado y Telegram FAKE. El «navegador» (sesión propia del fake) cifra con BGE1 y sube los
 // MP3 por Direct B a un cajón, construye el documento MAIN, lo cifra con una clave nueva y lo envía; el Cloud (módulos reales) SOLO coordina
 // metadatos y guarda claves envueltas. Prueba: umbral de 5 y contador derivado, lote de 12 con una publicación, reemplazo/papelera/subida fallida,
 // ticket único, compare-and-swap, verificación del mensaje, dispositivo nuevo (descifra el MAIN con la clave del manifiesto), KEY_ID_TAKEN y que el
@@ -46,7 +46,7 @@ async function withDb(fn) {
 }
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 const resolvePeer = async (chatId) => ({ peer: peerOf(chatId), channel: true });
-const authOf = (pool) => authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+const authOf = (pool) => authority.createCatalogAuthority({ pool });
 function modules(pool) {
   const server = createFakeTelegramServer(); const a = authOf(pool);
   const serverClient = server.session({ selfId: '20' }); const browserClient = server.session({ selfId: '20' });
@@ -119,7 +119,7 @@ function encodeMain({ packId, generationId, items }) {
   return { buffer: Buffer.concat([Buffer.from('BGPACK01', 'ascii'), len, header, ...items.map((i) => i.bytes)]), entries };
 }
 async function browserRead(m, chatId, messageId, offset, length) { const chunks = []; for await (const c of await m.browserGw.downloadPart({ chatId, messageId, offset, limit: length })) chunks.push(Buffer.from(c)); return Buffer.concat(chunks).subarray(0, length); }
-// Claro [offset, offset+length) de un documento cifrado descrito como en §2.4 (una parte).
+// Claro [offset, offset+length) de un documento cifrado (una parte).
 const readPlain = (m, enc, offset, length) => { const p = enc.parts[0]; return bge1ReadPlain(Buffer.from(enc.key, 'base64url'), enc.keyId, p.plainSize, offset, length, (o, l) => browserRead(m, p.chatId, p.messageId, o, l), p.partIndex); };
 async function browserSendDocument(m, ticket, buffer, { caption = ticket.caption } = {}) {
   const inputFile = await m.browserClient.uploadFile({ file: { name: ticket.filename, size: buffer.length, buffer }, workers: 1 });

@@ -1,5 +1,5 @@
 'use strict';
-// Ola 6 · estrellas personales (0094; decisión del propietario, 19-dic-2026): cada persona puntúa un beat para sí misma y solo ella ve su
+// Estrellas personales (0094; decisión del propietario, 19-dic-2026): cada persona puntúa un beat para sí misma y solo ella ve su
 // puntuación. Aquí, la de un colaborador sobre un beat que un amigo le comparte por un permiso Cowork ACTIVE.
 //  - PATCH /cowork/:grantId/beats/:beatId/rating {rating}: valor absoluto (0 quita las estrellas), así que repetirla da lo mismo
 //    (idempotente sin clave). El actor sale de la sesión; el dueño, del permiso. Cualquier negativa es el mismo 404 (permiso ajeno, cerrado
@@ -9,7 +9,7 @@
 //  - Una transacción breve en la biblioteca del dueño (deriveWrite: cuarentena y contexto sin su cerrojo). La fila del permiso se toma
 //    FOR SHARE antes de escribir: su cierre (que borra las estrellas de esa persona, 0094) y esta escritura no se cruzan.
 
-const { CatalogAuthorityError } = require('./authority');
+const { ownerUnavailable } = require('./authority');
 const { inputInvalid, notFound } = require('./cursor');
 const { enabled, ownerOf, scopeSql } = require('./cowork-access');
 
@@ -45,7 +45,7 @@ function createCoworkRatings({ pool, libraryTx, catalogConfig, resolveAccess }) 
         return { beatId, ownerId: uid, rating };
       });
     } catch (error) {
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409)) throw notFound('cowork');
+      if (ownerUnavailable(error)) throw notFound('cowork');
       throw error;
     }
   }

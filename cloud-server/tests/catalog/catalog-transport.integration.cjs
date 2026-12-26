@@ -1,5 +1,5 @@
 'use strict';
-// E77 — Transporte de archivos 100 % navegador ↔ Telegram (Direct B) sobre PostgreSQL real aislado y Telegram FAKE. Sustituye a las pruebas del
+// Transporte de archivos 100 % navegador ↔ Telegram (Direct B) sobre PostgreSQL real aislado y Telegram FAKE. Sustituye a las pruebas del
 // transporte por Cloud (capacidad + PUT de bytes + PROJECT por MASTER), eliminado. El «navegador» es un cliente de operador con sesión propia en el
 // fake; el Cloud son los módulos reales y su gateway SOLO verifica metadatos. Prueba: IMPORT con MASTER + WAV + portada + PROJECT por tickets,
 // PROJECT con límites de plan y tamaño real comprobado en el proveedor, lectura por referencia directa, y cero bytes de archivos por el Cloud.
@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations, TEST_SESSION, testDrawers } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations, TEST_SESSION, testDrawers } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -43,7 +43,7 @@ async function withDb(fn) {
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 const resolvePeer = async (chatId) => ({ peer: peerOf(chatId), channel: true });
 function modules(pool, { projectAccess = async () => ({ maxBytes: 1_000_000 }) } = {}) {
-  const server = createFakeTelegramServer(); const a = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const server = createFakeTelegramServer(); const a = authority.createCatalogAuthority({ pool });
   // Cloud: gateway real de SOLO metadatos. Se envuelve para contar cualquier intento de mover bytes (no debe existir ninguno).
   const cloudGateway = g.createTelegramGateway({ client: server.session({ selfId: '20' }), sdk, senderId: '20', botId: 'Bot20', resolvePeer });
   const cloud = { verifyMessage: 0, byteCalls: [] };
@@ -63,7 +63,7 @@ async function nativeLibrary(pool) {
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
   await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id) VALUES ($1, $2, $3, 'Bot20')", [`v-${id}`, id, `-100${seq}`]);
   await pool.query('UPDATE vaults SET index_bootstrap_pending = true WHERE id = $1', [`v-${id}`]);
-  const ctx = (await authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' }).provisionLibrary({ userId: id })).context;
+  const ctx = (await authority.createCatalogAuthority({ pool }).provisionLibrary({ userId: id })).context;
   return { userId: id, era: ctx.authority_era, epoch: ctx.authority_epoch, chatId: `-100${seq}` };
 }
 const hdrOf = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch });
@@ -100,8 +100,8 @@ test('IMPORT completo por Direct B (MASTER, WAV, portada y PROJECT con el bot): 
     assert.equal(sent['PROJECT:0'].ticket.caption, 'catalog:v1 op=' + op.operationId + ' part=PROJECT:0');
     await drain(m, lib, ['TRANSFER_VERIFY']);
     assert.equal((await m.ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
-    const attempts = await m.direct.listAttempts({ userId: lib.userId, operationId: op.operationId });
-    assert.equal(attempts.attempts.length, 4); assert.ok(attempts.attempts.every((x) => x.status === 'CONSUMED' && x.outcome === 'SENT'), JSON.stringify(attempts.attempts.map((x) => [x.status, x.outcome])));
+    const attempts = (await pool.query('SELECT status, outcome FROM catalog_transfer_capabilities WHERE user_id = $1 AND operation_id = $2', [lib.userId, op.operationId])).rows;
+    assert.deepEqual(attempts, Array(4).fill({ status: 'CONSUMED', outcome: 'SENT' }));
     // remitente persistido de TODAS las partes = el bot (ninguna identidad MASTER)
     const senders = (await pool.query('SELECT DISTINCT sender_id FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2', [lib.userId, op.operationId])).rows.map((r) => r.sender_id);
     assert.deepEqual(senders, ['Bot20']);

@@ -36,7 +36,7 @@ const requireCall = (node, name) => one(calls(node, name), `call ${name}`);
 const compact = node => node.getText().replace(/\s+/g, '');
 const withoutSqlComments = source => source.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, '');
 const before = (left, right, message) => { if (left.end > right.pos) fail(message); };
-// E15b · guarda de texto (a): otra instancia de servidor duplicaría la caché y el temporizador.
+// Guarda de texto: otra instancia de servidor duplicaría la caché y el temporizador.
 const listCloudFiles = (...flags) => execFileSync('git', ['--no-optional-locks', 'ls-files', '-z', ...flags, '--', 'cloud-server'],
   { cwd: root, encoding: 'utf8' }).split('\0');
 
@@ -60,7 +60,7 @@ verifyDirectFactoryReferences(read);
 const serverEntry = read('cloud-server', 'server.js');
 const serverCore = read('cloud-server', 'server-core.js');
 const server = `${serverEntry}\n${serverCore}`;
-const control = read('cloud-server', 'direct-transport-control.js');
+const control = ['direct-transport-control.js', 'managed-bot-tokens.js'].map(file => read('cloud-server', file)).join('\n');
 const envExample = read('cloud-server', '.env.example');
 const packageJson = JSON.parse(read('cloud-server', 'package.json'));
 const externalWait = parse('postgres-external-wait.js', read('cloud-server', 'postgres-external-wait.js'));
@@ -77,7 +77,7 @@ if (!serverEntry.includes('require("./server-core")')) fail('server.js no longer
 if (server.includes('new TelegramBot(') || server.includes('.startPolling(') || server.includes('bot.on("message"')) fail('001BeatGaler polling/command runtime returned.');
 if (/\bTELEGRAM_BOT_TOKEN\b|\bconst\s+BOT_TOKEN\b/.test(server)) fail('Cloud server still contains a permanent service/data-plane bot token variable.');
 if (!server.includes('001BeatGaler manager-only: no polling, no commands, no vault membership, no data plane')) fail('Manager-only invariant marker disappeared.');
-// Account storage composed by server.js (corte U1). Ola 2: a vault is a SQL row only, so the composition loads no module
+// Account storage composed by server.js: a vault is a SQL row only, so the composition loads no module
 // (no MASTER, Telegram or INDEX path) and never creates a private group.
 const storageComposition = parse('cloud-storage-composition.js', read('cloud-server', 'cloud-storage-composition.js'));
 if (!serverEntry.includes('require("./cloud-storage-composition")')) fail('server.js no longer composes the account storage.');
@@ -87,7 +87,7 @@ requireCall(block(serverAst, 'start'), 'createCloudStorage');
 if (!control.includes("getManagedBotToken")) fail('001BeatGaler no longer has its manager-only token role.');
 
 const boot = block(serverAst, 'start');
-// Ola 2: no bot is assigned per vault any more (shared drawers). The legacy column stays nullable, without a default or bulk fill.
+// No bot is assigned per vault (shared drawers). The legacy column stays nullable, without a default or bulk fill.
 if (!/ADD COLUMN transport_bot_id text REFERENCES transport_bots\(id\)\s*,/i.test(migration) || /UPDATE\s+vaults\s+SET\s+transport_bot_id/i.test(migration)) fail('Legacy ownership must stay nullable without a default or bulk assignment.');
 if (!migration.includes('DROP TRIGGER IF EXISTS direct_leases_active_cap_trigger') || !migration.includes('DROP FUNCTION IF EXISTS enforce_transport_bot_active_lease_cap()')) fail('The obsolete four-active-lease cap must remain retired.');
 
@@ -108,21 +108,23 @@ for (const literal of nodes(externalWait, ts.isStringLiteralLike)) {
 
 // Membership removal (kick/unban/decommission) is retired dead code: it must not return unnoticed.
 if (/(?:decommissionVaultMembership|kickAndUnban)/.test(control)) fail('Membership removal (decommission/kick) returned to the Direct control module.');
-// Ola 2: bot membership lives only in the drawer operator (drawer-operator.js, its rights covered by drawer-operator.test.cjs).
+// Bot membership lives only in the drawer operator (drawer-operator.js, its rights covered by drawer-operator.test.cjs).
 // The per-vault invite/promote path of the Direct control module must not come back.
 if (/InviteToChannel|EditAdmin|ChatAdminRights|masterForVault/.test(control)) fail('Per-vault MASTER membership (invite/promote) returned to the Direct control module.');
 
 if (/sendMessage\s*\([^\n]*beatgaler_(transport|ready)|handshakeMarker|handshake_marker/.test(control)) fail('Control plane still creates visible Telegram handshake messages.');
 
-// T25 (b52649f): server-core ya no registra la biblioteca INDEX de MASTER ni las rutas de sesión/operación del transporte legacy
+// server-core no registra la biblioteca INDEX de MASTER ni las rutas de sesión/operación del transporte legacy
 // (antes se exigía que autenticaran; ahora no existen). Que nadie las vuelva a registrar.
-// La retirada completa se prueba en catalog-contract.test.cjs («T25»).
+// La retirada completa se prueba en retired-routes-and-modules.test.cjs.
 const registeredCoreRoutes = ['get', 'post', 'put', 'patch', 'delete']
   .flatMap(method => calls(coreAst, `app.${method}`))
   .map(call => call.arguments[0])
   .filter(arg => arg && ts.isStringLiteralLike(arg))
   .map(arg => arg.text);
-if (registeredCoreRoutes.length < 10) fail('server-core route inventory is unexpectedly small; the AST guard no longer sees route registrations.');
+for (const live of ['/plans/catalog', '/plans/me', '/billing/checkout', '/billing/portal']) {
+  if (!registeredCoreRoutes.includes(live)) fail(`The AST guard no longer sees the live server-core route ${live}.`);
+}
 const retiredRoutes = ['/library/upsert', '/library/get', '/transport/session/start', '/transport/session/activate', '/transport/session/heartbeat', '/transport/session/stop', '/transport/operation/begin', '/transport/operation/end', '/transport/operation/renew', '/transport/index/commit'];
 for (const route of retiredRoutes) {
   if (registeredCoreRoutes.includes(route)) fail(`Retired legacy route ${route} was registered again in server-core.`);

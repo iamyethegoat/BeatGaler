@@ -53,7 +53,7 @@ function runtimeConfig(env = requiredEnv()) {
   });
 }
 
-// A1: with no trusted proxy, every client behind it has the proxy's address, so they all share the limits by IP.
+// With no trusted proxy, every client behind it has the proxy's address, so they all share the limits by IP.
 function proxyStartupLines(config) {
   const hops = config.trustProxy === false ? 0 : config.trustProxy;
   return [

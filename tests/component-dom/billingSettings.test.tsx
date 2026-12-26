@@ -7,12 +7,11 @@ const api = vi.hoisted(() => ({
   account: vi.fn(), plan: vi.fn(), catalog: vi.fn(), checkout: vi.fn(), portalAvailable: vi.fn(), portalOpen: vi.fn(), embed: vi.fn(),
 }));
 vi.mock("@polar-sh/checkout/embed", () => ({ PolarEmbedCheckout: { create: api.embed } }));
-vi.mock("../../src/features/auth/webSession", () => ({
+vi.mock("../../src/features/auth/accountApi", () => ({
   beginMfaSetup: vi.fn(), changeBeatGalerEmail: vi.fn(), changeBeatGalerPassword: vi.fn(),
   disableMfa: vi.fn(), disconnectOAuthProvider: vi.fn(), enableMfa: vi.fn(),
   getBeatGalerAccountInfo: api.account, getBeatGalerCurrentPlan: api.plan,
   getBeatGalerPlanCatalog: api.catalog, startBeatGalerCheckout: api.checkout,
-  resolveBeatGalerCloudApi: vi.fn(() => new Promise<string>(() => {})),
   oauthBeatGalerAccount: vi.fn(),
 }));
 vi.mock("../../src/features/billing/billingPortal", async (original) => ({
@@ -34,9 +33,7 @@ function plan(id = "free", initialCheckoutAllowed = true) {
     access: { commercialPlanId: id, commercialAccessPlanId: id === "free" ? null : id, commercialAccessState: id === "free" ? "none" : "paid",
       billing: { paidThrough: null, graceUntil: null, cancelAtPeriodEnd: false, nextPlanId: null, nextPlanEffectiveAt: null } } };
 }
-const props = { currentFolder: null, customCursorEnabled: true,
-  onCustomCursorChanged: () => {}, telegramConnected: true, networkOnline: true, telegramUsername: null,
-  onDisconnectTelegram: async () => {}, onClose: () => {}, onFolderChanged: () => {} };
+const props = { networkOnline: true, onLogOut: async () => {}, onClose: () => {} };
 
 // A plan that can be bought offers itself by name: "Get Producer", "Get Studio".
 const isChoice = (button: HTMLButtonElement) => /^Get \S/.test(button.textContent?.trim() ?? "");

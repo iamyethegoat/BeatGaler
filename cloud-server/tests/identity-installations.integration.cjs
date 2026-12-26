@@ -594,7 +594,7 @@ test('autoridad de instalaciones entre dos pools de PostgreSQL efímero', { time
     assert.equal((await a.query('SELECT 1 FROM account_installations WHERE user_id = $1 OR reserved_by = $2',
       [userId, token])).rowCount, 0);
     const long = randomBytes(750).toString('base64');
-    // X140 (main 420c1b9): a NEW installation id over 160 characters is also a definitive error that leaves nothing...
+    // A NEW installation id over 160 characters is also a definitive error that leaves nothing...
     await assert.rejects(login(a, userId, long), { code: INVALID_ID.code });
     assert.equal(await B.owner(long), null);
     assert.equal((await a.query('SELECT 1 FROM auth_sessions WHERE installation_id = $1', [long])).rowCount, 0);

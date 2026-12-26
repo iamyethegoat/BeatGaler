@@ -1,4 +1,4 @@
-// T13 / V07-A — InteractionStore: Select All server-side con count exacto; individual/Shift por extremos (nunca índices de ventana);
+// InteractionStore: Select All server-side con count exacto; individual/Shift por extremos (nunca índices de ventana);
 // seleccionado evictado sigue seleccionado; cambiar filtros borra con aviso solo si había count; sort conserva y reinicia ancla;
 // revisión externa → conflicto y comandos deshabilitados (stale bloquea);
 // bulk desde Drawer con reporte por lote y conflicto tras el lote 2;
@@ -18,7 +18,7 @@ function harness(opts: Parameters<typeof createCatalogFakeCommands>[0] = {}) {
   return { server, store, query, setAccount: (a: string) => { account = a; } };
 }
 
-describe("catalogInteractionStore (V07-A)", () => {
+describe("catalogInteractionStore", () => {
   it("Select All = count exacto del servidor (no windowItems); un seleccionado evictado sigue seleccionado; deseleccionar todo → count 0 sin enumerar IDs", async () => {
     const h = harness({ beats: fakeBeats(600), setReadyAfterPolls: 2 });
     const p = h.store.selectAll(h.query({ includeTags: ["even"] }));
@@ -130,6 +130,57 @@ describe("catalogInteractionStore (V07-A)", () => {
     expect(h.server.beats.get("g0")!.tags).toEqual(expect.arrayContaining(["even", "t0"]));
     await h.store.selectAll(h.query({ includeTags: ["even"] }));
     await expect(h.store.startBulk("BULK_PATCH", {}, { op: "add", tags: [] })).rejects.toBeTruthy();
+  });
+
+  it("limpiar la selección o cambiar los filtros no corta lo que ya está en marcha: renombrar, cambios en grupo ni la lista de tags", async () => {
+    const h = harness({ beats: fakeBeats(130), bulkBatch: 50 });
+    h.store.openRename("even"); h.store.setRenameTarget("pares");
+    await h.store.previewRename();
+    const renaming = h.store.confirmRename();
+    await h.store.clearSelection();
+    expect((await renaming)?.status).toBe("COMPLETED");
+    expect(h.store.getSnapshot().rename?.stage).toBe("done");
+
+    h.store.openRename("t0"); h.store.setRenameTarget("t00");
+    const preview = h.store.previewRename();
+    h.store.closeRename(); // cerrada a media vista previa: no vuelve a abrirse
+    await preview;
+    expect(h.store.getSnapshot().rename).toBeNull();
+
+    const facets = h.store.loadFacets({ revision: h.server.revision() });
+    await h.store.onFiltersChanged(h.query({ q: "Beat 1" }));
+    expect((await facets).items.map((tag) => tag.key)).toContain("pares");
+  });
+
+  it("un cambio en grupo termina y se informa aunque mientras tanto se limpie la selección, y no borra la nueva", async () => {
+    const h = harness({ beats: fakeBeats(40) });
+    const common = { baseUrl: () => "https://cloud.invalid/api", token: () => "tok", csrf: () => "c", headers: () => ({ era: "era-fake", epoch: "1" }) };
+    let applied!: () => void; let answer!: () => void;
+    const done = new Promise<void>((resolve) => { applied = resolve; });
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const slowReport = (async (i: RequestInfo | URL, init?: RequestInit) => { // el servidor ya aplicó el cambio; su respuesta tarda
+      const res = await h.server.fetchImpl(i, init);
+      if (init?.method === "GET" && /\/operations\/op-/.test(String(i))) { applied(); await held; }
+      return res;
+    }) as typeof fetch;
+    const store = createCatalogInteractionStore({ commands: createCatalogCommandsApi({ ...common, fetchImpl: slowReport }), api: createCatalogApi({ ...common, fetchImpl: h.server.fetchImpl }), accountId: () => "acc-1", sleep: async () => {}, pollIntervalMs: 1 });
+    await store.selectAll(h.query());
+    const bulk = store.startBulk("BULK_PATCH", { rating: 5 });
+    await done;
+    await store.clearSelection();
+    await store.toggle("g3", { query: h.query() });
+    answer();
+    expect((await bulk).report.completed).toBe(true);
+    expect([store.isSelected("g3"), store.getSnapshot().selection.count]).toEqual([true, 1]);
+  });
+
+  it("con más de 240 beats a la vista pregunta la marca de todos, por tandas", async () => {
+    const h = harness({ beats: fakeBeats(600) });
+    await h.store.selectAll(h.query({ includeTags: ["even"] }));
+    const resident = Array.from({ length: 500 }, (_, i) => `g${i}`);
+    await h.store.refreshFlags(resident);
+    expect(resident.filter((id) => h.store.isSelected(id))).toEqual(resident.filter((_, i) => i % 2 === 0));
+    expect(h.server.counters["GET /catalog/v1/selections/:id"]).toBe(3);
   });
 
   it("facetas globales con cache acotado; capability reorder Web = false", async () => {

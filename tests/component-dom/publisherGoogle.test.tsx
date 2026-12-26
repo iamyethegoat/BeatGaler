@@ -116,7 +116,7 @@ describe("permiso de Google para YouTube", () => {
 
 describe("entrada «Upload to YouTube» de la tarjeta", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const beat = { id: "beat-1", name: "Mi Beat", bpm: "120", key: "Cm", tags: ["trap"], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
+  const beat = { id: "beat-1", name: "Mi Beat", bpm: "120", key: "Cm", tags: ["trap"], rating: 3, path: "", added_at: 1 } as unknown as Beat;
   const fn = () => undefined;
 
   async function menuLabels(onUpload?: (beat: Beat) => void, bulk?: () => void) {
@@ -151,7 +151,7 @@ describe("entrada «Upload to YouTube» de la tarjeta", () => {
   it("con varios beats seleccionados, el menú publica la selección entera", async () => {
     const onUpload = vi.fn(), bulk = vi.fn();
     const menu = await menuLabels(onUpload, bulk);
-    expect(menu.labels).toEqual(["Edit all", "Upload to YouTube", "Remove all"]);
+    expect(menu.labels).toEqual(["Edit all", "Download", "Upload to YouTube", "Remove all"]);
     await menu.click("Upload to YouTube");
     expect(bulk).toHaveBeenCalledOnce();
     expect(onUpload).not.toHaveBeenCalled();

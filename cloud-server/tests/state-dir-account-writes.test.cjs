@@ -1,6 +1,6 @@
 'use strict';
 
-// X80-C §3 (X123/B8) · instrumentación de STATE_DIR sobre el server.js REAL (puerto P8-A inyectado). Se recorren todas
+// Instrumentación de STATE_DIR sobre el server.js REAL (puerto en memoria inyectado). Se recorren todas
 // las rutas de cuenta montadas (A, B y ciclo de vida, leídas del inventario de la app) con y sin sesión, más las rutas
 // del núcleo que leen la cuenta. Garantías:
 //  · ninguna petición escribe, renombra, crea ni borra nada en STATE_DIR (ni temporales ni archivos de cuentas);
@@ -101,8 +101,6 @@ test('STATE_DIR: the account routes write nothing there and the retired JSON fil
         { cookie: `__Host-beatgaler_session=${SENTINEL_TOKEN}; __Host-beatgaler_csrf=x`, 'x-beatgaler-csrf': 'x' }]) {
         const account = await call('POST', '/auth/account', { body: {}, headers });
         assert.equal(account.status, 401, account.data);
-        const status = await call('GET', `/telegram/connect/status?beatgalerUserId=${SENTINEL_INSTALLATION}`, { headers });
-        assert.equal(status.status, 401, status.data);
       }
 
       const login = await call('POST', '/auth/login', { body: { email: account.email, password: account.password,
@@ -113,9 +111,9 @@ test('STATE_DIR: the account routes write nothing there and the retired JSON fil
         + `__Host-beatgaler_csrf=${cookies['__Host-beatgaler_csrf']}`, 'x-beatgaler-csrf': cookies['__Host-beatgaler_csrf'] };
 
       // Every mounted account route, anonymous and with the live session (ending routes last).
-      const ending = new Set(['/auth/logout', '/auth/sessions/revoke-all', '/auth/account/delete', '/telegram/disconnect']);
+      const ending = new Set(['/auth/logout', '/auth/sessions/revoke-all', '/auth/account/delete']);
       const routes = app.locals.beatgalerAccountModules.map(line => line.split(' :: ')[0].split(' '));
-      assert.ok(routes.length >= 34, 'the whole inventory is walked');
+      assert.ok(routes.length >= 30, 'the whole inventory is walked');
       const ordered = [...routes.filter(([, url]) => !ending.has(url)), ...routes.filter(([, url]) => ending.has(url))];
       for (const [method, url] of ordered) {
         const target = url.replace(':provider', 'google');
@@ -124,12 +122,9 @@ test('STATE_DIR: the account routes write nothing there and the retired JSON fil
         const withSession = await call(method, target, method === 'GET' ? { headers: live } : { body: {}, headers: live });
         assert.notEqual(withSession.status, 500, `${method} ${url} ${withSession.data}`);
       }
-      // The core routes that read the account.
-      for (const [method, url] of [['GET', '/auth/health'], ['GET', '/plans/me'], ['GET', '/telegram/connect/status'],
-        ['POST', '/events/ticket'], ['POST', '/telegram/connect/start']]) {
-        const response = await call(method, url, method === 'GET' ? { headers: live } : { body: {}, headers: live });
-        assert.notEqual(response.status, 500, `${method} ${url} ${response.data}`);
-      }
+      // The core route that reads the account.
+      const plan = await call('GET', '/plans/me', { headers: live });
+      assert.notEqual(plan.status, 500, plan.data);
 
       probe.disarm();
       assert.deepEqual(probe.writes, [], 'no request writes inside STATE_DIR');

@@ -1,5 +1,5 @@
 'use strict';
-// T02 / V01-C — El guard bloquea red externa antes de abrir socket y cuenta cada intento.
+// El guard bloquea red externa antes de abrir socket y cuenta cada intento.
 // Cada caso corre en un proceso hijo con su propio CATALOG_NET_REPORT (no contamina el reporte del runner).
 const test = require('node:test');
 const assert = require('node:assert/strict');

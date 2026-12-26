@@ -1,6 +1,6 @@
 'use strict';
 
-// X140 con PostgreSQL real: los valores que rechaza postgres-storable.js son los que no se pueden guardar.
+// Con PostgreSQL real: los valores que rechaza postgres-storable.js son los que no se pueden guardar.
 // Usa la base efímera verificada por run-cloud-tests.mjs.
 const assert = require('node:assert/strict');
 const { Pool } = require('pg');

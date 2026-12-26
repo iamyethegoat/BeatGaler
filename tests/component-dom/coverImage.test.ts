@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 0 — Portadas al subir: una imagen soltada sobre la tarjeta (o la incrustada en un MP3) se sube como el recorte del Drawer: cuadrado
+// Portadas al subir: una imagen soltada sobre la tarjeta (o la incrustada en un MP3) se sube como el recorte del Drawer: cuadrado
 // centrado, JPEG 0,94, como máximo 900 px (sin ampliar). Si ya es cuadrada y cabe, o el navegador no puede decodificarla, va la original.
 // jsdom no decodifica ni codifica imágenes: se simulan createImageBitmap y el lienzo, y se mide qué se dibuja y qué se sube.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

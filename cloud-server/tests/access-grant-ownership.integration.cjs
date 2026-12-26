@@ -3,10 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
-const { encryptionCallbacks } = require('../postgres-control-plane-runtime');
-const { exportLegacyAccounts } = require('../legacy-exporter');
 const { password } = require('./helpers/accounts-postgres.cjs');
-const { seedAccount } = require('./helpers/u4b-postgres.cjs');
+const { seedAccount } = require('./helpers/identity-postgres.cjs');
 const { json, signIn, startOAuth, startSignup, withClouds } = require('./helpers/identity-clouds.cjs');
 
 function totp(secret) {
@@ -95,10 +93,5 @@ test('La autoridad de cuentas conserva los derechos comerciales durante mutacion
     if (lead >= 0) await new Promise(resolve => setTimeout(resolve, lead + 1));
     const afterRevocation = json(await restarted.call('GET', '/plans/me', { token: renewed })).plan;
     assert.equal(afterRevocation.effective_plan_id, 'paid_entry', `revoked grant still applied (PostgreSQL lead ${Math.round(lead)} ms)`);
-    const crypto = encryptionCallbacks({ key: Buffer.alloc(32, 7), keyVersion: 1 });
-    const exported = await exportLegacyAccounts(pool, { decryptSecretFromStorage: crypto.decrypt });
-    const legacy = exported.users.find(user => user.id === account.id);
-    assert.ok(legacy.planState.grants.some(grant => grant.id === 'welcome_u4b'));
-    assert.ok(!legacy.planState.grants.some(grant => grant.id === 'support_u4b'));
   });
 });

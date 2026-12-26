@@ -1,7 +1,7 @@
 // @vitest-environment node
-// E75/Ola 2 — MAIN de prefijos construido por el navegador. Dobles: un «Cloud» en memoria que solo guarda METADATOS (con las mismas reglas que
+// MAIN de prefijos construido por el navegador. Dobles: un «Cloud» en memoria que solo guarda METADATOS (con las mismas reglas que
 // catalog/prefix-packs.js: umbral, ticket único con la clave del MAIN, compare-and-swap) y un «Telegram» en memoria que guarda objetos CIFRADOS
-// (BGE1) y descifra como el Worker (tests/helpers/bge1Telegram.ts). El MAIN es un objeto BGE1 con su propia clave en cada construcción (D9).
+// (BGE1) y descifra como el Worker (tests/helpers/bge1Telegram.ts). El MAIN es un objeto BGE1 con su propia clave en cada construcción.
 // La implementación real del servidor se prueba contra PostgreSQL en catalog-prefix-packs.integration.cjs.
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
@@ -155,7 +155,7 @@ describe("documento BGPACK01 cifrado y restauración desde el MAIN", () => {
     expect(await restore(m, c3, { manifest: { ...m.manifest, main: { ...m.manifest.main!, ref: null } } })).toMatchObject({ status: "skipped", reason: "NO_REFERENCE" });
   });
 
-  it("el manifiesto del Cloud trae el MAIN con su clave (§2.5): el cliente de medios la importa una vez y restaura con ella; los pendientes se leen con el acceso del archivo", async () => {
+  it("el manifiesto del Cloud trae el MAIN con su clave: el cliente de medios la importa una vez y restaura con ella; los pendientes se leen con el acceso del archivo", async () => {
     const p = await packed();
     const wire = { generationId: "g", prefixBytes: PREFIX_BYTES, threshold: 5, entries: p.doc.entries, pending: [{ fileId: "f-p", fileSha256: sha(p.files[0]), fileSize: p.files[0].length, prefixLength: PREFIX_BYTES }], current: 7, pendingCount: 1, rebuild: false, building: false, main: { packId: "pk-aaaaaaaaaaaa", version: "1", plainSize: p.plain.length, encryption: p.enc } };
     const fenc = await p.tg.storeFile(p.files[0]);
@@ -184,7 +184,7 @@ describe("umbral y lotes: cuándo se reconstruye el MAIN", () => {
     // el documento viajó SOLO por el puerto directo; al Cloud llegó un ticket JSON pequeño (sin bytes de audio)
     expect(b.sent).toHaveLength(1); expect(b.sent[0].size).toBeGreaterThan(5 * PREFIX_BYTES); expect(b.sent[0].caption).toBe(`catalog:v1 pack=${w.main!.packId}`);
     expect(w.cloud.bodyBytes).toBeLessThan(5 * 400); expect(b.reads).toHaveLength(0); // todos los prefijos eran locales: ninguna lectura de Telegram
-    // D9: el MAIN es un objeto BGE1 con su propia clave. El ticket fijó tamaño en claro, tamaño y SHA-256 de lo CIFRADO y la clave; en «Telegram»
+    // El MAIN es un objeto BGE1 con su propia clave. El ticket fijó tamaño en claro, tamaño y SHA-256 de lo CIFRADO y la clave; en «Telegram»
     // está exactamente eso (el Worker compara el SHA antes de enviar) y no el documento en claro.
     const begin = w.cloud.begins[0] as { plainSize: number; sizeBytes: number; sha256: string; keyId: string; key: string; sessionId: string };
     const sealed = w.tg.objects.get(w.main!.messageId)!.sealed;

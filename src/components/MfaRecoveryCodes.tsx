@@ -1,14 +1,7 @@
 import { useState } from "react";
 import { Button } from "../design-system/components";
-
-// Saves text as a file through a temporary link (nothing is kept after the click).
-export function downloadTextFile(name: string, text: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const link = document.createElement("a");
-  link.href = url; link.download = name;
-  document.body.appendChild(link); link.click(); link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
-}
+import { copyText } from "../lib/copyText";
+import { saveBlobWithBrowser } from "../lib/saveBlob";
 
 // One-time view of the MFA recovery codes. The codes live only in the parent's React state:
 // never in storage or logs, and the parent drops them when onDone runs.
@@ -17,10 +10,9 @@ export default function MfaRecoveryCodes({ codes, onDone }: { codes: string[]; o
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const text = `BeatGaler recovery codes\nEach code works once. Keep them somewhere safe.\n\n${codes.join("\n")}\n`;
   const copy = async () => {
-    try { await navigator.clipboard.writeText(codes.join("\n")); setCopyStatus("Copied."); }
-    catch { setCopyStatus("Copy failed. Select the codes and copy them manually."); }
+    setCopyStatus(await copyText(codes.join("\n")) ? "Copied." : "Copy failed. Select the codes and copy them manually.");
   };
-  const download = () => downloadTextFile("beatgaler-recovery-codes.txt", text, "text/plain");
+  const download = () => saveBlobWithBrowser(new Blob([text], { type: "text/plain" }), "beatgaler-recovery-codes.txt");
   return (
     <div className="bgst-form bgst-codes" data-testid="mfa-recovery-codes">
       <b>Save your recovery codes</b>

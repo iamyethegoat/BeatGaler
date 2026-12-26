@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 3 · W5: la página del visitante sin cuenta (pack y enlace de un beat) con dobles del audio y de los archivos del enlace (`shareMedia`).
+// La página del visitante sin cuenta (pack y enlace de un beat) con dobles del audio y de los archivos del enlace (`shareMedia`).
 // Play y una fila suenan dentro del toque; descarga de cada beat, con el dueño como autor (ID3); «Download all» en un ZIP con sus
 // nombres; ocupado → aviso y reintento; ningún texto nombra al proveedor. A 390 y 1440 px de ancho: la misma página, otra hoja de estilo.
 import { act } from "react";
@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { readBlobAsArrayBuffer } from "../../src/features/audio/mp3Metadata";
 import { SHARE_TEXT, ShareGone, SharePackPage, ShareSkeleton } from "../../src/share/SharePackPage";
 import { createShareApi, type SharePage } from "../../src/share/shareApi";
-import { WEB_SESSION_MARKER_KEY } from "../../src/features/auth/webSessionBootstrap";
+import { WEB_SESSION_MARKER_KEY } from "../../src/lib/sessionMarker";
 import { stubPhoneMedia } from "./phoneMedia";
 import { beat, mp3File, savedFiles, sessionDouble } from "../helpers/shareDoubles";
 
@@ -195,6 +195,8 @@ describe("visitor's page", () => {
   it("Download all saves <title>.zip with every ready MP3 in order, each tagged and counted once", async () => {
     const { downloaded, media } = await show(PACK);
     act(() => button("Download all")!.click());
+    // The zip takes as long as the machine needs: wait for it, not for a number of turns.
+    await vi.waitFor(() => expect(saved).toHaveLength(1), 10_000);
     await settle();
     expect(saved.map((file) => file.filename)).toEqual(["Dark pack.zip"]);
     expect(downloaded.mock.calls).toEqual([["b1"], ["b2"]]);

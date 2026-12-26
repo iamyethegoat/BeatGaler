@@ -1,0 +1,117 @@
+# Lo que cambia solo con el tiempo o tarda demasiado para cada subida: avisos de seguridad de las dependencias, caducidad de
+# security.txt, copia y restauración de PostgreSQL, y las pruebas en Windows. Cada lunes, o a mano desde la pestaña Actions.
+name: Revisión semanal
+
+on:
+  schedule:
+    - cron: '23 11 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: revision-semanal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependencias:
+    name: Dependencias y caducidades
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+      - name: security.txt y la página de estado
+        run: node scripts/test-public-operations-pages.mjs
+      - name: Avisos de seguridad del Cloud
+        if: always()
+        run: npm --prefix cloud-server audit --audit-level=high
+      - name: Avisos de seguridad de lo que la Web publica
+        if: always()
+        run: npm audit --omit=dev --audit-level=high
+      - name: Avisos de seguridad de las herramientas de desarrollo
+        if: always()
+        run: npm audit --audit-level=high
+
+  copia:
+    name: Copia y restauración de PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bgct_9_ext_1
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bgct_9_ext_1"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      restaurado:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: beatgaler_restore
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d beatgaler_restore"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      # Las pruebas solo aceptan una base desechable con este patrón de nombre en esta dirección exacta.
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/bgct_9_ext_1
+      BEATGALER_TEST_PG_ALLOW: 127.0.0.1:5432
+      BEATGALER_ALLOW_DESTRUCTIVE_PG_TEST: "true"
+      RESTORE_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5433/beatgaler_restore
+      BEATGALER_POSTGRES_ENABLED: "true"
+      BEATGALER_POSTGRES_SSL_MODE: disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+      - name: Instalar dependencias de cloud-server sin scripts
+        run: npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
+      - name: Migraciones y persistencia con datos adversos
+        run: node cloud-server/tests/postgres-live.integration.cjs
+      - name: Copiar, cifrar, descifrar y restaurar en otra instancia
+        env:
+          PGPASSWORD: postgres
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          clave=$(openssl rand -hex 32)
+          docker exec -e PGPASSWORD "$PG" pg_dump --no-owner --no-privileges -U postgres -d bgct_9_ext_1 \
+            | openssl enc -aes-256-cbc -pbkdf2 -salt -pass "pass:$clave" -out copia.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass "pass:$clave" -in copia.enc \
+            | docker exec -i -e PGPASSWORD "$PG" psql -q -v ON_ERROR_STOP=1 -h restaurado -U postgres -d beatgaler_restore > /dev/null
+      - name: Lo restaurado conserva restricciones, secretos, conciliación y estado
+        run: node cloud-server/tests/postgres-restore.verify.cjs
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Instalar dependencias bloqueadas
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix cloud-server --ignore-scripts --no-audit --no-fund
+      - name: Las pruebas de siempre
+        run: npm test

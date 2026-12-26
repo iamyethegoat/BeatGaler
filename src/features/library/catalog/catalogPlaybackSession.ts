@@ -1,11 +1,11 @@
-// T14 / V06-B/C/E — Sesión musical por cuenta, independiente del grid (plan B §3; C12-r4 §2 I2 y §5; MATRIZ-V V06 §11).
+// Sesión musical por cuenta, independiente del grid.
 //  - currentBeat, cola explícita (identidad/versión), repeat y Shuffle viven aquí, nunca en el store de ventana: la evicción de una
 //    tarjeta o de un DTO no interrumpe el audio ni pierde IDs de cola. La fuente de audio se arrienda al media manager (refcount `player`).
-//  - I2: cola explícita prioritaria en Next/ended; Previous con la canción pasada del 5 % (posición del motor, que la sesión no guarda) hace
+//  - Cola explícita prioritaria en Next/ended; Previous con la canción pasada del 5 % (posición del motor, que la sesión no guarda) hace
 //    seek(0) y no consume cola; filtros/sort/columnas no tocan los bytes actuales; el siguiente comando usa los resultados vigentes (vecino
 //    de orden en el conjunto o sorteo de la ronda); currentBeat fuera del query: Next empieza por el primero y Previous por el último;
 //    query vacío no interrumpe la canción.
-//  - Shuffle sin RNG en el cliente (RV2): los sorteos los hace el servidor (ronda persistida). Comandos con `sequence` CAS e
+//  - Shuffle sin RNG en el cliente: los sorteos los hace el servidor (ronda persistida). Comandos con `sequence` CAS e
 //    idempotencyKey: el retry tras un fallo de transporte repite el MISMO comando (mismo beat, sin consumir otro); un fallo de medios
 //    conserva el target reintentable. Filtros nuevos → ronda nueva; revisión nueva → ronda reconstruida preservando consumidos; sort no
 //    cambia la ronda. Play directo/cola consumen el miembro (sin doble descuento). Al completar la ronda: repeat-off detiene el avance por
@@ -59,7 +59,7 @@ export interface PlaybackSessionOptions {
   invalidateSet?: (query: PlaybackQuery) => void;
   /** Referencia de audio de un beat (detalle SQL / DTO residente); null si no hay MASTER. */
   resolveFile: (beatId: string) => Promise<{ fileId: string; version: string } | null>;
-  /** Media manager (T14 cliente): arrienda la URL de la fuente para el consumidor `player`. `beatId`: un beat compartido (Ola 6) se lee por su permiso. */
+  /** Media manager (catalogMediaClient): arrienda la URL de la fuente para el consumidor `player`. `beatId`: un beat compartido se lee por su permiso. */
   acquireSource: (fileId: string, beatId: string) => Promise<MediaLease>;
   /** Prepara en segundo plano el audio de la siguiente canción conocida (sin arrendar nada); los fallos se ignoran. */
   prefetch?: (fileId: string) => void;
@@ -68,7 +68,7 @@ export interface PlaybackSessionOptions {
   idempotencyKey?: () => string;
 }
 const PREVIOUS_SEEK_THRESHOLD = 0.05;
-/** Ola 6: un beat compartido no está en mis conjuntos; para el servidor es «ninguna canción actual». */
+/** Un beat compartido no está en mis conjuntos; para el servidor es «ninguna canción actual». */
 const mine = (beatId: string | null | undefined): string | null => (beatId && !isSharedKey(beatId) ? beatId : null);
 const PREFETCH_DELAY_MS = 400; // los clics rápidos no disparan una precarga de audio por clic
 const HISTORY_MAX = 100;
@@ -140,7 +140,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   }
   // ---- ronda Shuffle (servidor) ----
   async function ensureRound(g: number, { excludeCurrent = true } = {}): Promise<RoundState | null> {
-    const q = snapshot.query; if (!q || q.filters.shared) return null; // Ola 6: los conjuntos son solo míos; en «Shared» no se sortea mi biblioteca
+    const q = snapshot.query; if (!q || q.filters.shared) return null; // Los conjuntos son solo míos; en «Shared» no se sortea mi biblioteca
     const r = snapshot.round;
     if (r && !r.stale) return r; // completa incluida: el servidor responde beatId null y el comando decide si abre otra ronda
     return withFreshSet(q, g, async (setInfo) => {
@@ -178,7 +178,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   }
   // ---- vecino secuencial sobre el conjunto del query vigente ----
   async function neighbor(direction: "next" | "previous", g: number): Promise<PlaybackTarget | null> {
-    const q = snapshot.query; if (!q || q.filters.shared) return null; // Ola 6: «Shared» no sigue por mi biblioteca
+    const q = snapshot.query; if (!q || q.filters.shared) return null; // «Shared» no sigue por mi biblioteca
     return withFreshSet(q, g, async (setInfo) => {
       if (setInfo.memberCount === 0) return null; // query vacío: no inventa resultados ni interrumpe la canción
       const n = await api.neighbor({ setId: setInfo.setId, beatId: mine(shown()?.beatId), direction, sort: q.sort, order: q.order }); assertGen(g);
@@ -213,7 +213,7 @@ export function createCatalogPlaybackSession(options: PlaybackSessionOptions) {
   function prefetchNext(): void {
     const warm = options.prefetch; if (!warm) return;
     const head = snapshot.queue[0];
-    if (head) { if (head.fileId && !isSharedKey(head.beatId)) warm(head.fileId); return; } // Ola 6: lo compartido no se precarga (su permiso se pide al sonar)
+    if (head) { if (head.fileId && !isSharedKey(head.beatId)) warm(head.fileId); return; } // Lo compartido no se precarga (su permiso se pide al sonar)
     if (!knownNeighbor()) lookAhead(); // cambió el query o el repeat desde que se preguntó
     knownNeighbor()?.then((t) => { if (t?.fileId) warm(t.fileId); }, () => {});
   }

@@ -10,7 +10,7 @@
 
 **Consecuencias.**
 - Escalar a varios procesos (blue/green, balanceador) exige antes M7.5 núcleo y la lectura por fila por diseño; hasta entonces un segundo Cloud no llega a estar listo.
-- SQL de identidad fuera del Cloud (SQL manual, `native-cli`) con el Cloud vivo no se ve hasta reiniciar.
+- SQL de identidad fuera del Cloud (SQL manual) con el Cloud vivo no se ve hasta reiniciar.
 - Antes de desplegar la guarda hay que confirmar por lectura en el host (A5) que corre un solo Cloud y que la base no la comparte otro entorno; si hubiera dos, la guarda tumbaría uno.
 - X87/X110 quedan acotadas, no cerradas. Sin probar: número real de procesos en el host, pérdida del lock con RDS y latencia de detección de cortes silenciosos.
 
@@ -18,4 +18,4 @@
 
 **Fuentes.** `cloud-server/single-cloud-guard.js`, `cloud-server/server.js`, `docs/operations/DEPLOY-AWS.md` (sección «Un solo Cloud por autoridad PostgreSQL»); `DISENO-M7.4d.md`, `REPORTES/M7.4d-d0.md`, `REPORTES/M7.4d-d1.md`; X87, X110.
 
-**Sucesión X80-C E6 (2026-12-02, unión 2 · U3a).** Las tres copias en memoria (mapas de `server-core`, `IdentitySnapshot`, delta multiproceso) y la cola global de escritura con su veneno se retiraron: cada mutación es un comando SQL sellado por cuenta (`identity-admission.createSealedCommand`) y cada lectura va a PostgreSQL. Cubren la garantía `tests/x80-commit-isolation.test.cjs` y `x80-commit-isolation-postgres.integration.cjs` (el COMMIT de una cuenta no retiene `/healthz` ni a otra). La guarda de un solo Cloud se mantiene hasta revisar el resto de estado por proceso (OAuth, antiabuso en memoria); el contexto de este ADR es histórico.
+**Sucesión X80-C E6 (2026-12-02, unión 2 · U3a).** Las tres copias en memoria (mapas de `server-core`, `IdentitySnapshot`, delta multiproceso) y la cola global de escritura con su veneno se retiraron: cada mutación es un comando SQL sellado por cuenta (`identity-admission.createSealedCommand`) y cada lectura va a PostgreSQL. Cubren la garantía `tests/commit-isolation.test.cjs` y `commit-isolation-postgres.integration.cjs` (el COMMIT de una cuenta no retiene `/healthz` ni a otra). La guarda de un solo Cloud se mantiene hasta revisar el resto de estado por proceso (OAuth, antiabuso en memoria); el contexto de este ADR es histórico.

@@ -34,7 +34,7 @@ function fixture(options = {}) {
       reads.push(input);
       return { epoch, snapshot };
     },
-    proveH4: sameCookie,
+    proveCookie: sameCookie,
     ...options,
   });
   return { ...engine, reads, randomCalls: () => randomCalls, advance: value => { at = value; } };
@@ -62,7 +62,7 @@ async function finished(f) {
   return start;
 }
 
-test('H4 is an obligatory injected synchronous proof and only Web starts are accepted', async () => {
+test('The cookie proof is an obligatory injected synchronous proof and only Web starts are accepted', async () => {
   assert.throws(() => createOAuthFlows({ readStart() {} }), TypeError);
   const f = fixture();
   for (const input of [
@@ -72,8 +72,8 @@ test('H4 is an obligatory injected synchronous proof and only Web starts are acc
   }
   assert.deepEqual(f.reads, []);
   assert.equal(f.randomCalls(), 0);
-  for (const proveH4 of [async () => true, async () => { throw new Error('async failure'); }, () => { throw new Error('proof failed'); }]) {
-    const invalid = fixture({ proveH4 });
+  for (const proveCookie of [async () => true, async () => { throw new Error('async failure'); }, () => { throw new Error('proof failed'); }]) {
+    const invalid = fixture({ proveCookie });
     assert.equal(callback(invalid, await invalid.start(boot)), null);
   }
 });
@@ -105,7 +105,7 @@ test('start verifies authority before allocating state and preserves the exact s
 
 test('another browser or tab cannot claim the callback, and the owner claims synchronously once', async () => {
   const proofs = [];
-  const f = fixture({ proveH4: input => {
+  const f = fixture({ proveCookie: input => {
     proofs.push(input);
     return sameCookie(input);
   } });
@@ -251,7 +251,7 @@ test('link requires the initiating session throughout and the final result carri
   assert.deepEqual(f.consume(ticket, delivery), { status: 'final', ok: true, installationId });
 });
 
-test('D8 completes inline through the initiating Web poll and requires its bound provider subject', async () => {
+test('completes inline through the initiating Web poll and requires its bound provider subject', async () => {
   const f = fixture();
   const start = await f.start({ ...boot, ...owner, purpose: 'reauth', sessionHash });
   const claim = callback(f, start);
@@ -272,7 +272,7 @@ test('D8 completes inline through the initiating Web poll and requires its bound
     permission: 'reauth-secret', expiresInMs: 300_000, provider: boot.provider });
 });
 
-test('the installation limit is shared, D8 limits each session and expiry releases capacity', async () => {
+test('the installation limit is shared, provider reauth limits each session and expiry releases capacity', async () => {
   const f = fixture();
   const input = { ...boot, ...owner, purpose: 'link', sessionHash };
   const first = await f.start(boot);

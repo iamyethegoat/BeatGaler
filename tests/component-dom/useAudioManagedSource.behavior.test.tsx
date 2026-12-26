@@ -8,7 +8,6 @@ import { FakeAudio } from "../helpers/fakeAudio";
 import { FakeManagedMediaSource, FakeMediaSource } from "../helpers/fakeMediaSource";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-vi.mock("../../src/platform", () => ({ platform: { media: { resolveUrl: (path: string) => path, releasePlayback: vi.fn() } } }));
 
 /** Como el navegador: al recibir la URL de una fuente MSE, la abre (o no: ver FakeMediaSource.attach). */
 const objects = new Map<string, FakeMediaSource>();

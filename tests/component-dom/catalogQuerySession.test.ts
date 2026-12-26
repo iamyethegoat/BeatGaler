@@ -98,3 +98,24 @@ it("cancela el borrador anterior y espera 250 ms para aplicar el vigente", () =>
   expect(calls).toEqual(["interaction.filters", "window.query"]);
   expect(store.setQuery).toHaveBeenCalledWith(expect.objectContaining({ q: "vigente" }), "rating", "asc");
 });
+
+it("si los tags no llegan, se vuelven a pedir con pausas; al cambiar de consulta se deja", async () => {
+  vi.useFakeTimers();
+  const { session, interaction } = setup();
+  const snapshot = { revision: "12", provisional: false, status: "ready" } as Parameters<typeof session.loadFacets>[0];
+  const page = await interaction.loadFacets();
+  interaction.loadFacets.mockClear();
+  interaction.loadFacets.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(page);
+  const receive = vi.fn();
+  session.loadFacets(snapshot, receive);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(interaction.loadFacets).toHaveBeenCalledTimes(3);
+  expect(receive).toHaveBeenCalledExactlyOnceWith({ revision: "12", tags: [], shared: null });
+
+  interaction.loadFacets.mockReset().mockRejectedValue(new Error("offline"));
+  const cancel = session.loadFacets(snapshot, receive);
+  await vi.advanceTimersByTimeAsync(0);
+  cancel?.();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(interaction.loadFacets).toHaveBeenCalledTimes(1);
+});

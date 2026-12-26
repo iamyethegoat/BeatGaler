@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";
-import { createCatalogInteractionStore, createGallerySelection, type InteractionQuery } from "../../src/features/library/catalog/catalogInteractionStore";
+import { createGallerySelection } from "../../src/features/library/catalog/catalogGallerySelection";
+import { createCatalogInteractionStore, type InteractionQuery } from "../../src/features/library/catalog/catalogInteractionStore";
 import { resolveReadyQuerySet } from "../../src/features/library/catalog/catalogPlaybackSets";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";

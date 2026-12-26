@@ -1,5 +1,5 @@
 'use strict';
-// T20-N — Facetas por delta (cloud-server/catalog/facets.js) contra PostgreSQL real aislado.
+// Facetas por delta (cloud-server/catalog/facets.js) contra PostgreSQL real aislado.
 //  1. Secuencia aleatoria con semilla fija (patch de tags, trash, restore, bulk add/remove de tags, bulk trash, rename con fusión,
 //     import/replace de operations si aplica) sobre una biblioteca pequeña con colisiones de norm_key y empates de representante:
 //     igualdad EXACTA de catalog_facets frente al recómputo completo (oráculo) y de los grupos frente a tags+beats tras CADA paso.
@@ -22,7 +22,6 @@ const { rebuildDerivedProjections } = require('../../catalog/facets.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
@@ -38,7 +37,7 @@ async function withDb(fn, { max = 8 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const mk = (pool, cpool = pool) => ({ cmd: commands.createCatalogCommands({ pool: cpool, authority: auth(pool) }), q: queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: KEYS }) });
 async function nativeLibrary(pool) {
   const id = `fu${++seq}`;

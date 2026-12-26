@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// F3: the player on a phone. A small capsule (cover, title, play/pause, «+») that opens the large player on a tap; the beat changes
+// The player on a phone. A small capsule (cover, title, play/pause, «+») that opens the large player on a tap; the beat changes
 // with a sideways swipe, never with buttons; the large one seeks, shuffles, repeats, shows the queue and closes when pulled down.
 import { act, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -195,4 +195,17 @@ it("grande: se abre en la capa de los objetos, que tapa la cabecera de la galer�
   show({ showQueue: false });
   click(button("More"));
   expect(layer(".bgp-sheet-menu")).toBe("over");
+});
+
+it("al cerrarse el reproductor, la pantalla de bloqueo del teléfono queda sin beat ni botones", () => {
+  const handlers = new Map<string, unknown>();
+  const session = { metadata: null as unknown, playbackState: "none", setActionHandler: (action: string, run: unknown) => { if (run) handlers.set(action, run); else handlers.delete(action); } };
+  vi.stubGlobal("MediaMetadata", class { constructor(readonly init: { title: string }) {} });
+  Object.defineProperty(navigator, "mediaSession", { configurable: true, value: session });
+  try {
+    const view = player();
+    expect([...handlers.keys()].sort()).toEqual(["nexttrack", "pause", "play", "previoustrack"]);
+    view.unmount();
+    expect([handlers.size, session.metadata, session.playbackState]).toEqual([0, null, "none"]);
+  } finally { Reflect.deleteProperty(navigator, "mediaSession"); }
 });

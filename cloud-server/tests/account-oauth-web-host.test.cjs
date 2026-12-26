@@ -1,7 +1,7 @@
 'use strict';
 
-// Corte R1 (revisión eb345af, H1/H2/H3/H6/H7). The OAuth routes as composed for server.js (cloud-account-composition)
-// over the P8-A memory authority, mounted with mountAccountModules and called over real HTTP with the hosts of production:
+// The OAuth routes as composed for server.js (cloud-account-composition)
+// over the memory authority, mounted with mountAccountModules and called over real HTTP with the hosts of production:
 // the Web starts and collects on its own host, the provider returns to the public callback host.
 
 const assert = require('node:assert/strict');
@@ -162,7 +162,7 @@ function assertResultPage(response, flow) {
   assert.ok(!response.text.includes(flow.state.slice(43)), 'the secret half of the state stays out of the page');
 }
 
-test('H1: a Web host that differs from the callback host completes start → callback → poll', async t => {
+test('a Web host that differs from the callback host completes start → callback → poll', async t => {
   const app = await cloud(t);
   const flow = await app.start();
   assert.equal(flow.response.status, 200, flow.response.text);
@@ -198,7 +198,7 @@ test('H1: a Web host that differs from the callback host completes start → cal
   assert.match(forged.text, /<a rel="noreferrer" href="\/login">/, 'only a well-formed id goes into the link');
 });
 
-test('H1: the Host header decides; X-Forwarded-Host and unknown hosts are refused', async t => {
+test('the Host header decides; X-Forwarded-Host and unknown hosts are refused', async t => {
   const app = await cloud(t);
   const forged = await app.start({ host: 'evil.test', headers: { 'x-forwarded-host': WEB } });
   assert.equal(forged.response.status, 403);
@@ -214,7 +214,7 @@ test('H1: the Host header decides; X-Forwarded-Host and unknown hosts are refuse
   assert.equal((await app.callback(local)).status, 400);
 });
 
-test('H2: an owned poll never spends the durable quota; a poll without its flow cookie does', async t => {
+test('an owned poll never spends the durable quota; a poll without its flow cookie does', async t => {
   const app = await cloud(t);
   const flow = await app.start();
   for (let i = 0; i < 40; i += 1) {
@@ -232,7 +232,7 @@ test('H2: an owned poll never spends the durable quota; a poll without its flow 
   assert.ok(foreign.includes(429), `a mismatched flow pays the strict quota: ${foreign.join(',')}`);
 });
 
-test('H3: a failed callback releases the reservation this flow made', async t => {
+test('a failed callback releases the reservation this flow made', async t => {
   const app = await cloud(t);
   app.state.conflict = true;
   const flow = await app.start();
@@ -247,7 +247,7 @@ test('H3: a failed callback releases the reservation this flow made', async t =>
   assert.equal(app.released.length, 2);
 });
 
-test('H6: the link permit is spent only after its flow is reserved; a failed permit ends that flow', async t => {
+test('the link permit is spent only after its flow is reserved; a failed permit ends that flow', async t => {
   const app = await cloud(t, { store: { async consume() { return { allowed: true }; }, async cleanupExpired() {} } });
   const link = body => app.start({ headers: app.session, body: { reauthToken: 'good-permit', ...body } });
   // Fill the installation's flows: the next start fails for capacity and must leave the permit unspent.
@@ -267,7 +267,7 @@ test('H6: the link permit is spent only after its flow is reserved; a failed per
   assert.equal(app.permits.length, 1, 'a reserved link flow spends its permit once');
 });
 
-test('H7: without a session to deliver to, the poll answers 401 and keeps the flow', async t => {
+test('without a session to deliver to, the poll answers 401 and keeps the flow', async t => {
   const app = await cloud(t);
   const flow = await app.start();
   assert.equal((await returnToWeb(app, flow, await app.callback(flow))).status, 200);

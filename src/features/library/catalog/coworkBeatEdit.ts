@@ -1,4 +1,4 @@
-// Ola 6 · Edit on someone else's beat through a Cowork grant: what Edit takes for it (Drawer props `onWebSave`, `conflict`,
+// Edit on someone else's beat through a Cowork grant: what Edit takes for it (Drawer props `onWebSave`, `conflict`,
 // `expectedVersion`). Same conflict window as the owner's own beats (EditConflict.tsx); the version history comes through the grant
 // (useOwnerBeatEdit `shared`, restore included). Metadata: a PATCH on the grant with the owner's era/epoch, If-Match of the version read and a key
 // repeated on a retry (catalogCoworkApi). The stars are MINE (owner's decision, 2026-12-19: everyone rates for themselves): they never go
@@ -6,9 +6,10 @@
 // cover: the same REPLACE as the owner's, on the grant (/cowork/:grantId/operations, my own Direct session) through `files.replaceFor`; removing the cover goes in the PATCH. Without
 // `files` (no Direct transport here) a change of files or cover is refused, saying so.
 import type { Beat } from "../../../types";
-import type { WebDrawerSave } from "../../../components/Drawer";
+import type { WebDrawerSave } from "../../../components/drawer/drawerSave";
 import type { EditConflictPort } from "../../../components/EditConflict";
 import { isEditConflict, markEditConflict } from "../../../lib/editConflict";
+import { messageOf } from "../../../lib/errorCode";
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { CatalogApiError } from "./catalogHttp";
 import { coworkTarget, type CatalogCoworkApi, type CoworkBeat, type CoworkBeatRead, type CoworkPatch, type CoworkTarget } from "./catalogCoworkApi";
@@ -60,7 +61,7 @@ function versionOf(outcome: Awaited<ReturnType<CoworkReplace>>, name: string): s
   const error = "error" in outcome ? outcome.error : null;
   if (outcome.status === "conflict") throw markEditConflict(error ?? new CatalogApiError(409, "VERSION_CONFLICT", "The beat changed meanwhile.", {}));
   if (outcome.status === "uncertain" || outcome.status === "timeout" || outcome.status === "blocked") throw Object.assign(new Error(pendingTransferNotice(name)), { pending: true });
-  throw new Error(`Not saved: ${error?.message ?? `the upload ended as ${outcome.status}`}. Your changes are still here.`);
+  throw new Error(`Not saved: ${(error?.message ?? `the upload ended as ${outcome.status}`).replace(/\.$/, "")}. Your changes are still here.`);
 }
 
 export function createCoworkBeatEdit({ cowork, read, historyKept = false, files = null, newKey = defaultIdempotencyKey }: {
@@ -119,7 +120,7 @@ export function createCoworkBeatEdit({ cowork, read, historyKept = false, files 
       // Refused when created (If-Match of the beat, or the grant's version): the same conflict window as a PATCH.
       const error = thrown instanceof CatalogApiError && thrown.code === "VERSION_CONFLICT" ? markEditConflict(thrown) : thrown;
       if (!artworkRemoved || isEditConflict(error)) throw error;
-      throw Object.assign(new Error(`The cover was removed and the details were saved, but the files were not: ${error instanceof Error ? error.message : String(error)}`), { partial: true });
+      throw Object.assign(new Error(`The cover was removed and the details were saved, but the files were not: ${messageOf(error)}`), { partial: true });
     }
     if (project) hasProject = true;
     await rate();

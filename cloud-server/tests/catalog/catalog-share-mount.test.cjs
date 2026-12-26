@@ -1,6 +1,6 @@
 'use strict';
-// Ola 3 · S5 — montaje de packs y enlaces: rutas del dueño en /catalog/v1 (428, 409, 404 y bandera apagada → 404), capabilities.sharing
-// y el contrato de los dos manifiestos (catalog/api-manifest.json v25 y catalog/share-api-manifest.json v2) contra las rutas montadas.
+// Montaje de packs y enlaces: rutas del dueño en /catalog/v1 (428, 409, 404 y bandera apagada → 404), capabilities.sharing
+// y el contrato de los dos manifiestos (catalog/api-manifest.json v26 y catalog/share-api-manifest.json v2) contra las rutas montadas.
 // Servidor en 127.0.0.1 (política loopback); sin DB ni Telegram. El montaje antes del resolutor de sesión lo prueba
 // tests/share-mount-composition.test.cjs sobre el Cloud compuesto.
 const test = require('node:test');
@@ -15,7 +15,7 @@ const { PUBLIC_LIMITS, NOT_FOUND_BODY } = require('../../catalog/public-routes.j
 const { createShareStore } = require('../../catalog/share-store.js');
 const { doorCommands } = require('../../catalog/door-store.js');
 const { createDoorTokens } = require('../../catalog/door-tokens.js');
-const { selectedBeatIdsInTx } = require('../../catalog/commands.js');
+const { selectedBeatIdsInTx } = require('../../catalog/selection.js');
 const { CatalogQueryError } = require('../../catalog/cursor.js');
 const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
 const catalogManifest = require('../../catalog/api-manifest.json');
@@ -32,7 +32,7 @@ const authenticate = (req, res) => {
 const getActor = () => ({ userId: 'ua', sessionHash: SESSION });
 const baseServices = { authority: { resolveContext: async () => ({ authority: 'POSTGRES', revision: '1' }) }, queries: {} };
 
-// The owner's store of S2 over a library transaction whose doors are at version 3 (the lock of door-store reads it): an older
+// The owner's store over a library transaction whose doors are at version 3 (the lock of door-store reads it): an older
 // If-Match is a 409 VERSION_CONFLICT from the real check, not from a stub.
 function fakeShares(calls) {
   const client = {
@@ -135,8 +135,8 @@ test('/context announces capabilities.sharing only with the owner store and the 
 
 // Every HTTP route the full router mounts is in the manifest, and every HTTP entry of the manifest is mounted (module entries and
 // variants of a mounted route, "(…)" after the path, are documentation).
-test('(2) contract: api-manifest v22 lists exactly the /catalog/v1 routes that are mounted', () => {
-  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 25, '/catalog/v1']);
+test('(2) contract: api-manifest lists exactly the /catalog/v1 routes that are mounted', () => {
+  assert.deepEqual([catalogManifest.schema, catalogManifest.version, catalogManifest.prefix], ['beatgaler.catalog-api-manifest', 26, '/catalog/v1']);
   const all = Object.fromEntries(['authority', 'queries', 'commands', 'operations', 'direct', 'drawers', 'doors', 'playback', 'media', 'purge', 'prefixPacks', 'publisherPresets', 'publishPermits', 'publicSide'].map((k) => [k, {}]));
   const router = createCatalogRouter({ ...all, authenticate, getActor });
   const mounted = new Set();
@@ -150,7 +150,7 @@ test('(2) contract: api-manifest v22 lists exactly the /catalog/v1 routes that a
   for (const code of ['PACK_LIMIT', 'PACK_BEATS_LIMIT', 'PACK_TOO_SMALL', 'PACK_EXPIRED']) assert.ok(catalogManifest.errors['409'].includes(code), code);
 });
 
-test('(2) contract: the public side of api-manifest v22 — routes with an optional session, the limits in force, the single 404 and its errors', () => {
+test('(2) contract: the public side of api-manifest — routes with an optional session, the limits in force, the single 404 and its errors', () => {
   const optional = catalogManifest.endpoints.filter((e) => e.session === 'optional').map((e) => `${e.method} ${e.path}`);
   assert.equal(optional.length, 11);
   assert.ok(optional.every((r) => r.includes(' /public/profiles/:handle')), 'only the profile pages are open to a visitor without a session');

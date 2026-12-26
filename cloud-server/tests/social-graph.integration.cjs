@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S1 (SQL 0080–0082) and S2 (social/graph.js, social/limits.js) against the throwaway PostgreSQL that
+// SQL 0080–0082, social/graph.js and social/limits.js against the throwaway PostgreSQL that
 // `node scripts/run-cloud-tests.mjs --integration` creates for this file (DATABASE_URL). No network, no provider.
 // Covers: ordered pair and one PENDING request per pair; the block trigger; grouped ⇔ group_key and the kind foreign key;
 // requires_friend only on INBOX; request → accept; a crossed request accepts itself; silent decline with its 90-day shadow; block
@@ -44,7 +44,7 @@ async function befriend(a, b) {
 test.before(async () => { await applyMigrations(pool); });
 test.after(async () => { await pool.end(); });
 
-test('S1: an ordered pair, one PENDING request per pair, the block trigger and requires_friend on INBOX and COWORK only', async () => {
+test('an ordered pair, one PENDING request per pair, the block trigger and requires_friend on INBOX and COWORK only', async () => {
   const [a, b] = [await user(), await user()].sort();
   await sqlRejects(pool.query('INSERT INTO social_friendships(user_a, user_b) VALUES ($1, $2)', [b, a]), '23514');
   await pool.query(`INSERT INTO social_friend_requests(request_id, from_user_id, to_user_id) VALUES ($1, $2, $3)`, [`fr-${crypto.randomUUID()}`, a, b]);
@@ -59,7 +59,7 @@ test('S1: an ordered pair, one PENDING request per pair, the block trigger and r
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_name = 'social_follows'`)).rows[0].n, 0, 'no followers');
 });
 
-test('S1: a grouped kind needs a group key, a single one has none, and an unknown kind is refused by the foreign key', async () => {
+test('a grouped kind needs a group key, a single one has none, and an unknown kind is refused by the foreign key', async () => {
   const u = await user();
   await pool.query('INSERT INTO social_inbox_state(user_id) VALUES ($1)', [u]);
   const insert = (seq, kind, groupKey) => pool.query(`INSERT INTO social_notifications(user_id, seq, kind, group_key, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 day')`, [u, seq, kind, groupKey]);

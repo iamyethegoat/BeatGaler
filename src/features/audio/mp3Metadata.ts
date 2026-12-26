@@ -162,7 +162,7 @@ function artworkFrame(artwork: Mp3Artwork): Uint8Array | null {
   ]));
 }
 
-/** Builds a fresh ID3v2.3 tag from BeatGaler INDEX fields for exported/downloaded MP3s. */
+/** Builds a fresh ID3v2.3 tag from the beat's fields for exported/downloaded MP3s. */
 export function buildBeatGalerId3Tag(metadata: BeatGalerMp3Metadata, artwork?: Mp3Artwork | null): Uint8Array {
   const frames: Uint8Array[] = [];
   const add = (value: Uint8Array | null) => { if (value) frames.push(value); };
@@ -182,7 +182,7 @@ export function buildBeatGalerId3Tag(metadata: BeatGalerMp3Metadata, artwork?: M
   ]);
 }
 
-/** Metadatos ID3 de un MP3 descargado (E82) y, si la hay, su portada. */
+/** Metadatos ID3 de un MP3 descargado y, si la hay, su portada. */
 export interface Mp3TagSource { metadata: BeatGalerMp3Metadata; artwork?: () => Promise<Mp3Artwork | null> }
 
 /** El MP3 de la nube se guarda sin ID3 (stripId3MetadataForCloud); al descargar se antepone un ID3v2.3 nuevo. Un MP3 que ya trae ID3 no se toca. */

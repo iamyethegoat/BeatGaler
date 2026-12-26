@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Piloto F1 — caracterización del transporte HTTP de los cuatro clientes del catálogo (catalogApi, catalogCommandsApi,
+// Caracterización del transporte HTTP de los cuatro clientes del catálogo (catalogApi, catalogCommandsApi,
 // catalogMediaClient, catalogTransfer). Fija el comportamiento ACTUAL antes de concentrar su núcleo común:
 // timeout por cliente, abort del llamador, error de red tipado, traducción de errores, cabeceras por política,
 // limpieza de temporizadores/listeners y las particularidades de cada uno (retry-after, métrica 403, JSON estricto).
@@ -44,7 +44,7 @@ const CASES: ClientCase[] = [
   { name: "catalogCommandsApi", timeoutMs: 20_000, postEra: true, postContentType: true, okBody: { results: [] },
     get: (f, signal) => createCatalogCommandsApi({ ...common(f), headers: eraHeaders }).getBeat("b-1", signal),
     post: (f, signal) => createCatalogCommandsApi({ ...common(f), headers: eraHeaders }).trashBeats([], "idem-1", signal) },
-  { name: "catalogMediaClient", timeoutMs: 60_000, postEra: true, postContentType: false, // Ola 2: el acceso solo es válido con su clave BGE1 (1 byte en claro = 17 cifrados).
+  { name: "catalogMediaClient", timeoutMs: 60_000, postEra: true, postContentType: false, // El acceso solo es válido con su clave BGE1 (1 byte en claro = 17 cifrados).
     okBody: { fileId: "f-1", ttlMs: 60_000, plainSize: 1, encryption: { scheme: "BGE1", keyId: "00000000-0000-4000-8000-000000000001", key: "A".repeat(43), parts: [{ partIndex: 0, plainSize: 1, cipherSize: 17, cipherSha256: null, documentId: "1", chatId: "-1001", messageId: 1, bytesVerified: false }] } },
     post: (f, signal) => createCatalogMediaClient({ ...common(f), headers: eraHeaders, accountId: () => "acc", direct: null, prefixCache: null, artworkCache: null }).access("f-1", { signal }) },
   { name: "catalogTransfer", timeoutMs: 20_000, postEra: true, postContentType: true, okBody: { operationId: "op-1" },

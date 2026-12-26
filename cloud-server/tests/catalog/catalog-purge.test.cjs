@@ -1,5 +1,5 @@
 'use strict';
-// T15 — Unidad: reglas puras de bloqueo (C9), clasificación de errores del proveedor (nada prueba ausencia), journal externo (memoria y
+// Unidad: reglas puras de bloqueo, clasificación de errores del proveedor (nada prueba ausencia), journal externo (memoria y
 // disco: append + verify + list, fallos), gateway deleteMessage/probeAbsence sobre el fake (MessageEmpty = ausencia; sin entrada/403/timeout
 // = no probado) y rutas HTTP de purge con módulo falso (loopback). Sin DB.
 const test = require('node:test');
@@ -12,6 +12,7 @@ const express = require(path.join(__dirname, '..', '..', 'node_modules', 'expres
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 const purge = require('../../catalog/purge.js');
+const purgeRules = require('../../catalog/purge-rules.js');
 const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
 const journalMod = require('../../catalog-deletion-journal.js');
@@ -19,29 +20,29 @@ const { createCatalogRouter } = require('../../catalog/routes.js');
 const { CatalogQueryError } = require('../../catalog/cursor.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 
-test('E81 reglas puras: beat (OPAQUE > operación en vuelo → sigue en la papelera) y objeto de limpieza (SHARED > RETENTION = conservado; RESTORE_HOLD > CLEANUP_DISABLED = diferido); sin motivos → null', () => {
-  assert.equal(purge.evaluateBeatBlock({ opaque: true, pendingOperations: 1 }), 'OPAQUE_REFERENCE');
-  assert.equal(purge.evaluateBeatBlock({ pendingOperations: 1 }), 'PENDING_OPERATION');
-  assert.equal(purge.evaluateBeatBlock({}), null);
-  assert.equal(purge.evaluateObjectBlock({ otherLiveRefs: 1, retainedUntilFuture: true, restoreHold: true }), 'SHARED_OBJECT');
-  assert.equal(purge.evaluateObjectBlock({ retainedUntilFuture: true, restoreHold: true }), 'RETENTION_WINDOW');
-  assert.equal(purge.evaluateObjectBlock({ restoreHold: true, cleanupEnabled: false }), 'RESTORE_HOLD');
-  assert.equal(purge.evaluateObjectBlock({ cleanupEnabled: false }), 'CLEANUP_DISABLED');
-  assert.equal(purge.evaluateObjectBlock({ cleanupEnabled: true, restoreHold: false }), null);
-  assert.deepEqual([...purge.KEPT_REASONS], ['SHARED_OBJECT', 'RETENTION_WINDOW']);
-  for (const r of ['RESTORE_HOLD', 'CLEANUP_DISABLED', 'JOURNAL_UNAVAILABLE', 'TRANSPORT_UNAVAILABLE', 'PENDING_OPERATION']) assert.ok(purge.DEFERRED_REASONS.includes(r));
-  for (const r of ['OPAQUE_REFERENCE', 'PENDING_OPERATION', 'BEAT_STATE']) assert.ok(purge.BLOCK_REASONS.includes(r));
+test('reglas puras: beat (OPAQUE > operación en vuelo → sigue en la papelera) y objeto de limpieza (SHARED > RETENTION = conservado; RESTORE_HOLD > CLEANUP_DISABLED = diferido); sin motivos → null', () => {
+  assert.equal(purgeRules.evaluateBeatBlock({ opaque: true, pendingOperations: 1 }), 'OPAQUE_REFERENCE');
+  assert.equal(purgeRules.evaluateBeatBlock({ pendingOperations: 1 }), 'PENDING_OPERATION');
+  assert.equal(purgeRules.evaluateBeatBlock({}), null);
+  assert.equal(purgeRules.evaluateObjectBlock({ otherLiveRefs: 1, retainedUntilFuture: true, restoreHold: true }), 'SHARED_OBJECT');
+  assert.equal(purgeRules.evaluateObjectBlock({ retainedUntilFuture: true, restoreHold: true }), 'RETENTION_WINDOW');
+  assert.equal(purgeRules.evaluateObjectBlock({ restoreHold: true, cleanupEnabled: false }), 'RESTORE_HOLD');
+  assert.equal(purgeRules.evaluateObjectBlock({ cleanupEnabled: false }), 'CLEANUP_DISABLED');
+  assert.equal(purgeRules.evaluateObjectBlock({ cleanupEnabled: true, restoreHold: false }), null);
+  assert.deepEqual([...purgeRules.KEPT_REASONS], ['SHARED_OBJECT', 'RETENTION_WINDOW']);
+  for (const r of ['RESTORE_HOLD', 'CLEANUP_DISABLED', 'JOURNAL_UNAVAILABLE', 'TRANSPORT_UNAVAILABLE', 'PENDING_OPERATION']) assert.ok(purgeRules.DEFERRED_REASONS.includes(r));
+  for (const r of ['OPAQUE_REFERENCE', 'PENDING_OPERATION', 'BEAT_STATE']) assert.ok(purgeRules.BLOCK_REASONS.includes(r));
 });
 
-test('E81 classifyProviderError: rechazo permanente/credencial → REJECTED; flood (sin efecto posible) → NOT_APPLIED; timeout/genérico/sin prueba → UNCERTAIN (nunca "ausente")', () => {
+test('classifyProviderError: rechazo permanente/credencial → REJECTED; flood (sin efecto posible) → NOT_APPLIED; timeout/genérico/sin prueba → UNCERTAIN (nunca "ausente")', () => {
   const ge = (code, kind, rpc, extra = {}) => new g.GatewayError(code, code, { classification: { kind, code: rpc, ...extra }, transient: kind !== 'PERMANENT' });
-  assert.deepEqual(purge.classifyProviderError(ge('DELETE_REJECTED_PERMANENT', 'PERMANENT', 'MESSAGE_DELETE_FORBIDDEN')), { outcome: 'REJECTED', transient: false, reason: 'MESSAGE_DELETE_FORBIDDEN' });
-  assert.deepEqual(purge.classifyProviderError(ge('CREDENTIAL_REVOKED', 'REVOKED', 'AUTH_KEY_UNREGISTERED')), { outcome: 'REJECTED', transient: false, reason: 'REVOKED' });
-  assert.deepEqual(purge.classifyProviderError(ge('DELETE_REJECTED', 'REJECTED', 'FLOOD_WAIT_3', { effectPossible: false, retryAfterMs: 3000 })), { outcome: 'NOT_APPLIED', transient: true, reason: 'FLOOD_WAIT_3', retryAfterMs: 3000 });
+  assert.deepEqual(purgeRules.classifyProviderError(ge('DELETE_REJECTED_PERMANENT', 'PERMANENT', 'MESSAGE_DELETE_FORBIDDEN')), { outcome: 'REJECTED', transient: false, reason: 'MESSAGE_DELETE_FORBIDDEN' });
+  assert.deepEqual(purgeRules.classifyProviderError(ge('CREDENTIAL_REVOKED', 'REVOKED', 'AUTH_KEY_UNREGISTERED')), { outcome: 'REJECTED', transient: false, reason: 'REVOKED' });
+  assert.deepEqual(purgeRules.classifyProviderError(ge('DELETE_REJECTED', 'REJECTED', 'FLOOD_WAIT_3', { effectPossible: false, retryAfterMs: 3000 })), { outcome: 'NOT_APPLIED', transient: true, reason: 'FLOOD_WAIT_3', retryAfterMs: 3000 });
   const flood = g.classifyError({ errorMessage: 'FLOOD_WAIT_5' }); // clasificación real del gateway: sin efecto posible
-  assert.equal(purge.classifyProviderError(new g.GatewayError('DELETE_REJECTED', 'x', { classification: flood, transient: true })).outcome, 'NOT_APPLIED');
-  assert.deepEqual(purge.classifyProviderError(Object.assign(new Error('t'), { code: 'ETIMEDOUT' })), { outcome: 'UNCERTAIN', transient: true, reason: 'ETIMEDOUT' });
-  assert.equal(purge.classifyProviderError(new g.GatewayError('PROBE_UNVERIFIED', 'x', { transient: true })).outcome, 'UNCERTAIN');
+  assert.equal(purgeRules.classifyProviderError(new g.GatewayError('DELETE_REJECTED', 'x', { classification: flood, transient: true })).outcome, 'NOT_APPLIED');
+  assert.deepEqual(purgeRules.classifyProviderError(Object.assign(new Error('t'), { code: 'ETIMEDOUT' })), { outcome: 'UNCERTAIN', transient: true, reason: 'ETIMEDOUT' });
+  assert.equal(purgeRules.classifyProviderError(new g.GatewayError('PROBE_UNVERIFIED', 'x', { transient: true })).outcome, 'UNCERTAIN');
 });
 
 test('journal externo: memoria (append/verify/list, fallo de persistencia) y disco (JSON Lines + fsync + relectura; hash incorrecto → false; nunca sobrescribe)', async () => {
@@ -96,13 +97,12 @@ function listen(router) { const app = express(); app.use(express.json()); app.us
 function raw(port, method, p, { headers = {}, body = null } = {}) { return new Promise((resolve, reject) => { const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => resolve({ status: res.statusCode, body: d ? JSON.parse(d) : null })); }); req.on('error', reject); if (body) req.write(JSON.stringify(body)); req.end(); }); }
 const fakeCmd = () => new Proxy({}, { get: () => async () => ({}) });
 
-test('rutas T15: POST /operations {kind: PURGE} → 202 ENUMERATING (ALL_TRASH | beatIds), GET/cancel por prefijo op-purge-, restore-hold/release; sin módulo → 501; cabeceras obligatorias', async () => {
+test('rutas T15: POST /operations {kind: PURGE} → 202 ENUMERATING (ALL_TRASH | beatIds), GET/cancel por prefijo op-purge-; sin módulo → 501; cabeceras obligatorias', async () => {
   const calls = [];
   const purgeMod = {
     async requestPurge(a) { calls.push(['request', a]); return { operationId: 'op-purge-1', purgeId: 'op-purge-1', kind: 'PURGE', status: 'ENUMERATING', created: true, durable: true }; },
     async getPurge(a) { calls.push(['get', a]); return { operationId: a.purgeId, status: 'DELETING', progress: { total: 2, purged: 1, blocked: 0, pending: 1 } }; },
     async cancelPurge(a) { calls.push(['cancel', a]); if (a.purgeId === 'op-purge-busy') throw new CatalogQueryError('PURGE_IN_FLIGHT', 409, 'x', { in_flight: 1 }); return { operationId: a.purgeId, status: 'CANCELLED' }; },
-    async releaseRestoreHold(a) { calls.push(['hold', a]); return { restoreHold: false, journalEntries: 0 }; },
   };
   const router = createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }), authority: {}, queries: {}, commands: fakeCmd(), operations: { async createOperation() { throw new Error('no debe llamarse para PURGE'); } }, purge: purgeMod, authenticate: () => ({ id: 'u1' }) });
   const { server, port } = await listen(router);
@@ -116,7 +116,6 @@ test('rutas T15: POST /operations {kind: PURGE} → 202 ENUMERATING (ALL_TRASH |
     r = await raw(port, 'GET', '/catalog/v1/operations/op-purge-1'); assert.deepEqual([r.status, r.body.progress.pending], [200, 1]);
     r = await raw(port, 'POST', '/catalog/v1/operations/op-purge-1/cancel', { headers: W }); assert.equal(r.body.status, 'CANCELLED');
     r = await raw(port, 'POST', '/catalog/v1/operations/op-purge-busy/cancel', { headers: W }); assert.deepEqual([r.status, r.body.code], [409, 'PURGE_IN_FLIGHT']);
-    r = await raw(port, 'POST', '/catalog/v1/library/restore-hold/release', { headers: W }); assert.deepEqual([r.status, r.body.restoreHold], [200, false]);
   } finally { server.close(); }
   const bare = createCatalogRouter({ getActor: (_req, user) => ({ userId: String(user.id), sessionHash: 'a'.repeat(64) }), authority: {}, queries: {}, commands: fakeCmd(), operations: { async createOperation() { return {}; } }, authenticate: () => ({ id: 'u1' }) });
   const s2 = await listen(bare);

@@ -73,7 +73,7 @@ afterEach(() => {
 
 const binding = { perm_auth_key_id: { low: 1, high: 2, unsigned: false }, encrypted_message: "AQID" };
 
-describe("Web temporary-auth binder (M10: comportamiento)", () => {
+describe("Web temporary-auth binder", () => {
   it("exports the exact MTProto session state that bound the key, so the Worker can continue it", async () => {
     vi.stubGlobal("WebSocket", class {});
     const prepared = await prepareWebTempAuth(2);

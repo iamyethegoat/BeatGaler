@@ -1,10 +1,12 @@
 'use strict';
-// Ola 2 · S5 — operador de cajones sin base de datos: derechos por papel, EditAdmin con esos derechos, ritmo de un EditAdmin cada 2 s,
+// Operador de cajones sin base de datos: derechos por papel, EditAdmin con esos derechos, ritmo de un EditAdmin cada 2 s,
 // monitor periódico y la CLI (simulación por defecto, --apply solo con confirmación). Lo que necesita SQL real está en
 // tests/catalog/drawer-operator.integration.cjs (CI). Sin Telegram: el cliente MASTER es un doble.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const op = require('../drawer-operator');
+const drawerRights = require('../drawer-rights');
+const drawerMaster = require('../drawer-master');
 const { createDrawersCli, redact } = require('../operator/drawers-cli');
 const { databaseUrlArg, operatorSsl } = require('../operator/database-url-arg');
 
@@ -13,48 +15,48 @@ const ACTION = ['changeInfo', 'postMessages', 'editMessages', 'deleteMessages', 
 const granted = (rights) => ACTION.filter((r) => rights[r] === true);
 
 test('permisos por papel: TRANSPORT solo publica; VISITOR ninguno (sigue siendo admin); otro papel se rechaza', () => {
-  const transport = op.drawerAdminRights('TRANSPORT');
+  const transport = drawerRights.drawerAdminRights('TRANSPORT');
   assert.equal(transport.className, 'ChatAdminRights');
   assert.deepEqual(granted(transport), ['postMessages']);
   assert.notEqual(transport.other, true);
-  const visitor = op.drawerAdminRights('VISITOR');
+  const visitor = drawerRights.drawerAdminRights('VISITOR');
   assert.deepEqual(granted(visitor), []);
   assert.equal(visitor.other, true, 'sin `other` Telegram le quitaría el cargo de admin');
-  for (const role of ['FORWARDER', 'MASTER', '', undefined]) assert.throws(() => op.drawerAdminRights(role), (e) => e.code === 'DRAWER_ROLE_INVALID');
+  for (const role of ['FORWARDER', 'MASTER', '', undefined]) assert.throws(() => drawerRights.drawerAdminRights(role), (e) => e.code === 'DRAWER_ROLE_INVALID');
 });
 
 test('rightsMatch: acepta lo que Telegram devuelve de verdad a un TRANSPORT (banUsers y other impuestos) y detecta la deriva', () => {
-  // Telegram real (M1, 2026-12-16): EditAdmin con solo postMessages vuelve con postMessages + banUsers + other.
+  // Telegram real (2026-12-16): EditAdmin con solo postMessages vuelve con postMessages + banUsers + other.
   const real = { postMessages: true, banUsers: true, other: true };
-  assert.equal(op.rightsMatch(real, 'TRANSPORT'), true);
-  assert.equal(op.rightsMatch({ postMessages: true }, 'TRANSPORT'), true);
-  assert.equal(op.rightsMatch({ ...real, deleteMessages: true }, 'TRANSPORT'), false, 'borrar mensajes sí es deriva');
-  assert.equal(op.rightsMatch({ ...real, editMessages: true }, 'TRANSPORT'), false, 'editar mensajes sí es deriva');
-  assert.equal(op.rightsMatch({ banUsers: true, other: true }, 'TRANSPORT'), false, 'sin publicar no es TRANSPORT');
-  assert.equal(op.rightsMatch({ banUsers: true, other: true }, 'VISITOR'), true);
-  assert.equal(op.rightsMatch({ postMessages: true, banUsers: true, other: true }, 'VISITOR'), false);
+  assert.equal(drawerRights.rightsMatch(real, 'TRANSPORT'), true);
+  assert.equal(drawerRights.rightsMatch({ postMessages: true }, 'TRANSPORT'), true);
+  assert.equal(drawerRights.rightsMatch({ ...real, deleteMessages: true }, 'TRANSPORT'), false, 'borrar mensajes sí es deriva');
+  assert.equal(drawerRights.rightsMatch({ ...real, editMessages: true }, 'TRANSPORT'), false, 'editar mensajes sí es deriva');
+  assert.equal(drawerRights.rightsMatch({ banUsers: true, other: true }, 'TRANSPORT'), false, 'sin publicar no es TRANSPORT');
+  assert.equal(drawerRights.rightsMatch({ banUsers: true, other: true }, 'VISITOR'), true);
+  assert.equal(drawerRights.rightsMatch({ postMessages: true, banUsers: true, other: true }, 'VISITOR'), false);
 });
 
 test('promoteInDrawer: un EditAdmin al canal y al bot con los derechos del papel', async () => {
   const calls = [];
   const master = { async invoke(request) { calls.push(request); return {}; } };
   const channel = { className: 'Channel', id: 1 }; const bot = { className: 'User', id: 2 };
-  await op.promoteInDrawer(master, channel, bot, 'TRANSPORT');
-  await op.promoteInDrawer(master, channel, bot, 'VISITOR');
+  await drawerRights.promoteInDrawer(master, channel, bot, 'TRANSPORT');
+  await drawerRights.promoteInDrawer(master, channel, bot, 'VISITOR');
   assert.deepEqual(calls.map((c) => c.className), ['channels.EditAdmin', 'channels.EditAdmin']);
   assert.equal(calls[0].channel, channel); assert.equal(calls[0].userId, bot);
   assert.deepEqual(granted(calls[0].adminRights), ['postMessages']);
   assert.deepEqual(granted(calls[1].adminRights), []);
-  await assert.rejects(op.promoteInDrawer(master, channel, bot, 'FORWARDER'), (e) => e.code === 'DRAWER_ROLE_INVALID');
+  await assert.rejects(drawerRights.promoteInDrawer(master, channel, bot, 'FORWARDER'), (e) => e.code === 'DRAWER_ROLE_INVALID');
   assert.equal(calls.length, 2, 'un papel inválido no llega a Telegram');
 });
 
 test('ritmo: como mucho un EditAdmin cada 2 s, también con llamadas a la vez', async () => {
   let t = 1_000; const starts = [];
-  const paced = op.createPacer({ now: () => t, sleep: async (ms) => { t += ms; } });
+  const paced = drawerRights.createPacer({ now: () => t, sleep: async (ms) => { t += ms; } });
   await Promise.all([1, 2, 3].map((n) => paced(async () => { starts.push(t); return n; })));
   await paced(async () => { starts.push(t); });
-  assert.equal(op.EDIT_ADMIN_SPACING_MS, 2_000);
+  assert.equal(drawerRights.EDIT_ADMIN_SPACING_MS, 2_000);
   assert.deepEqual(starts, [1_000, 3_000, 5_000, 7_000]);
   t += 10_000; const later = t;
   await paced(async () => { starts.push(t); });
@@ -171,7 +173,7 @@ test('CLI: errores de uso (exit 2) y ayuda', async () => {
   assert.equal(h.calls.length, 0);
 });
 
-// ---------- M2 ----------
+// ---------- alta de bots e informe ----------
 
 const TOKEN = '123456789:AAH-secret_secret_secret_secret_secret';
 
@@ -179,19 +181,19 @@ test('identidad de un bot del pool: getMe con su credencial y plazo; el token no
   const urls = [];
   const credential = async () => ({ token: TOKEN, telegramUserId: '42' });
   const ok = async (url, init) => { urls.push(url); assert.ok(init.signal instanceof AbortSignal, 'getMe lleva plazo'); return { json: async () => ({ ok: true, result: { id: 42, is_bot: true, username: 'galer_bot' } }) }; };
-  assert.deepEqual(await op.poolBotIdentity('Bot01', { credential, fetchImpl: ok }), { username: 'galer_bot', telegramUserId: '42' });
+  assert.deepEqual(await drawerMaster.poolBotIdentity('Bot01', { credential, fetchImpl: ok }), { username: 'galer_bot', telegramUserId: '42' });
   assert.equal(urls[0], `https://api.telegram.org/bot${TOKEN}/getMe`);
   const noSecret = (code) => (e) => { assert.equal(e.code, code); assert.doesNotMatch(JSON.stringify({ m: e.message, d: e.detail }), /secret/); return true; };
   // Sin respuesta en plazo: la señal aborta la petición.
   // El temporizador de AbortSignal.timeout no retiene el proceso: uno propio lo mantiene vivo hasta el aborto.
   const hang = (url, init) => new Promise((_, reject) => { const keep = setTimeout(() => {}, 5_000); init.signal.addEventListener('abort', () => { clearTimeout(keep); reject(new Error(`timeout ${url}`)); }); });
-  await assert.rejects(op.poolBotIdentity('Bot01', { credential, fetchImpl: hang, timeoutMs: 20 }), noSecret('BOT_IDENTITY_UNAVAILABLE'));
+  await assert.rejects(drawerMaster.poolBotIdentity('Bot01', { credential, fetchImpl: hang, timeoutMs: 20 }), noSecret('BOT_IDENTITY_UNAVAILABLE'));
   const leaky = async (url) => { throw new Error(`fetch failed for ${url}`); };
-  await assert.rejects(op.poolBotIdentity('Bot01', { credential, fetchImpl: leaky }), noSecret('BOT_IDENTITY_UNAVAILABLE'));
+  await assert.rejects(drawerMaster.poolBotIdentity('Bot01', { credential, fetchImpl: leaky }), noSecret('BOT_IDENTITY_UNAVAILABLE'));
   const other = async () => ({ json: async () => ({ ok: true, result: { id: 7, is_bot: true, username: 'x_bot' } }) });
-  await assert.rejects(op.poolBotIdentity('Bot01', { credential, fetchImpl: other }), noSecret('BOT_IDENTITY_MISMATCH'));
+  await assert.rejects(drawerMaster.poolBotIdentity('Bot01', { credential, fetchImpl: other }), noSecret('BOT_IDENTITY_MISMATCH'));
   const noCred = async () => { throw Object.assign(new Error(`Bot01: bad ${TOKEN}`), { code: 'BOT_UNKNOWN' }); };
-  await assert.rejects(op.poolBotIdentity('Bot01', { credential: noCred, fetchImpl: ok }), (e) => noSecret('BOT_CREDENTIAL_UNAVAILABLE')(e) && e.detail.cause === 'BOT_UNKNOWN');
+  await assert.rejects(drawerMaster.poolBotIdentity('Bot01', { credential: noCred, fetchImpl: ok }), (e) => noSecret('BOT_CREDENTIAL_UNAVAILABLE')(e) && e.detail.cause === 'BOT_UNKNOWN');
 });
 
 test('CLI: redacta tokens; la URL de PostgreSQL solo llega de forma explícita (--database-url o --database-url-env NOMBRE)', () => {
@@ -205,7 +207,7 @@ test('CLI: redacta tokens; la URL de PostgreSQL solo llega de forma explícita (
   }
 });
 
-test('CLI M2: sync-bots y retire-bot sin MASTER; add-bots --family; --confirm exacto aplica sin terminal y otro no', async () => {
+test('CLI: sync-bots y retire-bot sin MASTER; add-bots --family; --confirm exacto aplica sin terminal y otro no', async () => {
   const h = cliHarness();
   await h.cli.run(['sync-bots']);
   await h.cli.run(['retire-bot', '--bot', 'Bot21', '--reason', 'token expuesto']);

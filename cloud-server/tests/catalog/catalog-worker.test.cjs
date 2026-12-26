@@ -1,9 +1,9 @@
 'use strict';
-// T10 — Unidad del worker con operaciones/transporte falsos: concurrencia acotada, clasificación transitorio/permanente, lease fenced,
+// Unidad del worker con operaciones/transporte falsos: concurrencia acotada, clasificación transitorio/permanente, lease fenced,
 // reglas de reconciliación (0 → incierto sin reenvío, 1 → adopta, >1 → BLOCKED), shutdown sin borrar jobs. Sin red ni DB.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createCatalogWorker, isTransient, WorkerJobError } = require('../../catalog/worker.js');
+const { createCatalogWorker, isTransient, OUTAGE_ATTEMPTS, WorkerJobError } = require('../../catalog/worker.js');
 
 function fakeOps({ jobs = [], verify = null, commit = null } = {}) {
   const log = [];
@@ -19,12 +19,13 @@ function fakeOps({ jobs = [], verify = null, commit = null } = {}) {
     async claimJobs({ owner, limit }) { const out = []; for (const j of jobs) { if (out.length >= limit) break; if (j.state !== 'QUEUED') continue; j.state = 'LEASED'; gen++; j.lease = { owner, generation: String(gen) }; out.push({ ...j, lease: j.lease }); } log.push(['claim', out.map((j) => j.jobId)]); return out; },
     async renewJobLease({ jobId, lease }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); log.push(['renew', jobId]); return {}; },
     async completeJob({ jobId, lease }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); j.state = 'DONE'; log.push(['done', jobId]); return {}; },
-    async failJob({ jobId, lease, error, transient, retryAfterMs, waited }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); if (waited) { j.state = 'QUEUED'; log.push(['wait', jobId]); return { state: j.state }; } j.attempts = (j.attempts || 0) + 1; j.state = !transient || j.attempts >= 8 ? 'BLOCKED' : 'QUEUED'; log.push(['fail', jobId, transient, retryAfterMs, error]); return { state: j.state }; },
+    async failJob({ jobId, lease, error, transient, retryAfterMs, waited, maxAttempts = 8 }) { const j = jobs.find((x) => x.jobId === jobId); if (!j || j.lease.generation !== lease.generation) throw Object.assign(new Error('fenced'), { code: 'LEASE_FENCED' }); if (waited) { j.state = 'QUEUED'; log.push(['wait', jobId]); return { state: j.state }; } j.attempts = (j.attempts || 0) + 1; j.state = !transient || j.attempts >= maxAttempts ? 'BLOCKED' : 'QUEUED'; log.push(['fail', jobId, transient, retryAfterMs, error]); return { state: j.state }; },
     async enqueueJob({ jobId, kind, payload, userId, operationId }) { if (jobs.some((j) => j.jobId === jobId)) { log.push(['duplicate', jobId]); throw Object.assign(new Error('dup'), { detail: { sqlstate: '23505' } }); } jobs.push({ jobId, kind, payload, userId, operationId, state: 'QUEUED' }); log.push(['enqueue', kind, jobId]); return { jobId }; },
+    async wakeJob({ jobId }) { const j = jobs.find((x) => x.jobId === jobId && ['QUEUED', 'BLOCKED'].includes(x.state)); if (j) { j.state = 'QUEUED'; j.attempts = 0; } log.push(['wake', jobId]); return Boolean(j); },
     async recordVerification(a) { log.push(['verify', a.partKey, a.lease.generation, a.evidence.documentId]); return verify ? verify(a) : { verified: true, ready: true }; },
     async putReceipt(a) { log.push(['receipt', a.partKey, a.receipt.messageId]); return {}; },
     async commitOperation(a) { log.push(['commit', a.operationId]); return commit ? commit(a) : { status: 200, operation: { beatId: 'b1' } }; },
-    async expireAbandonedImports() { return { expired: 0, skipped: 0, failed: 0 }; },
+    async expireAbandoned() { return { expired: 0, skipped: 0, failed: 0 }; },
   };
   return { ops, pool, log, jobs, parts, setPart: (op, key, row) => parts.set(`${op}:${key}`, row) };
 }
@@ -95,6 +96,10 @@ test('clasificación de fallos: transitorio → QUEUED con backoff (Retry-After 
   assert.equal(isTransient(Object.assign(new Error('schema'), { code: '42P01' })), false);
   assert.equal(isTransient(Object.assign(new Error('fence'), { code: 'BGL01' })), false);
   assert.equal(isTransient(new Error('network')), true);
+  // library-tx envuelve el error de PostgreSQL y el SQLSTATE viaja en `detail`: datos, integridad, esquema y reglas propias no se repiten
+  const wrapped = (sqlstate) => Object.assign(new Error('sql'), { code: 'CATALOG_UNAVAILABLE', status: 503, detail: { reason: 'SQL_ERROR', sqlstate } });
+  assert.deepEqual(['23514', '42703', '22P02', 'BGN04', '40P01', '57014', '08006', null].map((code) => isTransient(wrapped(code))),
+    [false, false, false, false, true, true, true, true]);
   const f = fakeOps({ jobs: [job('t', 'TRANSFER_VERIFY', { partKey: 'm0' }), job('p', 'TRANSFER_VERIFY', { partKey: 'm1' }, { userId: 'u2' })] });
   f.setPart('top-1', 'm0', { part_key: 'm0', random_id: '1', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}' });
   f.setPart('top-1', 'm1', { part_key: 'm1', random_id: '2', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'RECEIPT', receipt_json: '{"messageId":2}' });
@@ -105,9 +110,16 @@ test('clasificación de fallos: transitorio → QUEUED con backoff (Retry-After 
   const fails = f.log.filter((l) => l[0] === 'fail');
   assert.deepEqual(fails.find((l) => l[1] === 't').slice(2, 4), [true, 90_000], 'transitorio con Retry-After');
   assert.deepEqual(fails.find((l) => l[1] === 'p').slice(2, 4), [false, 0], 'permiso → permanente');
-  // ocho transitorios → BLOCKED
-  for (let i = 0; i < 8; i++) { f.jobs[0].state = 'QUEUED'; await w.runOnce(); }
+  // una caída del proveedor durante la verificación se espera cerca de un día; los demás transitorios se paran al octavo
+  for (let i = 0; i < 20; i++) { f.jobs[0].state = 'QUEUED'; await w.runOnce(); }
+  assert.equal(f.jobs[0].state, 'QUEUED');
+  for (let i = 0; i < OUTAGE_ATTEMPTS; i++) { f.jobs[0].state = 'QUEUED'; await w.runOnce(); }
   assert.equal(f.jobs[0].state, 'BLOCKED');
+  const none = fakeOps({ jobs: [job('n', 'TRANSFER_VERIFY', { partKey: 'm0' })] });
+  none.setPart('top-1', 'm0', { part_key: 'm0', dispatch_state: 'DISPATCHED' });
+  const w8 = createCatalogWorker({ pool: none.pool, operations: none.ops, transport, owner: 'w1' });
+  for (let i = 0; i < 8; i++) { none.jobs[0].state = 'QUEUED'; await w8.runOnce(); }
+  assert.equal(none.jobs[0].state, 'BLOCKED');
   // lease robado durante la ejecución: el worker viejo no confirma (fenced) y no marca fallo
   const g = fakeOps({ jobs: [job('s', 'TRANSFER_VERIFY', { partKey: 'm0' })] });
   g.setPart('top-1', 'm0', { part_key: 'm0', random_id: '1', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}' });
@@ -133,7 +145,7 @@ test('reconciliación: 0 coincidencias → incierto (retry 60 s, sin reenvío), 
   assert.ok(f.jobs.some((j) => j.kind === 'TRANSFER_COMMIT' && j.operationId === 'top-2'));
   assert.equal(w.metrics.reconcileUncertain, 1);
   assert.equal(f.log.filter((l) => l[0] === 'receipt' && l[1] === 'c').length, 0, 'ambiguo: no se elige ni se borra');
-  // E5 opción A: sin prueba de unicidad (gateway real de búsqueda) una sola coincidencia NO se adopta: bloqueo para revisión, sin recibo/commit/borrado.
+  // Sin prueba de unicidad (gateway real de búsqueda) una sola coincidencia NO se adopta: bloqueo para revisión, sin recibo/commit/borrado.
   const h = fakeOps({ jobs: [job('n0', 'TRANSFER_RECONCILE', { partKey: 'a' }), job('n1', 'TRANSFER_RECONCILE', { partKey: 'b' }, { userId: 'u2', operationId: 'top-2' })] });
   h.setPart('top-1', 'a', { part_key: 'a', random_id: '11', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'DISPATCHED', receipt_json: null });
   h.setPart('top-2', 'b', { part_key: 'b', random_id: '11', sender_id: 'B', chat_id: '-1', declared_size: '10', dispatch_state: 'DISPATCHED', receipt_json: null });
@@ -164,6 +176,16 @@ test('reconciliación: 0 coincidencias → incierto (retry 60 s, sin reenvío), 
   assert.equal(w2.metrics.waited, 1);
 });
 
+test('la verificación despierta el commit que el cliente pidió antes, aunque esperase o se hubiera parado', async () => {
+  for (const state of ['QUEUED', 'BLOCKED']) {
+    const f = fakeOps({ jobs: [job('v', 'TRANSFER_VERIFY', { partKey: 'm0' }), job('job-commit-top-1', 'TRANSFER_COMMIT', {}, { state: 'WAITING' })] });
+    f.setPart('top-1', 'm0', { part_key: 'm0', dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}', declared_size: '10' });
+    const transport = { async verifyMessage() { f.jobs[1].state = state; f.jobs[1].attempts = 7; return { size: 10, documentId: '1' }; } };
+    await createCatalogWorker({ pool: f.pool, operations: f.ops, transport, owner: 'w1' }).runOnce();
+    assert.deepEqual([f.jobs[1].state, f.jobs[1].attempts], ['QUEUED', 0]);
+  }
+});
+
 test('TRANSFER_COMMIT: 202 → retry (NOT_READY), 200 → done, conflicto → BLOCKED; QUERY_SET_BUILD/OPERATION_STEP continúan con jobs encadenados; stop deja jobs sin borrar', async () => {
   let n = 0;
   const f = fakeOps({ jobs: [job('c', 'TRANSFER_COMMIT'), job('q', 'QUERY_SET_BUILD', { setId: 'qs-1' }, { operationId: null }), job('o', 'OPERATION_STEP', { operationId: 'op-1' }, { operationId: 'op-1' })], commit: () => (++n === 1 ? { status: 202, operation: {} } : { status: 200, operation: { beatId: 'b' } }) });
@@ -190,12 +212,14 @@ test('TRANSFER_COMMIT: 202 → retry (NOT_READY), 200 → done, conflicto → BL
   assert.throws(() => createCatalogWorker({ pool: h.pool }), /operations/);
 });
 
-test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryMs (no en cada pasada), cuenta las expiradas y un fallo no detiene el bucle', async () => {
+test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryMs (no en cada pasada), cuenta las expiradas y un fallo se registra sin detener el bucle', async (t) => {
   const f = fakeOps({ jobs: [] });
-  let clock = 0; const calls = []; const logs = [];
+  let clock = 0; const calls = [];
+  const printed = t.mock.method(console, 'error', () => {});
+  const sweepFailed = () => printed.mock.calls.some(({ arguments: [line] }) => /"code":"CATALOG_UNAVAILABLE".*"event":"sweep"/.test(line));
   let fail = false;
-  f.ops.expireAbandonedImports = async ({ limit }) => { calls.push([clock, limit]); if (fail) throw Object.assign(new Error('db down'), { code: 'CATALOG_UNAVAILABLE' }); return { expired: 2, skipped: 1, failed: 0 }; };
-  const w = createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1', now: () => clock, log: (...a) => logs.push(a), options: { pollMs: 1, sweepEveryMs: 1000, sweepLimit: 7 } });
+  f.ops.expireAbandoned = async ({ limit }) => { calls.push([clock, limit]); if (fail) throw Object.assign(new Error('db down'), { code: 'CATALOG_UNAVAILABLE' }); return { expired: 2, skipped: 1, failed: 0 }; };
+  const w = createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1', now: () => clock, options: { pollMs: 1, sweepEveryMs: 1000, sweepLimit: 7 } });
   w.start();
   const until = async (cond) => { for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setTimeout(r, 2)); };
   await until(() => calls.length >= 1);
@@ -203,7 +227,7 @@ test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryM
   assert.deepEqual(calls, [[0, 7]], 'una sola pasada mientras no vence el intervalo, con el límite configurado');
   fail = true; clock = 1000;
   await until(() => calls.length >= 2);
-  await until(() => logs.some((l) => l[0] === '[catalog-worker] sweep error'));
+  await until(sweepFailed);
   fail = false; clock = 2000;
   await until(() => calls.length >= 3);
   const claimsBefore = f.log.filter((l) => l[0] === 'claim').length;
@@ -211,7 +235,7 @@ test('barrido de importaciones abandonadas: corre al arrancar y cada sweepEveryM
   await w.stop();
   assert.deepEqual(calls.map((c) => c[0]), [0, 1000, 2000]);
   assert.equal(w.metrics.abandonedExpired, 4);
-  assert.ok(logs.some((l) => l[0] === '[catalog-worker] sweep error' && l[1] === 'CATALOG_UNAVAILABLE'));
+  assert.ok(sweepFailed());
 });
 
 test('verificación sin documento del proveedor: no se registra (VERIFY_INCONCLUSIVE, reintento)', async () => {
@@ -223,8 +247,90 @@ test('verificación sin documento del proveedor: no se registra (VERIFY_INCONCLU
   assert.equal(f.log.some((l) => l[0] === 'verify'), false);
 });
 
-// ---------- Ola 6 · S8: instalación de la operación de un colaborador ----------
-test('S8 el commit de una operación delegada usa el actor y el permiso persistidos y no recurre al dueño; apagado, ni consulta ni colaborador', async () => {
+// ---------- Con la página cerrada, el proceso del catálogo termina la subida solo ----------
+test('si el commit no llegó a encolarse tras la última verificación, el reintento lo encola; con partes por verificar, no', async () => {
+  for (const kind of ['TRANSFER_VERIFY', 'TRANSFER_RECONCILE']) {
+    const f = fakeOps({ jobs: [job('v', kind, { partKey: 'm0' })] });
+    const part = { part_key: 'm0', dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}', declared_size: '10', operation_status: 'DISPATCHED' };
+    if (kind === 'TRANSFER_RECONCILE') Object.assign(part, { dispatch_state: 'DISPATCHED', receipt_json: null });
+    f.setPart('top-1', 'm0', part);
+    const { enqueueJob, recordVerification } = f.ops;
+    f.ops.recordVerification = async (a) => { Object.assign(part, { dispatch_state: 'VERIFIED', operation_status: 'READY' }); return recordVerification(a); };
+    f.ops.enqueueJob = async () => { throw new Error('la base se cortó'); };
+    const provider = [];
+    const transport = { async verifyMessage() { provider.push('verify'); return { size: 10, documentId: '1' }; },
+      async searchByRandomId() { provider.push('search'); return [{ messageId: 1, documentId: '1', size: 10 }]; }, async proveUniqueMatch() { return true; } };
+    const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport, owner: 'w1' });
+    assert.equal((await w.runOnce())[0].outcome, 'retry');
+    const asked = provider.length;
+    f.ops.enqueueJob = enqueueJob;
+    assert.equal((await w.runOnce())[0].outcome, 'done');
+    assert.equal(provider.length, asked, 'lo verificado no se vuelve a pedir al proveedor');
+    assert.deepEqual((await w.runOnce()).map((r) => [r.jobId, r.outcome]), [['job-commit-top-1', 'done']]);
+    const g = fakeOps({ jobs: [job('v', kind, { partKey: 'm0' })] });
+    g.setPart('top-1', 'm0', { ...part, operation_status: 'DISPATCHED' });
+    assert.equal((await createCatalogWorker({ pool: g.pool, operations: g.ops, transport, owner: 'w1' }).runOnce())[0].outcome, 'done');
+    assert.equal(g.jobs.length, 1);
+  }
+});
+
+test('un commit con la base caída insiste cerca de un día; un rechazo definitivo se para al momento', async () => {
+  let error = Object.assign(new Error('db down'), { code: 'CATALOG_UNAVAILABLE' });
+  const f = fakeOps({ jobs: [job('c', 'TRANSFER_COMMIT')], commit: () => { throw error; } });
+  const w = createCatalogWorker({ pool: f.pool, operations: f.ops, owner: 'w1' });
+  for (let i = 1; i < OUTAGE_ATTEMPTS; i++) { await w.runOnce(); assert.equal(f.jobs[0].state, 'QUEUED'); }
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'BLOCKED');
+  Object.assign(f.jobs[0], { state: 'QUEUED', attempts: 0 });
+  error = Object.assign(new Error('v'), { code: 'VERSION_CONFLICT' });
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'BLOCKED');
+  // `commit`: la operación quedó terminada al rechazarla, sea cual sea el código.
+  Object.assign(f.jobs[0], { state: 'QUEUED', attempts: 0 });
+  error = Object.assign(new Error('taken'), { code: 'NAME_TAKEN', status: 409, commit: true });
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'BLOCKED');
+  // La época que el worker leyó cambió antes del commit: con la nueva se decide de verdad.
+  Object.assign(f.jobs[0], { state: 'QUEUED', attempts: 0 });
+  error = Object.assign(new Error('stale'), { code: 'CATALOG_EPOCH_STALE', status: 409 });
+  await w.runOnce();
+  assert.equal(f.jobs[0].state, 'QUEUED');
+});
+
+test('subida masiva: mientras avanza no espera la pausa entera, y nunca pasa de globalConcurrency llamadas al proveedor por pollMs', async () => {
+  const run = async (jobs, transport) => {
+    const f = fakeOps({ jobs });
+    for (const { payload: { partKey } } of jobs) {
+      f.setPart('top-1', partKey, { part_key: partKey, dispatch_state: 'RECEIPT', receipt_json: '{"messageId":1}', declared_size: '10' });
+    }
+    let clock = 0; const pauses = [];
+    const setTimeoutImpl = (fn, ms) => {
+      if (ms <= 1000 && pauses.length < 6) { pauses.push(ms); clock += ms; setImmediate(fn); } // lo más largo es la renovación del lease
+      return null;
+    };
+    const w = createCatalogWorker({ pool: f.pool, operations: f.ops, transport: transport((ms) => { clock += ms; }), owner: 'w1', now: () => clock,
+      options: { globalConcurrency: 2, pollMs: 1000 }, setTimeoutImpl, clearTimeoutImpl() {} });
+    w.start();
+    for (let i = 0; i < 500 && pauses.length < 6; i++) await new Promise((r) => setImmediate(r));
+    await w.stop();
+    return pauses;
+  };
+  const verifies = (users) => users.map((userId, i) => job(`v${i}`, 'TRANSFER_VERIFY', { partKey: `m${i}` }, { userId }));
+  const ok = (spend) => ({ async verifyMessage() { spend(150); return { size: 10, documentId: '1' }; } });
+  // Una biblioteca, una llamada por pasada: medio segundo entre llamadas; sin más trabajo, la pausa entera.
+  assert.deepEqual((await run(verifies(['u1', 'u1', 'u1']), ok)).slice(0, 4), [350, 350, 350, 1000]);
+  // Los commits no llaman al proveedor: van seguidos (dos por pasada).
+  const commits = ['a', 'b', 'c'].map((id) => job(id, 'TRANSFER_COMMIT', { partKey: id }));
+  assert.deepEqual((await run(commits, ok)).slice(0, 3), [0, 0, 1000]);
+  // Dos bibliotecas: dos llamadas por pasada y un segundo entre pasadas, lo mismo que antes.
+  assert.deepEqual((await run(verifies(['u1', 'u2']), ok)).slice(0, 1), [700]);
+  // Si nada avanza, la pausa entera.
+  const down = () => ({ async verifyMessage() { throw new Error('caído'); } });
+  assert.deepEqual((await run(verifies(['u1']), down)).slice(0, 3), [1000, 1000, 1000]);
+});
+
+// ---------- instalación de la operación de un colaborador ----------
+test('el commit de una operación delegada usa el actor y el permiso persistidos y no recurre al dueño; apagado, ni consulta ni colaborador', async () => {
   for (const [cowork, delegated] of [[true, true], [true, false], [false, true]]) {
     const f = fakeOps({ jobs: [job('commit', 'TRANSFER_COMMIT', { actorId: 'intruder', grantId: 'other' })] });
     const asked = []; const seen = [];

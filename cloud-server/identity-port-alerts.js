@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P10 (FASE2 punto 16). The port raises `IDENTITY_PORT_UNEXPECTED` with `{ sqlState, constraint }` on every request
+// The port raises `IDENTITY_PORT_UNEXPECTED` with `{ sqlState, constraint }` on every request
 // that meets an unexpected SQL error; with PostgreSQL down that is every request. This limiter forwards the first alert of
 // each (event, sqlState, constraint) in a window and counts the rest; the count leaves with the next alert of that key
 // after the window, or with `flush()`. It keeps only whitelisted fields, never throws and never delays the caller.

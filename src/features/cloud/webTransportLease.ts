@@ -21,7 +21,7 @@ export interface WebTransportTempAuthPublic {
 
 /** Cajón de almacenamiento compartido: los OPEN admiten envíos (`writable`); los SEALED solo se leen. */
 interface WebTransportDrawerPublic { chatId: string; writable: boolean }
-/** Ola 2: la renovación devolvió un arriendo NUEVO (otro bot) que sustituye a `replaces`. */
+/** La renovación devolvió un arriendo NUEVO (otro bot) que sustituye a `replaces`. */
 interface WebTransportHandover { replaces: string; session_id: string; expected_bot_id: string; dc_id: number }
 
 /** Bootstrap de una reserva, renovación o vínculo: un arriendo de un bot, nunca su token. */

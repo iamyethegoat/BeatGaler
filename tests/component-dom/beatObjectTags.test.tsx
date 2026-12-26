@@ -57,12 +57,12 @@ describe("TagField: tags are written", () => {
   });
 });
 
-const beat = (id: string, tags: string[]): Beat => ({ id, name: id, folder_path: "", mp3_path: "", wav_path: null, playback_path: "", bpm: "", key: "", needs_resolution: false, tags, rating: 0, image_base64: null, has_wav: false, has_stems: false, has_samples: false, samples_path: null, has_flp: false, has_als: false, stems_path: null, flp_path: null, als_path: null, other_files: [], color: "#111", color2: "#222", has_loop: false, loop_path: null });
+const beat = (id: string, tags: string[]): Beat => ({ id, name: id, bpm: "", key: "", tags, rating: 0, image_base64: null, has_wav: false, has_stems: false, has_project: false, color: "#111", color2: "#222", loop_path: null });
 
 describe("Edit N beats", () => {
   const open = (onWebSave = vi.fn(async () => {})) => {
     const onClose = vi.fn(); const selected = [beat("a", ["shared", "one"]), beat("b", ["shared", "two"])];
-    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} onClose={onClose} onReleaseAudio={() => {}} onWebSave={onWebSave} />);
+    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} onClose={onClose} onWebSave={onWebSave} />);
     return { onWebSave, onClose };
   };
 
@@ -78,22 +78,22 @@ describe("Edit N beats", () => {
 
   it("with the visibility capability, the bulk row offers Keep and sends the privacy with the save", async () => {
     const onWebSave = vi.fn(async () => {}); const selected = [beat("a", []), beat("b", [])];
-    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} bulkVisibility onClose={() => {}} onReleaseAudio={() => {}} onWebSave={onWebSave} />);
+    mount(<Drawer beat={selected[0]} mode="edit" selectedBeats={selected} selectedCount={2} tagSuggestions={LIBRARY} bulkVisibility onClose={() => {}} onWebSave={onWebSave} />);
     const group = host.querySelector('[role="group"][aria-label="Visibility"]')!;
     expect(group.closest("[inert]")).toBeNull();
     expect(button("Save").disabled).toBe(true);
     act(() => { (Array.from(group.querySelectorAll("button, [role=radio]")).find((n) => n.textContent === "Private") as HTMLElement).click(); });
     expect(button("Save").disabled).toBe(false);
     await act(async () => { button("Save").click(); });
-    expect(onWebSave).toHaveBeenCalledWith(expect.objectContaining({ kind: "bulk", options: { privacy: "PRIVATE" } }));
+    expect(onWebSave).toHaveBeenCalledWith(expect.objectContaining({ kind: "bulk", change: { privacy: "PRIVATE" } }));
   });
 
   it("saves the written tags with the chosen operation, including a tag that was typed but not confirmed", async () => {
     const { onWebSave, onClose } = open();
-    act(() => { button("Replace").click(); });
+    expect(Array.from(host.querySelector('[aria-label="What to do with the tags"]')!.querySelectorAll("button"), (item) => item.textContent)).toEqual(["Add", "Remove"]);
     type("Dark"); press("Enter"); type("Drill");
     await act(async () => { button("Save").click(); });
-    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", updates: { tags: ["dark", "drill"] }, options: { tagsMode: "replace" } });
+    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", change: { tagsOp: { op: "add", tags: ["dark", "drill"] } } });
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -104,19 +104,7 @@ describe("Edit N beats", () => {
     act(() => { (Array.from(host.querySelectorAll("button.bg-btn")).find((item) => item.textContent === "Keep") as HTMLButtonElement).click(); }); expect(host.querySelectorAll('[data-star-filled="true"]')).toHaveLength(0); expect(button("Save").disabled).toBe(true);
     star(3);
     await act(async () => { button("Save").click(); });
-    expect(onWebSave).toHaveBeenLastCalledWith({ kind: "bulk", updates: { rating: 3 }, options: undefined });
-  });
-
-  it("Replace with no tags clears the tags of the selected beats, after asking", async () => {
-    const { onWebSave, onClose } = open();
-    const answer = async (label: string) => { await act(async () => { (Array.from(document.body.querySelectorAll("button")).find((item) => item.textContent === label) as HTMLButtonElement).click(); }); };
-    act(() => { button("Replace").click(); }); expect(button("Save").disabled).toBe(false);
-    await act(async () => { button("Save").click(); });
-    expect(document.body.textContent).toContain("Remove all tags from 2 beats?"); expect(onWebSave).not.toHaveBeenCalled();
-    await answer("Cancel"); expect(onWebSave).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled();
-    await act(async () => { button("Save").click(); }); await answer("Remove tags");
-    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", updates: { tags: [] }, options: { tagsMode: "replace" } });
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(onWebSave).toHaveBeenLastCalledWith({ kind: "bulk", change: { rating: 3 } });
   });
 
   it("removing suggests the tags every selected beat has", async () => {
@@ -125,7 +113,7 @@ describe("Edit N beats", () => {
     expect(ideas()).toEqual(["shared"]);
     act(() => { button("shared").click(); });
     await act(async () => { button("Save").click(); });
-    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", updates: { tags: ["shared"] }, options: { tagsMode: "remove" } });
+    expect(onWebSave).toHaveBeenCalledWith({ kind: "bulk", change: { tagsOp: { op: "remove", tags: ["shared"] } } });
   });
 
   it("a failed save stays open with the error", async () => {

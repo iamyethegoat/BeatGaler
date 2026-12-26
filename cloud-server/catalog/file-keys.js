@@ -1,13 +1,13 @@
 'use strict';
-// Ola 2 · claves de archivo BGE1 (ADR-0005). El Cloud solo guarda la clave de cada archivo envuelta con su KEK (el anillo de claves del
+// Claves de archivo BGE1 (ADR-0005). El Cloud solo guarda la clave de cada archivo envuelta con su KEK (el anillo de claves del
 // servidor, el mismo que envuelve los demás secretos) y ligada a key_id y dueño por la AAD. Nunca guarda ni registra una clave en claro y nunca
 // ve bytes de archivos.
 //  - createFileKeys({ keyring }): envolver y desenvolver (solo CPU). Se desenvuelve solo después del COMMIT, nunca dentro de una transacción
 //    ni en el worker. Un fallo al desenvolver es FILE_KEY_UNAVAILABLE, sin detalle.
 //  - stageOperationKeys / installKeysAtCommit / loadFileKey: solo SQL (el worker los usa sin anillo). La clave preparada queda en SQL con la
-//    operación, antes de cualquier envío (C7.8), y se copia tal cual a catalog_file_keys en el commit: la AAD no lleva operación ni archivo.
-//  - Purgar no destruye claves (D10): destruirlas equivale a borrar y va con la limpieza real.
-//  - Ola 5 · retenciones (catalog_key_holds): una copia guardada conserva la key_id y la clave del autor (la AAD de cada trozo BGE1 lleva la
+//    operación, antes de cualquier envío, y se copia tal cual a catalog_file_keys en el commit: la AAD no lleva operación ni archivo.
+//  - Purgar no destruye claves: destruirlas equivale a borrar y va con la limpieza real.
+//  - Retenciones (catalog_key_holds): una copia guardada conserva la key_id y la clave del autor (la AAD de cada trozo BGE1 lleva la
 //    key_id), envuelta de nuevo para el receptor con su propio enlace (holdAad). loadFileKey cae a la retención cuando el archivo no tiene
 //    fila propia, y unwrapKeyRow elige el enlace: el del dueño o el de la retención, que solo se desenvuelve para su receptor. Destruir la
 //    clave del autor no toca las retenciones; liberar una retención borra su envoltura.
@@ -101,7 +101,7 @@ async function assertKeyIdsFree(client, keyIds) {
 // El índice único resuelve la carrera entre dos peticiones con el mismo key_id.
 const takenOr = (error) => (error && error.code === '23505' ? keyIdTaken() : error);
 
-// En la transacción que crea la operación (C7.8 extendido: la clave preparada queda en SQL antes de cualquier ticket).
+// En la transacción que crea la operación (la clave preparada queda en SQL antes de cualquier ticket).
 async function stageOperationKeys(client, { userId, operationId, keys } = {}) {
   await assertKeyIdsFree(client, keys.map((k) => k.keyId));
   try {

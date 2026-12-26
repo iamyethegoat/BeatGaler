@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Ola 2 (BGE1, W2) — prepareEncryptedPart: los tamaños y los SHA-256 que la página declara al crear la operación tienen que ser exactamente los
+// prepareEncryptedPart: los tamaños y los SHA-256 que la página declara al crear la operación tienen que ser exactamente los
 // de lo que cifrará y subirá el Worker de transporte (encryptPart por partes de subida de 8 trozos). Sin Worker (node): mismo cálculo en el hilo.
 import { describe, expect, it } from "vitest";
 import { prepareEncryptedPart } from "../../src/features/library/catalog/catalogCipherPrep";

@@ -92,7 +92,7 @@ export default defineConfig(async () => ({
     exclude: ["@mtcute/wasm"],
     // Solo se alcanzan desde un trabajo en segundo plano cargado bajo demanda: sin declararlas, el servidor de desarrollo
     // las descubre a mitad de uso y recarga la página.
-    include: ["mediabunny", "onnxruntime-web/wasm"],
+    include: ["mediabunny", "@mediabunny/mp3-encoder", "onnxruntime-web/wasm"],
   },
   server: {
     port: 1420,
@@ -114,6 +114,8 @@ export default defineConfig(async () => ({
   preview: {
     proxy: cloudProxy(),
   },
+  // Every Worker is one classic script. The MP3 encoder carries an import() that only Node uses: it goes inside, not in a file of its own.
+  worker: { rollupOptions: { output: { inlineDynamicImports: true } } },
   build: {
     // Web transport dependencies use native BigInt.
     target: "es2020",

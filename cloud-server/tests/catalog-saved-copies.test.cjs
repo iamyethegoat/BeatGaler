@@ -80,7 +80,7 @@ test('a visitor copy holds the MP3 and its cover; stems and project only through
   assert.deepEqual(copied, []);
   t.mock.method(media, 'loadAccessRow', async (_c, { slotKey }) => ({ fileId: `f-${slotKey}`, slotKey, generationId: 'g', key: { keyId: `k-${slotKey}` }, problem: null }));
   assert.deepEqual(await save([{ ...base, doorId: 'd-b', kind: 'PURCHASE', mode: 'RESTRICTED' }]), SLOTS);
-  // A collaboration (Ola 6) opens every file of the current beat, only through its grant; without it a COWORK door is no door.
+  // A collaboration opens every file of the current beat, only through its grant; without it a COWORK door is no door.
   const cowork = { ...base, doorId: 'd-c', kind: 'COWORK', mode: 'RESTRICTED', grantId: 'grant-1', generationId: 'g' };
   doors = [cowork];
   await assert.rejects(copies.saveCopy({ userId: 'visitor', ownerId, beatId: 'b', idempotencyKey: 'request' }), { code: 'NOT_FOUND' });

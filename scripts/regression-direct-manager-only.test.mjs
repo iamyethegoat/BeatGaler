@@ -41,7 +41,7 @@ const mutations = [
     "'SELECT pg_advisory_lock(' + hash + ')'", "'SELECT pg_advisory_xact_lock(' + hash + ')'", /without an open SQL transaction/],
   ['session lock is never released', 'cloud-server/postgres-external-wait.js',
     "'SELECT pg_advisory_unlock(' + hash + ')'", "'SELECT 1'", /release its session advisory lock/],
-  // Ola 2: the per-vault invite/promote path (MASTER membership in the Direct control module) must not come back.
+  // The per-vault invite/promote path (MASTER membership in the Direct control module) must not come back.
   ['per-vault promotion returns to the Direct control module', 'cloud-server/direct-transport-control.js',
     "'use strict';", "'use strict';\nconst promote = (Api, master, channel, bot) => master.invoke(new Api.channels.EditAdmin({ channel, userId: bot }));",
     /Per-vault MASTER membership/],
@@ -49,7 +49,7 @@ const mutations = [
     '    bot_token: _botToken,', '    // bot_token: _botToken,', /must strip bot_token/],
   ['catalog handle skips authenticate', 'cloud-server/catalog/routes.js',
     'const user = authenticate(req, res);', "const user = { id: 'untrusted' };", /call authenticate/],
-  // Corte U1: account storage composed in cloud-storage-composition.js. Ola 2: it loads no MASTER or Telegram module.
+  // Account storage is composed in cloud-storage-composition.js: it loads no MASTER or Telegram module.
   ['storage composition not started by server.js', 'cloud-server/server.js',
     'const storage = createCloudStorage({ vaults: identity.port.vaults });', 'const storage = null;',
     /Expected exactly one call createCloudStorage/],
@@ -59,8 +59,8 @@ const mutations = [
   ['retired legacy route mounted outside server-core', 'cloud-server/cloud-account-composition.js',
     "'use strict';", "'use strict';\nfunction legacy(router) { router.post('/transport/session/start', () => {}); }",
     /Retired legacy route \/transport\/session\/start was registered again in cloud-server\/cloud-account-composition\.js/],
-  ['second Direct control instance in the server','cloud-server/server-core.js',
-    'const directTransport = require("./direct-transport-control");', 'const directTransport = require("./direct-transport-control");\nconst extraControl = directTransport.createDirectTransportControl({});', /server-core\.js references createDirectTransportControl/],
+  ['second Direct control instance in the server', 'cloud-server/server-core.js',
+    'const accessRuntime = require("./access-runtime");', 'const accessRuntime = require("./access-runtime");\nconst extraControl = require("./direct-transport-control").createDirectTransportControl({});', /server-core\.js references createDirectTransportControl/],
   ['second Direct control instance inside its module', 'cloud-server/direct-transport-control.js',
     'const { poolStatus, catalogTransport } = createDirectTransportControl();', 'createDirectTransportControl({});\nconst { poolStatus, catalogTransport } = createDirectTransportControl();', /Expected exactly one call createDirectTransportControl/],
 ];

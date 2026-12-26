@@ -1,4 +1,4 @@
-// M3.6 — Acceso común a IndexedDB para las cachés locales del catálogo Web (arranque rápido E66, prefijos E71, portadas E79): abrir con versión y
+// Acceso común a IndexedDB para las cachés locales del catálogo Web (primer bloque para arrancar rápido, prefijos de audio, portadas): abrir con versión y
 // creación de stores, una transacción por operación, `safe()` y expulsión LRU por bytes. Es solo fontanería: cada caché conserva SU política
 // (nombre de base de datos, stores, claves, límites, qué hace ante un fallo) y la declara aquí con opciones explícitas; las diferencias que ya
 // existían entre cachés NO se unifican en silencio (ver `settle`, `retryOpen`, `closeOnVersionChange`).
@@ -34,7 +34,7 @@ export interface IdbConnection {
   /** Una transacción sobre `stores`; `fn` devuelve la petición cuyo resultado se entrega (o nada). `timeoutMs` sustituye el plazo del modo. */
   run<T>(mode: IDBTransactionMode, stores: string[], fn: (t: IDBTransaction) => IDBRequest<T> | null | void, settle?: IdbConnectionOptions["settle"], timeoutMs?: number): Promise<T | undefined>;
 }
-/** X34/E6-c: plazos (ms) por caché y tipo de operación IndexedDB; incluyen la espera de apertura. `index`: recorrido masivo de bytes. */
+/** Plazos (ms) por caché y tipo de operación IndexedDB; incluyen la espera de apertura. `index`: recorrido masivo de bytes. */
 export const CATALOG_IDB_TIMEOUTS = Object.freeze({
   artwork: Object.freeze({ read: 1000, write: 8000 }),
   prefix: Object.freeze({ read: 250, write: 2000, index: 8000 }),

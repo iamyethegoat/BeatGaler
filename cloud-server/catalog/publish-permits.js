@@ -1,8 +1,8 @@
 'use strict';
 // P-6/P-7 — Permisos de publicación del Publisher (catalog_publish_permits): el servidor apunta qué beat se manda a publicar y cuándo.
-//  - Límites del plan (T12): vídeos en las últimas 24 horas y en los últimos 30 días. Un lote se concede entero o no se concede.
+//  - Límites del plan: vídeos en las últimas 24 horas y en los últimos 30 días. Un lote se concede entero o no se concede.
 //  - Duplicados: `status` dice qué beats ya se publicaron y cuándo, igual en todos los dispositivos de la cuenta.
-// No guarda ningún dato de Google (D4). El usuario es el de la sesión. Un cliente manipulado puede subir sin pedir permiso: riesgo aceptado (T12).
+// No guarda ningún dato de Google. El usuario es el de la sesión. Un cliente manipulado puede subir sin pedir permiso: riesgo aceptado.
 const { CatalogQueryError } = require('./cursor');
 const { createLibraryTx } = require('./library-tx');
 

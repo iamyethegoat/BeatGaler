@@ -71,7 +71,7 @@ function createPortalService({ pool, adapter, env = requiredEnv(), now = Date.no
 
   return Object.freeze({
     async available(userId) { return Boolean(await subscription(userId)); },
-    // E5 §8: the actor is admitted in PostgreSQL before asking Polar and again before the URL leaves.
+    // The actor is admitted in PostgreSQL before asking Polar and again before the URL leaves.
     async create(actor) {
       const userId = actor?.userId;
       await admitActor(actor);

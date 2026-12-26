@@ -24,7 +24,7 @@ export function createKnownGalleryCards() {
 
   function noteOrdinal(id: string, ordinal: number) { ordinalById.set(id, ordinal); }
 
-  // Las portadas que llegan en el mismo fotograma se publican juntas (E80).
+  // Las portadas que llegan en el mismo fotograma se publican juntas.
   function applyArtwork(fileId: string, url: string, setArtworkUrls: (update: ArtworkUpdate) => void) {
     if (artworkBatch) { artworkBatch.set(fileId, url); return; }
     const batch = artworkBatch = new Map([[fileId, url]]);
@@ -91,7 +91,7 @@ export function createKnownGalleryCards() {
           const victim = oldest === playingId ? keys.next().value : oldest;
           if (victim !== undefined) { dtoById.delete(victim); beatCache.delete(victim); }
         }
-        // E83: la tarjeta real puede usar la portada de la provisional al aparecer.
+        // La tarjeta real puede usar la portada de la provisional al aparecer.
         const url = dto.artwork ? artworkUrls[dto.artwork.fileId] ?? getSeededArtwork(dto.id) ?? null : null;
         const failed = url === "";
         const cached = beatCache.get(dto.id);

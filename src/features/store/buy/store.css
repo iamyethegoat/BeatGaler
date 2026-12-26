@@ -2,7 +2,8 @@
    once, with the licenses in a sunk card as the uploader's list. Every value comes from the tokens. */
 
 /* The price: green, as everywhere. On a card it is a small pill; its finger area is larger than what is drawn. */
-.bgb-price { position: relative; flex: none; height: 20px; margin: 0; padding: 0 8px 1px; border: 0; border-radius: var(--bg-r-pill); display: inline-flex; align-items: center; font: inherit; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap;
+.bgb-price { position: relative; flex: none; height: 20px; margin: 0; padding: 0 8px 1px; border: 0; border-radius: var(--bg-r-pill); display: inline-flex;
+  align-items: center; font: inherit; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap;
   color: var(--bg-green); background: color-mix(in srgb, var(--bg-green) 16%, transparent); }
 button.bgb-price { cursor: pointer; transition: background-color var(--bg-fast) var(--bg-ease); }
 button.bgb-price::after { content: ""; position: absolute; inset: -12px -8px; }
@@ -29,7 +30,8 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 
 /* A license: what it is and what it costs, the files it brings and its limits, a line each. */
 .bgb-tiers { list-style: none; margin: 0 -8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.bgb-tier { width: 100%; min-height: 72px; padding: 12px; border: 0; border-radius: var(--bg-r-16); background: none; color: var(--bg-text-1); font: inherit; text-align: left; cursor: pointer;
+.bgb-tier { width: 100%; min-height: 72px; padding: 12px; border: 0; border-radius: var(--bg-r-16); background: none; color: var(--bg-text-1); font: inherit;
+  text-align: left; cursor: pointer;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; transition: background-color var(--bg-fast) var(--bg-ease); }
 .bgb-tier > b { font-size: 15px; font-weight: 600; }
 .bgb-tier > strong { font-size: 15px; font-weight: 600; color: var(--bg-green); }
@@ -45,9 +47,10 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bgb-pay-head { align-self: stretch; display: flex; align-items: center; gap: 12px; min-height: 36px; padding-right: 48px; }
 .bgb-pay-head > h3 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.6px; line-height: 1.1; }
 .bgb-pay-head > strong { font-size: 26px; font-weight: 600; letter-spacing: -.6px; line-height: 1.1; color: var(--bg-green); }
-.bgb-back, .bgb-narrow { display: none; }
+.bg-btn.bgb-back, .bgb-narrow { display: none; }
 .bgb-gist { margin: 0; font-size: 14px; line-height: 1.6; color: var(--bg-text-2); }
-.bgb-link { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--bg-text-1); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.bgb-link { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--bg-text-1); text-decoration: underline;
+  text-underline-offset: 3px; cursor: pointer; }
 .bgb-link:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 2px; border-radius: 4px; }
 .bgb-pay > form { align-self: stretch; margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
 .bgb-pay .bg-field { width: 100%; height: var(--bg-h-48); }
@@ -57,13 +60,15 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
 .bgb-accept > input { flex: none; width: 22px; height: 22px; margin: -1px 0 0; accent-color: var(--bg-primary); cursor: pointer; }
 .bgb-accept a { color: var(--bg-text-1); font-weight: 600; text-underline-offset: 3px; }
 .bgb-pay form > .bg-btn { width: 100%; }
-.bgb-notice { margin: 0; padding: 10px 14px; border-radius: var(--bg-r-12); background: var(--bg-fill-1); color: var(--bg-text-1); font-size: 13px; line-height: 1.4; }
+.bgb-notice { margin: 0; padding: 10px 14px; border-radius: var(--bg-r-12); background: var(--bg-fill-1); color: var(--bg-text-1); font-size: 13px;
+  line-height: 1.4; }
 .bgb-fine { margin: 0; font-size: 12px; line-height: 1.45; color: var(--bg-text-3); }
 .bgb-choose > .bgb-fine { margin-top: auto; }
 /* Reading the contract takes the place of the form, with a scroll of its own. */
 .bgb-pay[data-reading] { max-height: min(720px, calc(100dvh - 80px)); }
 .bgb-pay[data-reading] > .bgb-license { flex: 1; align-self: stretch; }
-.bgb-message { min-height: 200px; margin: 0; padding: 24px; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; font-size: 16px; font-weight: 600; }
+.bgb-message { min-height: 200px; margin: 0; padding: 24px; align-self: stretch; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 16px; text-align: center; font-size: 16px; font-weight: 600; }
 .bgb-message > p { margin: 0; }
 
 /* A phone: two steps in the same window, each with the whole width. */
@@ -77,11 +82,12 @@ button.bgb-price:focus-visible { outline: 2px solid var(--bg-ring); outline-offs
   .bgb-pay { padding: 0; }
   .bgb-pay-head { gap: 8px; }
   .bgb-pay-head > :is(h3, strong) { font-size: 22px; letter-spacing: -.4px; }
-  .bgb-back { display: inline-flex; margin-left: -8px; }
+  .bg-btn.bgb-back { display: inline-flex; margin-left: -8px; }
   .bgb-narrow { display: block; }
   .bgb-pay > form { margin-top: 4px; }
   .bgb-pay[data-reading] { height: calc(100dvh - 90px); max-height: none; }
 }
 /* As tall as what it holds: the price and «Pay» stay near the thumb. The contract takes the whole sheet. */
-:root[data-phone] .bg-scrim:not(.bg-auth-shell *) > .bg-object[data-size="large"]:has(> :is(.bgb, .bgb-message)) { height: auto; max-height: calc(100dvh - var(--safe-top) - 8px); padding-bottom: calc(24px + var(--safe-bottom)); }
+:root[data-phone] .bg-scrim:not(.bg-auth-shell *) > .bg-object[data-size="large"]:has(> :is(.bgb, .bgb-message)) { height: auto;
+  max-height: calc(100dvh - var(--safe-top) - 8px); padding-bottom: calc(24px + var(--safe-bottom)); }
 :root[data-phone] .bgb-pay[data-reading] { height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 66px); }

@@ -1,6 +1,6 @@
 'use strict';
-// T09 — Intenciones, reservas y máquina de estados contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T09`).
-// C(T09): free con una plaza y dos imports = una sola reserva; tombstone; cancel/expire/renew races; downgrade; key reusada con otro
+// Intenciones, reservas y máquina de estados contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`).
+// C: free con una plaza y dos imports = una sola reserva; tombstone; cancel/expire/renew races; downgrade; key reusada con otro
 // body; reserva en conflicto; retry tras COMMITTED; recibo igual/distinto; commit 202 mientras falta verificación; callbacks viejos
 // (lease fenced); contadores únicos; 0 bootstrap INDEX / 0 escrituras legacy; jobs claim/renew/complete/fail con fencing y backoff.
 const test = require('node:test');
@@ -11,13 +11,13 @@ const db = require('../helpers/catalog-test-db.cjs');
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
+const transferRows = require('../../catalog/transfer-rows.js');
 const queries = require('../../catalog/queries.js');
 const fileKeysMod = require('../../catalog/file-keys.js');
 const { DRAWER_CHAT, seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = require('../helpers/catalog-file-keys.cjs');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
@@ -34,7 +34,7 @@ async function withDb(fn, { max = 8 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 // `raw`: el servicio sin el doble de pruebas (las pruebas de claves mandan sus propias claves y atan el bot a mano).
 function mk(pool, maxBeats = null, { catalogConfig, fileKeys = testFileKeys() } = {}) {
   const access = { maxBeats };
@@ -78,7 +78,7 @@ test('IMPORT completo: PREPARED (reserva, pending+1, random_id persistido antes 
   assert.match(op.beatId, /^b-[0-9a-f-]{36}$/, 'beat_id generado por el servidor, dentro del alcance Direct');
   assert.ok(!JSON.stringify(op).includes(lib.chatId) && !JSON.stringify(op).includes(DRAWER_CHAT), 'la respuesta no expone el chat');
   const part = (await pool.query('SELECT random_id, sender_id, chat_id, dispatch_state FROM catalog_operation_parts WHERE user_id = $1 AND operation_id = $2', [lib.userId, op.operationId])).rows[0];
-  assert.deepEqual([operations.int64(part.random_id), part.sender_id, part.chat_id, part.dispatch_state], [true, 'Bot20', DRAWER_CHAT, 'PENDING'], 'identidad de envío persistida antes del efecto (cajón de escritura)');
+  assert.deepEqual([transferRows.int64(part.random_id), part.sender_id, part.chat_id, part.dispatch_state], [true, 'Bot20', DRAWER_CHAT, 'PENDING'], 'identidad de envío persistida antes del efecto (cajón de escritura)');
   assert.deepEqual(await libRow(pool, lib.userId), { revision: '1', active: 0, trash: 0, purging: 0, pending: 1 });
   // replay exacto → misma operación; misma clave con otro cuerpo → 409
   const again = await ops.createOperation({ ...hdr, idempotencyKey: k, intent: importIntent('Árbol') });
@@ -127,7 +127,7 @@ test('IMPORT completo: PREPARED (reserva, pending+1, random_id persistido antes 
   assert.equal(await legacyDigest(pool), legacyBefore, '0 bootstrap INDEX / 0 escrituras en tablas legacy');
 }));
 
-test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable; KEY_ID_TAKEN; el bot se ata en el ticket y queda fijado tras el envío; el commit instala la clave', () => withDb(async (pool) => {
+test('la operación nace sin bot en el cajón; clave preparada inmutable; KEY_ID_TAKEN; el bot se ata en el ticket y queda fijado tras el envío; el commit instala la clave', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const keys = testFileKeys(); const { raw: ops } = mk(pool, 10, { fileKeys: keys });
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
   const K1 = '3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d'; const RAW = crypto.randomBytes(32).toString('base64url');
@@ -153,7 +153,7 @@ test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable;
   assert.deepEqual([replay.operationId, replay.replay], [op.operationId, true]);
   assert.equal((await pool.query('SELECT wrapped_key FROM catalog_operation_keys WHERE operation_id = $1', [op.operationId])).rows[0].wrapped_key, staged[0].wrapped_key);
   await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: k, intent: intentOf({ keyId: '3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0e' }) }), (e) => e.code === 'IDEMPOTENCY_MISMATCH');
-  // C7.8 ampliada: el hash de la petición incluye sha256(clave); el mismo keyId con otra clave es otra petición y la clave preparada sigue siendo la primera.
+  // El hash de la petición incluye sha256(clave); el mismo keyId con otra clave es otra petición y la clave preparada sigue siendo la primera.
   await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: k, intent: intentOf({ key: crypto.randomBytes(32).toString('base64url') }) }), (e) => e.code === 'IDEMPOTENCY_MISMATCH');
   assert.equal((await pool.query('SELECT wrapped_key FROM catalog_operation_keys WHERE operation_id = $1', [op.operationId])).rows[0].wrapped_key, staged[0].wrapped_key);
   // KEY_ID_TAKEN: un keyId no se reutiliza en otra operación; nada se crea.
@@ -161,7 +161,7 @@ test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable;
   await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: key(), intent: intentOf() }), (e) => e.code === 'KEY_ID_TAKEN' && e.status === 409 && !JSON.stringify(e).includes(RAW));
   assert.deepEqual(await libRow(pool, lib.userId), before);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_transfer_operations WHERE user_id = $1', [lib.userId])).rows[0].n, 1);
-  // Sin bot no hay despacho; el ticket ata el bot (random_id nuevo, C7.8: nada se había enviado); tras el envío el bot queda fijado.
+  // Sin bot no hay despacho; el ticket ata el bot (random_id nuevo: nada se había enviado); tras el envío el bot queda fijado.
   await assert.rejects(ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: 'm0' }), (e) => e.code === 'PART_STATE_CONFLICT');
   await assert.rejects(ops.bindSender({ ...hdr, operationId: op.operationId, partKey: 'm0', senderId: 'UNBOUND' }), (e) => e.code === 'INPUT_INVALID');
   const bound = await ops.bindSender({ ...hdr, operationId: op.operationId, partKey: 'm0', senderId: 'Bot20' });
@@ -187,7 +187,7 @@ test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable;
   const fp = (await pool.query('SELECT size_bytes::text AS size, plain_size::text AS plain, size_bytes = catalog_bge1_cipher_size(plain_size) AS coherent FROM catalog_file_parts WHERE user_id = $1 AND file_id = $2', [lib.userId, fileId])).rows;
   assert.deepEqual(fp, [{ size: '1016', plain: '1000', coherent: true }]);
   assert.deepEqual((await pool.query('SELECT objects_count::int AS n, bytes_count::text AS b FROM transport_drawers WHERE chat_id = $1', [DRAWER_CHAT])).rows[0], { n: 1, b: '1016' });
-  // La clave instalada tampoco cambia de identidad ni se borra sin destruirse (D10: purgar no destruye claves).
+  // La clave instalada tampoco cambia de identidad ni se borra sin destruirse (purgar no destruye claves).
   await assert.rejects(pool.query('UPDATE catalog_file_keys SET file_id = $2 WHERE key_id = $1', [K1, 'other']), (e) => e.code === 'BGN04');
   await assert.rejects(pool.query('DELETE FROM catalog_file_keys WHERE key_id = $1', [K1]), (e) => e.code === 'BGC02');
   // Restaurar en un servidor con otro anillo: la clave existe pero no se puede desenvolver.
@@ -195,7 +195,7 @@ test('Ola 2: la operación nace sin bot en el cajón; clave preparada inmutable;
   assert.throws(() => elsewhere.unwrapFileKey({ keyId: K1, ownerId: lib.userId, wrappedKey: fileKey.wrappedKey, kekVersion: fileKey.kekVersion }), (e) => e.code === 'FILE_KEY_UNAVAILABLE');
 }));
 
-test('C9: enqueue autónomo persiste el job y rechaza la clave duplicada con 23505', () => withDb(async (pool) => {
+test('enqueue autónomo persiste el job y rechaza la clave duplicada con 23505', () => withDb(async (pool) => {
   const { userId } = await nativeLibrary(pool);
   const { ops } = mk(pool);
   const job = { userId, kind: 'TRANSFER_COMMIT', operationId: 'top-c9', payload: { z: true, a: 42 } };
@@ -208,7 +208,7 @@ test('C9: enqueue autónomo persiste el job y rechaza la clave duplicada con 235
     [{ job_id: jobId, user_id: userId, kind: job.kind, operation_id: job.operationId, payload: job.payload }]);
 }));
 
-test('C9: cancelar un envío incierto encola una reconciliación por parte, aun con claves largas de prefijo común', () => withDb(async (pool) => {
+test('cancelar un envío incierto encola una reconciliación por parte, aun con claves largas de prefijo común', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const { ops } = mk(pool);
   const partKeys = ['MASTER:0', 'MASTER:' + 'segment.'.repeat(6) + '1', 'MASTER:' + 'segment.'.repeat(6) + '2'];
@@ -230,7 +230,7 @@ test('C9: cancelar un envío incierto encola una reconciliación por parte, aun 
   assert.ok(jobs.some(({ job_id }) => job_id === `job-reconcile-${op.operationId}-MASTER_0`));
 }));
 
-test('cuota: plan con una plaza y dos imports → una sola reserva (QUOTA_EXCEEDED al segundo); cancel libera; downgrade entre reserva y commit → 409; cuota = active+trash+purging+pending', () => withDb(async (pool, h) => {
+test('cuota: plan con una plaza y dos imports → una sola reserva (QUOTA_EXCEEDED al segundo); cancel libera; downgrade entre reserva y commit → 409 y termina FAILED; cuota = active+trash+purging+pending', () => withDb(async (pool, h) => {
   const lib = await nativeLibrary(pool); const { ops, access } = mk(pool, 1);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
   const pools = [new Pool({ ...h.config, max: 3 }), new Pool({ ...h.config, max: 3 })];
@@ -249,9 +249,13 @@ test('cuota: plan con una plaza y dos imports → una sola reserva (QUOTA_EXCEED
     await transfer(ops, hdr, op);
     access.maxBeats = 0;
     await assert.rejects(ops.commitOperation({ ...hdr, operationId: op.operationId }), (e) => e.code === 'QUOTA_EXCEEDED');
-    assert.deepEqual(await libRow(pool, lib.userId), { revision: '1', active: 0, trash: 0, purging: 0, pending: 1 });
+    assert.deepEqual(await libRow(pool, lib.userId), { revision: '1', active: 0, trash: 0, purging: 0, pending: 0 }, 'la plaza vuelve en el acto');
+    const over = await ops.getOperation({ ...hdr, operationId: op.operationId });
+    assert.deepEqual([over.status, over.lastError, over.reservation.state], ['FAILED', 'QUOTA_EXCEEDED', 'RELEASED']);
     access.maxBeats = 1;
-    assert.equal((await ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
+    const first = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent('Down') });
+    await transfer(ops, hdr, first, { messageBase: 5100 });
+    assert.equal((await ops.commitOperation({ ...hdr, operationId: first.operationId })).status, 200);
     // TRASH y PURGING siguen ocupando cuota: con max 1 y un beat ACTIVE no hay plaza
     await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent('No cabe') }), (e) => e.code === 'QUOTA_EXCEEDED' && e.detail.counts.active === 1);
     // T5 (límite + 1): el beat del invitado entra con la biblioteca llena; un segundo ya no, ni al reservar ni al confirmar tras bajar de plan.
@@ -260,11 +264,13 @@ test('cuota: plan con una plaza y dos imports → una sola reserva (QUOTA_EXCEED
     assert.equal((await ops.createOperation({ ...hdr, idempotencyKey: guestKey, intent: { ...importIntent('Invitado'), guest: true } })).operationId, guest.operationId, 'la misma clave repite la misma operación');
     await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: guestKey, intent: importIntent('Invitado') }), (e) => e.code === 'IDEMPOTENCY_MISMATCH');
     await assert.rejects(ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { ...importIntent('Invitado 2'), guest: true } }), (e) => e.code === 'QUOTA_EXCEEDED');
-    await transfer(ops, hdr, guest);
+    await transfer(ops, hdr, guest, { messageBase: 5200 });
     access.maxBeats = 0;
     await assert.rejects(ops.commitOperation({ ...hdr, operationId: guest.operationId }), (e) => e.code === 'QUOTA_EXCEEDED');
     access.maxBeats = 1;
-    assert.equal((await ops.commitOperation({ ...hdr, operationId: guest.operationId })).status, 200);
+    const guest2 = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { ...importIntent('Invitado'), guest: true } });
+    await transfer(ops, hdr, guest2, { messageBase: 5300 });
+    assert.equal((await ops.commitOperation({ ...hdr, operationId: guest2.operationId })).status, 200);
     assert.equal((await libRow(pool, lib.userId)).active, 2, 'límite 1 + el beat del invitado');
   } finally { await Promise.all(pools.map((p) => p.end())); }
 }));
@@ -282,7 +288,7 @@ test('reservas: renovar (+15 min, tope 24 h); vencida no bloquea el commit (re-c
   const capped = await ops.renewReservation({ ...hdr, operationId: op.operationId });
   assert.ok(new Date(capped.reservation.expiresAt) <= new Date(capped.reservation.maxUntil), 'nunca más allá del máximo de 24 h');
   // vencida y verificada (subida larga, cliente ausente): el commit no exige la reserva vigente pero vuelve a comprobar la cuota (esa es la
-  // readmisión); sin plaza → QUOTA_EXCEEDED y nada se borra
+  // readmisión); sin plaza → QUOTA_EXCEEDED, la operación termina y sus partes conservan la evidencia
   await transfer(ops, hdr, op);
   const expire = () => pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1 AND state = 'HELD'", [lib.userId]);
   await expire();
@@ -291,11 +297,13 @@ test('reservas: renovar (+15 min, tope 24 h); vencida no bloquea el commit (re-c
   await assert.rejects(ops.commitOperation({ ...hdr, operationId: op.operationId }), (e) => e.code === 'QUOTA_EXCEEDED');
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_operation_parts WHERE user_id = $1 AND dispatch_state = $2', [lib.userId, 'VERIFIED'])).rows[0].n, 1, 'las partes verificadas se conservan');
   access.maxBeats = 2;
+  const op2 = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent('Renew') });
+  await transfer(ops, hdr, op2, { messageBase: 5100 });
   await expire();
-  const late = await ops.commitOperation({ ...hdr, operationId: op.operationId });
+  const late = await ops.commitOperation({ ...hdr, operationId: op2.operationId });
   assert.deepEqual([late.status, late.operation.reservation.state, (await libRow(pool, lib.userId)).pending], [200, 'CONSUMED', 0]);
   // Barrido del worker: con la reserva vencida, la importación nunca despachada termina CANCELED (reserva EXPIRED, plaza devuelta);
-  // la despachada (pudo enviarse, C7.8) y la renovada no se tocan; una biblioteca en cuarentena (mutate la rechaza) ni se intenta. Idempotente.
+  // la despachada (pudo enviarse) y la renovada no se tocan; una biblioteca en cuarentena (mutate la rechaza) ni se intenta. Idempotente.
   access.maxBeats = 10;
   const mkOp = (name) => ops.createOperation({ ...hdr, idempotencyKey: key(), intent: importIntent(name) });
   const idle = await mkOp('exp-idle'); const dispatched = await mkOp('exp-dispatched'); const alive = await mkOp('exp-alive');
@@ -308,13 +316,13 @@ test('reservas: renovar (+15 min, tope 24 h); vencida no bloquea el commit (re-c
   assert.equal((await libRow(pool, lib.userId)).pending, 3);
   const unsentBefore = await ops.getOperation({ userId: lib.userId, operationId: idle.operationId });
   assert.deepEqual([unsentBefore.discardable, (await ops.getOperation({ userId: lib.userId, operationId: dispatched.operationId })).discardable], [true, false]);
-  assert.deepEqual(await ops.expireAbandonedImports({ limit: 10 }), { expired: 1, skipped: 0, failed: 0 });
+  assert.deepEqual(await ops.expireAbandoned({ limit: 10 }), { expired: 1, skipped: 0, failed: 0 });
   const [a, b, c] = await Promise.all([idle, dispatched, alive].map((o) => ops.getOperation({ userId: lib.userId, operationId: o.operationId })));
   assert.deepEqual([a.status, a.reservation.state, a.lastError, a.discardable], ['CANCELED', 'EXPIRED', 'RESERVATION_EXPIRED', false]);
   assert.deepEqual([b.status === 'CANCELED', b.reservation.state], [false, 'HELD'], 'pudo enviarse: queda para la reconciliación');
   assert.deepEqual([c.status, c.reservation.state], ['PREPARED', 'HELD']);
   assert.equal((await libRow(pool, lib.userId)).pending, 2);
-  assert.deepEqual(await ops.expireAbandonedImports({ limit: 10 }), { expired: 0, skipped: 0, failed: 0 });
+  assert.deepEqual(await ops.expireAbandoned({ limit: 10 }), { expired: 0, skipped: 0, failed: 0 });
   await assert.rejects(ops.renewReservation({ ...hdr, operationId: idle.operationId }), (e) => e.code === 'RESERVATION_INVALID');
   assert.deepEqual([(await pool.query('SELECT status FROM catalog_transfer_operations WHERE operation_id = $1', [stuck.operationId])).rows[0].status, (await libRow(pool, frozen.userId)).pending], ['PREPARED', 1], 'en cuarentena no se barre');
 }));
@@ -371,14 +379,15 @@ test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; c
     WHERE operation_id = $1`, [op.operationId])).rows, [
     { job_id: `job-reconcile-${op.operationId}-m0`, user_id: lib.userId, kind: 'TRANSFER_RECONCILE', payload: { partKey: 'm0' } },
   ]);
-  // la reconciliación (T11) adopta el recibo y verifica → READY → commit
+  // un recibo posterior se anota y se verifica, pero lo cancelado no se instala
   await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 42, size: 1000 } });
   await ops.recordVerification({ userId: lib.userId, operationId: op.operationId, partKey: 'm0', evidence: { size: 1000, documentId: '42' } });
-  assert.equal((await ops.commitOperation({ ...hdr, operationId: op.operationId })).status, 200);
+  await assert.rejects(ops.commitOperation({ ...hdr, operationId: op.operationId }), (e) => e.code === 'OPERATION_TRANSITION_INVALID');
+  assert.equal((await libRow(pool, lib.userId)).active, 0);
   // jobs: claim con lease, renew, callback viejo fenced, complete, fail con backoff y BLOCKED al octavo transitorio
   const j1 = await ops.enqueueJob({ userId: lib.userId, kind: 'TRANSFER_VERIFY', operationId: op.operationId, payload: { partKey: 'm0' } });
   await ops.enqueueJob({ userId: lib.userId, kind: 'TRANSFER_VERIFY', operationId: op.operationId, payload: { partKey: 'x' }, jobId: 'job-x' });
-  await pool.query("UPDATE catalog_jobs SET state = 'DONE', completed_at = now() WHERE user_id = $1 AND job_id NOT IN ($2, $3) AND state = 'QUEUED'", [lib.userId, j1.jobId, 'job-x']); // T10: los hooks encolan verify/commit/reconcile; aquí solo probamos las primitivas con los dos jobs manuales
+  await pool.query("UPDATE catalog_jobs SET state = 'DONE', completed_at = now() WHERE user_id = $1 AND job_id NOT IN ($2, $3) AND state = 'QUEUED'", [lib.userId, j1.jobId, 'job-x']); // Los hooks encolan verify/commit/reconcile; aquí solo probamos las primitivas con los dos jobs manuales
   const a = await ops.claimJobs({ owner: 'worker-a', limit: 1, kinds: ['TRANSFER_VERIFY'] });
   assert.deepEqual([a.length, a[0].lease.owner, a[0].lease.generation, a[0].attempts], [1, 'worker-a', '1', 1]);
   const b = await ops.claimJobs({ owner: 'worker-b', limit: 10, kinds: ['TRANSFER_VERIFY'] });
@@ -405,9 +414,52 @@ test('cancel tras despacho → RECONCILE con objetos retenidos y reserva HELD; c
   await transfer(ops, hdr, op2, { messageBase: 8000 });
   await pool.query('UPDATE catalog_libraries SET authority_epoch = authority_epoch + 1 WHERE user_id = $1', [lib.userId]);
   await assert.rejects(ops.commitOperation({ ...hdr, operationId: op2.operationId }), (e) => e.code === 'CATALOG_EPOCH_STALE');
+  assert.equal((await ops.getOperation({ ...hdr, operationId: op2.operationId })).status, 'READY', 'cabeceras viejas: la operación no cambia');
 }));
 
-test('Ola 6: archive once per commit, protect references, restore all slots and facets atomically', () => withDb(async (pool) => {
+test('un commit rechazado para siempre termina FAILED en el acto, con su motivo y su plaza de vuelta, y no instala nada a medias', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool); const { ops } = mk(pool, 20, { catalogConfig: { historyEnabled: true } });
+  const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
+  let messageBase = 100;
+  const ready = async (intent) => { const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent }); messageBase += 10; await transfer(ops, hdr, op, { messageBase }); return op; };
+  const seen = async (op) => { const o = await ops.getOperation({ ...hdr, operationId: op.operationId }); return [o.status, o.lastError, o.reservation?.state ?? null, o.parts[0].dispatchState]; };
+  const rejected = async (op, code, h = hdr) => { await assert.rejects(ops.commitOperation({ ...h, operationId: op.operationId }), { code }); };
+  const [first, twin] = [await ready(importIntent('Same')), await ready(importIntent('Same'))];
+  await ops.commitOperation({ ...hdr, operationId: first.operationId });
+  await rejected(twin, 'NAME_TAKEN');
+  assert.deepEqual(await seen(twin), ['FAILED', 'NAME_TAKEN', 'RELEASED', 'VERIFIED']);
+  await rejected(twin, 'OPERATION_TRANSITION_INVALID'); // ya terminó
+  // el mensaje de la parte está en borrado: lo rechaza un trigger a mitad de la instalación
+  const gone = await ready(importIntent('Gone'));
+  const { chat_id: chatId } = (await pool.query('SELECT chat_id FROM catalog_operation_parts WHERE operation_id = $1', [gone.operationId])).rows[0];
+  await pool.query("INSERT INTO catalog_media_objects(user_id, object_id, provider, chat_id, message_id, document_id, status) VALUES ($1, $2, 'telegram', $3, $4, '900000', 'DELETING')",
+    [lib.userId, `tg:${chatId}:${messageBase}`, chatId, messageBase]);
+  await rejected(gone, 'CATALOG_NATIVE_RULE');
+  assert.deepEqual(await seen(gone), ['FAILED', 'CATALOG_NATIVE_RULE', 'RELEASED', 'VERIFIED']);
+  // sin la clave preparada el archivo no se podría leer nunca
+  const keyless = await ready(importIntent('Keyless'));
+  await pool.query('DELETE FROM catalog_operation_keys WHERE operation_id = $1', [keyless.operationId]);
+  await rejected(keyless, 'FILE_KEY_MISSING');
+  assert.deepEqual(await seen(keyless), ['FAILED', 'FILE_KEY_MISSING', 'RELEASED', 'VERIFIED']);
+  assert.deepEqual(await libRow(pool, lib.userId), { revision: '2', active: 1, trash: 0, purging: 0, pending: 0 }, 'solo el primero se instaló');
+  // un fallo pasajero no la termina
+  const waits = await ready(importIntent('Waits'));
+  await pool.query("INSERT INTO control_plane_flush_quarantine(user_id, field, value_sha256) VALUES ($1, 'telegram_chat_id', $2)", [lib.userId, H]);
+  await assert.rejects(ops.commitOperation({ ...hdr, operationId: waits.operationId }));
+  await pool.query('DELETE FROM control_plane_flush_quarantine WHERE user_id = $1', [lib.userId]);
+  assert.deepEqual(await seen(waits), ['READY', null, 'HELD', 'VERIFIED']);
+  // reemplazo de un beat que ya no está
+  const replace = await ready({ kind: 'REPLACE', beatId: first.beatId, expectedVersion: '1', parts: [master()] });
+  await pool.query("UPDATE catalog_beats SET state = 'TRASH' WHERE user_id = $1 AND beat_id = $2", [lib.userId, first.beatId]);
+  await rejected(replace, 'BEAT_NOT_ACTIVE');
+  assert.deepEqual(await seen(replace), ['FAILED', 'BEAT_NOT_ACTIVE', null, 'VERIFIED']);
+  // la biblioteca pasó a otra época: esa operación no se instalará nunca
+  await pool.query('UPDATE catalog_libraries SET authority_epoch = authority_epoch + 1 WHERE user_id = $1', [lib.userId]);
+  await rejected(waits, 'CATALOG_EPOCH_STALE', { ...hdr, epoch: String(BigInt(lib.epoch) + 1n) });
+  assert.deepEqual(await seen(waits), ['FAILED', 'CATALOG_EPOCH_STALE', 'RELEASED', 'VERIFIED']);
+}));
+
+test('archive once per commit, protect references, restore all slots and facets atomically', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const { userId, generationId, era, epoch } = lib;
   const catalogConfig = { historyEnabled: true };

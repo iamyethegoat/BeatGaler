@@ -6,7 +6,7 @@ import type { Beat } from "../../src/types";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock("../../src/components/ui", () => ({
+vi.mock("../../src/components/Artwork", () => ({
   Artwork: ({ beat }: { beat: Beat }) => <div data-testid="artwork">{beat.name}</div>,
 }));
 
@@ -30,13 +30,8 @@ function makeBeat(overrides: Partial<Beat> = {}): Beat {
   return {
     id: "beat-1",
     name: "Purple Beat",
-    folder_path: "C:/beats/Purple Beat",
-    mp3_path: "C:/beats/Purple Beat/Purple Beat.mp3",
-    wav_path: null,
-    playback_path: "C:/beats/Purple Beat/Purple Beat.mp3",
     bpm: "140",
     key: "F#m",
-    needs_resolution: false,
     tags: ["dark", "trap"],
     rating: 4,
     image_base64: null,
@@ -44,22 +39,9 @@ function makeBeat(overrides: Partial<Beat> = {}): Beat {
     image_crop: null,
     has_wav: false,
     has_stems: false,
-    has_samples: false,
-    samples_path: null,
-    has_flp: false,
-    has_als: false,
-    stems_path: null,
-    flp_path: null,
-    als_path: null,
-    other_files: [],
+    has_project: false,
     color: "#111111",
     color2: "#222222",
-    has_loop: false,
-    loop_path: null,
-    cloud_status: "SYNCED",
-    telegram_file_id: null,
-    telegram_message_id: null,
-    offline_available: false,
     ...overrides,
   };
 }
@@ -208,6 +190,23 @@ describe("Player real DOM", () => {
     expect(onVolumeChange).toHaveBeenCalledExactlyOnceWith(0.35);
   });
 
+  it("the menu closed at once leaves nothing listening to the page's clicks", async () => {
+    const beat = makeBeat();
+    const nothing = () => undefined;
+    await render(<Player beat={beat} playing={false} progress={0} duration={180} volume={0.8} queue={[beat]} currentIndex={0}
+      showQueue={false} canShowQueue shuffleEnabled={false} repeatMode="off" onToggle={nothing} onSeek={nothing} onPrev={nothing} onNext={nothing}
+      onVolumeChange={nothing} onToggleShuffle={nothing} onCycleRepeat={nothing} onToggleQueue={nothing} onPlayQueueIndex={nothing} />);
+    const listen = vi.spyOn(window, "addEventListener");
+    const clicks = () => listen.mock.calls.filter(([type]) => type === "click").length;
+    await click(host.querySelector('button[title="More"]')!);
+    expect(document.querySelector(".bg-playbar-menu")).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(document.querySelector(".bg-playbar-menu")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(clicks()).toBe(0);
+    listen.mockRestore();
+  });
+
   it("renders Pause when the player is already playing", async () => {
     const beat = makeBeat();
     await render(
@@ -289,7 +288,7 @@ describe("BeatCard real DOM", () => {
 
   it("clicking synced artwork calls onPlay with the rendered beat", async () => {
     const onPlay = vi.fn();
-    const beat = makeBeat({ cloud_status: "SYNCED" });
+    const beat = makeBeat();
     await render(<BeatCard {...cardProps(beat, onPlay)} />);
 
     const artwork = document.querySelector('[data-beat-artwork-id="beat-1"]');
@@ -301,13 +300,13 @@ describe("BeatCard real DOM", () => {
   });
 
   it.each([
-    { status: "UPLOADING", playbackInteractive: true },
-    { status: "PLAYBACK_PREPARING", playbackInteractive: true },
-    { status: "SYNCED", playbackInteractive: false },
-  ] as const)("rejects Play for $status when playbackInteractive is $playbackInteractive", async ({ status, playbackInteractive }) => {
+    { name: "its files are being changed", busy: true, playbackInteractive: true },
+    { name: "this card is not for playing", busy: false, playbackInteractive: false },
+  ])("rejects Play while $name", async ({ busy, playbackInteractive }) => {
     const onPlay = vi.fn();
-    const beat = makeBeat({ cloud_status: status });
+    const beat = makeBeat();
     await render(<BeatCard {...cardProps(beat, onPlay)} playbackInteractive={playbackInteractive} />);
+    if (busy) await act(async () => { window.dispatchEvent(new CustomEvent("beatgaler:beat-cloud-busy", { detail: { beatId: beat.id, active: true } })); });
 
     const artwork = document.querySelector('[data-beat-artwork-id="beat-1"]');
     expect(artwork?.getAttribute("aria-disabled")).toBe("true");
@@ -359,7 +358,7 @@ describe("Review Beat / Drawer real DOM", () => {
     const onSkipAll = vi.fn();
     const onClose = vi.fn();
     await render(<Drawer beat={makeBeat()} mode="edit" reviewInfo={{ current: 1, total: 2 }}
-      mutationAllowed onClose={onClose} onSaved={() => undefined} onReleaseAudio={() => undefined}
+      mutationAllowed onClose={onClose} onWebSave={async () => undefined}
       onSkipCurrent={onSkipCurrent} onSkipAll={onSkipAll} />);
 
     const button = (label: string) => Array.from(host.querySelectorAll("button"))
@@ -380,11 +379,9 @@ describe("Review Beat / Drawer real DOM", () => {
         beat={beat}
         mode="edit"
         reviewInfo={{ current: 1, total: 2 }}
-        closeAfterSave={false}
         mutationAllowed
         onClose={() => undefined}
-        onSaved={() => undefined}
-        onReleaseAudio={() => undefined}
+        onWebSave={async () => undefined}
       />
     );
 
@@ -414,8 +411,7 @@ describe("Review Beat / Drawer real DOM", () => {
         reviewInfo={{ current: 1, total: 1 }}
         mutationAllowed={false}
         onClose={() => undefined}
-        onSaved={() => undefined}
-        onReleaseAudio={() => undefined}
+        onWebSave={async () => undefined}
       />
     );
 
@@ -424,36 +420,4 @@ describe("Review Beat / Drawer real DOM", () => {
     expect(save).toBeDefined();
     expect(save?.disabled).toBe(true);
   });
-
-  it("commits cloud metadata through the authoritative INDEX before reporting Drawer save", async () => {
-    const beat = makeBeat({ telegram_file_id: "cloud-master", telegram_message_id: 42 });
-    const onCloudMutationCommit = vi.fn(async () => undefined);
-    const onSaved = vi.fn();
-    await render(
-      <Drawer
-        beat={beat}
-        mode="edit"
-        mutationAllowed
-        onClose={() => undefined}
-        onSaved={onSaved}
-        onReleaseAudio={() => undefined}
-        onCloudMutationCommit={onCloudMutationCommit}
-      />
-    );
-
-    const bpmInput = document.querySelector('input[inputmode="decimal"]') as HTMLInputElement;
-    await setInputValue(bpmInput, "121");
-    const save = Array.from(document.querySelectorAll("button"))
-      .find(button => button.textContent?.trim() === "Save changes") as HTMLButtonElement;
-    await click(save);
-
-    expect(onCloudMutationCommit).toHaveBeenCalledTimes(1);
-    expect(onCloudMutationCommit.mock.calls[0][0].bpm).toBe("121");
-    expect(onCloudMutationCommit.mock.calls[0][1]).toEqual({
-      syncMetadata: true,
-      reason: "drawer-metadata-save",
-    });
-    expect(onSaved).toHaveBeenCalledTimes(1);
-  });
 });
-

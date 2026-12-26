@@ -1,6 +1,6 @@
 'use strict';
 
-const { PersistentCheckoutError } = require('./billing-checkout-persistent');
+const { PersistentCheckoutError } = require('./billing-checkout-request');
 
 function checkoutError(res, error) {
   if (error instanceof PersistentCheckoutError && error.code === 'SESSION_INVALID') {
@@ -22,7 +22,7 @@ function checkoutError(res, error) {
   return res.status(status).json({ error: error.message, code, ...details });
 }
 
-// E5 §8: `getActor(req)` is the session that session-security resolved ({ userId, sessionHash }); the service admits it
+// `getActor(req)` is the session that session-security resolved ({ userId, sessionHash }); the service admits it
 // in PostgreSQL before Polar and before delivering the URL. Without an actor nothing is created.
 function createCheckoutHandlers({ getUser, getActor, currentCheckout }) {
   if (typeof getActor !== 'function') throw new TypeError('Checkout requires the request actor.');
@@ -49,18 +49,7 @@ function createCheckoutHandlers({ getUser, getActor, currentCheckout }) {
     } catch (error) { return checkoutError(res, error); }
   }
 
-  async function get(req, res) {
-    const user = getUser(req);
-    if (!user) return res.status(401).json({ error: 'Session expired. Sign in again.' });
-    const runtime = currentCheckout();
-    if (!runtime) return res.status(503).json({ error: 'Checkout is unavailable.', code: 'BILLING_CHECKOUT_UNAVAILABLE' });
-    try {
-      const checkout = await runtime.service.getRequest({ userId: user.id, requestId: req.params.requestId });
-      return checkout ? res.json({ ok: true, checkout }) : res.status(404).json({ error: 'Checkout not found.' });
-    } catch (error) { return checkoutError(res, error); }
-  }
-
-  return Object.freeze({ create, get });
+  return Object.freeze({ create });
 }
 
 module.exports = { createCheckoutHandlers };

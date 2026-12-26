@@ -1,4 +1,4 @@
-// M3.1b — Ayudante de caracterización de la Sesión de importación del catálogo Web (I1–I7). Se apoya en `catalogEditHarness`
+// Ayudante de caracterización de la Sesión de importación del catálogo Web (I1–I7). Se apoya en `catalogEditHarness`
 // (hook y servicios reales sobre los dobles ya existentes) y solo AÑADE: un Puerto de importación falso (archivos retenidos por beat,
 // registro de liberaciones) y fábricas de beats de revisión. No modifica ningún doble existente. Etiqueta: FAKES.
 import type { Beat } from "../../src/types";
@@ -33,5 +33,5 @@ export const fakeImporter = createFakeImportPort();
 
 /** Beat de revisión como los que fabrica «Add beat» (id local; los campos de nube vacíos). */
 export function reviewBeat(name: string, over: Partial<Beat> = {}): Beat {
-  return { id: `local_file_${name}`, name, mp3_path: `${name}.mp3`, folder_path: `${name}.mp3`, tags: [], bpm: "", key: "", rating: 0, ...over } as unknown as Beat;
+  return { id: `local_file_${name}`, name, tags: [], bpm: "", key: "", rating: 0, ...over } as unknown as Beat;
 }

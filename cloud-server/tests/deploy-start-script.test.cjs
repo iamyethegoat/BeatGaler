@@ -1,6 +1,6 @@
 'use strict';
 
-// R3 (main 88122fb) en deploy/aws/beatgaler-start.sh: se ejecuta el script real con un `systemctl` doble en PATH. Con el
+// deploy/aws/beatgaler-start.sh: se ejecuta el script real con un `systemctl` doble en PATH. Con el
 // Cloud parado sigue hasta la release activa, que aquí no existe; con cualquier otro estado se niega antes, sin tocar nada.
 // En Windows solo con el bash de Git: el lanzador de WSL (System32/WindowsApps) nunca se usa.
 const assert = require('node:assert/strict');
@@ -22,7 +22,7 @@ function findBash() {
     .find(line => line && !/\\(System32|WindowsApps)\\/i.test(line)) || null;
 }
 
-test('R3: close-sessions se niega si el Cloud no está parado', t => {
+test('close-sessions se niega si el Cloud no está parado', t => {
   const bashPath = findBash();
   if (!bashPath) return t.skip('bash (no WSL) no está disponible');
   const script = path.join(__dirname, '..', '..', 'deploy', 'aws', 'beatgaler-start.sh');
@@ -69,11 +69,11 @@ test('R3: close-sessions se niega si el Cloud no está parado', t => {
   assert.equal(fs.readFileSync(calls, 'utf8'), '');
 });
 
-test('move exige los dos servicios parados y comparte el entorno de drawers', t => {
+test('drawers recibe la base, MASTER y la versión, con el Cloud y el worker en marcha', t => {
   const bashPath = findBash();
   if (!bashPath) return t.skip('bash (no WSL) no está disponible');
   const script = path.join(__dirname, '..', '..', 'deploy', 'aws', 'beatgaler-start.sh');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-move-start-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-drawers-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'cloud-server'));
   fs.writeFileSync(path.join(dir, 'master'), 'fake-master');
@@ -84,40 +84,25 @@ test('move exige los dos servicios parados y comparte el entorno de drawers', t 
     '',
   ].join('\n'), { mode: 0o755 });
   const wrapper = [
-    'systemctl() { case "$2" in beatgaler-cloud) echo "$CLOUD_STATE";; beatgaler-catalog-worker) echo "$WORKER_STATE";; esac; }',
+    'systemctl() { echo active; }',
     'readlink() { echo "$FIXTURE"; }',
     'cat() { echo fake-sha; }',
     'aws() { echo fake-secret; }',
     'source() { BEATGALER_MASTER_SESSION_FILE="$FIXTURE/master"; BEATGALER_MAIL_PROVIDER=ses; }',
     'builtin source "$@"',
   ].join('\n');
-  const run = (role, cloud = 'inactive', worker = 'failed') => spawnSync(bashPath,
-    ['-c', wrapper, 'test', script, role, '--apply', '--confirm', 'all'], {
-      encoding: 'utf8',
-      env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, CLOUD_STATE: cloud, WORKER_STATE: worker },
-    });
-  for (const [cloud, worker, unit] of [['active', 'inactive', 'beatgaler-cloud'], ['inactive', 'activating', 'beatgaler-catalog-worker']]) {
-    const out = run('move', cloud, worker);
-    assert.equal(out.status, 2, out.stderr);
-    assert.match(out.stderr, new RegExp(`STOP: ${unit} is not stopped`));
-    assert.equal(out.stdout, '');
-  }
-  const move = run('move');
-  const drawers = run('drawers', 'active', 'active');
-  assert.equal(move.status, 0, move.stderr);
+  const drawers = spawnSync(bashPath, ['-c', wrapper, 'test', script, 'drawers', '--apply', '--confirm', 'all'],
+    { encoding: 'utf8', env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir } });
   assert.equal(drawers.status, 0, drawers.stderr);
-  const lines = move.stdout.trim().split(/\r?\n/);
-  const drawersLines = drawers.stdout.trim().split(/\r?\n/);
-  assert.match(lines.splice(3, 1)[0], /^cloud-server\/operator\/move-to-drawers\.js$/);
-  assert.match(drawersLines.splice(3, 1)[0], /^cloud-server\/operator\/drawers-cli\.js$/);
+  const lines = drawers.stdout.trim().split(/\r?\n/);
+  assert.match(lines.splice(3, 1)[0], /^cloud-server\/operator\/drawers-cli\.js$/);
   assert.deepEqual(lines, [
     'postgresql://fixture.invalid/db', 'fake-master', 'fake-sha',
     '--database-url-env', 'DATABASE_URL', '--apply', '--confirm', 'all',
   ]);
-  assert.deepEqual(drawersLines, lines);
 });
 
-test('native, looks y trash usan la credencial del catálogo cuando llega (server.sh start) y, sin ella, la URL de Secrets Manager', t => {
+test('native, looks, trash y moderation usan la credencial del catálogo cuando llega (server.sh start) y, sin ella, la URL de Secrets Manager', t => {
   const bashPath = findBash();
   if (!bashPath) return t.skip('bash (no WSL) no está disponible');
   const script = path.join(__dirname, '..', '..', 'deploy', 'aws', 'beatgaler-start.sh');
@@ -144,7 +129,7 @@ test('native, looks y trash usan la credencial del catálogo cuando llega (serve
     encoding: 'utf8',
     env: { SystemRoot: process.env.SystemRoot, PATH: dir, FIXTURE: dir, ...(creds ? { CREDENTIALS_DIRECTORY: path.join(dir, 'creds') } : {}) },
   });
-  for (const role of ['looks', 'native', 'trash']) {
+  for (const role of ['looks', 'native', 'trash', 'moderation']) {
     const plain = run(role, false);
     assert.equal(plain.status, 0, plain.stderr);
     assert.doesNotMatch(plain.stderr, /credential absent/);

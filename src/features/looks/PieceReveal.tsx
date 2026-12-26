@@ -1,4 +1,4 @@
-// Ola 8: the screen of a piece you just got, the same everywhere (owner, 19-dic): in «Create profile» after the Beta Hat, for each piece
+// The screen of a piece you just got, the same everywhere (owner, 19-dic): in «Create profile» after the Beta Hat, for each piece
 // the account already had (the headphones of its first beat, a gift…), and over the Gallery whenever a piece is unlocked later (a goal,
 // the month's piece). The piece shows whole, worn on your picture, in the same round frame as the editor and its
 // previews, always at the same size (LOOK_PX), with its name and why you got it; «Put it on» wears it.
@@ -8,7 +8,7 @@ import { Button } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
 import { playLookSound } from "./lookSounds";
 import { previewLayers, type LookLayer, type OwnedPiece } from "./looksApi";
-import "./looks.css";
+import { reducedMotion } from "../../lib/reducedMotion";
 
 /** Pieces of the start (the draw) and the welcome need no screen of their own, beyond the Beta Hat's own step. */
 const QUIET_SOURCES = new Set(["STARTER", "WELCOME"]);
@@ -49,7 +49,6 @@ export function revealGroups(items: readonly OwnedPiece[], only: (item: OwnedPie
   return [...groups.values()];
 }
 
-const reducedMotion = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function PieceReveal({ group, layers, onPutOn, onDone, onSkip }: {
   group: RevealGroup;

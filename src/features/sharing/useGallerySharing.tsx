@@ -3,8 +3,9 @@
 // wired and the controls stay "Coming soon".
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
+import { copyLink } from "../../lib/copyText";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
-import { errorNotice, infoNotice, successNotice, type Notice } from "../../lib/notice";
+import { errorNotice, infoNotice, type Notice } from "../../lib/notice";
 import type { Beat } from "../../types";
 import { track } from "../analytics/analytics";
 import { QuickPackObject } from "./QuickPackObject";
@@ -24,11 +25,7 @@ export function useGallerySharing({ api, selection, planName, notify, onSeePlans
   const [opened, setOpened] = useState<Opened | null>(null);
   const current = useRef({ selection, notify, select }); current.current = { selection, notify, select };
 
-  const copy = useCallback((path: string) => {
-    void navigator.clipboard.writeText(shareUrl(path)).then(
-      () => current.current.notify(successNotice("Link copied")),
-      () => current.current.notify(errorNotice("Couldn't copy the link."))); // the browser refused the clipboard
-  }, []);
+  const copy = useCallback((path: string) => { void copyLink(shareUrl(path), (notice) => current.current.notify(notice)); }, []);
   const handlers = useMemo(() => api && {
     /** A pack is never of one beat (PACK_BEATS_MIN): this one is selected and the owner picks the others, then Quick Pack again. */
     onQuickPack: (beat: Beat) => {

@@ -1,11 +1,11 @@
 'use strict';
 
 const { randomBytes } = require('node:crypto');
+const { recentReauth, sendError } = require('./account-errors');
+const { addRoute, actorWithPermit, permitBody, permitHeader, textInput } = require('./account-sensitive-http');
 const { validEmailAsProvided } = require('./auth-helpers');
+const { failure } = require('./identity-command');
 const { hashPassword, PASSWORD_HASH_ALGORITHM } = require('./password-kdf');
-const { addRoute, actorWithPermit, failure, permitBody, permitHeader, recentReauth,
-  sendError, textInput,
-} = require('./account-sensitive-http');
 
 const invalidEmail = [400, 'EMAIL_INVALID', 'Enter a valid email address.'];
 const invalidVerification = [400, 'EMAIL_VERIFICATION_INVALID', 'Verification link is invalid or expired.'];
@@ -45,7 +45,7 @@ function emailInput(optional) {
 
 function createAccountEmailRoutes(deps) {
   const { express, accounts, deliveryConfigured, publicDelivery, requestVerificationWithinBudget,
-    notifyRevoked, clearSession, sendMail = null, derivePassword = hashPassword } = deps;
+    clearSession, sendMail = null, derivePassword = hashPassword } = deps;
   const router = express.Router();
   const route = (path, spec, handler) => addRoute(router, deps, { path, ...spec }, handler);
   const token = textInput(req => req.body?.token, 'token', 512, { optional: true });
@@ -69,8 +69,6 @@ function createAccountEmailRoutes(deps) {
     }
   };
   route('/auth/email/verification/confirm', { body: { token }, invalid: invalidVerification }, verify);
-  route('/auth/email/change', { parseBody: false }, (_req, res) => sendError(res, [409, 'EMAIL_CHANGE_STAGED_REQUIRED',
-    'Email changes require confirmation of the new address. Use the staged email-change flow.']));
   route('/auth/email/change/start', { session: 'required', early: { permitHeader },
     body: { email: emailInput(false), reauthToken: permitBody }, invalid: invalidEmail, errors: changeErrors,
   }, async (req, res) => {
@@ -97,15 +95,8 @@ function createAccountEmailRoutes(deps) {
       const salt = randomBytes(16).toString('hex');
       password = { hash: await derivePassword(first, salt), salt, algorithm: PASSWORD_HASH_ALGORITHM };
     }
-    let result;
-    try {
-      result = await accounts.confirmEmailChange({ actor, token: input || code || '', password });
-    } catch (error) {
-      if (error?.code === 'IDENTITY_COMMIT_INDETERMINATE') notifyRevoked(actor.userId);
-      throw error;
-    }
+    const result = await accounts.confirmEmailChange({ actor, token: input || code || '', password });
     clearSession(req, res);
-    notifyRevoked(actor.userId);
     return res.json(result);
   });
   // «Email me the link» (a phone's Gallery): the app's address, only to the account's own confirmed email. Nothing in the

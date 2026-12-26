@@ -1,11 +1,11 @@
-// Arrastrar y soltar archivos del sistema (o una imagen de una página) sobre la Gallery POSTGRES. No reacciona a reordenar tarjetas ni a texto.
+// Arrastrar y soltar archivos del sistema (o una imagen de una página) sobre la Gallery. No reacciona a reordenar tarjetas ni a texto.
 // Indicadores: se reutilizan los eventos y visuales aprobados del BeatGaler anterior que pinta BeatCard:
 //   «beatgaler:artwork-drag»     → anillo verde + «Drop image» sobre la PORTADA (imagen sobre cualquier zona de la tarjeta);
 //   «beatgaler:beat-update-drag» → contorno verde de la tarjeta (audio/archivo → reemplazo de audio);
 //   sin tarjeta bajo el cursor    → banner global «Suelta aquí para agregar como beat aparte».
 // La zona de la tarjeta NO decide la acción: la decide el tipo de archivo (ver catalogDropKinds).
 import { useEffect, useRef, useState } from "react";
-import { captureArtworkSourcesFromDataTransfer, looksLikeArtworkDrop, type ArtworkDropSource } from "../../dragdrop/browserArtwork";
+import { captureArtworkSourcesFromDataTransfer, looksLikeArtworkDrop, type ArtworkDropSource } from "../../artwork/droppedArtwork";
 import { droppedFolder, type FolderFile } from "../../import/bulk/folderFiles";
 import { classifyDragPayload, type DragPayloadKind } from "./catalogDropKinds";
 

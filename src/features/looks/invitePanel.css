@@ -1,0 +1,17 @@
+/* Inviting, in «My profile», in little room: its name and, under it, what was earned in one line; what inviting gives, side by side;
+   the link and the one button that sends it. */
+.bgl-inv { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.bgl-inv-head { display: grid; gap: 2px; }
+.bgl-inv h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.2px; line-height: 1.2; color: var(--bg-text-1); }
+.bgl-inv-numbers { font-size: 13px; color: var(--bg-text-2); }
+.bgl-inv-hows { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.bgl-inv-how { display: flex; align-items: center; gap: 10px; min-width: 0; text-align: left; }
+.bgl-inv-how > span { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-fill-2); color: var(--bg-text-1);
+  flex: none; }
+.bgl-inv-how > div { display: grid; gap: 1px; min-width: 0; }
+.bgl-inv-how b { font-size: 13px; font-weight: 600; color: var(--bg-text-1); }
+.bgl-inv-how small { font-size: 12px; color: var(--bg-text-2); }
+.bgl-inv-send { display: flex; align-items: center; gap: 8px; }
+.bgl-inv-send > .bgl-inv-link { flex: 0 1 280px; min-width: 0; display: block; line-height: var(--bg-h-44); font-size: 14px; color: var(--bg-text-1);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgl-inv-send > .bg-btn { flex: none; }

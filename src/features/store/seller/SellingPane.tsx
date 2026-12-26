@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { FormStatus, Pane, SettingsField } from "../../../components/settingsParts";
 import { Button, Icon, Segmented } from "../../../design-system/components";
+import { usePageReturn } from "../../../lib/pageReturn";
 import { CountryField } from "../CountryField";
 import { COUNTRY_CLOSED } from "../countries";
 import { SalesList } from "../sales/SalesList";
@@ -10,11 +11,10 @@ import { AcceptTerms, TermsBox } from "./AcceptTerms";
 import { LicenseRows } from "./LicenseRows";
 import { keepMyPrices, readMyPrices } from "./prices";
 import { countryOf, paidBy, providerOf, sellerErrorText, type Seller, type SellerApi, type SellerStatus } from "./sellerApi";
-import "./selling.css";
 
 export type SellingView = "setup" | "sales";
 
-export interface SellingPaneProps {
+interface SellingPaneProps {
   accountId: string; api: SellerApi; status: SellerStatus; onStatus: (status: SellerStatus) => void; view: SellingView; onView: (view: SellingView) => void;
   /** Opens «Create profile» when there is none yet, and says so. */ requireProfile?: () => boolean;
   /** Closes Settings and starts choosing beats. */ onChooseBeats: () => void; /** Leaves for Stripe or PayPal. */ go?: (url: string) => void;
@@ -60,6 +60,7 @@ function PaySetup({ api, status, seller, onStatus, requireProfile, failed, go = 
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(failed ?? null);
+  usePageReturn(() => setBusy(false));
   const provider = providerOf(status, country);
 
   const run = async (work: () => Promise<void>) => {

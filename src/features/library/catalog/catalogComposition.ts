@@ -1,5 +1,5 @@
-// T08 — Frontera de composición por autoridad (plan B §3, NATIVO r2.1 §2). Resuelve /context antes de elegir adaptador;
-// POSTGRES nunca construye WebGalerCloudTransport para metadata ni cae a otra fuente ante error (fail-closed: estado visible).
+// Decide si la biblioteca se puede abrir: resuelve /context antes de montar nada;
+// ante un error se ve el estado, nunca se prueba otra fuente (fail-closed).
 import type { CatalogApi, CatalogContextResolution } from "./catalogApi";
 
 export type LibraryComposition =
@@ -12,7 +12,7 @@ export async function chooseLibraryComposition(input: { api: CatalogApi; signal?
   return { mode: "blocked", resolution };
 }
 
-/** Texto de cada estado en que la biblioteca no se puede abrir (plan B §7 y C12-r4 §2), sin pager ni fallback. */
+/** Texto de cada estado en que la biblioteca no se puede abrir. */
 export const LIBRARY_BLOCKED_COPY: Record<string, string> = {
   reset_required: "This library needs a reset before it can be used.",
   quarantined: "This library is temporarily on hold. Try again later.",

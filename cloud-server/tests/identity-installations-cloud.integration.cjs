@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { password, sessionHashes, sha256, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
-const { seedAccount } = require('./helpers/u4b-postgres.cjs');
+const { seedAccount } = require('./helpers/identity-postgres.cjs');
 const clouds = require('./helpers/identity-clouds.cjs');
 
 const {
@@ -15,7 +15,9 @@ const {
 const otherAccount = 'This installation belongs to another BeatGaler account.';
 const busy = 'This installation is already being claimed by another authenticated flow. Try again.';
 const unavailable = 'SESSION_AUTHORITY_UNAVAILABLE';
-// El workflow D6 ejecuta varios archivos sobre la misma base: solo cuenta lo que crea este.
+// La instalación queda sin dueño, como tras un logout de otra sesión en el mismo navegador.
+const release = (pool, id) => pool.query('DELETE FROM account_installations WHERE installation_id = $1', [id]);
+// El CI ejecuta varios archivos sobre la misma base: solo cuenta lo que crea este.
 let earlierReservations;
 const withClouds = exercise => clouds.withClouds(async context => {
   earlierReservations ??= new Set(await reservations(context.pool));
@@ -39,7 +41,7 @@ test('defecto 1: quien leyó «sin dueño» y perdió la carrera no sobrescribe;
     assert.deepEqual(await sessionHashes(pool, second), [sha256(winner)]);
     assert.equal(await owner(pool, 'race-installation'), second.id);
     assert.equal(json(await login(a, first, 'race-installation'), 403).error, otherAccount);
-    json(await a.call('POST', '/events/ticket', { token: winner }));
+    json(await a.call('POST', '/auth/sessions', { token: winner }));
   });
 });
 
@@ -89,7 +91,7 @@ test('logout y un login simultáneo del mismo usuario: la sesión nueva conserva
     assert.equal(await owner(pool, 'logout-installation'), account.id);
     assert.equal((await a.call('POST', '/auth/logout', { token: old, body: { beatgalerUserId: 'logout-installation' } })).status, 401);
     assert.equal(await owner(pool, 'logout-installation'), account.id);
-    json(await a.call('POST', '/events/ticket', { token }));
+    json(await a.call('POST', '/auth/sessions', { token }));
 
     // Con el acuse perdido y el COMMIT aplicado, el testigo confirma el logout. Sin aplicar, la sesión y el vínculo siguen.
     let lost = barriers.hold('commit:logout');
@@ -100,7 +102,7 @@ test('logout y un login simultáneo del mismo usuario: la sesión nueva conserva
     assert.equal(json(failed, 503).code, unavailable);
     assert.deepEqual(failed.cookies, []);
     assert.equal(await owner(pool, 'logout-installation'), account.id);
-    json(await b.call('POST', '/events/ticket', { token }));
+    json(await b.call('POST', '/auth/sessions', { token }));
     lost = barriers.hold('commit:logout');
     leaving = a.call('POST', '/auth/logout', { token, body: { beatgalerUserId: 'logout-installation' } });
     await lost.reach(leaving);
@@ -128,7 +130,7 @@ test('login con el acuse del COMMIT perdido: aplicado entra; sin aplicar, 503 si
         const { token } = json(response);
         assert.deepEqual(await sessionHashes(pool, account), [sha256(token)]);
         assert.equal(await owner(pool, installationId), account.id);
-        json(await a.call('POST', '/events/ticket', { token }));
+        json(await a.call('POST', '/auth/sessions', { token }));
       } else {
         assert.equal(json(response, 503).code, unavailable);
         assert.doesNotMatch(response.text, /"token"/);
@@ -141,7 +143,7 @@ test('login con el acuse del COMMIT perdido: aplicado entra; sin aplicar, 503 si
   });
 });
 
-test('defecto 2: tras disconnect y el vínculo de B, un poll pendiente de A no le quita la instalación', { timeout: 120_000 }, async () => {
+test('defecto 2: tras soltarse y el vínculo de B, un poll pendiente de A no le quita la instalación', { timeout: 120_000 }, async () => {
   await withClouds(async ({ pool, cloud }) => {
     const b = await seedAccount(pool, 'poll-b', 208);
     const one = await cloud('poll-one');
@@ -155,20 +157,14 @@ test('defecto 2: tras disconnect y el vínculo de B, un poll pendiente de A no l
 
     // El cambio de dueño ocurre después del callback y antes de que se entregue su sesión.
     json(await one.call('POST', '/auth/session', { token: active, body: { beatgalerUserId: 'poll-second' } }));
-    json(await one.call('POST', '/telegram/disconnect', { token: active, body: { beatgalerUserId: 'poll-second' } }));
+    await release(pool, 'poll-second');
     assert.equal(await row(pool, 'poll-second'), null);
     const linked = await signIn(two, b, 'poll-second');
     const refused = await pending.poll();
     assert.equal(json(refused, 400).error, 'OAuth sign-in request expired. Start again.');
     assert.doesNotMatch(refused.text, /"token"/);
     assert.equal(await owner(pool, 'poll-second'), b.id);
-    json(await one.call('POST', '/events/ticket', { token: linked }));
-    // La sesión que desconectó conserva su instalación, pero ya no está autorizada en ella.
-    assert.equal(json(await one.call('POST', '/events/ticket', { token: active }), 403).error,
-      'This installation is not authorized for the signed-in account.');
-    assert.equal(json(await one.call('POST', '/telegram/disconnect', { token: active, body: { beatgalerUserId: 'poll-second' } }), 403).error,
-      'This installation is not authorized for the signed-in account.');
-    assert.equal(await owner(pool, 'poll-second'), b.id);
+    json(await one.call('POST', '/auth/sessions', { token: linked }));
   });
 });
 
@@ -191,7 +187,7 @@ test('OAuth nuevo reserva entre procesos: ni un login ni otro OAuth ni un alta c
     assert.equal((await rival.callback()).status, 400);
     assert.equal(json(await rival.poll(), 400).error, 'OAuth sign-in request expired. Start again.');
     assert.equal(json(await signup.verify(), 409).code, 'INSTALLATION_CLAIM_BUSY');
-    // H9 (main 88122fb): la reserva se rechaza antes de reclamar el alta, que sigue en VERIFIED y se puede reintentar.
+    // La reserva se rechaza antes de reclamar el alta, que sigue en VERIFIED y se puede reintentar.
     assert.equal(await signup.state(pool), 'VERIFIED');
     for (const email of [rival.email, signup.email]) assert.deepEqual(await usersWithEmail(pool, email), []);
     assert.equal((await row(pool, 'reserve-installation')).reserved_by, winner.token, 'nadie libera la reserva ajena');
@@ -265,9 +261,9 @@ test('defecto 3: cerrar HTTP tras crear la bóveda no libera la reserva ni permi
     assert.equal(json(refused, 400).error, 'OAuth sign-in request expired. Start again.');
     assert.equal(await owner(pool, 'closed-late'), account.id);
     assert.deepEqual(await usersWithEmail(pool, late.email), [], 'la provisional no se vuelve usable');
-    json(await b.call('POST', '/events/ticket', { token: winner }));
+    json(await b.call('POST', '/auth/sessions', { token: winner }));
 
-    // Incluso sin rival, una reserva vencida ya no autoriza el vínculo (§1.5).
+    // Incluso sin rival, una reserva vencida ya no autoriza el vínculo.
     const expired = await startOAuth(a, 'closed-expired', 'closed-expired');
     paused = barriers.hold('vault:');
     const callback = expired.callback();
@@ -308,7 +304,7 @@ test('si la reserva vence durante el proveedor, OAuth no crea ni cambia cuenta, 
         if (existing) {
           const token = await signIn(a, linking, id);
           const { reauth_token: reauthToken } = json(await a.call('POST', '/auth/reauth', { token, body: { password } }));
-          json(await a.call('POST', '/telegram/disconnect', { token, body: { beatgalerUserId: id } }));
+          await release(pool, id);
           options = { provider, token, reauthToken };
         }
         const flow = await startOAuth(a, id, id, options);
@@ -323,7 +319,7 @@ test('si la reserva vence durante el proveedor, OAuth no crea ni cambia cuenta, 
         assert.equal(outcome, 400, `${id}: sin reserva no se crea la bóveda`);
         assert.deepEqual(await traces(pool, id), before, `${id}: no crea ni cambia nada`);
         assert.equal(await owner(pool, id), rival.id);
-        json(await b.call('POST', '/events/ticket', { token }));
+        json(await b.call('POST', '/auth/sessions', { token }));
         if (!existing) assert.equal(json(await flow.poll(), 400).error, 'OAuth sign-in request expired. Start again.');
       }
     }
@@ -342,7 +338,7 @@ test('si la reserva se pierde tras preparar X, el núcleo no guarda nada ni crea
     const paused = barriers.hold('x-prepared:prepared-user');
     const callback = flow.callback();
     await paused.reach(callback);
-    // `prepareX` ya confirmó la identidad (E5). Lo siguiente que confirmaría un proveedor es el núcleo.
+    // `prepareX` ya confirmó la identidad. Lo siguiente que confirmaría un proveedor es el núcleo.
     const prepared = await traces(pool, 'prepared-user');
     const saving = barriers.hold('commit:provider');
     const vault = barriers.hold('vault:');
@@ -462,31 +458,6 @@ test('si PG falla al reservar, el flujo termina con 400 en el poll; al recuperar
   });
 });
 
-test('SSE: tras disconnect y el vínculo de otra cuenta, ni el ticket ni el stream de la sesión anterior siguen valiendo', { timeout: 120_000 }, async () => {
-  await withClouds(async ({ pool, cloud }) => {
-    const account = await seedAccount(pool, 'sse-account', 218);
-    const next = await seedAccount(pool, 'sse-next', 219);
-    const a = await cloud('sse');
-    const token = await signIn(a, account, 'sse-installation');
-    const ticket = async () => json(await a.call('POST', '/events/ticket', { token })).ticket;
-    const open = value => fetch(`http://127.0.0.1:${a.port}/events?${new URLSearchParams({
-      ticket: value, beatgalerUserId: 'sse-installation',
-    })}`, { signal: AbortSignal.timeout(10_000) });
-    const pending = await ticket();
-    // fetch termina cuando llegan las cabeceras, así que el stream ya está abierto.
-    const stream = await open(await ticket());
-    assert.equal(stream.status, 200);
-    json(await a.call('POST', '/telegram/disconnect', { token, body: { beatgalerUserId: 'sse-installation' } }));
-    const received = await stream.text().catch(error => assert.fail(`el stream siguió abierto tras el disconnect: ${error.message}`));
-    assert.match(received, /event: ready/);
-    await signIn(a, next, 'sse-installation');
-    const refused = await open(pending);
-    assert.equal(refused.status, 403);
-    assert.deepEqual(await refused.json(), { error: 'This installation is not authorized for the signed-in account.' });
-    assert.deepEqual(await sessionHashes(pool, account), [sha256(token)], 'la sesión sigue viva');
-  });
-});
-
 test('tras una caída con la bóveda creada, OAuth espera al vencimiento y la misma alta reanuda con su reserva y su bóveda', { timeout: 180_000 }, async () => {
   await withClouds(async ({ pool, barriers, cloud }) => {
     const account = await seedAccount(pool, 'crash-login', 213);
@@ -545,7 +516,6 @@ test('pool real con max=10: 10 y 12 esperas no retienen clientes y otra sesión 
       assert.equal((await a.stats()).waiting, 0);
       const token = await signIn(a, bystander, 'pool-bystander');
       json(await a.call('POST', '/auth/sessions', { token }));
-      json(await a.call('POST', '/events/ticket', { token }));
       json(await a.call('POST', '/auth/logout', { token }));
       await noneBorrowed(a);
       paused.release();
@@ -577,7 +547,7 @@ test('pool real con max=10: 10 y 12 esperas no retienen clientes y otra sesión 
       assert.equal(n, count);
     }
 
-    // Las activaciones conservan el cliente de su cerrojo hasta E5. Solo se mide: esto no es un PASS de R1.
+    // Las activaciones conservan el cliente de su cerrojo. Solo se mide.
     const activations = [];
     for (let i = 0; i < signups; i++) activations.push(await startSignup(a, `pool-signup-${i}`, `pool-signup-${i}`));
     const paused = barriers.hold('vault:');
@@ -590,7 +560,7 @@ test('pool real con max=10: 10 y 12 esperas no retienen clientes y otra sesión 
   });
 });
 
-test('corte R1 H3: tras PROVIDER_REGISTRATION_CONFLICT la reserva del flujo se libera y el login con clave entra al momento', { timeout: 120_000 }, async () => {
+test('tras PROVIDER_REGISTRATION_CONFLICT la reserva del flujo se libera y el login con clave entra al momento', { timeout: 120_000 }, async () => {
   await withClouds(async ({ pool, cloud }) => {
     const account = await seedAccount(pool, 'r1-conflict-owner', 231);
     const flow = await startOAuth(await cloud('r1-conflict'), 'r1-conflict', 'r1-conflict-installation');
@@ -609,7 +579,7 @@ test('corte R1 H3: tras PROVIDER_REGISTRATION_CONFLICT la reserva del flujo se l
 test('en los casos anteriores nadie escribió el estado heredado ni quedó ninguna reserva', async () => {
   await withAccountsPostgres(async ({ pool }) => {
     assert.deepEqual((await pool.query('SELECT state_key FROM runtime_compat_state')).rows, []);
-    // Una reserva vencida ya está libre (contrato E5 §4.5 fila 1, §1.5: su vencimiento es la liberación); OAuth deja la
+    // Una reserva vencida ya está libre (su vencimiento es la liberación); OAuth deja la
     // de «closed-expired» vencida a propósito. Ninguna puede seguir viva.
     const { rows: live } = await pool.query(`SELECT installation_id FROM account_installations
       WHERE user_id IS NULL AND reserved_until > clock_timestamp()`);

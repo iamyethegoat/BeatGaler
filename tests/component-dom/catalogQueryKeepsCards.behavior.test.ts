@@ -1,7 +1,8 @@
 // Pendiente 11 (2026-12-19): al cambiar el orden o un filtro la Gallery no se vacía. Las tarjetas confirmadas de la consulta anterior
 // siguen a la vista (`previous`) hasta que llega el primer bloque de la nueva, y se sustituyen de una vez; si la nueva falla, se van y se
 // ve el estado de error normal (nunca se presentan como resultado de otra consulta).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
 import { createCatalogQueryStore } from "../../src/features/library/catalog/catalogQueryStore";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { settle } from "../helpers/testUtils";
@@ -66,5 +67,42 @@ describe("catalogQueryStore · a new query keeps the cards on show", () => {
     await store.setSort("bpm"); await settle();
     const s = store.getSnapshot();
     expect([s.status, s.previous, s.blocks.length]).toEqual(["offline", false, 0]);
+  });
+
+  it("a refresh that takes over that load and fails says so too: the Gallery is never left loading", async () => {
+    const api = createCatalogFakeApi({ n: 300 });
+    const store = createCatalogQueryStore({ api, accountId: "A" });
+    await store.resolve(); await store.loadFirst();
+    api.fake.hold();
+    const pending = store.setSort("bpm");
+    store.notifyLibraryChanged();
+    api.fake.setFailure({ kind: "offline" });
+    api.fake.release(); await pending; await settle();
+    const s = store.getSnapshot();
+    expect([s.status, s.previous, s.blocks.length, s.edgeError?.code]).toEqual(["offline", false, 0, "OFFLINE"]);
+  });
+
+  it("a library that changes again during every refresh is asked with growing pauses, not without rest", async () => {
+    const api = createCatalogFakeApi({ n: 300 });
+    let asked = 0; let stale = false;
+    const listBeats: typeof api.listBeats = async (...args) => {
+      if (!stale) return api.listBeats(...args);
+      if (++asked > 500) stale = false; // without pauses it would never end
+      throw new CatalogApiError(409, "CURSOR_STALE", "stale", {});
+    };
+    const store = createCatalogQueryStore({ api: { ...api, listBeats }, accountId: "A" });
+    await store.resolve(); await store.loadFirst();
+    vi.useFakeTimers();
+    try {
+      stale = true;
+      store.notifyLibraryChanged();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(asked).toBeGreaterThan(2);
+      expect(asked).toBeLessThan(10);
+      stale = false;
+      const settled = asked;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect([asked, store.getSnapshot().status, store.getSnapshot().blocks.length]).toEqual([settled, "ready", 1]);
+    } finally { vi.useRealTimers(); }
   });
 });

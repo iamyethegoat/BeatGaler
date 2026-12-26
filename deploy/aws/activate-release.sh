@@ -2,9 +2,9 @@
 # Activa en el host de producción una release Web + Cloud construida desde UN SHA de git (scripts/aws/deploy.sh la invoca por SSM).
 # Entradas (entorno): SHA (40 hex), CLOUD_URL, CLOUD_SHA256, WEB_URL, WEB_SHA256 (URLs S3 prefirmadas de solo lectura).
 # Garantías: nunca borra releases, estado ni configuración; respaldo previo de lo que reemplaza.
-# E5 (corte P10+P11+E6): PostgreSQL es la única autoridad de cuentas. No se exigen ni se copian archivos JSON de cuentas
-# (X123 retirado) y NO hay vuelta atrás automática: la release previa escribía cuentas en JSON y es incompatible con 0047.
-# Si la salud falla, se detienen los servicios y se pide restauración manual (PostgreSQL + release previa).
+# PostgreSQL es la única autoridad de cuentas. No se exigen ni se copian archivos JSON de cuentas
+# y NO hay vuelta atrás automática: si la salud falla se detienen los servicios, y volver a la release previa es una orden aparte
+# (rollback-release.sh), que comprueba antes que su código funcione con las migraciones ya aplicadas.
 set -euo pipefail
 umask 022
 : "${SHA:?}" "${CLOUD_URL:?}" "${CLOUD_SHA256:?}" "${WEB_URL:?}" "${WEB_SHA256:?}"
@@ -38,6 +38,8 @@ if [ ! -f "$NEW/RELEASE_SHA" ]; then
   else
     (cd "$NEW.partial/cloud-server" && npm ci --omit=dev --no-audit --no-fund); log "npm ci completado"
   fi
+  # `telegram` abre con require un paquete que es solo ESM: hace falta Node ≥ 22.12. Se ve aquí, con la release actual aún en marcha.
+  (cd "$NEW.partial/cloud-server" && node -e 'require("telegram")') || { echo "STOP: Node $(node --version) no abre los paquetes de esta release. No se ha cambiado nada" >&2; exit 10; }
   echo "$SHA" > "$NEW.partial/RELEASE_SHA"
   chown -R ec2-user:ec2-user "$NEW.partial"; mv "$NEW.partial" "$NEW"
 fi
@@ -71,13 +73,20 @@ if [ ! -f /etc/beatgaler-oauth.env ]; then
 fi
 
 rollback() {
-  # Sin vuelta atrás automática a un escritor incompatible: se para todo y se deja la evidencia para restaurar a mano.
-  log "STOP-APPROVAL: $1 — sin rollback automático (la release previa $PREV_CLOUD no es compatible con la autoridad PostgreSQL)."
+  # Sin vuelta atrás automática: se para todo y decide quien despliega.
+  trap - ERR
+  log "STOP-APPROVAL: $1 — servicios parados, sin rollback automático."
   systemctl stop beatgaler-catalog-worker beatgaler-cloud || true
-  log "Restaurar: docs/operations/POSTGRES-RESTORE.md; respaldo de unidades en $BK"
+  local next="rollback $(basename "$PREV_CLOUD")"
+  if [ "$(readlink -f "$CR/current")" = "$PREV_CLOUD" ]; then # no llegó a cambiar de release: basta con arrancar la que había
+    [ ! -f "$BK/beatgaler-start" ] || cp -a "$BK/beatgaler-start" /usr/local/bin/beatgaler-start
+    next=restart
+  fi
+  log "Volver a la previa: bash scripts/aws/server.sh $next; respaldo de unidades en $BK"
   exit 9
 }
 
+trap 'rollback "falló la línea $LINENO"' ERR
 systemctl stop beatgaler-catalog-worker beatgaler-cloud
 if [ "$NEED_STATE" = 1 ]; then
   install -d -o ec2-user -g ec2-user -m 0750 "$STATE" "$STATE/diagnostics"
@@ -99,6 +108,7 @@ systemctl daemon-reload
 ln -sfn "$NEW" "$CR/current.tmp" && mv -T "$CR/current.tmp" "$CR/current"
 ln -sfn "$WNEW" "$WR/current.tmp" && mv -T "$WR/current.tmp" "$WR/current"
 systemctl start beatgaler-cloud
+trap - ERR
 for i in $(seq 1 45); do
   R=$(curl -fsS -m 3 http://127.0.0.1:4000/readyz 2>/dev/null || true)
   if echo "$R" | grep -q "\"sourceSha\":\"$SHA\"" && echo "$R" | grep -q '"status":"ready"'; then break; fi

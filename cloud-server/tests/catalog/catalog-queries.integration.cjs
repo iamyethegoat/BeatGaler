@@ -1,7 +1,7 @@
 'use strict';
-// T06 — Consultas paginadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T06`). Cada test crea su DB efímera.
-// Cubre C12-Q01/Q02/B01/B02/L01, F01/F02/N01/U01/U02, facetas (r4 §6), conjuntos (r4 §3) y EXPLAIN ANALYZE/BUFFERS sobre 100k.
-// Bibliotecas NATIVAS (provisionadas por T05) con beats escritos por SQL de prueba usando la misma proyección JS (legacy-codec.projectBeat).
+// Consultas paginadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera.
+// Cubre lista, filtros, cursores, resolver antiguo, facetas, conjuntos y EXPLAIN ANALYZE/BUFFERS sobre 100k.
+// Bibliotecas NATIVAS con beats escritos por SQL de prueba usando la misma proyección JS (legacy-codec.projectBeat).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -11,6 +11,7 @@ const db = require('../helpers/catalog-test-db.cjs');
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const queries = require('../../catalog/queries.js');
+const listSql = require('../../catalog/list-sql.js');
 const codec = require('../../catalog/beat-projection.js');
 const { rebuildDerivedProjections } = require('../../catalog/facets.js');
 
@@ -18,10 +19,9 @@ const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'))
 db.validateAdminTarget();
 const FIX = path.join(__dirname, '..', 'fixtures', 'catalog');
 const fixture = (id) => JSON.parse(fs.readFileSync(path.join(FIX, `${id}.json`), 'utf8'));
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const H = crypto.createHash('sha256').update('x').digest('hex');
-const EXPLAIN_DIR = path.join(process.cwd(), 'tmp', 'catalog-check', 'T06-explain');
+const EXPLAIN_DIR = path.join(process.cwd(), 'tmp', 'catalog-check', 'queries-explain');
 
 async function withDb(fn, { max = 6 } = {}) {
   const h = await db.createCatalogTestDb();
@@ -34,9 +34,9 @@ async function activate(pool) {
     VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [H]);
 }
 let seq = 0;
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const mk = (pool) => queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: KEYS });
-// Biblioteca nativa provisionada por la autoridad T05 (§3.4); devuelve {userId, generationId}.
+// Biblioteca nativa provisionada por la autoridad; devuelve {userId, generationId}.
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
@@ -65,8 +65,8 @@ async function seedBeats(pool, lib, beats, { state = 'ACTIVE', rankStart = 0 } =
       trash_count = (SELECT count(*) FROM catalog_beats WHERE user_id = $1 AND generation_id = $2 AND state = 'TRASH') WHERE user_id = $1`, [lib.userId, lib.generationId]);
     await rebuildDerivedProjections(c, lib);
     await c.query('COMMIT');
-    // Práctica operativa tras una carga masiva: sin estadísticas PostgreSQL 16 estima rows=1 y elige un Nested Loop que evalúa catalog_search_grams
-    // O(n²) (CI: 389 ms con 241 beats → CATALOG_QUERY_TIMEOUT intermitente cuando el autoanalyze aún no corrió). Ver GRAMPLAN y E50.
+    // Práctica operativa tras una carga masiva: sin estadísticas PostgreSQL estima rows=1 y elige un Nested Loop que evalúa catalog_search_grams
+    // O(n²) (CI: 389 ms con 241 beats → CATALOG_QUERY_TIMEOUT intermitente cuando el autoanalyze aún no corrió). Ver GRAMPLAN.
     await c.query('ANALYZE catalog_beats'); await c.query('ANALYZE catalog_beat_tags');
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
@@ -77,7 +77,7 @@ const digest = async (pool) => (await pool.query(`SELECT md5(coalesce(string_agg
   UNION ALL SELECT 'L' || user_id || revision::text || active_count::text FROM catalog_libraries
   UNION ALL SELECT 'S' || user_id || set_id || status || member_count::text FROM catalog_query_sets) x`)).rows[0].d;
 
-// ---------- oráculo JS (webLibrary.ts display + librarySelectors.ts filtro/orden; C12 §3.1/§3.4) ----------
+// ---------- oráculo JS (webLibrary.ts display + librarySelectors.ts filtro/orden) ----------
 const text = (v, d = '') => (typeof v === 'string' ? v : d);
 function display(b) {
   return { id: b.id, name: text(b.name, 'Untitled').trim() || 'Untitled', bpm: text(b.bpm), key: text(b.key), tags: Array.isArray(b.tags) ? b.tags.filter((t) => typeof t === 'string') : [],
@@ -100,7 +100,7 @@ function oracle(beats, { q = '', include = [], exclude = [], mode = 'any', sort 
 }
 const gen = (n, f = (i) => ({})) => Array.from({ length: n }, (_, i) => ({ id: `w${String(i).padStart(6, '0')}`, name: `Beat ${i % 7}`, bpm: String(80 + (i % 5)), key: 'Cm', rating: i % 3, tags: [`t${i % 4}`], ...f(i) }));
 
-test('ICU A1 real: colación icu/und no determinista con collversion; U01 orden lingüístico; U02 NFC/NFD empatan y desempata manual_rank', () => withDb(async (pool) => {
+test('ICU real: colación icu/und no determinista con collversion; orden lingüístico; NFC/NFD empatan y desempata manual_rank', () => withDb(async (pool) => {
   const coll = (await pool.query("SELECT collprovider, collisdeterministic, collversion, pg_collation_actual_version(oid) AS actual FROM pg_collation WHERE collname = 'catalog_name_icu_und_v1'")).rows[0];
   assert.ok(coll, 'colación 0028 presente');
   assert.equal(coll.collprovider, 'i', 'proveedor ICU real, no libc');
@@ -267,7 +267,7 @@ test('Q02: tenant A/B, token manipulado, filtros/limit/sort distintos y revisió
   assert.equal(await digest(pool), before, 'las lecturas no escribieron nada (digest igual al inicial tras deshacer el bump)');
 }));
 
-test('F01/F02/N01: paridad SQL ↔ oráculo JS (search-js-v1) para búsqueda, tags exactos ANY/ALL/exclusión y orden BPM A2', () => withDb(async (pool) => {
+test('paridad SQL ↔ oráculo JS (search-js-v1) para búsqueda, tags exactos ANY/ALL/exclusión y orden por BPM', () => withDb(async (pool) => {
   const q = mk(pool);
   const f01 = fixture('c12-f01-tags'); const l1 = await nativeLibrary(pool); await seedBeats(pool, l1, f01.index.beats);
   const tagCases = [...f01.queries, { include: ['Dark'], mode: 'ANY' }, { include: ['trap'], mode: 'ANY' }, { include: [' Trap'], mode: 'ANY' }, { include: ['Trap', 'Dark'], mode: 'ANY', exclude: ['Trap'] }];
@@ -278,7 +278,7 @@ test('F01/F02/N01: paridad SQL ↔ oráculo JS (search-js-v1) para búsqueda, ta
     assert.deepEqual(ids(page), oracle(f01.index.beats, { include: c.include || [], exclude: c.exclude || [], mode: query.includeMode }), JSON.stringify(c));
   }
   const f02 = fixture('c12-f02-search'); const l2 = await nativeLibrary(pool); await seedBeats(pool, l2, f02.index.beats);
-  // DIAGNÓSTICO (flake T06 CATALOG_QUERY_TIMEOUT): plan y estadísticas de la consulta de gramas ANTES de la primera búsqueda (sin ANALYZE explícito,
+  // DIAGNÓSTICO (CATALOG_QUERY_TIMEOUT a ratos): plan y estadísticas de la consulta de gramas ANTES de la primera búsqueda (sin ANALYZE explícito,
   // como en producción para una biblioteca recién creada) y, si una consulta agota statement_timeout, de nuevo en el momento del fallo.
   const gramPlan = async (label, { nestOff = false } = {}) => {
     try {
@@ -324,14 +324,12 @@ test('F01/F02/N01: paridad SQL ↔ oráculo JS (search-js-v1) para búsqueda, ta
   assert.deepEqual(dto.map((i) => i.bpm), n01.beats.map((b) => display(b).bpm), 'bpm numérico JSON se muestra vacío; texto se conserva');
 }));
 
-test('facetas r4 §6: frecuencia desc, representante por primer manual_rank, nombre A1 y clave binaria; activos por identidad; keyset', () => withDb(async (pool) => {
+test('facetas: frecuencia desc, representante por primer manual_rank, nombre ICU y clave binaria; activos por identidad; keyset', () => withDb(async (pool) => {
   const q = mk(pool);
   const f01 = fixture('c12-f01-tags'); const lib = await nativeLibrary(pool); await seedBeats(pool, lib, f01.index.beats);
   const f = await q.listFacets({ userId: lib.userId, query: {} });
   assert.deepEqual(f.items, [{ key: 'trap', label: 'Trap', count: 3, representativeBeatId: 'red' }, { key: 'dark', label: 'Dark', count: 2, representativeBeatId: 'blue' }]);
   assert.deepEqual([f.totalFacets, f.startOrdinal, f.nextCursor], [2, 0, null]);
-  const act = await q.activeFacets({ userId: lib.userId, keys: ['dark', 'nope', 'trap'] });
-  assert.deepEqual([act.items.map((i) => i.key).sort(), act.missing], [['dark', 'trap'], ['nope']]);
   assert.deepEqual((await q.listFacets({ userId: lib.userId, query: { q: 'a' } })).items.map((i) => i.key), ['trap', 'dark']);
   assert.deepEqual((await q.listFacets({ userId: lib.userId, query: { q: 'ar' } })).items.map((i) => i.key), ['dark']);
   assert.deepEqual((await q.listFacets({ userId: lib.userId, query: { q: 'tr' } })).items.map((i) => i.key), ['trap']);
@@ -350,7 +348,7 @@ test('facetas r4 §6: frecuencia desc, representante por primer manual_rank, nom
   await assert.rejects(q.listFacets({ userId: lib.userId, query: { cursor: (await q.listFacets({ userId: l2.userId, query: { limit: '7' } })).nextCursor, limit: '7' } }), (e) => e.code === 'CURSOR_INVALID' && e.detail.reason === 'TENANT');
 }));
 
-test('B01/B02 legacy: offsets 0/1/239/240/241 sobre N=241, fuera de rango → último bloque, N=0 y N=1, parámetros inválidos y bloque+resumeCursor', () => withDb(async (pool) => {
+test('legacy: offsets 0/1/239/240/241 sobre N=241, fuera de rango → último bloque, N=0 y N=1, parámetros inválidos y bloque+resumeCursor', () => withDb(async (pool) => {
   const q = mk(pool);
   const beats = gen(241, (i) => ({ rating: (i * 31) % 7 }));
   const lib = await nativeLibrary(pool); await seedBeats(pool, lib, beats);
@@ -391,7 +389,7 @@ test('L01: default 100, máximo 240, 241 → 400 sin clamp; nombres largos hered
   assert.deepEqual([ok.items, ok.totalMatched], [[], 0], 'q de exactamente 64 KiB UTF-8 es válido');
 }));
 
-test('conjuntos r4 §3: create BUILDING → pasos ≤240 en orden manual → READY con slots densos; STALE si cambia la revisión; reuso, BUSY, cancel y release', () => withDb(async (pool) => {
+test('conjuntos: create BUILDING → pasos ≤240 en orden manual → READY con slots densos; STALE si cambia la revisión; reuso, BUSY, cancel y release', () => withDb(async (pool) => {
   const q = mk(pool);
   const beats = gen(500, (i) => ({ tags: [i % 2 ? 'odd' : 'even'] }));
   const lib = await nativeLibrary(pool); await seedBeats(pool, lib, beats);
@@ -431,7 +429,7 @@ test('conjuntos r4 §3: create BUILDING → pasos ≤240 en orden manual → REA
   await assert.rejects(q.createQuerySet({ userId: lib.userId, query: {}, consumer: { id: 'c', kind: 'NOPE' } }), (e) => e.code === 'INPUT_INVALID');
 }));
 
-test('C9: conjunto, job y lease son atómicos; un job previo con el mismo ID conserva su payload', () => withDb(async (pool) => {
+test('conjunto, job y lease son atómicos; un job previo con el mismo ID conserva su payload', () => withDb(async (pool) => {
   const { userId } = await nativeLibrary(pool);
   const uuid = '00000000-0000-4000-8000-000000000001';
   const setId = `qs-${uuid}`;
@@ -492,7 +490,7 @@ test('100k sintéticos: EXPLAIN ANALYZE/BUFFERS de primera página, página prof
   const cols = 'b.beat_id, b.version, b.name_display, b.rating_display, b.manual_rank';
   const sel = `SELECT ${cols} FROM catalog_beats b`;
   for (const sort of ['manual', 'rating', 'name', 'bpm']) {
-    const tuple = queries.TUPLES[sort].join(', ');
+    const tuple = listSql.TUPLES[sort].join(', ');
     const first = await explain(`first-${sort}`, `${sel} WHERE ${base} ORDER BY ${tuple} LIMIT 241`, [lib.userId, lib.generationId]);
     assert.ok(first.text.includes(`catalog_beats_order_${sort}_idx`), `${sort}: primera página por el índice de orden`);
     assert.ok(!/"Node Type":"Sort"/.test(first.text), `${sort}: sin Sort global`);
@@ -501,21 +499,21 @@ test('100k sintéticos: EXPLAIN ANALYZE/BUFFERS de primera página, página prof
     const p1 = await q.listBeats({ userId: lib.userId, query: { sort, limit: '240' } });
     const deepPage = await q.listBeats({ userId: lib.userId, query: { sort, limit: '240', cursor: p1.nextCursor } });
     assert.deepEqual([deepPage.startOrdinal, deepPage.items.length], [240, 240]);
-    const boundaryRow = (await pool.query(`SELECT ${cols}, ${queries.TUPLES[sort].map((c, i) => `(${c})::text AS k${i}`).join(', ')} FROM (SELECT * FROM catalog_beats b WHERE ${base} ORDER BY ${tuple} OFFSET 50000 LIMIT 1) b`, [lib.userId, lib.generationId])).rows[0];
+    const boundaryRow = (await pool.query(`SELECT ${cols}, ${listSql.TUPLES[sort].map((c, i) => `(${c})::text AS k${i}`).join(', ')} FROM (SELECT * FROM catalog_beats b WHERE ${base} ORDER BY ${tuple} OFFSET 50000 LIMIT 1) b`, [lib.userId, lib.generationId])).rows[0];
     const casts = { manual: ['numeric', 'text'], rating: ['int', 'numeric', 'text'], name: ['text', 'numeric', 'text'], bpm: ['int', 'float8', 'numeric', 'text'] }[sort];
     const tupleVals = casts.map((_, i) => boundaryRow[`k${i}`]);
-    const refs = casts.map((c, i) => `$${3 + i}::${c}${c === 'text' && i === casts.length - 1 ? ' COLLATE "C"' : c === 'text' ? ` COLLATE ${queries.NAME_COLLATION}` : ''}`);
+    const refs = casts.map((c, i) => `$${3 + i}::${c}${c === 'text' && i === casts.length - 1 ? ' COLLATE "C"' : c === 'text' ? ` COLLATE ${listSql.NAME_COLLATION}` : ''}`);
     const deep = await explain(`deep-${sort}`, `${sel} WHERE ${base} AND ROW(${tuple}) > ROW(${refs.join(', ')}) ORDER BY ${tuple} LIMIT 241`, [lib.userId, lib.generationId, ...tupleVals]);
     assert.ok(deep.text.includes(`catalog_beats_order_${sort}_idx`) && !/"Node Type":"Sort"/.test(deep.text), `${sort}: página profunda por índice sin Sort`);
     assert.equal(deep.rows, 241);
     assert.ok(deep.ms < 1000, `${sort}: página profunda ${deep.ms} ms < statement_timeout`);
-    const last = await explain(`last-${sort}`, `${sel} WHERE ${base} ORDER BY ${queries.TUPLES[sort].map((c) => `${c} DESC`).join(', ')} LIMIT 240`, [lib.userId, lib.generationId]);
+    const last = await explain(`last-${sort}`, `${sel} WHERE ${base} ORDER BY ${listSql.TUPLES[sort].map((c) => `${c} DESC`).join(', ')} LIMIT 240`, [lib.userId, lib.generationId]);
     assert.ok(last.text.includes(`catalog_beats_order_${sort}_idx`) && /Backward/.test(last.text) && !/"Node Type":"Sort"/.test(last.text), `${sort}: edge=last por índice inverso`);
     report.explains[sort] = { first: first.ms, deep: deep.ms, last: last.ms };
   }
   const cnt = await explain('count-filtered', `SELECT count(*) FROM catalog_beats b WHERE ${base} AND (b.name_search COLLATE "C" LIKE $3 ESCAPE '\\' OR b.key_search COLLATE "C" LIKE $3 ESCAPE '\\' OR b.bpm_display COLLATE "C" LIKE $3 ESCAPE '\\'
     OR EXISTS (SELECT 1 FROM catalog_beat_tags t WHERE t.user_id = b.user_id AND t.generation_id = b.generation_id AND t.beat_id = b.beat_id AND t.search_key COLLATE "C" LIKE $3 ESCAPE '\\'))`, [lib.userId, lib.generationId, '%name 99%']);
-  const legacy = await explain('legacy-offset-10000', `SELECT k.beat_id FROM catalog_beats k WHERE k.user_id = $1 AND k.generation_id = $2 AND k.state = 'ACTIVE' ORDER BY ${queries.TUPLES.rating.join(', ').replace(/\bb\./g, 'k.')} OFFSET 10000 LIMIT 241`, [lib.userId, lib.generationId]);
+  const legacy = await explain('legacy-offset-10000', `SELECT k.beat_id FROM catalog_beats k WHERE k.user_id = $1 AND k.generation_id = $2 AND k.state = 'ACTIVE' ORDER BY ${listSql.TUPLES.rating.join(', ').replace(/\bb\./g, 'k.')} OFFSET 10000 LIMIT 241`, [lib.userId, lib.generationId]);
   assert.ok(legacy.text.includes('catalog_beats_order_rating_idx') && !/"Node Type":"Sort"/.test(legacy.text), 'legacy 10.000: índice de orden, sin Sort');
   report.explains.countFiltered = cnt.ms; report.explains.legacy10000 = legacy.ms;
   // Resultados reales a través del módulo (API completa) y tiempos
@@ -531,7 +529,7 @@ test('100k sintéticos: EXPLAIN ANALYZE/BUFFERS de primera página, página prof
   const far = await q.resolveLegacyNavigation({ userId: lib.userId, query: { offset: String(N + 5), sort: 'rating' } });
   assert.deepEqual([far.resolution, far.startOrdinal, far.items.length], ['last', 99840, 160]);
   fs.writeFileSync(path.join(EXPLAIN_DIR, 'report.json'), JSON.stringify(report, null, 2));
-  console.log(`# T06 EXPLAIN 100k: ${JSON.stringify(report)}`);
+  console.log(`# EXPLAIN 100k: ${JSON.stringify(report)}`);
 }), { timeout: 600000 });
 
 test('0 transporte: ningún módulo de Telegram/Direct cargado por las consultas', () => {

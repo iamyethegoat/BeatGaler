@@ -4,12 +4,14 @@ import { ShareApiError, shareVisitor, type ShareApi, type ShareMediaAccess } fro
 
 export interface PublicProfile {
   handle: string;
+  /** The order they joined BeatGaler: the first account is #1. */
+  number?: number | null;
   line: string;
   colors: string[];
   xVerified: boolean;
   publicBeats: number;
   publicFolders: number;
-  /** Ola 8: the owner's BeatGaler picture, where the server has pictures. */
+  /** The owner's BeatGaler picture, where the server has pictures. */
   look?: { layers: LookLayer[] } | null;
   /** The owner's plan by name, where the server says it. */
   plan?: PlanTag | null;

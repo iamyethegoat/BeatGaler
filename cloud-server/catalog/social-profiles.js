@@ -3,10 +3,10 @@ const { publicProfileSql } = require('./public-visibility');
 
 // Private accounts still have a username in existing relationships. Never attach
 // profile metadata to that fallback, or include it in discovery.
-const fields = "p.handle, p.line";
+const fields = "u.member_number, p.handle, p.line";
 function card(row) {
   const handle = row.handle ?? row.username;
-  return { userId: row.id, handle, displayName: handle, line: row.line ?? '' };
+  return { userId: row.id, handle, displayName: handle, line: row.line ?? '', number: row.member_number ?? null };
 }
 
 async function loadUserCards(client, ids) {
@@ -18,7 +18,7 @@ async function loadUserCards(client, ids) {
 
 async function searchDiscoverable(client, { q, after, limit, excludeIds }) {
   const { rows } = await client.query(`SELECT p.user_id AS id, ${fields}
-    FROM catalog_public_profiles p WHERE ${publicProfileSql()}
+    FROM catalog_public_profiles p JOIN users u ON u.id = p.user_id WHERE ${publicProfileSql()}
       AND NOT (p.user_id = ANY($1::text[]))
       AND strpos(lower(p.handle), lower($2)) > 0
       AND p.handle COLLATE "C" > $3

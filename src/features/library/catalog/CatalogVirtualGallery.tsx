@@ -1,4 +1,4 @@
-// T08 / V05 — Gallery virtualizada del catálogo (plan B §§3–7). Un solo scroller (el `[data-library-scroll]` de AppShell, pasado
+// Gallery virtualizada del catálogo. Un solo scroller (el `[data-library-scroll]` de AppShell, pasado
 // por ref), filas absolutas sobre un track de altura acotada, placeholders de frontera con reintento contextual, sin pager y
 // sin re-sort/filtro local. Las tarjetas se montan solo en el rango y se desmontan de verdad al salir.
 import { useEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
@@ -9,11 +9,9 @@ import { useCatalogVirtualRows, type VirtualRowsMeasure } from "./useCatalogVirt
 import { LEGACY_GO_TO_START_ACTION, LEGACY_UNRESOLVABLE_COPY } from "./catalogNavigation";
 import { LIBRARY_BLOCKED_COPY } from "./catalogComposition";
 import { Button } from "../../../design-system/components";
-import "../../../design-system/tokens.css";
-import "../../../design-system/system.css";
 import "./catalog-gallery.css";
 
-export interface CatalogVirtualGalleryProps {
+interface CatalogVirtualGalleryProps {
   store: CatalogQueryStore;
   scrollerRef: RefObject<HTMLElement | null>;
   renderCard: (item: CatalogBeatDto, ordinal: number) => ReactNode;
@@ -21,8 +19,8 @@ export interface CatalogVirtualGalleryProps {
   measure?: () => VirtualRowsMeasure;
   geometryOverride?: Partial<RowGeometry>;
   viewportHeightFallback?: number;
-  /** E83: tarjetas provisionales de subidas en curso: ocupan los primeros huecos de la rejilla (posición = ordinal + n) y se retiran en el mismo render en que llega la real. */
-  /** Ola 4: las de `kind: "folder"` (las pilas de las carpetas) van delante de las subidas y conservan su hueco aunque el primer bloque ya no esté
+  /** Tarjetas provisionales de subidas en curso: ocupan los primeros huecos de la rejilla (posición = ordinal + n) y se retiran en el mismo render en que llega la real. */
+  /** Las de `kind: "folder"` (las pilas de las carpetas) van delante de las subidas y conservan su hueco aunque el primer bloque ya no esté
    *  en memoria: así la rejilla no cambia de columnas al bajar. */
   leadCards?: ReadonlyArray<{ id: string; node: ReactNode; kind?: "folder" }>;
   onGoToStart?: () => void;
@@ -31,7 +29,7 @@ export interface CatalogVirtualGalleryProps {
   onClearFilters?: () => void;
   onMountCard?: (id: string, ordinal: number) => void;
   onUnmountCard?: (id: string) => void;
-  /** Atributos estables (data-*) sobre la celda de cada tarjeta, para pruebas DOM/e2e sin añadir nodos visibles (T16/V08). */
+  /** Atributos estables (data-*) sobre la celda de cada tarjeta, para pruebas DOM/e2e sin añadir nodos visibles. */
   cardAttributes?: (item: CatalogBeatDto, ordinal: number) => Record<string, string>;
 }
 
@@ -44,7 +42,7 @@ const STATUS_COPY: Record<string, string> = {
   error: "Couldn't load the Gallery.",
 };
 
-// `mediaKey` = referencia de la portada vigente: con la actualización en el sitio (E79) una tarjeta sigue montada cuando PostgreSQL confirma
+// `mediaKey` = referencia de la portada vigente: con la actualización en el sitio una tarjeta sigue montada cuando PostgreSQL confirma
 // un cambio, así que `onMount` (carga perezosa de la portada) se repite también cuando la referencia cambia, no solo al montar.
 // El ordinal se entrega al montar (no es dependencia): una tarjeta que cambia de fila se vuelve a montar y su desmontaje anterior ya lo había olvidado.
 function Card({ id, ordinal, mediaKey, children, onMount, onUnmount }: { id: string; ordinal: number; mediaKey: string; children: ReactNode; onMount?: (id: string, ordinal: number) => void; onUnmount?: (id: string) => void }) {
@@ -65,13 +63,13 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
   const P = rowPitch(geometry);
 
   // Listener de scroll pasivo sobre el scroller externo (único).
+  const { onScroll } = rows;
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    const handler = () => rows.onScroll();
-    el.addEventListener("scroll", handler, { passive: true });
-    return () => el.removeEventListener("scroll", handler);
-  }, [scrollerRef, rows.onScroll]);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scrollerRef, onScroll]);
 
   const residentRows = Math.max(0, lastResidentRow - firstResidentRow + 1);
   const before = snapshot.hasBefore || snapshot.loadingBackward;
@@ -86,14 +84,14 @@ export function CatalogVirtualGallery(props: CatalogVirtualGalleryProps) {
   // Every beat is in a folder: the piles are the Gallery.
   const allInFolders = bare && filters.loose === true;
   const folderEmpty = bare && Boolean(filters.folder || filters.grant);
-  // Ola 6: the «Shared» tag on with nothing shared with me: what fills it, instead of «No beats found».
+  // The «Shared» tag on with nothing shared with me: what fills it, instead of «No beats found».
   const sharedEmpty = bare && filters.shared === "only" && !filters.grant;
   const statusLike = !["ready", "loading", "resolving", "idle"].includes(snapshot.status) && !(lead > 0 && snapshot.status === "empty") && !allInFolders;
   const error = snapshot.edgeError;
 
   return (
     <>
-    {/* Avisos de recarga/enlace antiguo fuera del track (V09: dentro se superponían a las filas absolutas). */}
+    {/* Avisos de recarga/enlace antiguo fuera del track (dentro se superponían a las filas absolutas). */}
     {snapshot.staleReset && <div role="status" className="bg-root bg-catalog-track-notice" data-catalog-stale-reset="true">Your library changed; the start was reloaded with your filters.</div>}
     {snapshot.legacy && snapshot.legacy.resolution === "last" && <div role="status" className="bg-root bg-catalog-track-notice" data-catalog-legacy="last">The position in the old link no longer exists; the last block was opened.</div>}
     <div ref={trackRef} className="bg-root bg-catalog-track" role="feed" aria-busy={snapshot.status === "loading" || snapshot.status === "resolving" || snapshot.loadingForward || snapshot.loadingBackward}

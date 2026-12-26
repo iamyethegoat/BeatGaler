@@ -1,8 +1,8 @@
 'use strict';
 
-// E5 · P9-B. PostgreSQL adapter of the account port (identity-accounts.js) with scripted SQL: contract codes, one budget
-// of 3 attempts per command, seal target, the P3↔P5 bridge with evidence read in SQL, the store shapes and the mail
-// written by P2-A through this adapter and claimed by P2-C. The real SQL runs in
+// PostgreSQL adapter of the account port (identity-accounts.js) with scripted SQL: contract codes, one budget
+// of 3 attempts per command, seal target, the bridge between OAuth and the admission, with evidence read in SQL, the store shapes and the mail
+// written through this adapter and claimed for delivery. The real SQL runs in
 // identity-account-contract-postgres.integration.cjs.
 const assert = require('node:assert/strict');
 const test = require('node:test');
@@ -10,8 +10,11 @@ const { createHmac, randomBytes } = require('node:crypto');
 const { sha256String } = require('../auth-helpers');
 const { decryptSecretFromStorage } = require('../secret-envelope');
 const { normalizeSecretKeyring } = require('../secret-keyring');
-const { CONTRACT_CODES, contractError, createAccountStore, createOAuthFlow, createOAuthStart, createPostgresAccounts,
-  inCommand, readDeliveryEvidence, readFlowEvidence } = require('../identity-accounts');
+const { createPostgresAccounts } = require('../identity-accounts');
+const { createAccountStore } = require('../identity-account-store');
+const { inCommand } = require('../identity-command-context');
+const { CONTRACT_CODES, contractError } = require('../identity-contract-error');
+const { createOAuthFlow, createOAuthStart, readDeliveryEvidence, readFlowEvidence } = require('../identity-oauth-evidence');
 const { createOAuthFlows } = require('../oauth-flows');
 
 const HASH = 'c'.repeat(64);
@@ -48,7 +51,7 @@ const codeOf = async (error, elsewhere = async () => false, alert = () => {}) =>
   assert.fail('contractError must throw');
 };
 
-test('module codes leave the port with the names of §10', async () => {
+test('module codes leave the port with their public names', async () => {
   const cases = [
     [{ code: 'IDENTITY_PROOF_INVALID' }, 'ACCOUNT_PROOF_STALE'],
     [{ code: 'EMAIL_VERIFICATION_REQUIRED' }, 'PASSWORD_VERIFIED_EMAIL_REQUIRED'],
@@ -105,14 +108,13 @@ test('reads leave through the same translation as commands', async () => {
   const { sessions, accounts } = createPostgresAccounts({ pool: down, transactions: transactionsOn(scripted([])),
     keyring: KEYRING, signupPepper: 'pepper', alert: event => alerts.push(event) });
   for (const call of [() => sessions.resolve(HASH), () => sessions.list('u1'), () => accounts.loginCandidate('a@b.test'),
-    () => accounts.profile({ userId: 'u1', sessionHash: HASH }), () => accounts.signupGate('a@b.test'),
-    () => accounts.notices({ userId: 'u1', sessionHash: HASH })]) {
+    () => accounts.profile({ userId: 'u1', sessionHash: HASH }), () => accounts.signupGate('a@b.test')]) {
     await assert.rejects(call(), { code: 'SESSION_AUTHORITY_UNAVAILABLE' });
   }
-  assert.equal(alerts.length, 6);
+  assert.equal(alerts.length, 5);
 });
 
-test('one port command has one budget: at most 3 transactions, each without retries of its own (§3.2)', async () => {
+test('one port command has one budget: at most 3 transactions, each without retries of its own', async () => {
   const db = scripted([]);
   const transactions = transactionsOn(db);
   const store = createAccountStore({ pool: {}, transactions, commandOptions: { timeoutMs: 4000 } });
@@ -168,9 +170,9 @@ function guardRows(epochs, user = null, delivery = null) {
 const userRow = (g, extra = {}) => ({ id: 'u1', g, session: null, subject: 's', visible: true, provisional: false,
   bumped_here: false, ...extra });
 
-// The real P5 engine (oauth-flows) with an injected H4 and start authority.
+// The real OAuth engine (oauth-flows) with an injected cookie proof and start authority.
 async function realClaim(purpose = 'login', bound = {}) {
-  const flows = createOAuthFlows({ proveH4: () => true, readStart: async () => ({ epoch: EPOCH, snapshot: '10:20:' }) });
+  const flows = createOAuthFlows({ proveCookie: () => true, readStart: async () => ({ epoch: EPOCH, snapshot: '10:20:' }) });
   const started = await flows.start({ provider: 'google', purpose, installationId: 'inst-1', ...bound });
   const claim = flows.claimCallback({ state: started.state, provider: 'google', proof: 'cookie' });
   assert.ok(claim);
@@ -225,7 +227,7 @@ test('the bridge refuses a G moved by someone else and a provisional whose subje
   assert.throws(() => provisional.flow.assertCurrent(), { code: 'OAUTH_FLOW_INVALID' });
   assert.throws(() => createOAuthFlow({ flows, claim }), { code: 'OAUTH_FLOW_INVALID' }, 'user is required');
 
-  // PostgreSQL shows another guard holder: the evidence carries that epoch, never the claim's, and P5 drops the flow.
+  // PostgreSQL shows another guard holder: the evidence carries that epoch, never the claim's, and OAuth drops the flow.
   const third = await realClaim();
   const moved = createOAuthFlow({ flows: third.flows, claim: third.claim, user: () => ({ userId: 'u1', subject: 's' }) });
   assert.equal((await moved.refresh(guardRows(['e'.repeat(32)], userRow('4')).query)).epoch, 'e'.repeat(32));
@@ -248,7 +250,7 @@ test('flow evidence: two guard holders or a missing user give nothing; the provi
   assert.equal(read.values[4], 'sub');
 });
 
-test('linking witnesses with the seal only; a login also with its new session (§2.3)', async () => {
+test('linking witnesses with the seal only; a login also with its new session', async () => {
   const witnessed = async sessionEvidence => {
     const db = scripted([[/SET identity_command_id/, () => ({ rowCount: 1 })]]);
     const after = scripted([[/FROM auth_sessions s JOIN users u/, () => ({ rowCount: 1 })],
@@ -264,7 +266,7 @@ test('linking witnesses with the seal only; a login also with its new session (�
   assert.equal(await witnessed(true), 'cmd-2');
 });
 
-test('a reservation never overwrites a live reservation of another token (§4.2)', async () => {
+test('a reservation never overwrites a live reservation of another token', async () => {
   const db = scripted([[/INSERT INTO account_installations/, () => ({ rowCount: 0 })]]);
   const store = createAccountStore({ pool: {}, transactions: transactionsOn(db) });
   await assert.rejects(store.reserveInstallation(db.tx, { installationId: 'inst-1', token: 't', until: 1 }),
@@ -290,25 +292,6 @@ test('logout with an installation unlinks only the association it deleted', asyn
   assert.equal(await logout('inst-2'), false, 'another association survives');
 });
 
-test('E5: /telegram/disconnect refuses an installation another account holds; false when no one does', async () => {
-  const unlink = async owner => {
-    const db = scripted([
-      [/SELECT installation_id FROM auth_sessions/, () => ({ rows: [{ installation_id: 'inst-1' }], rowCount: 1 })],
-      [/SELECT s\.session_key_hash, s\.expires_at/, () => ({ rows: [{ session_key_hash: HASH }], rowCount: 1 })],
-      [/FOR NO KEY UPDATE/, () => ({ rows: [{ id: 'u1' }], rowCount: 1 })],
-      [/DELETE FROM account_installations/, () => ({ rowCount: owner === 'u1' ? 1 : 0 })],
-      [/SELECT i\.user_id FROM account_installations/, () => ({ rows: owner ? [{ user_id: owner }] : [], rowCount: owner ? 1 : 0 })],
-      [/SET identity_command_id/, () => ({ rowCount: 1 })],
-    ]);
-    const { sessions } = createPostgresAccounts({ pool: scripted([]), transactions: transactionsOn(db), keyring: KEYRING,
-      signupPepper: 'pepper' });
-    return sessions.unlink({ actor: { userId: 'u1', sessionHash: HASH }, installationId: 'inst-1' });
-  };
-  assert.equal(await unlink('u1'), true);
-  assert.equal(await unlink(null), false, 'no longer linked');
-  await assert.rejects(unlink('u2'), { code: 'INSTALLATION_CONFLICT' });
-});
-
 test('store shapes: both installation spellings, closed signup columns and milliseconds', async () => {
   const db = scripted([
     [/FROM account_installations WHERE installation_id = \$1$/, () => ({
@@ -329,7 +312,7 @@ test('store shapes: both installation spellings, closed signup columns and milli
     { code: 'IDENTITY_INPUT_INVALID' });
 });
 
-test('S1: every new session first closes the expired ones and those past the newest 499, with their capabilities', async () => {
+test('every new session first closes the expired ones and those past the newest 499, with their capabilities', async () => {
   const db = scripted([[/INSERT INTO auth_sessions/, () => ({ rowCount: 1 })]]);
   const store = createAccountStore({ pool: {}, transactions: transactionsOn(db) });
   await store.insertSession(db.tx, { userId: 'u1', sessionHash: HASH, installationId: 'inst-1' });
@@ -341,7 +324,7 @@ test('S1: every new session first closes the expired ones and those past the new
   assert.match(insert.sql, /^INSERT INTO auth_sessions/);
 });
 
-test('a reset mail written by P2-A through the adapter carries what P2-C needs to claim it', async () => {
+test('a reset mail written through the adapter carries what the mail worker needs to claim it', async () => {
   const user = { userId: 'u1', email: 'reset@example.test' };
   const outbox = [];
   const db = scripted([
@@ -364,13 +347,13 @@ test('a reset mail written by P2-A through the adapter carries what P2-C needs t
   const secret = JSON.parse(decryptSecretFromStorage({ ciphertext: Buffer.from(ciphertext, 'base64'),
     nonce: Buffer.from(nonce, 'base64'), keyVersion }, { resolveKey: keyring.resolveKey, aad: `auth-delivery:${id}` }));
   assert.equal(secret.email, user.email, 'P2-C and the worker read `email`');
-  // E2: a short code (NNN-NNN) whose subject is its keyed hash, bound to the account; never the code itself.
+  // A short code (NNN-NNN) whose subject is its keyed hash, bound to the account; never the code itself.
   assert.match(secret.token, /^[0-9]{3}-[0-9]{3}$/);
   assert.equal(subjectRef, createHmac('sha256', 'pepper').update(`password-reset-code\0u1\0${secret.token.replace('-', '')}`)
     .digest('hex'), 'the subject is the keyed code hash');
   assert.equal(outbox[0][11].getTime(), 1_000_000 + 15 * 60_000, 'expiry from the PostgreSQL clock');
 
-  // P2-C claims that same row through the adapter's processor store.
+  // The delivery claims that same row through the adapter's processor store.
   const expiresAt = new Date(Date.now() + 600_000);
   const row = { id, kind, user_id: 'u1', signup_id: null, subject_ref: subjectRef, expires_at: expiresAt, state: 'PENDING',
     attempt_count: 0, claim_id: null, claim_until: null, secret_ciphertext: ciphertext, secret_nonce: nonce,
@@ -391,7 +374,7 @@ test('a reset mail written by P2-A through the adapter carries what P2-C needs t
   assert.equal(updates[0][1], 'SENDING', 'claimed, not CANCELLED');
 });
 
-test('cleanup deletes at most 100 expired tokens per call, skipping locked rows (§2.4)', async () => {
+test('cleanup deletes at most 100 expired tokens per call, skipping locked rows', async () => {
   const cleaned = scripted([[/DELETE FROM account_tokens/, () => ({ rowCount: 4 })]]);
   const port = createPostgresAccounts({ pool: cleaned, transactions: transactionsOn(cleaned), keyring: KEYRING,
     signupPepper: 'pepper' });
@@ -399,7 +382,7 @@ test('cleanup deletes at most 100 expired tokens per call, skipping locked rows 
   assert.match(cleaned.log[0].sql, /LIMIT 100 FOR UPDATE SKIP LOCKED/);
 });
 
-test('a saved email-change rejection is witnessed by ev and the seal together (§2 rule 2)', async () => {
+test('a saved email-change rejection is witnessed by ev and the seal together', async () => {
   const pending = { request_id: 'emc_1', old_email: 'old@example.test', new_email: 'new@example.test', token_hash: HASH,
     state: 'PENDING', session_key_hash: HASH, attempt_count: 0, expired: false };
   const witnessed = async sealHeld => {
@@ -427,7 +410,7 @@ test('a saved email-change rejection is witnessed by ev and the seal together (�
   assert.equal(await witnessed(false), 'other', 'a matching row without this seal is another command');
 });
 
-test('P5 readStart gives the epoch and the exact autocommit snapshot', async () => {
+test('readStart gives the epoch and the exact autocommit snapshot', async () => {
   const pool = scripted([[/pg_current_snapshot/, () => ({ rows: [{ snapshot: '10:20:' }] })]]);
   assert.deepEqual(await createOAuthStart(pool, EPOCH)({ purpose: 'login' }), { epoch: EPOCH, snapshot: '10:20:' });
 });
@@ -453,7 +436,7 @@ test('an installation failure keeps its SQLSTATE: 55P03 is a busy transaction, t
     alerts: [{ event: 'IDENTITY_PORT_UNEXPECTED', sqlState: '42P01', constraint: null }] });
 });
 
-test('§5.1: a failed flow reaches the poll as final; a delivery that fails gives its ticket back', async () => {
+test('a failed flow reaches the poll as final; a delivery that fails gives its ticket back', async () => {
   const failed = await realClaim();
   assert.equal(failed.flows.finish(failed.claim, { ok: false }), true);
   const untouched = { calls: [], async run() { throw new Error('no transaction for a failed flow'); } };

@@ -169,7 +169,7 @@ function setup({ derivePassword = async (value, salt) => sha256String(value + sa
   return { state, store, events, controls, service, register, credentials, challenge, verify, claim, finish, granted };
 }
 
-test('live registration recovery requires the current password and preserves N5 quotas', async () => {
+test('live registration recovery requires the current password and preserves the signup quotas', async () => {
   const h = setup();
   assert.deepEqual(await h.register({ mailAllowed: false }), { accepted: true, created: false });
   const signup = await h.register();
@@ -429,7 +429,7 @@ test('a new signup interrupted at each step reopens without review unless an eff
   assert.deepEqual(h.state, before);
 });
 
-// §4.5 row 1 and §1.5: expiry is the release. §4.2 governs only a live reservation.
+// Expiry is the release. The holder rule governs only a live reservation.
 // A rejection becomes its code, so each case fails by its own assertion.
 const claimStatus = promise => promise.then(result => result.status, error => error.code);
 const foreignToken = (index, id) => ['oauth:other-flow', `signup:${id}:${uuid(9)}`][index];
@@ -443,7 +443,7 @@ async function verifiedWith(index, offset) {
   return { h, pending };
 }
 
-test('claim replaces a live reservation only when it holds the previous UUID token (§4.2)', async () => {
+test('claim replaces a live reservation only when it holds the previous UUID token', async () => {
   const h = setup();
   const { signup, proof } = await h.granted();
   h.controls.now = proof.until;
@@ -452,7 +452,7 @@ test('claim replaces a live reservation only when it holds the previous UUID tok
   assert.equal(h.state.installs.get('install').token, `signup:${signup.signup_id}:${uuid(2)}`);
 });
 
-test('claim takes a foreign expired reservation (§4.5 row 1)', async () => {
+test('claim takes a foreign expired reservation', async () => {
   for (const index of [0, 1]) {
     const { h, pending } = await verifiedWith(index, -1);
     assert.equal(await claimStatus(h.claim(pending, 3)), 'PROVISIONING', 'P4 foreign expired reservation taken');

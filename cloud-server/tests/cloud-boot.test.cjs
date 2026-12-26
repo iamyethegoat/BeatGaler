@@ -1,6 +1,6 @@
 'use strict';
 
-// Traspaso del contexto de arranque (cloud-boot). E5 · P10 (corte U1): sin autoridad JSON ni contexto por defecto; en
+// Traspaso del contexto de arranque (cloud-boot). Sin autoridad JSON ni contexto por defecto; en
 // cualquier entorno, server-core sin un arranque preparado por server.js (autoridad PG abierta + composición de cuentas)
 // lanza antes de escuchar. En producción, además, faltar una entrada de guarda obligatoria lanza y la nombra.
 const assert = require('node:assert/strict');
@@ -38,7 +38,7 @@ if (process.argv[2] === '--child') {
     for (const name of REQUIRED_PRODUCTION_ENTRIES) guards.entries[name] = { installed: true };
     return guards;
   };
-  // La autoridad de cuentas compuesta (puerto completo de §10) y la composición HTTP de A y B.
+  // La autoridad de cuentas compuesta y su composición HTTP.
   function identityDouble({ open = true } = {}) {
     const fns = names => Object.fromEntries(names.map(name => [name, () => {}]));
     const port = { ...fns(PORT_METHODS.sessions), accounts: fns(PORT_METHODS.accounts),

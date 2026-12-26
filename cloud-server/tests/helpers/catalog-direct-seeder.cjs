@@ -1,5 +1,5 @@
 'use strict';
-// E77 — Doble del NAVEGADOR para sembrar archivos en las pruebas de integración: el único transporte de archivos es Direct B
+// Doble del NAVEGADOR para sembrar archivos en las pruebas de integración: el único transporte de archivos es Direct B
 // (ticket del servidor → envío del navegador a Telegram → recibo). El «navegador» es un cliente de operador sobre el Telegram fake; el Cloud
 // (módulos reales) nunca ve los bytes. Conserva la forma en dos pasos que usaban las pruebas (`issueUploadCapability` + `uploadPart`): el primero
 // pide el ticket (con la sesión fija de testDrawers) y el segundo hace el envío directo y entrega el recibo.
@@ -31,7 +31,7 @@ function createDirectSeeder({ pool, authority, operations, browser, resolveProje
     const body = await direct.submitReceipt({ ...hdr, operationId: t.operationId, partKey: t.partKey, attempt: t.attempt, receipt: { messageId: sent.messageId, documentId: sent.documentId ?? null, size: sent.size, senderId: sent.senderId, chatId: sent.chatId } });
     return { status: 200, body, sent };
   }
-  return Object.freeze({ direct, issueUploadCapability, uploadPart, listAttempts: (a) => direct.listAttempts(a) });
+  return Object.freeze({ direct, issueUploadCapability, uploadPart });
 }
 
 module.exports = { createDirectSeeder };

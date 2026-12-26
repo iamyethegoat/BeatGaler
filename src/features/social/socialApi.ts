@@ -1,4 +1,4 @@
-// Ola 5 · W1 — client of /social/v1 (friends and the Inbox; cloud-server/social/api-manifest.json). The same session as the catalog:
+// Client of /social/v1 (friends and the Inbox; cloud-server/social/api-manifest.json). The same session as the catalog:
 // cookie + bearer, X-BeatGaler-CSRF on writes, Idempotency-Key where the manifest asks for one. Errors are CatalogApiError
 // {status, code, detail}; a 429 carries detail.retryAfterMs (from the body or from Retry-After). Only what the Web uses today.
 import { CatalogApiError, catalogHttpError, createCatalogHttp, readCatalogJson } from "../library/catalog/catalogHttp";
@@ -6,7 +6,8 @@ import type { CatalogHttpOptions } from "../library/catalog/catalogHttp";
 import { defaultIdempotencyKey } from "../../lib/idempotencyKey";
 
 /** Public photos are resolved via direct transport in People. */
-export interface UserCard { userId: string; handle: string; displayName: string; line?: string }
+export interface UserCard { userId: string; handle: string; displayName: string; line?: string;
+  /** The order they joined BeatGaler: the first account is #1. */ number?: number | null }
 export type Relationship = "SELF" | "NONE" | "FRIEND" | "OUTGOING" | "INCOMING" | "BLOCKED";
 export interface InboxSummary { unread: number; pendingRequests: number; version: number }
 export type SummaryFetch = { kind: "fresh"; summary: InboxSummary; etag: string | null } | { kind: "unchanged" };
@@ -52,7 +53,7 @@ export function createSocialApi(options: CatalogHttpOptions = {}) {
   };
 
   return Object.freeze({
-    /** The poll (§2.8): 304 while nothing changed since `etag`. */
+    /** The poll: 304 while nothing changed since `etag`. */
     async summary(etag: string | null, signal?: AbortSignal): Promise<SummaryFetch> {
       const response = await send("GET", "/inbox/summary", { ifNoneMatch: etag, signal });
       if (response.status === 304) return { kind: "unchanged" };

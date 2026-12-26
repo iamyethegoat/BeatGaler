@@ -47,7 +47,7 @@ test('the running Cloud has no route, env switch or caller-selected plan to simu
 test('no module exposes a helper that can simulate plan changes', () => {
   // La ausencia del helper se mide en lo que los módulos exportan, no en su texto fuente.
   // El flag local de arranque (BEATGALER_DEV_PLAN_SWITCH) queda cubierto por el primer test: con el flag activo la ruta responde 404.
-  for (const mod of [require('../session-security'), require('../plans')]) {
+  for (const mod of [require('../session-security'), require('../access-runtime')]) {
     for (const name of Object.keys(mod)) assert.doesNotMatch(name, /dev.?switch|setBasePlanForUser/i, `export ${name}`);
     assert.equal(typeof mod.setBasePlanForUser, 'undefined');
   }
@@ -79,6 +79,6 @@ test('checkout rejects a caller-selected plan before starting a checkout session
   assert.equal(accepted.statusCode, 200);
   assert.deepEqual(accepted.body, { ok: true, checkout });
   assert.equal(createSession.mock.callCount(), 1);
-  // E5 §8: el servicio recibe el actor (no el email del objeto usuario): lo admite y toma el email de PostgreSQL.
+  // El servicio recibe el actor (no el email del objeto usuario): lo admite y toma el email de PostgreSQL.
   assert.deepEqual(createSession.mock.calls[0].arguments, [{ actor, request: offerRequest }]);
 });

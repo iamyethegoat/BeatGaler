@@ -260,6 +260,8 @@
 .pv3-run-error{margin:0;font-size:13px}
 .pv3-run-actions{display:flex;justify-content:flex-end;gap:8px}
 .pv3-run-actions>button{min-width:120px}
+/* «Cancel», alone, goes to the other side: never where «Try again» has just been clicked. */
+.pv3-run-actions>button:only-child:not(.pv3-primary){margin-right:auto}
 /* Large calendar: 7 × 74 + 6 × 6 = 554 */
 .pv3-calendar-large{width:554px;margin:0 auto}
 .pv3-calendar-large .pv3-calendar-heading{margin-bottom:16px}

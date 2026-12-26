@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CatalogBeatCard } from "../../src/features/library/catalog/CatalogBeatCards";
 import { createCatalogApi } from "../../src/features/library/catalog/catalogApi";
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";
-import { createCatalogInteractionStore, createGallerySelection, type InteractionQuery } from "../../src/features/library/catalog/catalogInteractionStore";
+import { createGallerySelection } from "../../src/features/library/catalog/catalogGallerySelection";
+import { createCatalogInteractionStore, type InteractionQuery } from "../../src/features/library/catalog/catalogInteractionStore";
 import { MenuButton } from "../../src/design-system/components";
 import { useAppShortcuts } from "../../src/app/useAppShortcuts";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
@@ -17,7 +18,7 @@ import type { Beat } from "../../src/types";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const IDS = Array.from({ length: 12 }, (_, i) => `g${i}`);
-const beatOf = (id: string) => ({ id, name: `Beat ${id}`, bpm: "120", key: "Cm", tags: [], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 }) as unknown as Beat;
+const beatOf = (id: string) => ({ id, name: `Beat ${id}`, bpm: "120", key: "Cm", tags: [], rating: 3, path: "", added_at: 1 }) as unknown as Beat;
 const noop = () => undefined;
 
 function harness() {

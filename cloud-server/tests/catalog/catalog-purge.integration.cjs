@@ -1,8 +1,8 @@
 'use strict';
-// T15 / E81 — Eliminación definitiva contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T15`), con el servidor Telegram FAKE detrás
-// del adaptador real del gateway (T11), transporte T12, worker T10 y journal externo (memoria con fallos programables). E81: la fase de
+// Eliminación definitiva contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con el servidor Telegram FAKE detrás
+// del adaptador real del gateway, el transporte, el worker y el journal externo (memoria con fallos programables). La fase de
 // catálogo (PURGED, tombstone, cuota, Gallery) no espera a Telegram; la limpieza física es durable e independiente: éxito, rechazo, sin
-// respuesta (incierto: solo se reconcilia consultando), archivo compartido, beat parcialmente eliminado de antes de E81, reinicio durante la
+// respuesta (incierto: solo se reconcilia consultando), archivo compartido, beat parcialmente eliminado de antes, reinicio durante la
 // limpieza, peticiones y workers concurrentes, restauración desde la papelera antes de eliminar, restore_hold/cleanup diferidos. FAKE: cleanup
 // real sigue apagado; sin proveedor real.
 const test = require('node:test');
@@ -13,7 +13,7 @@ const os = require('os');
 const path = require('path');
 const { Readable } = require('stream');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -22,9 +22,10 @@ const commands = require('../../catalog/commands.js');
 const { createCatalogWorker } = require('../../catalog/worker.js');
 const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
-const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // E77: los archivos se siembran como el navegador (Direct B)
+const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // Los archivos se siembran como el navegador (Direct B)
 const mediaMod = require('../../catalog/media.js');
 const purgeMod = require('../../catalog/purge.js');
+const purgeRows = require('../../catalog/purge-rows.js');
 const journalMod = require('../../catalog-deletion-journal.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 
@@ -33,7 +34,6 @@ const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegr
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 db.validateAdminTarget();
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
@@ -52,7 +52,7 @@ async function withDb(fn, { max = 10 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 // Todas las bibliotecas suben al mismo cajón y un chat nunca reutiliza ids de mensaje: cada servidor fake numera en su propio tramo.
 let serverSeq = 0;
@@ -75,7 +75,7 @@ async function nativeLibrary(pool, { cleanup = true, hold = false } = {}) {
   await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id) VALUES ($1, $2, $3, 'Bot20')", [`v-${id}`, id, `-100${seq}`]);
   await pool.query('UPDATE vaults SET index_bootstrap_pending = true WHERE id = $1', [`v-${id}`]);
   const ctx = (await auth(pool).provisionLibrary({ userId: id })).context;
-  // flags de propietario (T24): en el laboratorio se fijan directamente y se etiquetan como tales
+  // flags de propietario: en el laboratorio se fijan directamente y se etiquetan como tales
   await pool.query('UPDATE catalog_libraries SET cleanup_enabled = $2, restore_hold = $3 WHERE user_id = $1', [id, cleanup, hold]);
   return { userId: id, era: ctx.authority_era, epoch: ctx.authority_epoch, generationId: ctx.generation_id, chatId: `-100${seq}` };
 }
@@ -117,7 +117,7 @@ const outcomes = (steps) => steps.filter((s) => s.outcome).map((s) => s.outcome)
 const galleryIds = async (m, lib, state = null) => (await m.q.listBeats({ userId: lib.userId, query: { limit: '240', ...(state ? { state } : {}) } })).items.map((i) => i.id);
 async function waitFor(fn, ms = 5000) { const t0 = Date.now(); while (!(await fn())) { if (Date.now() - t0 > ms) throw new Error('waitFor timeout'); await new Promise((r) => setTimeout(r, 10)); } }
 
-test('E81 eliminación definitiva: el beat sale del catálogo y de la Gallery sin esperar a Telegram (PURGED, tombstone, cuota liberada una vez, evento) con manifiesto de limpieza durable; luego journal → delete → MessageEmpty → DELETED; límite por revisión; idempotencia y peticiones concurrentes', () => withDb(async (pool) => {
+test('eliminación definitiva: el beat sale del catálogo y de la Gallery sin esperar a Telegram (PURGED, tombstone, cuota liberada una vez, evento) con manifiesto de limpieza durable; luego journal → delete → MessageEmpty → DELETED; límite por revisión; idempotencia y peticiones concurrentes', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = modules(pool); const hdr = hdrOf(lib);
   const A = await importBeat(m, lib, 'A', [3000, 1500]); const B = await importBeat(m, lib, 'B', [800]); const C = await importBeat(m, lib, 'C', [500]);
   // REPLACE de A que termina en CONFLICT: su objeto nuevo queda PRESENT sin vincular (recibo de operación no confirmada)
@@ -177,7 +177,7 @@ test('E81 eliminación definitiva: el beat sale del catálogo y de la Gallery si
   assert.deepEqual([(await m.purge.getPurge({ userId: lib.userId, purgeId: p3.purgeId })).progress.total, m.purge.metrics.purged], [0, 3]);
 }));
 
-test('E81 archivo compartido y bloqueos: compartido/retenido → el beat sale del catálogo y el objeto se CONSERVA (el otro beat intacto; se borra cuando ya nadie lo usa); OPAQUE / operación en vuelo → el beat sigue en la papelera; cleanup apagado / restore_hold → limpieza diferida durable que se reanuda por evento explícito', () => withDb(async (pool) => {
+test('archivo compartido y bloqueos: compartido/retenido → el beat sale del catálogo y el objeto se CONSERVA (el otro beat intacto; se borra cuando ya nadie lo usa); OPAQUE / operación en vuelo → el beat sigue en la papelera; cleanup apagado / restore_hold → limpieza diferida durable que se reanuda por evento explícito', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = modules(pool); const hdr = hdrOf(lib);
   const S1 = await importBeat(m, lib, 'S1', [1000]); const S2 = await importBeat(m, lib, 'S2', [1000]);
   const OP = await importBeat(m, lib, 'OP', [700]); const RT = await importBeat(m, lib, 'RT', [600]); const PO = await importBeat(m, lib, 'PO', [650]); const OK = await importBeat(m, lib, 'OK', [400]);
@@ -207,7 +207,7 @@ test('E81 archivo compartido y bloqueos: compartido/retenido → el beat sale de
   assert.deepEqual([await beatState(pool, lib.userId, OP.beatId), await beatState(pool, lib.userId, PO.beatId), await beatState(pool, lib.userId, S2.beatId)], ['TRASH', 'TRASH', 'ACTIVE']);
   assert.equal((await objects(pool, lib.userId)).find((o) => o.object_id === objS1).status, 'PRESENT');
   assert.ok((await m.media.issueAccess({ userId: lib.userId, fileId: S2.fileId })), 'el beat que comparte el archivo sigue reproducible');
-  // cuando ya nadie lo usa (S2 eliminado definitivamente), el objeto compartido sí se limpia
+  // cuando ya nadie lo usa (el segundo, eliminado definitivamente), el objeto compartido sí se limpia
   await trashAll(m, lib, [S2.beatId]); const pS2 = await purgeItems(m, lib, [S2.beatId]); await drain(m.worker, m.pool, lib, { kinds: ['PURGE'] });
   assert.deepEqual([(await m.purge.getPurge({ userId: lib.userId, purgeId: pS2.purgeId })).cleanup.deleted, (await objects(pool, lib.userId)).find((o) => o.object_id === objS1).status], [1, 'DELETED']);
   // cleanup apagado: el beat sale del catálogo; su objeto queda como limpieza diferida (sin efecto externo) y se reanuda al habilitarse
@@ -219,7 +219,7 @@ test('E81 archivo compartido y bloqueos: compartido/retenido → el beat sale de
   assert.deepEqual(await counts(pool, lib2.userId), { active: 0, trash: 0, purging: 0, pending: 0 });
   await m2.purge.requestPurge({ ...hdrOf(lib2), idempotencyKey: 'blk-2b' }); await drain(m2.worker, m2.pool, lib2, { kinds: ['PURGE'] });
   assert.equal((await purgeObjects(pool, lib2.userId, p2.purgeId))[0].block_reason, 'CLEANUP_DISABLED', 'sin cambio de causa no se reanuda (sin bucles)');
-  await pool.query('UPDATE catalog_libraries SET cleanup_enabled = true WHERE user_id = $1', [lib2.userId]); // aprobación del propietario (T24), simulada
+  await pool.query('UPDATE catalog_libraries SET cleanup_enabled = true WHERE user_id = $1', [lib2.userId]); // aprobación del propietario, simulada
   assert.equal((await m2.purge.resumeCleanup(hdrOf(lib2))).jobs, 1);
   assert.equal((await m2.purge.resumeCleanup(hdrOf(lib2))).jobs, 0);
   const cleanupJobs = (await pool.query(`SELECT job_id, user_id, kind, payload_json::jsonb AS payload FROM catalog_jobs
@@ -239,7 +239,7 @@ test('E81 archivo compartido y bloqueos: compartido/retenido → el beat sale de
   assert.deepEqual([(await purgeObjects(pool, lib3.userId, p3.purgeId))[0].status, m3.server.messages().length], ['DELETED', 0]);
 }));
 
-test('E81 Telegram falla: rechazo → REJECTED (no se reintenta solo); timeout sin efecto → solo consulta, presente → nuevo intento → DELETED; timeout con efecto → consulta → DELETED sin reenviar; sin respuesta → UNCERTAIN aparcado y reanudado por evento; journal caído → diferido sin delete; tope de intentos. El beat nunca vuelve ni queda en PURGING', () => withDb(async (pool) => {
+test('Telegram falla: rechazo → REJECTED (no se reintenta solo); timeout sin efecto → solo consulta, presente → nuevo intento → DELETED; timeout con efecto → consulta → DELETED sin reenviar; sin respuesta → UNCERTAIN aparcado y reanudado por evento; journal caído → diferido sin delete; tope de intentos. El beat nunca vuelve ni queda en PURGING', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); let failJournal = false;
   const journal = journalMod.createMemoryDeletionJournal({ failAppend: () => failJournal });
   const m = modules(pool, { journal }); const hdr = hdrOf(lib);
@@ -275,14 +275,14 @@ test('E81 Telegram falla: rechazo → REJECTED (no se reintenta solo); timeout s
   failJournal = false; assert.ok((await m.purge.resumeCleanup(hdr)).requeued >= 1);
   assert.deepEqual([outcomes(await run(m.purge, lib, Q.purgeId)), del() - d0], [['DELETED'], 1]);
   // (6) tope de intentos existente: cada ciclo es delete (timeout) → consulta (presente); tras OBJECT_MAX_ATTEMPTS queda para el operador
-  const R = await one('R'); d0 = del(); for (let i = 0; i < purgeMod.OBJECT_MAX_ATTEMPTS; i++) m.client.script({ type: 'timeout' }).script({ type: 'noop' }); // la cola de faults es FIFO: delete (timeout), consulta (neutra)
+  const R = await one('R'); d0 = del(); for (let i = 0; i < purgeRows.OBJECT_MAX_ATTEMPTS; i++) m.client.script({ type: 'timeout' }).script({ type: 'noop' }); // la cola de faults es FIFO: delete (timeout), consulta (neutra)
   await run(m.purge, lib, R.purgeId, 60);
-  assert.deepEqual([(await row(R)).status, (await row(R)).block_reason, (await row(R)).attempts, del() - d0, alive(R)], ['BLOCKED', 'PROVIDER_UNCERTAIN', purgeMod.OBJECT_MAX_ATTEMPTS, purgeMod.OBJECT_MAX_ATTEMPTS, true]);
+  assert.deepEqual([(await row(R)).status, (await row(R)).block_reason, (await row(R)).attempts, del() - d0, alive(R)], ['BLOCKED', 'PROVIDER_UNCERTAIN', purgeRows.OBJECT_MAX_ATTEMPTS, purgeRows.OBJECT_MAX_ATTEMPTS, true]);
   await m.purge.resumeCleanup(hdr); assert.equal((await row(R)).status, 'BLOCKED', 'el tope no se reanuda solo');
   assert.deepEqual(await counts(pool, lib.userId), { active: 0, trash: 0, purging: 0, pending: 0 }, 'ningún beat quedó en la papelera ni en PURGING');
 }));
 
-test('E81 reinicio y concurrencia en la limpieza: reinicio tras enviar el delete → la reanudación solo consulta (sin reenviar); reinicio antes del journal → se completa; mismo objeto con borrado en vuelo en otra purga → espera sin efecto; dos workers no procesan el mismo objeto; lease viejo no confirma', () => withDb(async (pool) => {
+test('reinicio y concurrencia en la limpieza: reinicio tras enviar el delete → la reanudación solo consulta (sin reenviar); reinicio antes del journal → se completa; mismo objeto con borrado en vuelo en otra purga → espera sin efecto; dos workers no procesan el mismo objeto; lease viejo no confirma', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); let hang = false;
   const m = modules(pool, { gatewayWrap: (gw) => ({ ...gw, deleteMessage: async (a) => { const r = await gw.deleteMessage(a); if (hang) await new Promise(() => {}); return r; } }) });
   const hdr = hdrOf(lib);
@@ -321,7 +321,7 @@ test('E81 reinicio y concurrencia en la limpieza: reinicio tras enviar el delete
   const both = await Promise.all([after.step({ userId: lib.userId, purgeId: pW.purgeId }), w2.step({ userId: lib.userId, purgeId: pW.purgeId })]);
   assert.notEqual(both[0].objectId, both[1].objectId);
   assert.deepEqual([outcomes(both), del() - d0, (await purgeObjects(pool, lib.userId, pW.purgeId)).map((o) => o.status)], [['DELETED', 'DELETED'], 2, ['DELETED', 'DELETED']]);
-  // (5) lease viejo: el worker con lease vencido no confirma el job (fencing de T10); el objeto no se procesa dos veces
+  // (5) lease viejo: el worker con lease vencido no confirma el job (fencing); el objeto no se procesa dos veces
   const L = await importBeat(m, lib, 'L', [500]); await trashAll(m, lib, [L.beatId]);
   await pool.query("UPDATE catalog_jobs SET state = 'DONE', completed_at = now(), lease_owner = NULL, lease_until = NULL WHERE user_id = $1 AND kind = 'PURGE' AND state IN ('QUEUED', 'LEASED')", [lib.userId]); // jobs de los pasos manuales anteriores
   const p3 = await m.purge.requestPurge({ ...hdr, idempotencyKey: 'f-3' });
@@ -334,7 +334,7 @@ test('E81 reinicio y concurrencia en la limpieza: reinicio tras enviar el delete
   assert.deepEqual(await counts(pool, lib.userId), { active: 0, trash: 0, purging: 0, pending: 0 });
 }));
 
-test('E81 papelera y restos anteriores: restaurar antes de eliminar definitivamente deja el beat intacto; tras eliminar, restore/REPLACE/acceso se rechazan; cancel solo detiene la fase de catálogo; beat PURGING de antes de E81 con una parte ya borrada → sale del catálogo y su limpieza continúa; restore_hold exige journal reconciliado', () => withDb(async (pool) => {
+test('papelera y restos anteriores: restaurar antes de eliminar definitivamente deja el beat intacto; tras eliminar, restore/REPLACE/acceso se rechazan; cancel solo detiene la fase de catálogo; beat PURGING de antes de E81 con una parte ya borrada → sale del catálogo y su limpieza continúa; restore_hold exige journal reconciliado', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const m = modules(pool); const hdr = hdrOf(lib);
   const P = await importBeat(m, lib, 'P', [500]); const Q = await importBeat(m, lib, 'Q', [500]); await trashAll(m, lib, [P.beatId, Q.beatId]);
   // restaurar Q ANTES de eliminar definitivamente: vuelve intacto y la purga de toda la papelera no lo toca
@@ -347,7 +347,7 @@ test('E81 papelera y restos anteriores: restaurar antes de eliminar definitivame
   await rejects(m.cmd.restoreBeats({ ...hdr, idempotencyKey: key(), items: [{ beatId: P.beatId, expectedVersion: vP }] }), 'VERSION_CONFLICT');
   await rejects(m.ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'REPLACE', beatId: P.beatId, expectedVersion: vP, parts: [part('m0', Buffer.alloc(100))] } }), 'NOT_FOUND'); // ya no existe en la biblioteca
   await rejects(m.media.issueAccess({ userId: lib.userId, fileId: P.fileId }), 'ACCESS_DENIED', (e) => e.detail.reason === 'PURGE_PENDING');
-  // Ola 2 (D10): purgar no destruye la clave (destruirla equivale a borrar), pero tras la purga ya no se entrega: el acceso se deniega antes.
+  // Purgar no destruye la clave (destruirla equivale a borrar), pero tras la purga ya no se entrega: el acceso se deniega antes.
   assert.deepEqual((await pool.query('SELECT state FROM catalog_file_keys WHERE user_id = $1 AND file_id = $2', [lib.userId, P.fileId])).rows, [{ state: 'ACTIVE' }]);
   // cancel antes de la fase de catálogo: el beat sigue en la papelera y restaurable; después, nada que cancelar
   const R = await importBeat(m, lib, 'R', [300]); await trashAll(m, lib, [R.beatId]);
@@ -358,7 +358,7 @@ test('E81 papelera y restos anteriores: restaurar antes de eliminar definitivame
   await m.cmd.restoreBeats({ ...hdr, idempotencyKey: key(), items: [{ beatId: R.beatId, expectedVersion: await versionOf(pool, lib.userId, R.beatId) }] });
   assert.equal(await beatState(pool, lib.userId, R.beatId), 'ACTIVE');
   assert.equal((await m.purge.cancelPurge({ ...hdr, purgeId: p.purgeId })).changed, false);
-  // resto anterior a E81: beat en PURGING (fuera de la papelera, sin poder restaurarse) con UNA de sus dos partes ya borrada
+  // resto antiguo: beat en PURGING (fuera de la papelera, sin poder restaurarse) con UNA de sus dos partes ya borrada
   const E = await importBeat(m, lib, 'E', [300, 300]); await trashAll(m, lib, [E.beatId]);
   const pe = await purgeItems(m, lib, [E.beatId]);
   await pool.query("UPDATE catalog_jobs SET state = 'BLOCKED', lease_owner = NULL, lease_until = NULL WHERE user_id = $1 AND operation_id = $2", [lib.userId, pe.purgeId]); // el job de entonces se agotó

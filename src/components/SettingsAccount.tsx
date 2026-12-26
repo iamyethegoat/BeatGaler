@@ -4,11 +4,11 @@
 import { useEffect, useState } from "react";
 import { Button, Icon, List, Row, Switch } from "../design-system/components";
 import {
-  beginMfaSetup, changeBeatGalerPassword, confirmBeatGalerEmailChange, disableMfa, disconnectOAuthProvider,
-  enableMfa, getBeatGalerAccountInfo, oauthBeatGalerAccount,
-  reauthenticateBeatGalerPassword, reauthenticateBeatGalerProvider, resendBeatGalerEmailChange, startBeatGalerEmailChange,
-  type BeatGalerAccount, type OAuthProvider,
-} from "../features/auth/webSession";
+  beginMfaSetup, changeBeatGalerPassword, confirmBeatGalerEmailChange, disableMfa, disconnectOAuthProvider, enableMfa,
+  getBeatGalerAccountInfo, oauthBeatGalerAccount, reauthenticateBeatGalerPassword, reauthenticateBeatGalerProvider,
+  resendBeatGalerEmailChange, startBeatGalerEmailChange,
+} from "../features/auth/accountApi";
+import type { BeatGalerAccount, OAuthProvider } from "../features/auth/accountTypes";
 import { BetaLinks } from "../features/billing/BetaLinks";
 import { planStatus } from "../features/billing/billingPresentation";
 import { ProfileLook } from "../features/looks/ProfileLook";
@@ -185,7 +185,7 @@ export interface SettingsProfile { handle: string; layers?: readonly LookLayer[]
 export const ProfileButton = ({ profile }: { profile: SettingsProfile }) => <Button size={36} onClick={profile.onOpen}>{profile.needsProfile ? "Create profile" : "My profile"}</Button>;
 
 export function AccountPane({ model, plans, profile, onViewPlans, onLogOut }: {
-  model: AccountSettings; plans: Plans; /** Ola 4: the owner's profile link, where the server has profiles. */ profile?: SettingsProfile;
+  model: AccountSettings; plans: Plans; /** The owner's profile link, where the server has profiles. */ profile?: SettingsProfile;
   onViewPlans: () => void; /** Absent on a phone: «Log out» is a row of the profile page. */ onLogOut?: () => void;
 }) {
   const m = model;

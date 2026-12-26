@@ -1,12 +1,12 @@
 'use strict';
-// Ola 5 · S4 — HTTP of friends and the Inbox: /social/v1 (ADR-0008, §2.5; contract in social/api-manifest.json).
+// HTTP of friends and the Inbox: /social/v1 (ADR-0008; contract in social/api-manifest.json).
 // Glue only: the session the resolver accepted (cookie + CSRF, like every catalog route), delegation to graph/inbox and stable errors.
 //  - BEATGALER_SOCIAL_ENABLED off (it also needs the doors and PostgreSQL) → every route answers 404 NOT_FOUND.
 //  - Cache-Control: no-store; every error is {error, code, detail}; 429 RATE_LIMITED carries Retry-After (seconds).
 //  - The commands whose retry could repeat a visible effect (a request and its answers) need Idempotency-Key (without it, 428); the
 //    others are idempotent by nature.
-//  - GET /inbox/summary is the poll (§2.8): its ETag covers everything it shows, so If-None-Match answers 304 while nothing changed.
-//  - Actor ids become public cards [interfaz Ola 4] here; notices whose actor the viewer may not see (a block either way, an account
+//  - GET /inbox/summary is the poll: its ETag covers everything it shows, so If-None-Match answers 304 while nothing changed.
+//  - Actor ids become public cards here; notices whose actor the viewer may not see (a block either way, an account
 //    that is gone) are left out, and grouped actors are filtered the same way.
 
 const express = require('express');
@@ -16,10 +16,11 @@ const { createSocialGraph, lockUsers, areFriends } = require('./graph');
 const { createInbox } = require('./inbox');
 const { createSocialLimits, SOCIAL_LIMITS } = require('./limits');
 const { noticeActions } = require('./notification-kinds');
+const { recordError } = require('../error-log');
 
 const SOCIAL_PREFIX = '/social/v1';
 
-// The services behind /social/v1. profiles: [interfaz Ola 4] loadUserCards/searchDiscoverable; null = username without a photo.
+// The services behind /social/v1. profiles: loadUserCards/searchDiscoverable; null = username without a photo.
 function buildSocial({ pool, doorStore = null, profiles = null }) {
   const inbox = createInbox({ pool });
   const limits = createSocialLimits({ pool });
@@ -111,7 +112,7 @@ function socialRoutes({ graph, inbox }) {
 
 // social: buildSocial(...) or null (flag off). authenticate(req, res) → user | null (401 already answered); getActor(req, user) → the
 // actor of the live session ({ userId, sessionHash }), as in the catalog router.
-function createSocialRouter({ social = null, authenticate, getActor, log = () => {} } = {}) {
+function createSocialRouter({ social = null, authenticate, getActor } = {}) {
   if (typeof authenticate !== 'function' || typeof getActor !== 'function') throw new Error('createSocialRouter requires authenticate and getActor');
   const router = express.Router();
   router.use(SOCIAL_PREFIX, (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
@@ -131,7 +132,7 @@ function createSocialRouter({ social = null, authenticate, getActor, log = () =>
       if (payload === undefined) res.status(status).end();
       else res.status(status).json(payload);
     } catch (error) {
-      if (!(error instanceof CatalogAuthorityError)) log('[social] unexpected error', error?.message || error);
+      if (!(error instanceof CatalogAuthorityError) || error.status >= 500) recordError('social', error);
       if (!res.headersSent) respondError(res, error);
     }
   };

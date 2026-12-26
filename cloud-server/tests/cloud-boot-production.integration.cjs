@@ -1,11 +1,10 @@
 'use strict';
 
-// M7.5b-FC (fallo cerrado del contexto de arranque), prueba (b): el server.js REAL con NODE_ENV=production y autoridad
+// Fallo cerrado del contexto de arranque: el server.js REAL con NODE_ENV=production y autoridad
 // PostgreSQL EFÍMERA (solo `node scripts/run-cloud-tests.mjs --integration`) prepara el contexto, arranca hasta listen
 // sin el aviso de contexto ausente y monta exactamente la misma pila Express que el mismo arranque fuera de producción.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const path = require('node:path');
 const { bootCloud } = require('./helpers/boot-gates.cjs');
 
@@ -17,15 +16,11 @@ const PG_ALLOW = process.env.BEATGALER_TEST_PG_ALLOW || '';
 assert.ok(DATABASE_URL && PG_ALLOW, 'Requiere la base efímera del runner (DATABASE_URL y BEATGALER_TEST_PG_ALLOW).');
 assert.ok(['127.0.0.1', 'localhost', '::1', '[::1]'].includes(new URL(DATABASE_URL).hostname), 'Solo PostgreSQL efímero en loopback.');
 
-const SNAPSHOT = crypto.createHash('sha256').update('cloud-boot-production-snapshot').digest('hex');
 const PG_ENV = {
-  BEATGALER_POSTGRES_ENABLED: 'true',
   DATABASE_URL,
   BEATGALER_POSTGRES_SSL_MODE: 'disable',
-  BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres',
-  // E5: la autoridad de cuentas exige la pimienta del alta (valor de prueba inventado, 32+ bytes).
+  // La autoridad de cuentas exige la pimienta del alta (valor de prueba inventado, 32+ bytes).
   BEATGALER_SIGNUP_PEPPER: 'test-only-signup-pepper-0123456789abcdef',
-  BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256: SNAPSHOT,
   BEATGALER_SECRET_ENVELOPE_KEY_B64: Buffer.alloc(32, 7).toString('base64'),
 };
 // El llavero de sobres de producción viene de AWS Secrets Manager: lo sirve un doble local (fake-aws-secrets-preload).
@@ -34,7 +29,7 @@ const PRODUCTION = {
   BEATGALER_SECRET_ENVELOPE_PROVIDER: 'aws-secrets-manager', BEATGALER_SECRET_ENVELOPE_KEY_B64: undefined,
   BEATGALER_AWS_SECRET_ENVELOPE_ID: 'fake-envelope', AWS_REGION: 'us-east-2',
   BEATGALER_SES_REGION: 'us-east-2', BEATGALER_SES_FROM_EMAIL: 'no-reply@example.test',
-  // U1: en producción el origen público de OAuth (y del Host aceptado) es obligatorio y HTTPS.
+  // En producción el origen público de OAuth (y del Host aceptado) es obligatorio y HTTPS.
   BEATGALER_OAUTH_PUBLIC_BASE: 'https://beatgaler.example.test',
 };
 const MISSING_BOOT = '[boot] server-core sin contexto de arranque';
@@ -46,8 +41,6 @@ test.before(async () => {
   const pool = new Pool({ connectionString: DATABASE_URL, max: 1, ssl: false });
   try {
     await applyMigrations(pool);
-    await pool.query(`INSERT INTO control_plane_cutovers(id, snapshot_sha256, state) VALUES ('legacy-json-v1', $1, 'READY')
-      ON CONFLICT (id) DO UPDATE SET snapshot_sha256 = EXCLUDED.snapshot_sha256, state = 'READY'`, [SNAPSHOT]);
   } finally { await pool.end(); }
 });
 
@@ -71,7 +64,7 @@ test('producción sin origen público HTTPS de OAuth: STOP antes de escuchar', a
   }
 });
 
-// E5 · P10: sin la pimienta del alta la autoridad no se compone; el proceso para con STOP y no llega a escuchar.
+// Sin la pimienta del alta la autoridad no se compone; el proceso para con STOP y no llega a escuchar.
 test('producción sin BEATGALER_SIGNUP_PEPPER: STOP antes de escuchar', async () => {
   const missing = await boot({ ...PRODUCTION, BEATGALER_SIGNUP_PEPPER: '' });
   assert.equal(missing.listening, false, missing.output.slice(-1500));

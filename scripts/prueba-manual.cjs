@@ -103,12 +103,15 @@ function labConnection(target) {
 function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); } catch { return false; }
+  if (process.platform !== 'win32') return true;
   const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
   return r.status !== 0 || /node/i.test(r.stdout || '');
 }
 
 function killTree(pid) {
-  if (alive(pid)) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+  if (!alive(pid)) return;
+  if (process.platform !== 'win32') { try { process.kill(pid, 'SIGKILL'); } catch { /* ya terminó */ } return; }
+  spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
 }
 
 function readRegistry() {
@@ -244,6 +247,8 @@ async function start(values) {
     BEATGALER_PUBLIC_REGISTRATION: '1', BEATGALER_OAUTH_PUBLIC_BASE: `https://127.0.0.1:${ports.cloud}`,
     BEATGALER_DIRECT_TRANSPORT: 'false', BEATGALER_DIRECT_REQUIRED: 'false', BILLING_PROVIDER_ENVIRONMENT: 'sandbox',
     BEATGALER_CATALOG_NATIVE_ENABLED: 'true', BEATGALER_CATALOG_DIRECT_ENABLED: 'true', BEATGALER_CATALOG_PREFIX_PACKS_ENABLED: 'true',
+    // Perfil, amigos, Inbox e historial, como en producción; la tienda no, que pide las claves de los cobros.
+    BEATGALER_DOORS_ENABLED: 'true', BEATGALER_SOCIAL_ENABLED: 'true', BEATGALER_HISTORY_ENABLED: 'true', BEATGALER_COWORK_ENABLED: 'true', BEATGALER_LOOKS_ENABLED: 'true',
     BEATGALER_CATALOG_DIRECT_PREWARM_BOTS: '0', DIRECT_DIAGNOSTICS_DIR: s('diag'), BEATGALER_PROJECT_UPLOAD_TEMP_DIR: `${s('uploads')}${path.sep}`,
     TRANSPORT_BOTS_FILE: s('no-pool.json'), TRANSPORT_POOL_STATE: s('pool-state.json'), MASTERS_FILE: s('no-masters.json'),
     VAULT_REGISTRY_FILE: s('vaults.json'), AWS_CONFIG_FILE: s('no-aws-config'), AWS_SHARED_CREDENTIALS_FILE: s('no-aws-credentials'),

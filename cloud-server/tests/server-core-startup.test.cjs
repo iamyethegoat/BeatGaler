@@ -22,7 +22,7 @@ async function checkStartup() {
     return lookup(host, options, callback);
   };
 
-  // P10: server-core only serves a boot that server.js prepared with the PostgreSQL authority; here the P8-A memory port
+  // server-core only serves a boot that server.js prepared with the PostgreSQL authority; here the memory port
   // is injected explicitly into that real composition (no pool opens).
   const { injectMemoryAuthority, memoryCloudEnv } = require('./helpers/identity-memory-authority.cjs');
   Object.assign(process.env, memoryCloudEnv());
@@ -45,11 +45,10 @@ async function checkStartup() {
   try {
     const { address, port } = server.address();
     assert.equal(address, '0.0.0.0');
-    const response = await fetch(`http://127.0.0.1:${port}/auth/health`, { signal: AbortSignal.timeout(5000) });
+    const response = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(5000) });
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.ok, true);
-    assert.equal(body.account_auth, true);
   } finally {
     server.close();
   }

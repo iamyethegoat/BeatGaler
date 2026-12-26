@@ -39,10 +39,7 @@ function createOperationsRuntime({ env = requiredEnv(), logger = console, now = 
     if (Number(statusCode) >= 500) spike('api_error_spike', 5, 60_000);
     if (authRoute && [401, 403].includes(Number(statusCode))) spike('auth_failure_spike', 10, 60_000);
     if (Number(durationMs) >= 5000) spike('api_latency_spike', 3, 60_000);
-    if (Number(statusCode) >= 500) {
-      if (path === '/webhooks/polar') recordCondition('billing_webhook_failure');
-      else if (path === '/transport/status') recordCondition('direct_unavailable');
-    }
+    if (Number(statusCode) >= 500 && path === '/webhooks/polar') recordCondition('billing_webhook_failure');
     if (Number(statusCode) >= 500) emit('error', 'http.error', {
       statusCode: Number(statusCode), durationMs: Math.max(0, Math.floor(Number(durationMs) || 0)),
     });

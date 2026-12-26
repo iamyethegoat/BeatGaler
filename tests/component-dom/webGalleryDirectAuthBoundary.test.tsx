@@ -9,13 +9,6 @@ const mocks = vi.hoisted(() => ({
   preconnect: vi.fn(),
 }));
 
-vi.mock("../../src/platform", () => ({
-  platform: {
-    kind: "web",
-    account: { getInstallationId: async () => "test-web-installation" },
-  },
-}));
-
 vi.mock("../../src/features/auth/webSession", () => ({
   restoreBeatGalerSession: mocks.restore,
   resumeBeatGalerSignup: mocks.resumeSignup,
@@ -31,7 +24,7 @@ vi.mock("../../src/features/library/catalog/catalogDirectPort", () => ({
   prewarmDirectRuntime: mocks.preconnect,
 }));
 
-// T25: la Web monta siempre el workspace del catálogo (sin árbol LEGACY); la frontera de auth se prueba sobre él.
+// La Web monta siempre el workspace del catálogo; la frontera de auth se prueba sobre él.
 vi.mock("../../src/app/WebGalleryWorkspace", () => ({
   default: () => React.createElement("main", { "data-test-gallery-app": true }, "Authenticated Gallery"),
 }));

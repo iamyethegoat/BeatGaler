@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · S4 — visitor-direct.js sin PostgreSQL: drawers es un doble con papel VISITOR y la frontera de autorización temporal es la real
+// visitor-direct.js sin PostgreSQL: drawers es un doble con papel VISITOR y la frontera de autorización temporal es la real
 // (transformSession con la autorización del bot y el bloque de vinculación simulados). El comportamiento SQL de los arriendos de visitante
 // (bots VISITOR, topes, relevo, flood) se prueba en catalog-visitor-leases.integration.cjs.
 const test = require('node:test');

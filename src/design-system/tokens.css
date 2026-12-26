@@ -1,7 +1,7 @@
-/* BeatGaler — bases of the unified design system (experimental, lives in Studio until approved).
+/* BeatGaler — bases of the unified design system.
    One scale for everything: radii 8/12/16/24/32/40/pill · heights 28/36/44/48/56 · type 11/12/13/14/20/26/34 · weights 500/600.
    Shape and scale come from the Publisher; the glass is the transparent one chosen by the owner on 2026-12-07.
-   Decisions: E:\777\app\estudio-diseno\DECISIONES.md → «Fase Design System». */
+   How to change them: docs/DESIGN.md. */
 :root, .bg-dark {
   /* Page: the same black everywhere, the header veil included. */
   --bg-page: #0b0b0c;
@@ -42,6 +42,7 @@
   --bg-on-primary: #101010;
   /* The soft ring: a field being edited, and the control the keyboard (Tab) is on. Never drawn for the pointer. */
   --bg-ring: rgba(255, 255, 255, .34);
+  --bg-ring-page: #f2f2f2; /* the same on the public pages (Landing, legal), where it stands apart */
 
   /* Colour with meaning. Light is scarce: nothing else is coloured. */
   --bg-green: #5fd08a;   /* price, public, image */
@@ -50,6 +51,11 @@
   --bg-red-solid: #ff453a; /* Save confirmation */
   --bg-youtube: #ff3b30;
   --bg-blue: #6db4ff;    /* unread */
+  --bg-warn: #f2c94c;    /* a warning written in words: the yellow that can be read */
+
+  /* A cover that is not there yet, and the stars. */
+  --bg-cover-empty: #161617;
+  --bg-stars: #fff;
 
   /* Shape. */
   --bg-r-8: 8px; --bg-r-12: 12px; --bg-r-16: 16px; --bg-r-24: 24px; --bg-r-32: 32px; --bg-r-40: 40px; --bg-r-pill: 999px;
@@ -60,6 +66,40 @@
   --bg-fast: 140ms; --bg-normal: 200ms; --bg-slow: 280ms;
 
   --bg-font: "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
+  --bg-font-page: "SF Pro Text", "Segoe UI", "Helvetica Neue", system-ui, sans-serif; /* the running text of a whole page (.bg-design) */
+
+  /* Order of what floats, from the page up: the only place where it is decided. What stacks inside one piece (0 to 3) is that piece's own. */
+  --bg-z-phone-dock: 30;       /* phone: the small player and the «+» */
+  --bg-z-scrim: 40;            /* an object's veil; the Landing's header */
+  --bg-z-add: 45;              /* «Add beat» and the pill of a folder being added */
+  --bg-z-menu: 60;             /* a menu under its button */
+  --bg-z-share-notice: 70;
+  --bg-z-veil: 75;             /* the blur under the header */
+  --bg-z-rows: 76;             /* Quick Packs, and the phone's rows */
+  --bg-z-header: 80;
+  --bg-z-playbar: 90;
+  --bg-z-playbar-pop: 91;
+  --bg-z-dock: 95;             /* the selection's bar; a tag's menu */
+  --bg-z-people: 96;           /* People covers the Gallery and its playbar */
+  --bg-z-tag-peek: 111;
+  --bg-z-drag-tray: 119;
+  --bg-z-drag: 120;            /* the cover under the pointer */
+  --bg-z-page: 200;            /* phone: a page pushed over the Gallery */
+  --bg-z-pointer-menu: 230;
+  --bg-z-object: 300;          /* every window; phone: the veil of a held beat */
+  --bg-z-hold-card: 301;
+  --bg-z-hold-menu: 302;
+  --bg-z-settings: 310;
+  --bg-z-flow: 320;            /* «Create profile» and what it unlocks */
+  --bg-z-object-add: 400;
+  --bg-z-object-over: 500;     /* a window over another */
+  --bg-z-notice: 9000;
+  --bg-z-card-menu: 9999;      /* the menu of a card, and of the playbar's beat */
+  --bg-z-drop-hint: 10000;
+  --bg-z-rename: 10020;
+  --bg-z-dialog: 20000;        /* the uploader has this same place */
+  --bg-z-download: 20060;
+  --bg-z-offline: 20200;
 }
 
 /* Light, as in the study: a cool, quiet white with ink for text. Only the values change; no component is redrawn. */
@@ -92,6 +132,9 @@
   --bg-primary-hover: #000;
   --bg-on-primary: #fff;
   --bg-ring: rgba(22, 22, 26, .36);
+  --bg-ring-page: #16161a;
   --bg-green: #1f9d57;
   --bg-red: #cf3529;
+  --bg-warn: #8a5f00;
+  --bg-stars: #16161a;
 }

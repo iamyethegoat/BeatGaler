@@ -4,39 +4,66 @@
 /* The page. The scroller (.lab-gallery-main) is the only thing that scrolls; header, veil and dock float over it. */
 .bgs-page {
   --bgs-top: 16px;
-  height: 100vh; height: 100dvh; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-page);
+  position: relative; height: 100vh; height: 100dvh; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden;
+    background: var(--bg-page);
+}
+
+/* The grid's geometry, once (approved design): covers of 150px with a fixed 46px between them, on a page
+   min(1326px, viewport - 48px) wide and centred. The grid puts as many whole covers as fit on the page (auto-fill) and
+   centres them, so a cover that no longer fits goes to the row below and the space between covers never changes. The
+   header uses the same page and the same columns. The browser's grid does the rounding to whole covers:
+   CSS round() is not in every browser (Chrome before 125), and without it the page lost its width and went left. */
+.lab-gallery-page {
+  --gallery-tile-width: 150px;
+  --gallery-grid-column-gap: 46px;
+  --gallery-grid-row-gap: 16px;
+  --gallery-page-width: max(var(--gallery-tile-width), min(1326px, 100vw - 48px));
+}
+.lab-gallery-page .lab-gallery-grid {
+  display: grid; width: var(--gallery-page-width); margin: 0 auto;
+  grid-template-columns: repeat(auto-fill, var(--gallery-tile-width));
+  gap: var(--gallery-grid-row-gap) var(--gallery-grid-column-gap);
+  justify-content: center;
 }
 /* The scrollbar's place is always kept (scrollbar-gutter): a Gallery that grows or shrinks past one screen (a sort, a filter, the first
    load) never makes the page, centred on it, move sideways when the bar comes or goes. */
-.bgs-page > .lab-gallery-main { flex: 1; min-height: 0; position: relative; overflow-y: auto; scrollbar-gutter: stable; padding-top: 92px; padding-bottom: 190px; }
+.bgs-page > .lab-gallery-main { flex: 1; width: 100%; min-height: 0; position: relative; overflow-y: auto; scrollbar-gutter: stable; padding: 92px 0 190px; }
 
 /* The top veil: what scrolls under the header blurs and sinks into the page's colour, fading out downwards.
    At rest it is not there; it comes in with the first 46px of scroll (its opacity, written on it by GalleryHeader; a page whose header
    does not follow a scroller hides it with --bgs-veil: 0). */
-.bgs-veil { position: fixed; z-index: 75; left: 0; right: var(--bgs-scrollbar, 0px); top: 0; height: 192px; pointer-events: none; opacity: var(--bgs-veil, 0); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px);
-  -webkit-mask-image: linear-gradient(#000 0%, #000 40%, rgba(0, 0, 0, .92) 48%, rgba(0, 0, 0, .76) 56%, rgba(0, 0, 0, .55) 64%, rgba(0, 0, 0, .35) 72%, rgba(0, 0, 0, .19) 80%, rgba(0, 0, 0, .08) 88%, rgba(0, 0, 0, .02) 95%, transparent 100%);
-  mask-image: linear-gradient(#000 0%, #000 40%, rgba(0, 0, 0, .92) 48%, rgba(0, 0, 0, .76) 56%, rgba(0, 0, 0, .55) 64%, rgba(0, 0, 0, .35) 72%, rgba(0, 0, 0, .19) 80%, rgba(0, 0, 0, .08) 88%, rgba(0, 0, 0, .02) 95%, transparent 100%);
-  background: linear-gradient(90deg, rgba(var(--bg-page-rgb), .3) 0%, rgba(var(--bg-page-rgb), .97) 22%, rgba(var(--bg-page-rgb), .97) 62%, rgba(var(--bg-page-rgb), .3) 80%, rgba(var(--bg-page-rgb), .3) 100%); }
+.bgs-veil { position: fixed; z-index: var(--bg-z-veil); left: 0; right: var(--bgs-scrollbar, 0px); top: 0; height: 192px; pointer-events: none;
+  opacity: var(--bgs-veil, 0); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px);
+  -webkit-mask-image: linear-gradient(#000 0%, #000 40%, rgba(0, 0, 0, .92) 48%, rgba(0, 0, 0, .76) 56%, rgba(0, 0, 0, .55) 64%, rgba(0, 0, 0, .35) 72%,
+    rgba(0, 0, 0, .19) 80%, rgba(0, 0, 0, .08) 88%, rgba(0, 0, 0, .02) 95%, transparent 100%);
+  mask-image: linear-gradient(#000 0%, #000 40%, rgba(0, 0, 0, .92) 48%, rgba(0, 0, 0, .76) 56%, rgba(0, 0, 0, .55) 64%, rgba(0, 0, 0, .35) 72%, rgba(0, 0, 0,
+    .19) 80%, rgba(0, 0, 0, .08) 88%, rgba(0, 0, 0, .02) 95%, transparent 100%);
+  background: linear-gradient(90deg, rgba(var(--bg-page-rgb), .3) 0%, rgba(var(--bg-page-rgb), .97) 22%, rgba(var(--bg-page-rgb), .97) 62%,
+    rgba(var(--bg-page-rgb), .3) 80%, rgba(var(--bg-page-rgb), .3) 100%); }
 
 /* Header: one row as wide as the grid — places · tags · search · sort · Select · account. The header is the grid's page
-   (gallery.css: --gallery-page-width), centred over the scroller without its scrollbar (--bgs-scrollbar, set by
+   (--gallery-page-width), centred over the scroller without its scrollbar (--bgs-scrollbar, set by
    GalleryChrome), with the grid's columns; the row spans them all, so it has the grid's width and edges. */
 .bg-gallery-chrome { display: contents; }
-.bgs-header { position: fixed; z-index: 80; top: var(--bgs-top); left: 0; right: var(--bgs-scrollbar, 0px); width: var(--gallery-page-width); margin: 0 auto; height: 44px;
-  display: grid; grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); column-gap: var(--gallery-grid-column-gap); justify-content: center; pointer-events: none; }
+.bgs-header { position: fixed; z-index: var(--bg-z-header); top: var(--bgs-top); left: 0; right: var(--bgs-scrollbar, 0px); width: var(--gallery-page-width);
+  margin: 0 auto; height: 44px;
+  display: grid; grid-template-columns: repeat(auto-fill, var(--gallery-tile-width)); column-gap: var(--gallery-grid-column-gap); justify-content: center;
+    pointer-events: none; }
 .bgs-header-row { grid-column: 1 / -1; min-width: 0; height: 44px; display: flex; align-items: center; gap: 10px; }
 .bgs-header-row > * { pointer-events: auto; }
 .bgs-tools { display: flex; gap: 10px; flex: none; }
 .bgs-search { display: inline-flex; }
 .bgs-search > .bg-field { width: 220px; }
 
-.bgs-add.bg-btn { position: fixed; z-index: 45; left: 50%; bottom: 24px; transform: translateX(-50%); }
+.bgs-add.bg-btn { position: fixed; z-index: var(--bg-z-add); left: 50%; bottom: 24px; transform: translateX(-50%); }
 .bgs-add.bg-btn[data-pressed] { transform: translateX(-50%) scale(.94); }
 
 /* Tags: text, in a row that scrolls sideways when they do not fit. */
-.bgs-tags { flex: 1; min-width: 0; height: 44px; padding: 0 14px; display: flex; align-items: center; justify-content: safe center; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior: contain; overflow-anchor: none; touch-action: pan-x;
+.bgs-tags { flex: 1; min-width: 0; height: 44px; padding: 0 14px; display: flex; align-items: center; justify-content: safe center; overflow-x: auto;
+  overflow-y: hidden; scrollbar-width: none; overscroll-behavior: contain; overflow-anchor: none; touch-action: pan-x;
   --fade-left: 14px; --fade-right: 14px;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade-left) calc(100% - var(--fade-right)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fade-left) calc(100% - var(--fade-right)), transparent); }
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade-left) calc(100% - var(--fade-right)), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 var(--fade-left) calc(100% - var(--fade-right)), transparent); }
 .bgs-tags::-webkit-scrollbar { display: none; }
 .bgs-tags[data-more-left] { --fade-left: 56px; }
 .bgs-tags[data-more-right] { --fade-right: 56px; }
@@ -44,16 +71,19 @@
 .bgs-tags:focus-visible .bgs-tag[data-label="All"] { text-decoration: underline; text-underline-offset: 6px; }
 .bgs-tags-track { flex: none; display: flex; align-items: center; gap: 24px; white-space: nowrap; }
 .bgs-tag-slot { display: flex; flex: none; }
-.bgs-tag { flex: none; border: 0; background: none; padding: 6px 0; font: inherit; font-size: 17px; font-weight: 600; color: var(--bg-text-off); cursor: pointer; white-space: nowrap; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-x; transition: color 180ms var(--bg-ease); }
+.bgs-tag { flex: none; border: 0; background: none; padding: 6px 0; font: inherit; font-size: 17px; font-weight: 600; color: var(--bg-text-off);
+  cursor: pointer; white-space: nowrap; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-x;
+  transition: color 180ms var(--bg-ease); }
 .bgs-tag:hover { color: var(--bg-text-2); }
 .bgs-tag[aria-pressed="true"] { color: var(--bg-text-1); }
-.bgs-tag[data-state="exclude"] { color: color-mix(in srgb, var(--bg-red) 62%, var(--bg-text-off)); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.bgs-tag[data-state="exclude"] { color: color-mix(in srgb, var(--bg-red) 62%, var(--bg-text-off)); text-decoration: line-through;
+  text-decoration-thickness: 1.5px; }
 /* A tag with a colour keeps a quiet tint of it; chosen, it takes the colour. */
 .bgs-tag[data-tinted] { color: color-mix(in srgb, var(--tint) 55%, var(--bg-text-off)); }
 .bgs-tag[data-tinted]:hover { color: color-mix(in srgb, var(--tint) 78%, var(--bg-text-2)); }
 .bgs-tag[data-tinted][aria-pressed="true"] { color: var(--tint); }
 .bgs-tag[data-tinted][data-state="exclude"] { color: color-mix(in srgb, var(--tint) 62%, var(--bg-text-off)); }
-/* Ola 6 · the fixed «Shared» tag: green in both states, with the same off → on step as an uncoloured tag (muted when off, full when on). */
+/* The fixed «Shared» tag: green in both states, with the same off → on step as an uncoloured tag (muted when off, full when on). */
 .bgs-tag[data-fixed] { color: color-mix(in srgb, var(--tint) 32%, var(--bg-text-off)); }
 .bgs-tag[data-fixed]:hover { color: color-mix(in srgb, var(--tint) 60%, var(--bg-text-off)); }
 .bgs-tag[data-fixed][aria-pressed="true"] { color: var(--tint); }
@@ -68,26 +98,49 @@
 .bgs-tag:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 4px; border-radius: 4px; }
 
 /* A tag's menu (right-click): its colours, then the actions. A system menu with a row of swatches. */
-.bg-menu.bgs-tag-menu { position: fixed; z-index: 95; }
+.bg-root.bg-menu.bgs-tag-menu { position: fixed; z-index: var(--bg-z-dock); }
 .bgs-swatches { display: flex; justify-content: space-between; padding: 8px 6px 10px; }
-.bgs-swatches > button { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; box-shadow: var(--bg-edge); transition: transform var(--bg-fast) var(--bg-ease); }
+.bgs-swatches > button { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; box-shadow: var(--bg-edge);
+  transition: transform var(--bg-fast) var(--bg-ease); }
 .bgs-swatches > button:hover { transform: scale(1.12); }
 .bgs-swatches > button[aria-pressed="true"] { outline: 2px solid var(--bg-text-1); outline-offset: 2px; }
 .bgs-swatches > button:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: 4px; }
 
 
-/* Selection bar: a dock that floats at the bottom, over the playbar. */
-.bgs-dock { position: fixed; z-index: 95; left: 50%; bottom: 118px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; height: 52px; padding: 4px 4px 4px 20px; border-radius: var(--bg-r-pill); background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur); -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu); animation: bgs-rise var(--bg-slow) var(--bg-ease) backwards; white-space: nowrap; max-width: calc(100vw - 24px); }
+/* Selection bar: a dock that floats at the bottom, in the playbar's place, or over it while it shows. */
+.bgs-dock { position: fixed; z-index: var(--bg-z-dock); left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px;
+  flex-wrap: wrap; justify-content: center; width: max-content; /* two rows where one does not fit */
+  min-height: 52px; transition: bottom var(--bg-slow) var(--bg-ease); padding: 4px 4px 4px 20px; border-radius: 26px; background: var(--bg-glass-float); backdrop-filter: var(--bg-glass-float-blur);
+  -webkit-backdrop-filter: var(--bg-glass-float-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu);
+  animation: bgs-rise var(--bg-slow) var(--bg-ease) backwards; white-space: nowrap; max-width: calc(100vw - 24px); }
 @keyframes bgs-rise { from { opacity: 0; transform: translateX(-50%) translateY(14px); } }
+.bgs-page:has(.bg-playbar-frame) .bgs-dock { bottom: 118px; }
 .bgs-dock > b { font-weight: 600; margin-right: 4px; min-width: 84px; }
 .bgs-dock > .bgs-dock-all { margin-right: 8px; }
 .bgs-dock > hr { width: 1px; height: 20px; border: 0; background: var(--bg-fill-2); margin: 0 6px; }
 .bgs-dock .bgs-dock-trash:not(:disabled) { color: var(--bg-red); }
 
 /* The library cannot be verified without a connection: a quiet floating note under the header. */
-.bgs-offline { position: fixed; z-index: 20200; left: 50%; top: 76px; transform: translateX(-50%); max-width: min(620px, calc(100vw - 36px)); min-height: var(--bg-h-44); padding: 10px 18px; border-radius: var(--bg-r-24); display: flex; align-items: center; text-align: center; font-size: 13px; font-weight: 600; color: var(--bg-yellow); background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu); }
+.bgs-offline { position: fixed; z-index: var(--bg-z-offline); left: 50%; top: 76px; transform: translateX(-50%); max-width: min(620px, calc(100vw - 36px));
+  min-height: var(--bg-h-44); padding: 10px 18px; border-radius: var(--bg-r-24); display: flex; align-items: center; text-align: center; font-size: 13px;
+  font-weight: 600; color: var(--bg-yellow); background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur);
+  -webkit-backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu); }
 .bgs-offline a { color: inherit; }
 
 /* The account button carries the blue dot while the Inbox has unread notices (Studio: .vx-me > i). */
 .bgs-account { position: relative; display: inline-flex; }
-.bgs-account-dot { position: absolute; right: -2px; top: -2px; width: 11px; height: 11px; border-radius: 50%; background: var(--bg-blue); border: 2px solid var(--bg-page); box-shadow: 0 0 14px 2px rgba(109, 180, 255, .8); pointer-events: none; }
+.bgs-account-dot { position: absolute; right: -2px; top: -2px; width: 11px; height: 11px; border-radius: 50%; background: var(--bg-blue);
+  border: 2px solid var(--bg-page); box-shadow: 0 0 14px 2px rgba(109, 180, 255, .8); pointer-events: none; }
+
+/* A state instead of the grid: empty library, nothing found, offline, error. */
+.bg-catalog-status { grid-column: 1 / -1; padding: 80px 16px; text-wrap: balance; display: flex; flex-direction: column; align-items: center;
+  text-align: center; color: var(--bg-text-3); }
+.bg-catalog-status > b { color: var(--bg-text-1); font-size: 20px; font-weight: 600; margin-bottom: 4px; }
+.bg-catalog-status > p { margin: 0; }
+.bg-catalog-status > .bg-btn, .bg-catalog-status > .bg-catalog-status-done { margin-top: 20px; }
+.bg-catalog-status > .bg-catalog-status-done { color: var(--bg-text-1); line-height: 40px; }
+/* On a phone the floating «+» never covers its button. */
+:root[data-phone] .bg-catalog-status[data-next-step] { padding-block: 48px 96px; }
+
+@media (prefers-reduced-motion: reduce) { .bg-root.bg-product-gallery *, .bg-root.bg-product-gallery *::before,
+  .bg-root.bg-product-gallery *::after { animation: none !important; transition: none !important; } }

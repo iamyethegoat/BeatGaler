@@ -1,4 +1,4 @@
-// Ola 2 (BGE1) — Doble de AES-256-GCM para las pruebas con reloj falso. WebCrypto de Node cifra en su pool de hilos y su promesa se resuelve
+// Doble de AES-256-GCM para las pruebas con reloj falso. WebCrypto de Node cifra en su pool de hilos y su promesa se resuelve
 // fuera de la cola de microtareas: lo que antes terminaba al avanzar el reloj falso pasa a depender de la velocidad de la máquina. Este doble
 // cifra con node:crypto en el mismo paso (los mismos bytes que WebCrypto: IV y AAD de quien llama, etiqueta de 16 bytes al final) y resuelve
 // en microtareas. Solo sustituye AES-GCM con etiqueta de 128 bits y el resumen SHA-256 (el SHA en claro de cada parte de subida, mismos

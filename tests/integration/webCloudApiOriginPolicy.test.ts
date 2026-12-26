@@ -20,19 +20,10 @@ describe("Web Cloud API origin policy", () => {
   afterEach(() => {
     window.fetch = originalFetch;
     delete (window as Window & { __beatgalerWebFetchBoundaryInstalled?: boolean }).__beatgalerWebFetchBoundaryInstalled;
-    vi.doUnmock("../../src/platform");
   });
 
   it("migrates a stale loopback choice and sends Web auth through the same-origin proxy", async () => {
     const requestedUrls: string[] = [];
-
-    vi.doMock("../../src/platform", () => ({
-      platform: {
-        kind: "web",
-        account: { getInstallationId: vi.fn(async () => "web-origin-policy-test") },
-        external: { openUrl: vi.fn(async () => undefined) },
-      },
-    }));
 
     window.localStorage.setItem(API_KEY, STALE_LOOPBACK_API);
     window.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -70,9 +61,8 @@ describe("Web Cloud API origin policy", () => {
 
   it("web resolver fails closed to the same-origin proxy: a remembered remote choice is dropped and nothing is probed", async () => {
     const fetchSpy = vi.fn(async () => new Response("{}", { status: 500 }));
-    vi.doMock("../../src/platform", () => ({ platform: { kind: "web", external: {}, account: {} } }));
     window.fetch = fetchSpy as unknown as typeof window.fetch;
-    window.localStorage.setItem(API_KEY, "https://desktop-7l93a0j.tailabe8ff.ts.net");
+    window.localStorage.setItem(API_KEY, "https://old-cloud.example.test");
     const session = await import("../../src/features/auth/webSession");
     const proxy = `${window.location.origin}/beatgaler-api`;
     expect(await session.resolveBeatGalerCloudApi()).toBe(proxy);

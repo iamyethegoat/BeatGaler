@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { Button, Close, GlassObject, Menu, Overlay } from "../../src/design-system/components";
-import { AuthField, AuthNote, SubmitButton } from "../../src/features/auth/authEntryParts";
+import { AuthField, AuthNote, SubmitButton } from "../../src/features/auth/entry/entryParts";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -119,16 +119,20 @@ describe("Design Foundations 11.1", () => {
   });
 
   it("keeps the public pages' text tokens above WCAG AA contrast on their dark surfaces", () => {
-    const css = source("src/styles/design-foundations.css");
-    const token = (name: string) => css.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i"))![1];
-    for (const text of ["text-primary", "text-secondary", "text-muted"]) expect(contrast(token(text), token("bg-surface"))).toBeGreaterThanOrEqual(4.5);
+    const css = source("src/design-system/tokens.css");
+    // The tokens are white with an alpha: what is read is that white already laid over the surface.
+    const over = (name: string, surface: number) => {
+      const alpha = Number(css.match(new RegExp(`--${name}:\\s*rgba\\(255, 255, 255, (\\.\\d+)\\)`))![1]);
+      return `#${Math.round(255 * alpha + surface * (1 - alpha)).toString(16).padStart(2, "0").repeat(3)}`;
+    };
+    for (const text of ["bg-text-1", "bg-text-2", "bg-text-3"]) expect(contrast(over(text, 0x10), "#101010")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("defines the keyboard focus ring (the soft ring token), autofill that keeps the field's look, objects that fit a phone and reduced motion", () => {
     const base = source("src/styles/design-foundations.css");
     const system = source("src/design-system/system.css");
     expect(base).toContain(":focus-visible");
-    expect(base).toContain("outline: 2px solid var(--bg-ring, var(--focus-ring))");
+    expect(base).toContain("outline: 2px solid var(--bg-ring)");
     expect(system).toContain(":is(.bg-btn, .bg-switch, .bg-seg > button):focus-visible { outline: 2px solid var(--bg-ring)");
     expect(system).toContain(".bg-field > input:-webkit-autofill");
     expect(system).toContain("-webkit-text-fill-color: var(--bg-text-1)");

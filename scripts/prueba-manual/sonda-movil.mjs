@@ -1,4 +1,4 @@
-// O1-9 / O2-5: recorre la aplicación de la prueba manual (todo falso y local) con Chrome emulando un teléfono y guarda
+// Recorre la aplicación de la prueba manual (todo falso y local) con Chrome emulando un teléfono y guarda
 // una captura y unas medidas por pantalla. La emulación enseña tamaños, recortes y desbordes; no reproduce el teclado,
 // la barra del navegador ni el tacto: eso solo lo confirma un teléfono real.
 //
@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { remote } from 'webdriverio';
-import { localChromeOptions, sleep } from '../catalog-lab/browser-common.mjs';
+import { localChromeOptions, sleep } from './navegador.mjs';
 import { confirmSignupCode, ENTRY, logIn, register, showLoginEmail } from './entrada.mjs';
 
 const { values } = parseArgs({ options: {

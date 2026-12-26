@@ -3,7 +3,8 @@
 #   bash scripts/aws/server.sh env                         banderas y avisos de /etc/beatgaler-production.env (sin secretos)
 #   bash scripts/aws/server.sh set CLAVE=valor [...]       escribe o cambia esas claves (solo BEATGALER_*; sin secretos)
 #   bash scripts/aws/server.sh restart                     reinicia Cloud y worker (leen las banderas al arrancar)
-#   bash scripts/aws/server.sh start <orden> [opciones]    beatgaler-start como ec2-user: native inspect …, looks sync …, drawers status …
+#   bash scripts/aws/server.sh start <orden> [opciones]    beatgaler-start como ec2-user: native readiness …, looks sync …, drawers status …
+#   bash scripts/aws/server.sh rollback <sha12>            vuelve Cloud y Web a esa release anterior, sin tocar la base; sin sha12, las lista
 #   bash scripts/aws/server.sh backup                      snapshot manual de RDS galer-cloud-prod (antes de cada deploy); espera a que esté lista
 # Requiere AWS CLI con sesión válida, como scripts/aws/deploy.sh. Cada orden espera su resultado y lo imprime.
 set -euo pipefail
@@ -49,6 +50,11 @@ case "${1:-}" in
     for a in "$@"; do [[ "$a" =~ $SAFE_ARG ]] || { echo "STOP: argumento no permitido: $a" >&2; exit 64; }; done
     # Igual que el servicio: usuario ec2-user y la credencial del catálogo por LoadCredential (la misma que lee beatgaler-cloud).
     run "set -e; cred=\$(systemctl show -p LoadCredential --value beatgaler-cloud | tr ' ' '\\n' | grep -m1 '^catalog-runtime-db.env:' || true); [ -n \"\$cred\" ] || cred=catalog-runtime-db.env:/etc/beatgaler/catalog-runtime-db.env; sudo systemd-run --quiet --wait --pipe --collect --uid=ec2-user --gid=ec2-user -p \"LoadCredential=\$cred\" /usr/local/bin/beatgaler-start $*" ;;
+  rollback)
+    [[ "${2:-}" =~ ^([0-9a-f]{12})?$ ]] || { echo "usage: server.sh rollback <sha12>" >&2; exit 64; }
+    # Va el de este commit: la release activa puede ser una anterior, que no lo trae.
+    script=$(git show HEAD:deploy/aws/rollback-release.sh | base64 | tr -d '\r\n')
+    run "set -e; f=\$(mktemp); echo $script | base64 -d > \$f; sudo bash \$f ${2:-}; rm -f \$f" ;;
   backup)
     # Mismo nombre que los despliegues anteriores (galer-cloud-prod-pre-<sha>), más la hora para no chocar.
     snap="$DB-pre-$(git rev-parse --short=12 HEAD)-$(date -u +%Y%m%d%H%M)"
@@ -56,5 +62,5 @@ case "${1:-}" in
     echo "esperando $snap (unos minutos)…"
     aws rds wait db-snapshot-available --region $REGION --db-snapshot-identifier "$snap"
     aws rds describe-db-snapshots --region $REGION --db-snapshot-identifier "$snap" --query "DBSnapshots[0].[DBSnapshotIdentifier,Status,SnapshotCreateTime]" --output text ;;
-  *) sed -n 2,8p "$0"; exit 64 ;;
+  *) sed -n 2,9p "$0"; exit 64 ;;
 esac

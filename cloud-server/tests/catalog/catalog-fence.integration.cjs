@@ -1,4 +1,4 @@
-// T16 — Disponibilidad del catálogo, recuperación del worker y guarda de esquema en PostgreSQL aislado.
+// Disponibilidad del catálogo, recuperación del worker y guarda de esquema en PostgreSQL aislado.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -33,8 +33,7 @@ async function withDb(fn, { max = 10 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const authOn = (pool) => authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
-const authOff = (pool) => authority.createCatalogAuthority({ pool, env: {}, controlPlaneAuthority: 'postgres' });
+const authOn = (pool) => authority.createCatalogAuthority({ pool });
 async function user(pool, { native = true } = {}) {
   const id = `u${++seq}`; const chat = `-100${seq}`;
   await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, `${id}@fake.invalid`]);
@@ -48,18 +47,12 @@ async function user(pool, { native = true } = {}) {
 }
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `código esperado ${code}, recibido ${e.code}: ${e.message}`); return extra(e); });
 
-test('flag apagado → API nativa 503 NATIVE_FLAG_DISABLED sin tocar datos; flag encendido → contexto nativo o RESET_REQUIRED sin crear biblioteca', () => withDb(async (pool) => {
+test('contexto nativo o RESET_REQUIRED sin crear biblioteca', () => withDb(async (pool) => {
   const native = await user(pool); const reset = await user(pool, { native: false });
   // RESET_REQUIRED: vault con historial legacy (no elegible: index_bootstrap_pending=false por defecto y ledger legacy presente) y sin fila de catálogo.
   // 0027 prohíbe filas LEGACY en un entorno nativo: el "reinicio requerido" lo declara la provisión nativa, no una fila.
   await pool.query("INSERT INTO library_quota_state(user_id, index_message_id, index_sha256) VALUES ($1, 77, $2)", [reset.userId, H]);
-  const off = authOff(pool);
-  await rejects(off.availability(), 'CATALOG_UNAVAILABLE', (e) => e.detail.reason === 'NATIVE_FLAG_DISABLED');
-  const before = (await pool.query('SELECT revision::text AS r, active_count::text AS a FROM catalog_libraries WHERE user_id = $1', [native.userId])).rows[0];
-  await rejects(queries.createCatalogQueries({ pool, authority: off, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] }).listBeats({ userId: native.userId, query: {} }), 'CATALOG_UNAVAILABLE');
-  await rejects(off.resolveContext({ userId: reset.userId }), 'CATALOG_UNAVAILABLE');
-  assert.deepEqual((await pool.query('SELECT revision::text AS r, active_count::text AS a FROM catalog_libraries WHERE user_id = $1', [native.userId])).rows[0], before);
-  // flag encendido: nativa lista; el vault no elegible se declara RESET_REQUIRED en la provisión (nunca LEGACY silencioso ni fila creada)
+  // Nativa lista; el vault no elegible se declara RESET_REQUIRED en la provisión (nunca LEGACY silencioso ni fila creada).
   const on = authOn(pool);
   assert.equal((await on.resolveContext({ userId: native.userId })).authority, 'POSTGRES');
   await rejects(on.resolveContext({ userId: reset.userId }), 'LIBRARY_RESET_REQUIRED'); // la lectura ya declara el reinicio requerido (sin crear nada)
@@ -67,7 +60,7 @@ test('flag apagado → API nativa 503 NATIVE_FLAG_DISABLED sin tocar datos; flag
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_libraries WHERE user_id = $1', [reset.userId])).rows[0].n, 0, '0 escrituras');
 }));
 
-test('Telegram caído (verificador nulo): el Cloud no mueve bytes (E77) y sin verificador los jobs de verificación en reintento visible, metadata y mutaciones siguen; cuarentena aislada: solo esa biblioteca queda cerrada; reinicio del worker: lease vencido → otro worker termina y el viejo queda fenced', () => withDb(async (pool) => {
+test('Telegram caído (verificador nulo): el Cloud no mueve bytes y sin verificador los jobs de verificación en reintento visible, metadata y mutaciones siguen; cuarentena aislada: solo esa biblioteca queda cerrada; reinicio del worker: lease vencido → otro worker termina y el viejo queda fenced', () => withDb(async (pool) => {
   const a = authOn(pool); const libA = await user(pool); const libB = await user(pool);
   const ops = keyedOperations(operations, { pool, authority: a, resolveAccess: async () => ({ maxBeats: null }) });
   const q = queries.createCatalogQueries({ pool, authority: a, cursorKeys: [{ kid: 'k', secret: crypto.randomBytes(32) }] });
@@ -84,7 +77,7 @@ test('Telegram caído (verificador nulo): el Cloud no mueve bytes (E77) y sin ve
   assert.deepEqual(r1.map((x) => [x.outcome, x.error]), [['retry', 'TRANSPORT_UNAVAILABLE']]);
   assert.equal((await pool.query("SELECT state FROM catalog_jobs WHERE user_id = $1 AND kind = 'TRANSFER_VERIFY'", [libA.userId])).rows[0].state, 'QUEUED');
   assert.equal((await ops.getOperation({ userId: libA.userId, operationId: op.operationId })).parts[0].dispatchState, 'RECEIPT', 'sin proveedor no hay VERIFIED');
-  // biblioteca aislada por cuarentena del flush (NATIVO §6.2; REVIEW no existe en nativo: 0027 exige IDLE): solo B queda cerrada
+  // biblioteca aislada por cuarentena del flush (REVIEW no existe en nativo: 0027 exige IDLE): solo B queda cerrada
   await pool.query("INSERT INTO control_plane_flush_quarantine(user_id, field, value_sha256) VALUES ($1, 'telegram_chat_id', $2)", [libB.userId, crypto.createHash('sha256').update(libB.chatId).digest('hex')]);
   await rejects(cmd.createSelection({ ...hdrB, setId: 'qs-x', sort: 'rating', defaultSelected: true, consumerId: 'c' }), 'VAULT_QUARANTINED');
   await rejects(q.listBeats({ userId: libB.userId, query: {} }), 'VAULT_QUARANTINED');

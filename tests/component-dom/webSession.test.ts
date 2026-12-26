@@ -1,14 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getActiveWebAccountId, setActiveWebAccountId } from "../../src/features/auth/activeWebAccount";
 import { loginBeatGalerAccount } from "../../src/features/auth/webSignIn";
+import { getBeatGalerCurrentPlan, revokeAllBeatGalerSessions } from "../../src/features/auth/accountApi";
 import {
-  getBeatGalerAuthToken,
-  getBeatGalerCurrentPlan,
-  getBeatGalerInstallationId,
-  storeWebCookieSession,
-  restoreBeatGalerSession,
-  logoutBeatGalerAccount,
-  revokeAllBeatGalerSessions,
+  getBeatGalerAuthToken, getBeatGalerInstallationId, storeWebCookieSession, restoreBeatGalerSession, logoutBeatGalerAccount,
 } from "../../src/features/auth/webSession";
 
 const playTraceCalls = vi.hoisted(() => [] as string[]);
@@ -139,7 +134,7 @@ describe("Web session", () => {
     expect(localStorage.getItem(TOKEN_KEY)).toBe("legacy-web-token");
   });
 
-  // E5: the server keeps an installation bound to its account; a browser whose session ended must not offer that
+  // The server keeps an installation bound to its account; a browser whose session ended must not offer that
   // installation to the next account (INSTALLATION_CONFLICT), so it starts a new one, as clearing the cache does.
   function installationRecorder(sessionAnswer: () => Response) {
     const sent: Array<[string, string]> = [];
@@ -228,6 +223,13 @@ describe("Web session kept only by its cookie", () => {
     expect(sent).toEqual([["/auth/session", { beatgalerUserId: fresh, adoptInstallation: true }]]);
     expect(await getBeatGalerInstallationId()).toBe("beatgaler-web-held");
     expect([localStorage.getItem(WEB_SESSION_MARKER_KEY), getBeatGalerAuthToken()]).toEqual(["1", "browser-cookie-session"]);
+  });
+
+  it("two parts of the page restoring at once share one request", async () => {
+    localStorage.setItem(WEB_SESSION_MARKER_KEY, "1");
+    const sent = sessionServer(() => new Response(JSON.stringify({ user: kept, csrf_token: "c" })));
+    await expect(Promise.all([restoreBeatGalerSession(), restoreBeatGalerSession()])).resolves.toEqual([kept, kept]);
+    expect(sent.map(([route]) => route)).toEqual(["/auth/session"]);
   });
 
   it("with its marker the browser keeps its own installation and does not ask for another", async () => {

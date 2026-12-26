@@ -1,10 +1,10 @@
 'use strict';
 
-// X80-C U2 · exportación y borrado HTTP sobre el puerto P8-A en memoria (mismas reglas observables que P2-A/P9-B).
+// Exportación y borrado HTTP sobre el puerto en memoria (mismas reglas observables que el de PostgreSQL).
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createMemoryFixture } = require('./helpers/identity-memory.cjs');
-const { listen, testGuards } = require('./helpers/account-b-http.cjs');
+const { listen, testGuards } = require('./helpers/account-http.cjs');
 const { createAccountLifecycleRoutes } = require('../account-lifecycle');
 const { failure } = require('../identity-command');
 const { sha256String } = require('../auth-helpers');
@@ -27,19 +27,18 @@ async function app(t, { retentionDays = 0, accounts = null } = {}) {
   const userId = fixture.seed.user({ username: 'owner', email: 'owner@example.test', password: password('owner') });
   fixture.seed.installation(userId, 'install-owner');
   fixture.seed.vault(userId, { title: 'Vault owner' });
-  const revoked = [];
   const guards = testGuards({ resolveActor: async req => {
     const token = String(req.get('authorization') ?? '').replace(/^Bearer /, '');
     const record = token ? await fixture.port.sessions.resolve(sha256String(token)) : null;
     return record ? { userId: record.user_id, sessionHash: sha256String(token) } : null;
   } });
   const server = await listen(createAccountLifecycleRoutes({ ...guards, accounts: accounts ?? fixture.port.accounts,
-    retentionDays, notifyRevoked: id => revoked.push(id) }));
+    retentionDays }));
   t.after(() => server.close());
   const call = (path, session, { reauth, header } = {}) => server.request(path, {
     headers: { authorization: `Bearer ${session.token}`, ...(header ? { 'x-beatgaler-reauth': header } : {}) },
     body: reauth === undefined ? {} : { reauthToken: reauth } });
-  return { fixture, userId, revoked, call };
+  return { fixture, userId, call };
 }
 
 test('export spends one permit of its own session and returns no secret', async t => {
@@ -71,12 +70,12 @@ test('export spends one permit of its own session and returns no secret', async 
     mine.actor.sessionHash]) assert.equal(text.includes(secret), false, 'no secret in the export');
   const again = await call('/auth/account/export', mine, { reauth: granted });
   assert.deepEqual([again.status, again.body.code], [401, 'REAUTH_REQUIRED']);
-  assert.deepEqual((await fixture.port.accounts.notices(mine.actor)).map(item => [item.type, item.details.receipt_id]),
+  assert.deepEqual((await fixture.notices(userId)).map(item => [item.type, item.details.receipt_id]),
     [['account_exported', exported.body.receipt_id]]);
 });
 
-test('delete leaves a tombstone: sessions, capabilities and login end, cookies clear and SSE is told', async t => {
-  const { fixture, userId, revoked, call } = await app(t);
+test('delete leaves a tombstone: sessions, capabilities and login end, and cookies clear', async t => {
+  const { fixture, userId, call } = await app(t);
   const mine = await signIn(fixture.port, userId);
   const other = await signIn(fixture.port, userId);
   const capability = fixture.seed.capability(userId, other.actor.sessionHash);
@@ -88,7 +87,6 @@ test('delete leaves a tombstone: sessions, capabilities and login end, cookies c
   assert.deepEqual([deleted.body.deleted, deleted.body.receipt.retention_days, deleted.body.receipt.recoverable_tombstone,
     deleted.body.receipt.purge_at], [true, 0, false, deleted.body.receipt.deleted_at]);
   assert.deepEqual(deleted.cookies, ['cleared=; Max-Age=0']);
-  assert.deepEqual(revoked, [userId]);
   for (const session of [mine, other]) assert.equal(await fixture.port.sessions.resolve(session.actor.sessionHash), null);
   assert.equal(fixture.capabilityStatus(capability), 'REVOKED');
   assert.equal(await fixture.port.accounts.loginCandidate('owner@example.test'), null);
@@ -124,7 +122,6 @@ test('a configured retention keeps the normal receipt; an authority failure is 5
   const session = await signIn(failing.fixture.port, failing.userId);
   const answer = await failing.call('/auth/account/delete', session, { reauth: 'reauth_x' });
   assert.deepEqual([answer.status, answer.body.code, answer.cookies], [503, 'SESSION_AUTHORITY_UNAVAILABLE', []]);
-  assert.deepEqual(failing.revoked, [failing.userId], 'an uncertain COMMIT still makes SSE recheck');
 });
 
 test('the router refuses an invalid retention or a port without the commands', () => {

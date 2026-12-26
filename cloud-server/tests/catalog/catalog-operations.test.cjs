@@ -1,16 +1,20 @@
 'use strict';
-// T09 — Unidad: random_id int64, validación de intención C7, backoff C8 y precondiciones sin DB. Sin red.
+// Unidad: random_id int64, validación de la intención, backoff y precondiciones sin DB. Sin red.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const ops = require('../../catalog/operations.js');
+const transferRows = require('../../catalog/transfer-rows.js');
+const transferIntent = require('../../catalog/transfer-intent.js');
+const beatProjection = require('../../catalog/beat-projection.js');
 const { cipherSizeOf } = require('../../catalog/file-keys.js');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de commit', async (t) => {
   const cases = [
-    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: '3b91e6340d2f3c64ca03c7998e5282cd746657ff7ae9b3908640e010e26b7d06' },
-    { kind: 'REPLACE', metadata: { rating: 5 }, version: '2', golden: '942f01565abe0befaa900223a35b01b30c49e18e95adee345a3489e0b99e5f05' },
-    { kind: 'REPLACE', metadata: null, version: '2', golden: 'b1317950beb2b17c908c971326b4c79cce3c6c69735372eadb46a4a04fff5c28' },
+    { kind: 'IMPORT', metadata: { name: 'Écho', tags: ['trap'] }, version: '1', golden: '0d1835dea7abeba7948242262f3a268fc6f86c18844b3d69101f5d2487f1c919' },
+    { kind: 'REPLACE', metadata: { rating: 5 }, version: '2', golden: 'bfd69b1370b2bdb36ecba02aacc4e0eea6f2cef21cdab0197bdf070402582b30' },
+    { kind: 'REPLACE', metadata: null, version: '2', golden: '10a6d79d8a8214a0372735d1dd6419caacb201c82f56b4056e223ddf0204fecf' },
   ];
   for (const { kind, metadata, version, golden } of cases) {
     await t.test(`${kind} ${JSON.stringify(metadata)}`, async () => {
@@ -30,7 +34,8 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
         [/RETURNING revision::text/, [{ revision: '8' }]],
         [/max\(event_seq\)/, [{ seq: '2' }]],
       ];
-      const client = { async query(sql, args = []) {
+      const client = { async query(text, args = []) {
+        const sql = plainSql(text);
         trace.push([sql, args]);
         if (sql.startsWith("UPDATE catalog_transfer_operations SET status = 'COMMITTED'")) {
           operation.status = 'COMMITTED';
@@ -39,48 +44,51 @@ test('IMPORT y REPLACE conservan sus sentencias, parámetros y respuesta de comm
         return { rows: rows.find(([pattern]) => pattern.test(sql))?.[1] ?? [] };
       }, release() {} };
       const authority = { availability: async () => {}, requireLibraryForMutation: async () => ({ migration_state: 'IDLE', generation_id: 'g1', authority_epoch: '1' }) };
-      // Ola 2: el commit instala la clave preparada y suma lo guardado al cajón (recordStored entra en la traza).
+      // El commit instala la clave preparada y suma lo guardado al cajón (recordStored entra en la traza).
       const drawers = { writeDrawerFor: async () => assert.fail('el commit no elige cajón'), recordStored: async (_c, rows) => { trace.push(['recordStored', rows]); } };
       const service = ops.createCatalogOperations({ pool: { connect: async () => client }, authority, resolveAccess: async () => ({ maxBeats: null }), drawers });
       const response = await service.commitOperation({ userId: 'u1', era: 'era-1', epoch: '1', operationId: operation.operation_id });
       assert.equal(response.status, 200);
       assert.equal(response.operation.result.version, version);
-      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado antes de M4.2. Ola 5: la cuota de IMPORT descuenta las copias guardadas (solo cambia esa sentencia).
-      // Ola 6 S9: la lectura de la operación siempre dice si es delegada, también con Cowork apagado (solo cambia esa sentencia, OP_SQL).
-      // Ola 8: IMPORT añade una sola sentencia con el dueño: desde 0113 SELECT look_reach_due($1), todas las metas que ya cumple (antes
+      // Huella de la traza completa (texto SQL, parámetros, orden) y del JSON enviado. La cuota de IMPORT descuenta las copias guardadas (solo cambia esa sentencia).
+      // La lectura de la operación siempre dice si es delegada, también con Cowork apagado (solo cambia esa sentencia, OP_SQL).
+      // IMPORT añade una sola sentencia con el dueño: desde 0113 SELECT look_reach_due($1), todas las metas que ya cumple (antes
       // look_reach($1, 'FIRST_BEAT'), huella 97a6429f…; sin ella, 8ccca083…).
-      assert.equal(createHash('sha256').update(JSON.stringify([trace, response])).digest('hex'), golden);
+      // La instalación va dentro de un SAVEPOINT (un rechazo definitivo la deshace y termina la operación): se comprueba aparte de la huella.
+      assert.deepEqual(trace.filter(([sql]) => /SAVEPOINT/.test(sql)), [['SAVEPOINT install', []]]);
+      const installed = trace.filter(([sql]) => sql !== 'SAVEPOINT install');
+      assert.equal(createHash('sha256').update(JSON.stringify([installed, response])).digest('hex'), golden);
     });
   }
 });
 
 test('random_id: entero firmado de 64 bits como texto, uniforme en todo el rango, con extremos exactos', () => {
-  for (let i = 0; i < 2000; i++) assert.ok(ops.int64(ops.randomInt64String()), 'dentro del rango int64');
-  const max = ops.randomInt64String(() => Buffer.from('7fffffffffffffff', 'hex'));
-  const min = ops.randomInt64String(() => Buffer.from('8000000000000000', 'hex'));
-  const neg1 = ops.randomInt64String(() => Buffer.from('ffffffffffffffff', 'hex'));
+  for (let i = 0; i < 2000; i++) assert.ok(transferRows.int64(transferRows.randomInt64String()), 'dentro del rango int64');
+  const max = transferRows.randomInt64String(() => Buffer.from('7fffffffffffffff', 'hex'));
+  const min = transferRows.randomInt64String(() => Buffer.from('8000000000000000', 'hex'));
+  const neg1 = transferRows.randomInt64String(() => Buffer.from('ffffffffffffffff', 'hex'));
   assert.deepEqual([max, min, neg1], ['9223372036854775807', '-9223372036854775808', '-1']);
-  assert.equal(ops.int64('9223372036854775808'), false); assert.equal(ops.int64('abc'), false); assert.equal(ops.int64(1), false);
-  const sample = new Set(Array.from({ length: 500 }, () => ops.randomInt64String()));
+  assert.equal(transferRows.int64('9223372036854775808'), false); assert.equal(transferRows.int64('abc'), false); assert.equal(transferRows.int64(1), false);
+  const sample = new Set(Array.from({ length: 500 }, () => transferRows.randomInt64String()));
   assert.equal(sample.size, 500, 'sin colisiones en 500 muestras');
   assert.ok([...sample].some((s) => s.startsWith('-')) && [...sample].some((s) => !s.startsWith('-')), 'ambos signos aparecen');
 });
 
-// Ola 2 (BGE1): cada parte declara plainSize y su tamaño cifrado; cada slot trae su clave (keyId, clave en crudo, sha del claro).
+// Cada parte declara plainSize y su tamaño cifrado; cada slot trae su clave (keyId, clave en crudo, sha del claro).
 const sha = (c) => c.repeat(64);
 const keyOf = (slotKey, n = 1) => ({ slotKey, keyId: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, key: Buffer.alloc(32, n).toString('base64url'), plainSha256: sha('b') });
 const partOf = (slotKey, role, plainSize, extra = {}) => ({ slotKey, role, plainSize, size: cipherSizeOf(plainSize), sha256: sha('a'), ...extra });
 
-test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expectedVersion, PURGE → 400 PURGE_ROUTE (lo atiende catalog/purge.js desde T15), partes acotadas y sin duplicados; tamaños/hashes/roles estrictos', () => {
+test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expectedVersion, PURGE → 400 PURGE_ROUTE (lo atiende catalog/purge.js), partes acotadas y sin duplicados; tamaños/hashes/roles estrictos', () => {
   const master = partOf('MASTER', 'MASTER', 984, { partKey: 'm0', partIndex: 0, filename: 'beat.mp3', mime: 'audio/mpeg' });
   const keys = [keyOf('MASTER', 1)];
-  const ok = ops.validateIntent({ kind: 'IMPORT', parts: [master, partOf('ARTWORK', 'ARTWORK', 10)], keys: [keyOf('MASTER', 1), keyOf('ARTWORK', 2)], metadata: { name: 'New beat', tags: ['trap'], bpm: '120' } });
+  const ok = transferIntent.validateIntent({ kind: 'IMPORT', parts: [master, partOf('ARTWORK', 'ARTWORK', 10)], keys: [keyOf('MASTER', 1), keyOf('ARTWORK', 2)], metadata: { name: 'New beat', tags: ['trap'], bpm: '120' } });
   assert.deepEqual([ok.kind, ok.parts.length, ok.parts[1].partKey, ok.metadata.bpm, ok.beatId], ['IMPORT', 2, 'ARTWORK:0', '120', null]);
   assert.deepEqual([ok.parts[0].size, ok.parts[0].plainSize], [1000, 984]);
   // La clave en crudo se valida pero no entra en la intención (ni en su hash ni en intent_json).
   assert.deepEqual(ok.keys, [{ slotKey: 'ARTWORK', keyId: keyOf('ARTWORK', 2).keyId, plainSha256: sha('b') }, { slotKey: 'MASTER', keyId: keys[0].keyId, plainSha256: sha('b') }]);
   assert.equal(JSON.stringify(ok).includes(keys[0].key), false);
-  const bad = (intent, reason) => assert.throws(() => ops.validateIntent(intent), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, reason);
+  const bad = (intent, reason) => assert.throws(() => transferIntent.validateIntent(intent), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, reason);
   bad({ kind: 'MOVE' }, 'OPERATION_KIND');
   bad({ kind: 'IMPORT', parts: [], keys }, 'PARTS_EMPTY');
   bad({ kind: 'IMPORT', parts: Array.from({ length: 65 }, (_, i) => partOf(`FILES:${i}`, 'WAV', 1)) }, 'PARTS_TOO_MANY');
@@ -88,9 +96,9 @@ test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expecte
   bad({ kind: 'IMPORT', parts: [master], keys }, 'IMPORT_REQUIRES_NAME');
   // T5: la marca de invitado solo vale en un IMPORT y solo viaja cuando es cierta.
   const named = { kind: 'IMPORT', parts: [master], keys, metadata: { name: 'Guest beat' } };
-  assert.equal(ops.validateIntent({ ...named, guest: true }).guest, true);
-  assert.equal('guest' in ops.validateIntent({ ...named, guest: false }), false);
-  assert.equal('guest' in ops.validateIntent(named), false);
+  assert.equal(transferIntent.validateIntent({ ...named, guest: true }).guest, true);
+  assert.equal('guest' in transferIntent.validateIntent({ ...named, guest: false }), false);
+  assert.equal('guest' in transferIntent.validateIntent(named), false);
   bad({ ...named, guest: 'yes' }, 'GUEST');
   bad({ kind: 'REPLACE', parts: [master], keys, beatId: 'b1', expectedVersion: 3, guest: true }, 'GUEST');
   bad({ ...named, metadata: { name: 'x', tags: ['Bad;'] } }, 'METADATA');
@@ -122,18 +130,18 @@ test('validateIntent: IMPORT exige MASTER y name, REPLACE exige beatId + expecte
   bad({ ...named, keys: [{ ...keys[0], plainSha256: undefined }] }, 'PLAIN_SHA256');
   bad({ kind: 'REPLACE', parts: [master], keys }, 'BEAT_ID');
   bad({ kind: 'REPLACE', parts: [master], keys, beatId: 'b1' }, 'EXPECTED_VERSION');
-  const rep = ops.validateIntent({ kind: 'REPLACE', parts: [master], keys, beatId: 'b1', expectedVersion: 3 });
+  const rep = transferIntent.validateIntent({ kind: 'REPLACE', parts: [master], keys, beatId: 'b1', expectedVersion: 3 });
   assert.deepEqual([rep.beatId, rep.expectedVersion, rep.metadata], ['b1', '3', null]);
-  assert.throws(() => ops.validateIntent({ kind: 'PURGE', parts: [master] }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'PURGE_ROUTE');
-  assert.throws(() => ops.validateIntent({ ...named, parts: [{ ...master, filename: 'x'.repeat(60000) }] }), (e) => e.code === 'PAYLOAD_TOO_LARGE' || e.detail.reason === 'PART_FILENAME');
+  assert.throws(() => transferIntent.validateIntent({ kind: 'PURGE', parts: [master] }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'PURGE_ROUTE');
+  assert.throws(() => transferIntent.validateIntent({ ...named, parts: [{ ...master, filename: 'x'.repeat(60000) }] }), (e) => e.code === 'PAYLOAD_TOO_LARGE' || e.detail.reason === 'PART_FILENAME');
   // Un archivo de varias partes: índices 0..n-1 por slot, cada parte con su tamaño cifrado.
-  const multi = ops.validateIntent({ ...named, parts: [partOf('MASTER', 'MASTER', 65_520, { partIndex: 0 }), partOf('MASTER', 'MASTER', 65_521, { partIndex: 1 })] });
+  const multi = transferIntent.validateIntent({ ...named, parts: [partOf('MASTER', 'MASTER', 65_520, { partIndex: 0 }), partOf('MASTER', 'MASTER', 65_521, { partIndex: 1 })] });
   assert.deepEqual(multi.parts.map((p) => [p.partIndex, p.plainSize, p.size]), [[0, 65_520, 65_536], [1, 65_521, 65_553]]);
-  const doc = ops.nativeBeatDocument('b-1', { name: 'N', tags: ['a'], crop: null });
+  const doc = beatProjection.nativeBeatDocument('b-1', { name: 'N', tags: ['a'], crop: null });
   assert.deepEqual(doc, { id: 'b-1', name: 'N', bpm: '', key: '', tags: ['a'], rating: 0, color: '', color2: '', image_crop: null });
 });
 
-test('backoff C8: exponencial con jitter, tope 15 min, Retry-After mayor manda; createCatalogOperations exige autoridad y resolver Access', () => {
+test('espera entre reintentos: exponencial con jitter, tope 15 min, Retry-After mayor manda; createCatalogOperations exige autoridad y resolver Access', () => {
   const fake = { pool: { connect: async () => ({ query: async () => ({ rows: [] }), release() {} }) }, authority: { availability: async () => ({}), requireLibraryForMutation: async () => ({}) }, resolveAccess: async () => ({ maxBeats: null }) };
   const o = ops.createCatalogOperations(fake);
   assert.equal(o.backoffMs(0, 0, () => 1), 1000); assert.equal(o.backoffMs(0, 0, () => 0), 500);
@@ -148,8 +156,8 @@ test('backoff C8: exponencial con jitter, tope 15 min, Retry-After mayor manda; 
 test('IMPORT/REPLACE: metadata.name de más de 50 caracteres → INPUT_INVALID (no se recorta); 50 se acepta tal cual', () => {
   const master = partOf('MASTER', 'MASTER', 10, { partKey: 'm0', partIndex: 0, filename: 'beat.mp3', mime: 'audio/mpeg' });
   const keys = [keyOf('MASTER')];
-  assert.throws(() => ops.validateIntent({ kind: 'IMPORT', parts: [master], keys, metadata: { name: 'ñ'.repeat(51) } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'METADATA');
-  const ok = ops.validateIntent({ kind: 'IMPORT', parts: [master], keys, metadata: { name: 'ñ'.repeat(50) } });
+  assert.throws(() => transferIntent.validateIntent({ kind: 'IMPORT', parts: [master], keys, metadata: { name: 'ñ'.repeat(51) } }), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === 'METADATA');
+  const ok = transferIntent.validateIntent({ kind: 'IMPORT', parts: [master], keys, metadata: { name: 'ñ'.repeat(50) } });
   assert.equal(ok.metadata.name, 'ñ'.repeat(50));
 });
 
@@ -163,7 +171,8 @@ function fakeJobFailure({ attempts = 8, status = 'RUNNING', kind = 'OPERATION_ST
   };
   let pending;
   const client = {
-    async query(sql, params) {
+    async query(text, params) {
+      const sql = plainSql(text);
       if (sql === 'BEGIN') { pending = structuredClone(stored); return { rows: [] }; }
       assert.ok(pending, 'las consultas de fallo se ejecutan dentro de la misma transacción');
       if (sql === 'COMMIT') { stored = pending; pending = null; return { rows: [] }; }
@@ -257,7 +266,7 @@ test('failJob: un fallo al marcar la operación revierte también la escritura d
   assert.equal(fake.stored().operations['u1/op1'], 'RUNNING');
 });
 
-// ---------- Ola 6 · S8: transferencias de un colaborador (Cowork) con PostgreSQL simulado ----------
+// ---------- transferencias de un colaborador (Cowork) con PostgreSQL simulado ----------
 const GRANT = '00000000-0000-4000-8000-0000000000aa';
 // Biblioteca del dueño `owner`, colaborador `guest`, operación delegada `top-1` sobre el beat `b1`. `open` = el permiso sigue vigente.
 function coworkLab({ open = true, operation = {}, parts = [{}], rows = [], config = { historyEnabled: true, coworkEnabled: true } } = {}) {
@@ -280,13 +289,15 @@ function coworkLab({ open = true, operation = {}, parts = [{}], rows = [], confi
     [/RETURNING revision::text/, [{ revision: '8' }]],
     [/max\(event_seq\)/, [{ seq: '2' }]],
   ];
-  const client = { async query(sql, args = []) {
+  const client = { async query(text, args = []) {
+    const sql = plainSql(text);
     trace.push([sql, args]);
     const status = /^UPDATE catalog_transfer_operations SET status = '([A-Z]+)'/.exec(sql);
     if (status) { op.status = status[1]; if (status[1] === 'COMMITTED') op.result_json = args[2]; return { rows: [{ operation_id: op.operation_id }] }; }
     return { rows: table.find(([pattern]) => pattern.test(sql))?.[1] ?? [] };
   }, release() {} };
-  const pool = { connect: async () => client, async query(sql) {
+  const pool = { connect: async () => client, async query(text) {
+    const sql = plainSql(text);
     if (/FROM catalog_cowork WHERE grant_id/.test(sql)) return { rows: [{ user_id: 'owner' }] };
     if (/FROM catalog_cowork_operations/.test(sql)) return { rows: [{ beat_id: 'b1', grant_version: '2' }] };
     return { rows: [] };
@@ -305,7 +316,7 @@ function coworkLab({ open = true, operation = {}, parts = [{}], rows = [], confi
   return { service, trace, op, sql, at, h: { userId: 'guest', grantId: GRANT, era: 'era-1', epoch: '1', operationId: 'top-1' } };
 }
 
-test('S8 Cowork apagado: sin API de colaborador; metadata.artwork solo vale con historial y en REPLACE', () => {
+test('Cowork apagado: sin API de colaborador; metadata.artwork solo vale con historial y en REPLACE', () => {
   const base = { pool: { connect: async () => assert.fail('sin SQL') }, authority: { requireLibraryForMutation() {} }, resolveAccess: async () => ({}) };
   const deps = { doorStore: {}, lockUsers() {} };
   const on = { historyEnabled: true, coworkEnabled: true };
@@ -316,14 +327,14 @@ test('S8 Cowork apagado: sin API de colaborador; metadata.artwork solo vale con 
     ['asCollaborator', 'cancelOperation', 'commitOperation', 'createOperation', 'dispatchInTx', 'getOperation', 'putReceiptInTx']);
   const replace = (metadata, parts = [partOf('MASTER', 'MASTER', 984)]) => ({ kind: 'REPLACE', beatId: 'b1', expectedVersion: '1', parts, keys: parts.map((p, i) => keyOf(p.slotKey, i + 1)), metadata });
   const invalid = (fn, reason) => assert.throws(fn, (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, reason);
-  invalid(() => ops.validateIntent(replace({ artwork: null })), 'METADATA'); // como antes de la Ola 6
-  assert.deepEqual(ops.validateIntent(replace({ artwork: null, name: 'N' }), { artworkRemoval: true }).metadata, { artwork: null, name: 'N' });
-  invalid(() => ops.validateIntent(replace({ artwork: null, crop: { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' } }), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
-  invalid(() => ops.validateIntent(replace({ artwork: null }, [partOf('MASTER', 'MASTER', 984), partOf('ARTWORK', 'ARTWORK', 10)]), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
-  invalid(() => ops.validateIntent({ ...replace({ artwork: null, name: 'N' }), kind: 'IMPORT' }, { artworkRemoval: true }), 'METADATA');
+  invalid(() => transferIntent.validateIntent(replace({ artwork: null })), 'METADATA'); // sin Cowork
+  assert.deepEqual(transferIntent.validateIntent(replace({ artwork: null, name: 'N' }), { artworkRemoval: true }).metadata, { artwork: null, name: 'N' });
+  invalid(() => transferIntent.validateIntent(replace({ artwork: null, crop: { x: 0, y: 0, w: 1, h: 1, unit: 'ratio' } }), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
+  invalid(() => transferIntent.validateIntent(replace({ artwork: null }, [partOf('MASTER', 'MASTER', 984), partOf('ARTWORK', 'ARTWORK', 10)]), { artworkRemoval: true }), 'ARTWORK_REMOVED_AND_SET');
+  invalid(() => transferIntent.validateIntent({ ...replace({ artwork: null, name: 'N' }), kind: 'IMPORT' }, { artworkRemoval: true }), 'METADATA');
 });
 
-test('S8 el colaborador instala en la biblioteca del dueño: permiso comprobado antes de tocar la operación, autor en el historial, portada retirada y reemplazo en la misma versión', async () => {
+test('el colaborador instala en la biblioteca del dueño: permiso comprobado antes de tocar la operación, autor en el historial, portada retirada y reemplazo en la misma versión', async () => {
   const lab = coworkLab({ operation: { intent_json: JSON.stringify({ metadata: { name: 'New', artwork: null } }) },
     rows: [[/slot_key = 'ARTWORK'/, [{ file_id: 'f-art' }]], [/slot_key = \$4/, [{ file_id: 'f-old' }]]] });
   const r = await lab.service.cowork.commitOperation(lab.h);
@@ -353,7 +364,7 @@ test('S8 el colaborador instala en la biblioteca del dueño: permiso comprobado 
   assert.deepEqual(JSON.parse(none.sql(/WITH snapshots AS/)[0][1][2])[0].changed, { fields: [], slots: ['MASTER'] });
 });
 
-test('S8 permiso retirado: la operación se cierra sin publicar, lo que pudo enviarse va a reconciliación (sin reenvío) y el dueño no puede avanzarla', async () => {
+test('permiso retirado: la operación se cierra sin publicar, lo que pudo enviarse va a reconciliación (sin reenvío) y el dueño no puede avanzarla', async () => {
   const sent = [/c\.status <> 'FAILED'/, [{ part_key: 'm', dispatch_state: 'DISPATCHED' }, { part_key: 'w', dispatch_state: 'RECEIPT' }]];
   for (const call of ['commitOperation', 'getOperation', 'cancelOperation']) {
     const lab = coworkLab({ open: false, operation: { status: 'TRANSFERRING' }, rows: [sent] });
@@ -378,7 +389,7 @@ test('S8 permiso retirado: la operación se cierra sin publicar, lo que pudo env
   }
 });
 
-test('S9 Cowork apagado con operaciones delegadas en vuelo: el dueño las cierra (FAILED, COWORK_CLOSED) en vez de chocar con el trigger, y el worker reconcilia', async () => {
+test('Cowork apagado con operaciones delegadas en vuelo: el dueño las cierra (FAILED, COWORK_CLOSED) en vez de chocar con el trigger, y el worker reconcilia', async () => {
   const off = { historyEnabled: true, coworkEnabled: false };
   const owner = { userId: 'owner', era: 'era-1', epoch: '1', operationId: 'top-1' };
   const sent = [/c\.status <> 'FAILED'/, [{ part_key: 'm', dispatch_state: 'DISPATCHED' }, { part_key: 'w', dispatch_state: 'RECEIPT' }]];
@@ -410,7 +421,7 @@ test('S9 Cowork apagado con operaciones delegadas en vuelo: el dueño las cierra
   assert.equal(late.sql(/^UPDATE catalog_transfer_operations/).length, 0);
 });
 
-test('S8 worker: verifica y reconcilia una operación delegada solo con lease; un recibo tardío de una operación cerrada se registra sin reabrirla ni programar su commit', async () => {
+test('worker: verifica y reconcilia una operación delegada solo con lease; un recibo tardío de una operación cerrada se registra sin reabrirla ni programar su commit', async () => {
   const lease = { jobId: 'j1', owner: 'w', generation: '1' };
   const receipt = { messageId: 5, documentId: '5', size: 26, chatId: '-1' };
   const late = coworkLab({ operation: { status: 'FAILED' }, parts: [{ dispatch_state: 'DISPATCHED' }] });

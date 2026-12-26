@@ -1,5 +1,5 @@
 // @vitest-environment node
-// E71/Ola 2 — Caché de prefijos en claro (direccionada por contenido, 2 trozos BGE1), streaming progresivo con SHA-256 incremental y acquireStream
+// Caché de prefijos en claro (direccionada por contenido, 2 trozos BGE1), streaming progresivo con SHA-256 incremental y acquireStream
 // del cliente de medios sobre objetos CIFRADOS (el MAIN de prefijos se prueba en catalogMainPack.test.ts). Dobles: un «Telegram» en memoria que
 // guarda bytes BGE1 y descifra como el Worker (tests/helpers/bge1Telegram.ts); sin red ni MSE real (la compatibilidad MSE real está en el probe de Chrome).
 import { createHash } from "node:crypto";
@@ -106,7 +106,7 @@ describe("catalogMediaClient.acquireStream sobre objetos BGE1", () => {
       if (u.includes("/prefix-packs/manifest")) return new Response(JSON.stringify(manifest), { status: 200 });
       return new Response("{}", { status: 404 });
     }) as typeof fetch;
-    // E77: los rangos se leen de Telegram por el puerto directo (doble que descifra como el Worker); el Cloud solo autoriza y da la clave.
+    // Los rangos se leen de Telegram por el puerto directo (doble que descifra como el Worker); el Cloud solo autoriza y da la clave.
     const direct: DirectPort = { ...tg.port, read: async (ref, o = {}) => {
       portCalls++; refs.push(ref);
       const r = await tg.port.read(ref, o); reads.push({ offset: o.offset ?? 0, length: r.bytes.byteLength, priority: o.priority });

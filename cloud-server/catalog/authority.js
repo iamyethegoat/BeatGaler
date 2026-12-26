@@ -1,35 +1,29 @@
 'use strict';
-// T05-N — Autoridad nativa PostgreSQL (NATIVO-POSTGRES-20261108 r2.1 §2, §3, §8.5, §12).
-//  - resolveContext(): SOLO lectura (transacción READ ONLY). Nunca crea una biblioteca por inferencia (C1.3).
+// Autoridad nativa PostgreSQL.
+//  - resolveContext(): SOLO lectura (transacción READ ONLY). Nunca crea una biblioteca por inferencia.
 //  - provisionLibrary(): POST idempotente por user_id, una transacción corta, sin red, lock del vault (FOR UPDATE) y
 //    predicado nativo íntegro en SQL. Si no se cumple: ROLLBACK, 409 LIBRARY_RESET_REQUIRED y 0 escrituras.
-//  - Faltan flag, activación, PG o authority postgres: 503 CATALOG_UNAVAILABLE. Un error SQL nunca implica catálogo vacío.
-//  - Guardas §12 del control-plane JSON.
-//  - Ola 2 (un solo sistema): la biblioteca nace sin chat. Sus archivos van a los cajones compartidos; nada aquí lee ni
+//  - Faltan activación o PG: 503 CATALOG_UNAVAILABLE. Un error SQL nunca implica catálogo vacío.
+//  - La biblioteca nace sin chat. Sus archivos van a los cajones compartidos; nada aquí lee ni
 //    escribe catalog_library_chats ni vaults.telegram_chat_id.
-// No importa INDEX ni consulta Telegram. No contiene ninguna ruta de borrado de cuenta (§6.1 deshabilitado).
+// No importa INDEX ni consulta Telegram. No contiene ninguna ruta de borrado de cuenta.
 
 const crypto = require('crypto');
 const { requireUserId } = require('./contract');
-const { readCatalogConfig, NATIVE_FLAG_ENV, ACCOUNT_DELETION_FLAG_ENV } = require('./config');
 
-// Alta nativa y reset de la CLI comparten las sentencias, con sus variantes de retorno y procedencia. Ninguna registra chat.
-function libraryBirthSql({ eraColumn, origin, revokeReason }) {
-  return Object.freeze({
-    insertLibrary: `INSERT INTO catalog_libraries(user_id, vault_id, authority, migration_state, authority_epoch, revision, active_generation_id,
-      active_count, trash_count, purging_count, pending_count, cleanup_enabled, restore_hold)
-      VALUES ($1, $2, 'POSTGRES', 'IDLE', 1, 1, $3, 0, 0, 0, 0, false, true) RETURNING ${eraColumn}`,
-    insertGeneration: `INSERT INTO catalog_generations(user_id, generation_id, snapshot_id, status, source_hash, raw_index, raw_index_sha256, descriptor_json, validated_at, origin)
-      VALUES ($1, $2, $3, 'ACTIVE', $4, NULL, NULL, $5, now(), '${origin}')`,
-    revokeCapabilities: `UPDATE direct_capabilities SET status = 'REVOKED', revoked_at = now(), revoke_reason = '${revokeReason}' WHERE user_id = $1 AND status IN ('ACTIVE', 'AUTHORIZED')`,
-    finishBootstrap: 'UPDATE vaults SET index_bootstrap_pending = false, updated_at = now() WHERE id = $1 AND user_id = $2',
-  });
-}
-const PROVISION_LIBRARY_SQL = libraryBirthSql({ eraColumn: 'authority_era', origin: 'NATIVE', revokeReason: 'CATALOG_NATIVE' });
-const RESET_LIBRARY_SQL = libraryBirthSql({ eraColumn: 'authority_era::text AS era', origin: 'RESET', revokeReason: 'CATALOG_RESET' });
+// El alta de una biblioteca. No registra chat.
+const PROVISION_LIBRARY_SQL = Object.freeze({
+  insertLibrary: `INSERT INTO catalog_libraries(user_id, vault_id, authority, migration_state, authority_epoch, revision, active_generation_id,
+    active_count, trash_count, purging_count, pending_count, cleanup_enabled, restore_hold)
+    VALUES ($1, $2, 'POSTGRES', 'IDLE', 1, 1, $3, 0, 0, 0, 0, false, true) RETURNING authority_era`,
+  insertGeneration: `INSERT INTO catalog_generations(user_id, generation_id, snapshot_id, status, source_hash, raw_index, raw_index_sha256, descriptor_json, validated_at, origin)
+    VALUES ($1, $2, $3, 'ACTIVE', $4, NULL, NULL, $5, now(), 'NATIVE')`,
+  revokeCapabilities: `UPDATE direct_capabilities SET status = 'REVOKED', revoked_at = now(), revoke_reason = 'CATALOG_NATIVE' WHERE user_id = $1 AND status IN ('ACTIVE', 'AUTHORIZED')`,
+  finishBootstrap: 'UPDATE vaults SET index_bootstrap_pending = false, updated_at = now() WHERE id = $1 AND user_id = $2',
+});
 
 const INDEX_OPERATION_TYPES = Object.freeze(['get_index', 'replace_index', 'delete_messages']);
-// §8.5: ningún cliente nativo recibe credenciales de Telegram.
+// Ningún cliente nativo recibe credenciales de Telegram.
 const DIRECT_CREDENTIAL_KEYS = Object.freeze(['bot_token', 'telegram_api_id', 'telegram_api_hash', 'api_id', 'api_hash']);
 const PERMANENT_CREDENTIAL = /^(?:bot_token|(?:telegram_)?api_hash|(?:perm|permanent)_auth_key)$/i;
 const SQLSTATE = Object.freeze({
@@ -45,7 +39,11 @@ class CatalogAuthorityError extends Error {
     this.detail = detail;
   }
 }
+// La biblioteca de otro no se puede leer (sin aprovisionar, a reiniciar, en cuarentena): para quien viene de fuera no se distingue de «no existe».
+const ownerUnavailable = (error) => error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409);
 const unavailable = (reason, extra = {}) => new CatalogAuthorityError('CATALOG_UNAVAILABLE', 503, `catalog is unavailable (${reason})`, { reason, ...extra });
+// El fallo de la base va como causa: el registro de errores la escribe; la respuesta solo lleva su código.
+const sqlFailure = (error) => Object.defineProperty(unavailable('SQL_ERROR', { sqlstate: error?.code || null }), 'cause', { value: error });
 const resetRequired = (reasons) => new CatalogAuthorityError('LIBRARY_RESET_REQUIRED', 409, 'vault is not eligible for a native library', { reasons });
 
 function sha256Hex(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
@@ -54,21 +52,9 @@ function canonicalJson(value) {
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
   return JSON.stringify(value);
 }
-// Descriptor canónico de una generación nativa vacía (§3.4.2): su SHA-256 es el source_hash. Ola 2: sin chat (chat_id null).
+// Descriptor canónico de una generación nativa vacía: su SHA-256 es el source_hash. Sin chat (chat_id null).
 function nativeGenerationDescriptor({ era, vaultId }) {
   return { schema: 'beatgaler.catalog.generation', version: 1, origin: 'NATIVE', authority_era: String(era), vault_id: String(vaultId), chat_id: null, beats: 0 };
-}
-
-function authorityConfig({ nativeEnabled, accountDeletionRequested }) {
-  if (accountDeletionRequested) {
-    // §6.1: no existe tarea que lo habilite (implementación T15, habilitación T24, cada una con autorización propia).
-    throw new Error(`${ACCOUNT_DELETION_FLAG_ENV} cannot be enabled: controlled account deletion is not implemented (NATIVO r2.1 §6.1).`);
-  }
-  return Object.freeze({ nativeEnabled, accountDeletionEnabled: false });
-}
-
-function catalogNativeConfig(env) {
-  return authorityConfig(readCatalogConfig(env));
 }
 
 function parseTransportBotIds(text) {
@@ -94,7 +80,7 @@ function stripDirectPublicJson(body, rootOnlyKeys) {
   return json === undefined ? undefined : JSON.parse(json);
 }
 
-// Devuelve una copia sin credenciales de Telegram (§8.5, probado sobre el JSON serializado).
+// Devuelve una copia sin credenciales de Telegram (probado sobre el JSON serializado).
 function stripDirectCredentials(session) {
   if (!session || typeof session !== 'object') return session;
   return stripDirectPublicJson(session, ['telegram_api_id', 'api_id']);
@@ -104,7 +90,7 @@ function containsDirectCredentials(value) {
   return DIRECT_CREDENTIAL_KEYS.some((key) => new RegExp(`"${key}"\\s*:`).test(text));
 }
 
-// Lista exacta de rastros legacy del predicado nativo (§3.4.4). Origen: consumer-map §"Existentes" y migraciones:
+// Lista exacta de rastros legacy del predicado nativo. Los crean estas migraciones:
 //  vault_index_pointers (0014:7), library_quota_state (0015:5), library_beat_reservations (0015:11), library_beats (0015:27),
 //  library_project_uploads (0017:5), library_legacy_project_copies (0017:17), library_trash_purges (0018:5),
 //  pin authority: vaults.index_pin_restricted_bot_id/index_pin_restricted_at (0016:6-7) y project_media_restricted_bot_id (0017:3),
@@ -168,24 +154,20 @@ async function readActivation(client) {
   const row = r.rows[0];
   return Object.freeze({ environmentId: row.environment_id, runId: row.run_id, transportBotIds: parseTransportBotIds(row.transport_bot_ids), directTokenExposure: row.direct_token_exposure, activatedAt: row.activated_at });
 }
-// §6.2.3 Fail-closed por usuario: en cuarentena del flush nadie lee ni escribe un valor dudoso, con o sin biblioteca.
+// Fail-closed por usuario: en cuarentena del flush nadie lee ni escribe un valor dudoso, con o sin biblioteca.
 async function assertNotQuarantined(client, userId) {
   const r = await client.query('SELECT 1 FROM control_plane_flush_quarantine WHERE user_id = $1 AND resolved_at IS NULL LIMIT 1', [userId]);
   if (r.rows.length) throw new CatalogAuthorityError('VAULT_QUARANTINED', 409, 'vault is quarantined by the control-plane flush', {});
 }
 
-function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogConfig(env), controlPlaneAuthority = null, randomUUID = () => crypto.randomUUID() } = {}) {
-  const config = authorityConfig(catalogConfig);
-
-  // §3.4.1 Precondiciones de disponibilidad. Cualquier fallo: 503 sin efectos. Nunca "catálogo vacío".
+function createCatalogAuthority({ pool = null, randomUUID = () => crypto.randomUUID() } = {}) {
+  // Precondiciones de disponibilidad. Cualquier fallo: 503 sin efectos. Nunca "catálogo vacío".
   async function availability(client = pool) {
-    if (!config.nativeEnabled) throw unavailable('NATIVE_FLAG_DISABLED');
-    if (controlPlaneAuthority !== 'postgres') throw unavailable('CONTROL_PLANE_NOT_POSTGRES', { authority: controlPlaneAuthority });
     if (!pool || typeof pool.connect !== 'function') throw unavailable('POSTGRES_UNAVAILABLE');
     let activation;
     try { activation = await readActivation(client); } catch (error) {
       if (error instanceof CatalogAuthorityError) throw error;
-      throw unavailable('SQL_ERROR', { sqlstate: error?.code || null });
+      throw sqlFailure(error);
     }
     if (!activation) throw unavailable('NOT_ACTIVATED');
     return activation;
@@ -213,11 +195,11 @@ function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogC
       }
     } catch (error) {
       if (error instanceof CatalogAuthorityError) throw error;
-      throw unavailable('SQL_ERROR', { sqlstate: error?.code || null });
+      throw sqlFailure(error);
     } finally { client.release(); }
   }
 
-  // §3.4 Una transacción, sin red. Idempotente por PK user_id.
+  // Una transacción, sin red. Idempotente por PK user_id.
   async function provisionLibrary({ userId } = {}, { attempt = 0 } = {}) {
     const uid = requireUserId(userId);
     const activation = await availability();
@@ -242,7 +224,7 @@ function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogC
         // 4. Predicado nativo íntegro en SQL.
         const verdict = evaluateNativePredicate(vault, activation);
         if (!verdict.eligible) throw resetRequired(verdict.reasons);
-        // 5. Escrituras en orden §3.4.5 (la FK a la generación es DEFERRABLE INITIALLY DEFERRED).
+        // 5. Escrituras, en este orden (la FK a la generación es DEFERRABLE INITIALLY DEFERRED).
         const generationId = `native-${randomUUID()}`;
         const lib = (await client.query(PROVISION_LIBRARY_SQL.insertLibrary, [uid, vault.id, generationId])).rows[0];
         const descriptor = canonicalJson(nativeGenerationDescriptor({ era: lib.authority_era, vaultId: vault.id }));
@@ -260,12 +242,12 @@ function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogC
       if (error instanceof CatalogAuthorityError) throw error;
       // Respaldo de la PK/índice único si alguien se saltó el lock: releer una sola vez.
       if (error?.code === '23505' && attempt === 0) retryAfterUniqueRace = true;
-      else throw unavailable('SQL_ERROR', { sqlstate: error?.code || null });
+      else throw sqlFailure(error);
     } finally { client.release(); }
     return provisionLibrary({ userId: uid }, { attempt: 1 });
   }
 
-  // Guard reutilizable para mutaciones (T07+): biblioteca POSTGRES bajo lock, era y época exigidas y revalidadas.
+  // Guard reutilizable para mutaciones: biblioteca POSTGRES bajo lock, era y época exigidas y revalidadas.
   async function requireLibraryForMutation(client, { userId, era, epoch } = {}) {
     const uid = requireUserId(userId);
     if (!era || !epoch) throw new CatalogAuthorityError('CATALOG_ERA_REQUIRED', 400, 'authority_era and authority_epoch are required');
@@ -276,36 +258,11 @@ function createCatalogAuthority({ pool = null, env, catalogConfig = readCatalogC
     return contextOf(lib);
   }
 
-  return Object.freeze({ config, availability, resolveContext, provisionLibrary, requireLibraryForMutation, evaluateNativePredicate });
-}
-
-// §12.2: control-plane JSON con pool y activación o bibliotecas → el arranque se niega (STOP-ENV).
-async function assertNativeStartupCompatible({ pool, authority } = {}) {
-  if (authority !== 'json' || !pool || typeof pool.query !== 'function') return { checked: false };
-  const r = await pool.query('SELECT (SELECT count(*) FROM catalog_native_activation)::int AS activations, (SELECT count(*) FROM catalog_libraries)::int AS libraries');
-  const row = r.rows[0] || { activations: 0, libraries: 0 };
-  if (Number(row.activations) > 0 || Number(row.libraries) > 0) {
-    const error = new Error(`CATALOG_NATIVE_STARTUP_REFUSED: control-plane authority json cannot start against a database with ${row.activations} native activation(s) and ${row.libraries} catalog librar(ies).`);
-    error.code = 'CATALOG_NATIVE_STARTUP_REFUSED';
-    throw error;
-  }
-  return { checked: true, activations: Number(row.activations), libraries: Number(row.libraries) };
-}
-
-// §12.3: el re-cutover JSON→PG se niega con activación (un snapshot viejo no puede reinsertar vaults como elegibles).
-async function assertNoNativeActivation(pool, action = 'control-plane cutover') {
-  if (!pool || typeof pool.query !== 'function') throw new Error('PostgreSQL pool is required.');
-  const r = await pool.query('SELECT environment_id FROM catalog_native_activation');
-  if (r.rows.length) {
-    const error = new Error(`CATALOG_NATIVE_RECUTOVER_REFUSED: ${action} is refused: environment ${r.rows[0].environment_id} is natively activated.`);
-    error.code = 'CATALOG_NATIVE_RECUTOVER_REFUSED';
-    throw error;
-  }
+  return Object.freeze({ availability, resolveContext, provisionLibrary, requireLibraryForMutation, evaluateNativePredicate });
 }
 
 module.exports = {
-  RESET_LIBRARY_SQL,
-  NATIVE_FLAG_ENV, ACCOUNT_DELETION_FLAG_ENV, DIRECT_CREDENTIAL_KEYS, SQLSTATE,
-  CatalogAuthorityError, catalogNativeConfig, createCatalogAuthority, evaluateNativePredicate, canonicalJson, sha256Hex, assertNotQuarantined,
-  stripDirectCredentials, stripDirectPublicJson, containsDirectCredentials, assertNativeStartupCompatible, assertNoNativeActivation,
+  DIRECT_CREDENTIAL_KEYS, SQLSTATE,
+  CatalogAuthorityError, ownerUnavailable, createCatalogAuthority, evaluateNativePredicate, canonicalJson, sha256Hex, assertNotQuarantined,
+  stripDirectCredentials, stripDirectPublicJson, containsDirectCredentials,
 };

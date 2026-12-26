@@ -1,4 +1,4 @@
-// Double of POST /catalog/v1/copies as cloud-server/catalog/saved-copies.js answers it (ADR-0006 §2.7): writes carry CSRF, era,
+// Double of POST /catalog/v1/copies as cloud-server/catalog/saved-copies.js answers it (docs/adr/0008): writes carry CSRF, era,
 // epoch and Idempotency-Key; a repeated key gives the same answer (another request under it, 409 IDEMPOTENCY_MISMATCH); what is
 // not shared, cannot be downloaded or is one's own is the same 404; then ALREADY_SAVED, COPY_LIMIT and SOURCE_CHANGED.
 import { createCatalogCommandsApi } from "../../src/features/library/catalog/catalogCommandsApi";

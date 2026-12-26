@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// T11 fase B — runner del sandbox REAL de Telegram (TAREAS §T11; NATIVO r2.1 §8.6, §5.0.3; CONTRATO C7.3–C7.8, C10).
+// Prueba del envío y del borrado contra un Telegram REAL de pruebas (integridad de envío, C7.8 en docs/GLOSSARY.md).
 // Ejecuta E2, E4, E5, E6, E8 y E7 (en ese orden) contra recursos de prueba verificados y limpia SOLO los mensajes que creó.
 // Cercos (todos antes de cualquier escritura):
 //   1. descriptor `scope T11-SANDBOX` vigente (≤ 24 h), `production:false`, + BEATGALER_T11_SANDBOX_APPROVAL = approvalId, + --execute;

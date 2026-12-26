@@ -1,4 +1,4 @@
-// Ola 6 · Conflict B (owner's decision, 2026-12-19): when saving in Edit meets 409 VERSION_CONFLICT (someone else saved that beat
+// Conflict B (owner's decision, 2026-12-19): when saving in Edit meets 409 VERSION_CONFLICT (someone else saved that beat
 // first: the owner on another device, or a collaborator), a window of its own over Edit lists my unsaved changes and asks:
 //  - «See current version»: Edit shows the beat as it is now and keeps nothing of mine;
 //  - «Save mine»: my changes go again on top of the current version, with its version as If-Match. Never retried by itself, never merged

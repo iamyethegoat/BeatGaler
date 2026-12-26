@@ -1,13 +1,15 @@
 'use strict';
-// Ola 2 — Unidad sin DB: claves de archivo BGE1 (envolver/desenvolver con el anillo del servidor), errores sin clave, tamaños BGE1,
+// Unidad sin DB: claves de archivo BGE1 (envolver/desenvolver con el anillo del servidor), errores sin clave, tamaños BGE1,
 // propósito por slot y la creación de operaciones (clave envuelta antes de la transacción, nunca en claro en SQL ni en logs). Sin red.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fk = require('../../catalog/file-keys.js');
 const ops = require('../../catalog/operations.js');
+const transferRows = require('../../catalog/transfer-rows.js');
 const { validateSlot } = require('../../catalog/media.js');
 const { testKeyring, testFileKeys, TEST_KEK } = require('../helpers/catalog-file-keys.cjs');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 const KEY_ID = '0b8f7e1c-2d3a-4b5c-8d6e-7f8091a2b3c4';
 const OWNER = 'u-owner';
@@ -50,7 +52,7 @@ test('la AAD ata la clave a key_id y dueño: otro key_id, otro dueño o bytes al
   unavailable({ keyId: KEY_ID, ownerId: OWNER, wrappedKey: `${w.wrappedKey}.x`, kekVersion: 1 });
 });
 
-test('Ola 5 · retenciones: la clave del autor envuelta para el receptor solo se abre para él y por su motivo; la del dueño sigue siendo suya', () => {
+test('retenciones: la clave del autor envuelta para el receptor solo se abre para él y por su motivo; la del dueño sigue siendo suya', () => {
   const keys = testFileKeys();
   const own = { keyId: KEY_ID, holder: null, ...keys.wrapFileKey({ keyId: KEY_ID, ownerId: OWNER, raw: rawKey() }) };
   assert.deepEqual(keys.unwrapKeyRow(own, { userId: OWNER }), rawKey());
@@ -120,7 +122,8 @@ test('sentencias de claves: el error no lleva texto de PostgreSQL; 23505 → KEY
 // Doble de cliente para createOperation: responde lo mínimo y guarda cada sentencia con sus parámetros.
 function fakeCreate({ replayHash = null } = {}) {
   const trace = [];
-  const client = { async query(sql, params = []) {
+  const client = { async query(text, params = []) {
+    const sql = plainSql(text);
     trace.push([sql, params]);
     if (/idempotency_key = \$2/.test(sql)) return { rows: replayHash ? [{ operation_id: 'top-1', request_hash: replayHash }] : [] };
     if (/active_count::int AS a/.test(sql)) return { rows: [{ a: 0, t: 0, p: 0, n: 0, copies: 0 }] };
@@ -151,10 +154,10 @@ test('createOperation: sin anillo o sin cajones no crea nada (503); la clave se 
   assert.equal(f.trace.some(([sql, params]) => sql.includes(RAW_B64) || leaks(params, RAW_B64)), false, 'la clave no llega en claro a SQL');
   const op = f.trace.find(([sql]) => sql.startsWith('INSERT INTO catalog_transfer_operations'))[1];
   assert.equal(op[11], '-1009000000001', 'la operación va al cajón de escritura');
-  assert.equal(op[12], ops.UNBOUND, 'D6: nace sin bot');
+  assert.equal(op[12], transferRows.UNBOUND, 'D6: nace sin bot');
   assert.equal(JSON.parse(op[8]).keys[0].key, undefined, 'intent_json sin la clave');
   const part = f.trace.find(([sql]) => sql.startsWith('INSERT INTO catalog_operation_parts'))[1];
-  assert.deepEqual([part[8], part[9], part[12], part[13]], [fk.cipherSizeOf(1000), 1000, ops.UNBOUND, '-1009000000001']);
+  assert.deepEqual([part[8], part[9], part[12], part[13]], [fk.cipherSizeOf(1000), 1000, transferRows.UNBOUND, '-1009000000001']);
   const staged = JSON.parse(f.trace.find(([sql]) => sql.startsWith('INSERT INTO catalog_operation_keys'))[1][2]);
   assert.equal(staged.length, 1);
   assert.deepEqual([staged[0].slot_key, staged[0].key_id, staged[0].kek_version, staged[0].plain_sha256], ['MASTER', KEY_ID, 1, 'd'.repeat(64)]);

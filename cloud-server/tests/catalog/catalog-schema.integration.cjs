@@ -1,5 +1,5 @@
 'use strict';
-// T03 — Esquema base del catálogo contra PostgreSQL real aislado (solo vía `node scripts/catalog-check.cjs T03`).
+// Esquema base del catálogo contra PostgreSQL real aislado (solo vía `node scripts/catalog-check.cjs integration`).
 // Cada test crea su propia DB efímera verificada y la borra con cleanup seguro. Sin skip.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
 const mig = require('../../postgres-migrations.js');
+const { CATALOG_REQUIRED_TABLES } = require('../helpers/schema-contract.cjs');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget(); // sin destino aprobado el archivo falla, no se salta
@@ -35,7 +36,7 @@ async function legacyDigest(pool) {
     UNION ALL SELECT 'b:' || user_id || ':' || beat_id || ':' || state FROM library_beats) x`);
   return r.rows[0];
 }
-// T06: 0028 exige las proyecciones display/search NOT NULL; aquí se rellenan con valores mínimos (no se prueba búsqueda).
+// 0028 exige las proyecciones display/search NOT NULL; aquí se rellenan con valores mínimos (no se prueba búsqueda).
 const beatSql = `INSERT INTO catalog_beats(user_id, generation_id, beat_id, state, manual_rank, legacy_json, legacy_sha256, legacy_export_bytes, bpm_sort_class, bpm_sort, rating,
     name_display, name_search, key_display, key_search, bpm_display, rating_display)
   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'Untitled','untitled','','','',0)`;
@@ -46,17 +47,17 @@ async function seedUsers(pool) {
   await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id) VALUES ('v1','u1','-1001'), ('v2','u2','-1002')");
 }
 
-// T05-N: 0027_catalog_native.sql se aplica junto con 0026; las guardas de 0027 no actúan sin activación ni origin nativo,
+// 0027_catalog_native.sql se aplica junto con 0026; las guardas de 0027 no actúan sin activación ni origin nativo,
 // así que estas pruebas (bibliotecas LEGACY, LEGACY→POSTGRES y DELETE de LEGACY) conservan su resultado.
 const MIGRATIONS = mig.listMigrations().length;
-test('fresh: todas las migraciones (0001–0055, 0060–0061, 0070–0073, 0080–0084, 0090–0094, 0110–0115, 0117, 0120, 0123–0125), idempotente y catálogo vacío en LEGACY', (t) => withDb(async (pool) => {
+test('fresh: todas las migraciones (0001–0055, 0060–0061, 0070–0073, 0080–0084, 0090–0094, 0110–0115, 0117, 0120, 0123–0128), idempotente y catálogo vacío en LEGACY', (t) => withDb(async (pool) => {
   const first = await mig.applyMigrations(pool);
-  assert.equal(MIGRATIONS, 82); // X80C: testigo, instalaciones e intentos de vault, aditivas de identidad; Ola 2: 0051–0055; Ola 3: 0060–0061; Ola 4: 0070–0073; Ola 5: 0080–0083; permiso de descarga fuera: 0084; Ola 6: 0090–0094; Ola 8: 0110–0113; beta: 0114; crecimiento: 0115; borrar cuenta: 0117; Ola 7 (tienda): 0120 y 0123–0125
-  assert.equal(first.applied.length, MIGRATIONS); assert.equal(first.applied.at(-1), '0125');
+  assert.equal(MIGRATIONS, 85); // el detalle por versión está en catalog-contract.test.cjs
+  assert.equal(first.applied.length, MIGRATIONS); assert.equal(first.applied.at(-1), '0128');
   const again = await mig.applyMigrations(pool);
   assert.equal(again.applied.length, 0); assert.equal(again.skipped.length, MIGRATIONS);
   const tables = await pool.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'catalog\\_%'");
-  assert.equal(tables.rows[0].n, mig.CATALOG_REQUIRED_TABLES.length);
+  assert.equal(tables.rows[0].n, CATALOG_REQUIRED_TABLES.length);
   const types = await pool.query("SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_name LIKE 'catalog\\_%' AND data_type IN ('jsonb','json')");
   assert.deepEqual(types.rows, [], 'ninguna columna JSON binaria en el catálogo');
   const size = await pool.query("SELECT sum(pg_total_relation_size(c.oid))::bigint AS bytes, count(*)::int AS rels FROM pg_class c WHERE c.relname LIKE 'catalog\\_%' AND c.relkind IN ('r','i')");
@@ -82,7 +83,7 @@ test('upgrade 0001-0025 → 0026 conserva datos legacy y no importa nada', () =>
   await pool.query("INSERT INTO library_beats(user_id, beat_id, state) VALUES ('u1','b1','ACTIVE'), ('u1','b2','TRASH'), ('u2','b1','ACTIVE')");
   const before = await legacyDigest(pool);
   const up = await mig.applyMigrations(pool, all);
-  assert.deepEqual(up.applied, all.slice(25).map((m) => m.version)); // X111 0043 (lápidas de cuenta) // E71 0041 (paquetes de prefijos) // T20-N 0039 (contadores de gramas), 0038 (trgm/grams), 0037 (search_text), 0036 (estadísticas label); T19-N 0035 (restore); T17 0034 (auditoría rebind); T06 añade 0028 (colación ICU, proyecciones, índices); T07 añade 0029 (operaciones/eventos/selección); T09 0030; T12 0031 (capacidades)
+  assert.deepEqual(up.applied, all.slice(25).map((m) => m.version)); // todas las posteriores a 0025
   assert.deepEqual(await legacyDigest(pool), before);
   const cat = await pool.query('SELECT (SELECT count(*) FROM catalog_libraries)::int + (SELECT count(*) FROM catalog_generations)::int + (SELECT count(*) FROM catalog_beats)::int AS n');
   assert.equal(cat.rows[0].n, 0, 'la migración no crea bibliotecas ni importa');
@@ -221,7 +222,7 @@ test('restricciones de beats, tags, papelera, tombstones, archivos y conjuntos',
   assert.equal(await one(pool, "DELETE FROM catalog_beats WHERE beat_id='b2'"), '23503', 'beat miembro no se borra físicamente');
 }));
 
-// T20-N 0040: parámetros de autovacuum por tabla (aditivo; sin cambios de columnas/índices).
+// 0040: parámetros de autovacuum por tabla (aditivo; sin cambios de columnas/índices).
 test('0040: autovacuum/analyze al 2 % en las tablas grandes y 5 % en facetas/papelera', (t) => withDb(async (pool) => {
   await mig.applyMigrations(pool);
   const r = await pool.query("SELECT relname, reloptions FROM pg_class WHERE relname = ANY($1) ORDER BY relname", [['catalog_beats', 'catalog_beat_tags', 'catalog_beat_tag_groups', 'catalog_facets', 'catalog_trash_entries']]);

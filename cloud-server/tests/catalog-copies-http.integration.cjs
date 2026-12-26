@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S8: saved copies over real HTTP in loopback, with the catalog and social routers mounted on the same real services as in the
+// Saved copies over real HTTP in loopback, with the catalog and social routers mounted on the same real services as in the
 // Cloud, against the throwaway PostgreSQL that `node scripts/run-cloud-tests.mjs --integration` creates for this file (DATABASE_URL).
 // Files are seeded as the browser does, on the FAKE Telegram (helpers/catalog-copies-lab.cjs). The session is a Bearer naming the user
 // (the session resolver and CSRF are covered with the real Cloud boot in social-routes.test.cjs). Covers: flag off → 404 and
@@ -51,7 +51,7 @@ async function serveCloud(services) {
   return { call, close: () => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); } };
 }
 
-test('S8 por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inbox → dejan de ser amigos y la copia sigue sonando; bandera apagada → 404', async () => {
+test('por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inbox → dejan de ser amigos y la copia sigue sonando; bandera apagada → 404', async () => {
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool);
   await pool.query('UPDATE users SET email = NULL WHERE id = ANY($1::text[])', [[A.userId, V.userId]]); // cuentas sin correo: piden amistad sin verificarlo
   const m = modules(pool);
@@ -61,7 +61,8 @@ test('S8 por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inb
   const social = buildSocial({ pool, doorStore: base.doors.doorStore, profiles });
   const copies = createSavedCopies({ pool, authority: m.a, fileKeys: m.fileKeys, resolveAccess: async () => ({ maxBeats: 20 }), inbox: social.inbox });
   const write = (lib) => ({ 'idempotency-key': key(), 'x-catalog-era': lib.era, 'x-catalog-epoch': lib.epoch });
-  const cardOf = (lib) => ({ userId: lib.userId, handle: `user${lib.userId}`, displayName: `user${lib.userId}`, line: '' });
+  const cardOf = async (lib) => ({ userId: lib.userId, handle: `user${lib.userId}`, displayName: `user${lib.userId}`, line: '',
+    number: (await pool.query('SELECT member_number AS n FROM users WHERE id = $1', [lib.userId])).rows[0].n });
 
   // Bandera apagada: ni /social/v1 ni guardar existen, y /context lo dice
   const off = await serveCloud(base);
@@ -80,7 +81,7 @@ test('S8 por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inb
     assert.deepEqual((await on.call(V, 'GET', `/social/v1/relationship/${A.userId}`)).body, { relationship: 'FRIEND' });
 
     // A comparte por un enlace; V lo escucha y lo guarda
-    // Desde la Ola 3 los enlaces nacen en share-store (no por POST /doors).
+    // Los enlaces nacen en share-store (no por POST /doors).
     const door = { body: await linkFor(m, A, beat) };
     const shared = { ownerId: shareOwnerRef(tokenHashOf(door.body.doorToken), A.userId), beatId: beat, doorToken: door.body.doorToken };
     assert.equal((await on.call(V, 'POST', `/catalog/v1/shared/${A.userId}/beats/${beat}/files/MASTER/access`, { body: { doorToken: door.body.doorToken } })).status, 201);
@@ -115,7 +116,7 @@ test('S8 por HTTP: amigos → guardar por un enlace → el autor lo ve en su Inb
     // El autor lo ve en su Inbox, con quien guardó
     assert.equal((await on.call(A, 'GET', '/social/v1/inbox/summary')).body.unread, 1);
     const inbox = await on.call(A, 'GET', '/social/v1/inbox');
-    assert.deepEqual(inbox.body.items.map((n) => [n.kind, n.count, n.subject, n.actions]), [['COPY_SAVED', 1, { beatId: beat, name: 'Haze', actors: [cardOf(V)] }, []]]);
+    assert.deepEqual(inbox.body.items.map((n) => [n.kind, n.count, n.subject, n.actions]), [['COPY_SAVED', 1, { beatId: beat, name: 'Haze', actors: [await cardOf(V)] }, []]]);
 
     // Dejan de ser amigos: la copia se queda y sigue sonando
     assert.equal((await on.call(V, 'DELETE', `/social/v1/friends/${A.userId}`)).status, 204);

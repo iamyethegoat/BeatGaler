@@ -1,6 +1,6 @@
 'use strict';
-// T02 — DB efímera de pruebas del catálogo, con guardas antes de conectar y antes de borrar.
-// Reglas (TAREAS T02 §3–4, §6):
+// DB efímera de pruebas del catálogo, con guardas antes de conectar y antes de borrar.
+// Reglas:
 //  - Solo se acepta CATALOG_TEST_ADMIN_URL cuyo host/puerto/rol/base coinciden con el descriptor aprobado,
 //    y CATALOG_TEST_INSTANCE_ID con el formato del descriptor. Se valida sin abrir conexión.
 //  - Tras conectar se verifica la identidad: versión mayor, encoding, collation, current_user y sentinel
@@ -114,19 +114,49 @@ async function createCatalogTestDb({ env = process.env, descriptor, clientFactor
     // El rol de prueba puede leer su marcador pero no alterarlo (la tabla es del admin).
     await c.query(`GRANT SELECT ON catalog_test_meta.run_marker TO ${ident(role)}`);
   });
-  const internal = { name, role, nonce, systemIdentifier: ident0.systemIdentifier, target, admin, clientFactory, cleaned: false };
-  created.set(name, internal);
+  created.set(name, { name, role, nonce, systemIdentifier: ident0.systemIdentifier, target, admin, clientFactory, cleaned: false, copyOf: null });
+  return publicHandle(name, { host: target.host, port: target.port, user: role, password });
+}
+
+function publicHandle(name, connection) {
+  const { role, nonce } = created.get(name);
   return Object.freeze({
     name, role, nonce,
-    config: Object.freeze({ host: target.host, port: target.port, user: role, password, database: name }),
+    config: Object.freeze({ ...connection, database: name }),
     cleanup: () => cleanupCatalogTestDb({ name, role, nonce }),
   });
+}
+
+// Copia completa de una DB de este proceso, como la que deja pg_restore: mismo rol, mismos datos y mismo marcador. CREATE DATABASE …
+// TEMPLATE exige que nadie esté conectado al origen: se cierran sus conexiones y `pool` (el del origen) abre otras después. La copia
+// se borra con su `cleanup` o, si quedó, con el del origen.
+async function cloneCatalogTestDb(handle, pool) {
+  const h = created.get(handle.name);
+  if (!h || h.cleaned || h.nonce !== handle.nonce) fail('CATALOG_TEST_DB_CLONE_REFUSED', 'la DB no fue creada por este proceso');
+  const name = `${h.target.descriptor.test_database_prefix}${crypto.randomBytes(8).toString('hex')}`;
+  const ignore = () => {};
+  pool.on('error', ignore); // una conexión ociosa cortada por el servidor
+  try {
+    await withClient(h.clientFactory, h.admin, async (c) => {
+      await verifyIdentity(c, h.target);
+      await c.query(`ALTER DATABASE ${ident(h.name)} WITH ALLOW_CONNECTIONS false`);
+      try {
+        await c.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1', [h.name]);
+        await c.query(`CREATE DATABASE ${ident(name)} OWNER ${ident(h.role)} TEMPLATE ${ident(h.name)}`);
+      } finally { await c.query(`ALTER DATABASE ${ident(h.name)} WITH ALLOW_CONNECTIONS true`); }
+    });
+    while (pool.totalCount > 0) await new Promise((resolve) => { setTimeout(resolve, 5); });
+  } finally { pool.off('error', ignore); }
+  created.set(name, { ...h, name, copyOf: h.name });
+  const { database, ...connection } = handle.config;
+  return publicHandle(name, connection);
 }
 
 async function cleanupCatalogTestDb(handle) {
   const h = handle && created.get(handle.name);
   if (!h || h.role !== handle.role || h.nonce !== handle.nonce) fail('CATALOG_TEST_DB_CLEANUP_REFUSED', 'la DB no fue creada por este proceso');
   if (h.cleaned) fail('CATALOG_TEST_DB_CLEANUP_REFUSED', 'cleanup ya realizado');
+  for (const copy of [...created.values()].filter((x) => x.copyOf === h.name)) await cleanupCatalogTestDb(copy);
   const d = h.target.descriptor;
   if (!h.name.startsWith(d.test_database_prefix) || !IDENT.test(h.name)) fail('CATALOG_TEST_DB_CLEANUP_REFUSED', 'nombre fuera de alcance');
   // 1) misma instancia
@@ -144,7 +174,7 @@ async function cleanupCatalogTestDb(handle) {
   // 3) borrar solo lo verificado
   await withClient(h.clientFactory, h.admin, async (c) => {
     await c.query(`DROP DATABASE ${ident(h.name)} WITH (FORCE)`);
-    await c.query(`DROP ROLE ${ident(h.role)}`);
+    if (!h.copyOf) await c.query(`DROP ROLE ${ident(h.role)}`); // el rol es del origen
     const left = await c.query('SELECT count(*)::int AS n FROM pg_database WHERE datname=$1', [h.name]);
     if (left.rows[0].n !== 0) fail('CATALOG_TEST_DB_CLEANUP_INCOMPLETE', 'la DB sigue existiendo');
   });
@@ -153,7 +183,7 @@ async function cleanupCatalogTestDb(handle) {
   return { dropped: h.name };
 }
 
-// Instrumentación de cliente/transacción por operación (TAREAS T02 §5).
+// Instrumentación de cliente/transacción por operación.
 function instrumentPool(pool) {
   const stats = { acquired: 0, released: 0, begin: 0, commit: 0, rollback: 0, queries: 0, byOperation: {} };
   let current = null;
@@ -188,4 +218,4 @@ function instrumentPool(pool) {
   };
 }
 
-module.exports = { CatalogTestDbError, loadDescriptor, assertCleanEnv, validateAdminTarget, createCatalogTestDb, cleanupCatalogTestDb, instrumentPool, DESCRIPTOR_FILE };
+module.exports = { CatalogTestDbError, loadDescriptor, assertCleanEnv, validateAdminTarget, createCatalogTestDb, cloneCatalogTestDb, cleanupCatalogTestDb, instrumentPool, DESCRIPTOR_FILE };

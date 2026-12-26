@@ -1,12 +1,12 @@
 'use strict';
-// Ola 6 · lecturas del colaborador: los beats de un permiso Cowork activo, leídos en la instantánea del dueño con el mismo alcance que
+// Lecturas del colaborador: los beats de un permiso Cowork activo, leídos en la instantánea del dueño con el mismo alcance que
 // autoriza sus ediciones (cowork-access.scopeSql). Dan lo que el colaborador necesita para editar: la versión del beat (ETag fuerte "N",
 // la que piden If-Match del PATCH y del REPLACE), la versión del permiso, la era y la época de la biblioteca del dueño y las posiciones
 // actuales (para pedir acceso por /shared/...?grantId). Cualquier negativa es el mismo 404: permiso ajeno, cerrado o pendiente, beat
 // fuera del alcance, biblioteca o plan del dueño no disponibles. Nunca la puntuación del dueño ni campos internos del documento: la
 // puntuación que lleva cada beat (myRating) es la personal del colaborador (0094).
 
-const { CatalogAuthorityError } = require('./authority');
+const { ownerUnavailable } = require('./authority');
 const { inputInvalid, notFound } = require('./cursor');
 const { COWORK, HISTORY_PAGE } = require('./history-contract');
 const { enabled, ownerOf, scopeSql } = require('./cowork-access');
@@ -44,7 +44,7 @@ function createCoworkReads({ pool, libraryTx, catalogConfig, resolveAccess, curs
         return fn(client, [uid, userId, grantId], head);
       });
     } catch (error) {
-      if (error instanceof CatalogAuthorityError && (error.status === 404 || error.status === 409)) throw notFound('cowork');
+      if (ownerUnavailable(error)) throw notFound('cowork');
       throw error;
     }
   }

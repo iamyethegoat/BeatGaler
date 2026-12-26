@@ -1,10 +1,10 @@
 #!/bin/bash
 # Despliegue REPRODUCIBLE de BeatGaler a AWS: Web + Cloud desde el MISMO commit de git (HEAD), sin editar código en el host.
 #   bash scripts/aws/deploy.sh            (requiere AWS CLI con sesión válida; ver docs/operations/DEPLOY-AWS.md)
-# Pasos: verifica árbol limpio y push → build Web (mode web, catálogo nativo) con .well-known/source-sha.txt → git archive del
+# Pasos: verifica árbol limpio, push y CI verde de ese commit → build Web (mode web, catálogo nativo) con .well-known/source-sha.txt → git archive del
 # Cloud → sube ambos a S3 (bucket de deploy) → URLs prefirmadas 1 h → SSM ejecuta deploy/aws/activate-release.sh DE ESE MISMO SHA.
 set -euo pipefail
-for t in git node npm aws; do command -v $t >/dev/null || { echo "STOP: no encuentro $t. Corre esto en Git Bash (no el bash de WSL): & 'C:\\Program Files\\Git\\bin\\bash.exe' scripts/aws/deploy.sh" >&2; exit 5; }; done
+for t in git node npm aws gh; do command -v $t >/dev/null || { echo "STOP: no encuentro $t. Corre esto en Git Bash (no el bash de WSL): & 'C:\\Program Files\\Git\\bin\\bash.exe' scripts/aws/deploy.sh" >&2; exit 5; }; done
 REGION=us-east-2; INSTANCE=i-0f42024c9a80e7f65; BUCKET=beatgaler-deploy-307631711572
 cd "$(git rev-parse --show-toplevel)"
 SHA=$(git rev-parse HEAD); ID=${SHA:0:12}
@@ -13,6 +13,7 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "STOP: tra
 BR=$(git rev-parse --abbrev-ref HEAD)
 [ "$BR" = main ] || { echo "STOP: production deploys only from main (current: $BR)" >&2; exit 3; }
 [ "$(git ls-remote origin "refs/heads/$BR" | cut -c1-40)" = "$SHA" ] || { echo "STOP: HEAD $ID is not pushed to origin/$BR" >&2; exit 3; }
+bash scripts/aws/ci-verde.sh "$SHA"
 OUT="tmp/aws-deploy/$ID"; rm -rf "$OUT"; mkdir -p "$OUT"
 
 echo "== build Web $ID"
@@ -43,7 +44,7 @@ CID=$(aws ssm send-command --region $REGION --instance-ids $INSTANCE --document-
 rm -f "$OUT/ssm.json"
 while :; do sleep 5; S=$(aws ssm get-command-invocation --region $REGION --command-id "$CID" --instance-id $INSTANCE --query Status --output text 2>/dev/null || echo Pending); case "$S" in Success|Failed|Cancelled|TimedOut) break;; esac; done
 aws ssm get-command-invocation --region $REGION --command-id "$CID" --instance-id $INSTANCE --query "[Status,StandardOutputContent,StandardErrorContent]" --output text | tail -40
-[ "$S" = Success ] || { echo "DEPLOY FAILED ($S) — activate-release.sh stopped the services; no automatic rollback (restore manually)" >&2; exit 9; }
+[ "$S" = Success ] || { echo "DEPLOY FAILED ($S) — no automatic rollback. If STOP-APPROVAL is above, the services are stopped and the next command is there; if not, production was not changed" >&2; exit 9; }
 echo "== public checks"
 curl -fsS https://api.beatgaler.com/readyz; echo
 [ "$(curl -fsS https://beatgaler.com/.well-known/source-sha.txt | tr -d '[:space:]')" = "$SHA" ] && echo "WEB_SOURCE_SHA_OK $SHA"

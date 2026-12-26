@@ -1,14 +1,16 @@
 /* Toasts (Studio: .vx-toast): a glass pill at the top centre, out of the flow. The container takes no clicks; only the toast does. */
-.bg-floating-notices { position: fixed; z-index: 9000; left: 50%; top: 24px; transform: translateX(-50%); width: max-content; max-width: min(620px, calc(100vw - 48px)); display: flex; justify-content: center; pointer-events: none; }
-.bg-floating-notice { pointer-events: auto; margin: 0; min-height: 44px; padding: 4px 4px 4px 18px; max-width: 100%; border-radius: var(--bg-r-24); display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13px; line-height: 1.35; color: var(--bg-text-1);
-  background: var(--bg-glass-menu); -webkit-backdrop-filter: var(--bg-glass-menu-blur); backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu); animation: bg-floating-notice-in var(--bg-slow) var(--bg-ease) backwards; }
+.bg-floating-notices { position: fixed; z-index: var(--bg-z-notice); left: 50%; top: 24px; transform: translateX(-50%); width: max-content;
+  max-width: min(620px, calc(100vw - 48px)); display: flex; justify-content: center; pointer-events: none; }
+.bg-floating-notice { pointer-events: auto; margin: 0; min-height: 44px; padding: 4px 4px 4px 18px; max-width: 100%; border-radius: var(--bg-r-24);
+  display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13px; line-height: 1.35; color: var(--bg-text-1);
+  background: var(--bg-glass-menu); -webkit-backdrop-filter: var(--bg-glass-menu-blur); backdrop-filter: var(--bg-glass-menu-blur);
+    box-shadow: var(--bg-edge), var(--bg-shadow-menu); animation: bg-floating-notice-in var(--bg-slow) var(--bg-ease) backwards; }
 .bg-floating-notice > .bg-icon { color: var(--bg-green); }
 .bg-floating-notice-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--bg-text-3); }
 .bg-floating-notice.is-error .bg-floating-notice-dot { background: var(--bg-red); }
-.bg-floating-notice.is-progress .bg-floating-notice-dot { background: var(--bg-yellow); animation: bg-floating-notice-pulse 1.2s var(--bg-ease) infinite; }
+.bg-floating-notice.is-progress .bg-floating-notice-dot { background: var(--bg-yellow); animation: bg-pulse 1.2s var(--bg-ease) infinite; }
 .bg-floating-notice-text { flex: 1 1 auto; min-width: 0; padding: 6px 0; overflow-wrap: anywhere; }
 .bg-floating-notice > .bg-floating-notice-close > .bg-icon { width: 14px; height: 14px; }
 /* Phone: under the status bar, as wide as the screen allows (the bottom is the player's). */
 :root[data-phone] .bg-floating-notices { top: calc(10px + var(--safe-top)); max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right)); }
 @keyframes bg-floating-notice-in { from { opacity: 0; transform: translateY(-10px); } }
-@keyframes bg-floating-notice-pulse { 50% { opacity: .35; } }

@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · el impuesto de una venta según el país del comprador. Puro: sin SQL, sin red, sin reloj.
+// El impuesto de una venta según el país del comprador. Puro: sin SQL, sin red, sin reloj.
 // La tasa es la NORMAL de cada país: es la que lleva una licencia de música digital para un particular.
 //  - Fuentes, comprobadas el CHECKED_ON: UE, base de datos TEDB de la Comisión Europea (servicio VatRetrievalService, categoría STANDARD, los 27
 //    países) y la tabla de europa.eu/youreurope; Reino Unido, gov.uk/vat-rates. Un cambio de tasa es un cambio de esta tabla.
@@ -23,8 +23,8 @@ const WAITING = Object.freeze(['KR', 'CL', 'TR', 'IN', 'BR']);
 // Melilla, Åland, los franceses de ultramar, Mónaco y la isla de Man. Cerrados. Los que no tienen código (Livigno, Büsingen…) no se distinguen de
 // su país: lo dicen las condiciones de la tienda. Irlanda del Norte es GB: en servicios digitales lleva el IVA británico.
 const OWN_REGIME = Object.freeze(['IC', 'EA', 'AX', 'GP', 'MQ', 'GF', 'RE', 'YT', 'MF', 'MC', 'IM']);
-// El impuesto es un cobro aparte, con sus mínimos: el más alto es el de Stripe, que no acepta cobros menores que 10 MXN en una plataforma que liquida en pesos (unos 0,55 US$; el mínimo en
-// dólares es 0,50). Con margen para el cambio, 1 US$: por debajo, esa licencia no se vende en ese país.
+// El impuesto es un cobro aparte, con sus mínimos: el más alto es el de Stripe, que no acepta cobros menores que 10 MXN en una plataforma que
+// liquida en pesos (unos 0,55 US$; el mínimo en dólares es 0,50). Con margen para el cambio, 1 US$: por debajo, esa licencia no se vende en ese país.
 const TAX_MIN_MINOR = 100;
 
 const isBase = (minor) => Number.isSafeInteger(minor) && minor > 0;

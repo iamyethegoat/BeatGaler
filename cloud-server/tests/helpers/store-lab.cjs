@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · la tienda montada sobre el laboratorio del catálogo (catalog-copies-lab.cjs) para las pruebas con PostgreSQL: las piezas reales
+// La tienda montada sobre el laboratorio del catálogo (catalog-copies-lab.cjs) para las pruebas con PostgreSQL: las piezas reales
 // y tres DOBLES: Stripe (el cliente real de store/stripe.js sobre un Stripe de mentira por HTTP, stripe-fake.cjs; la firma del webhook sí
 // es la real), PayPal (igual, paypal-fake.cjs; solo con `paypal`, la lista de sus países) y Telegram (FAKE).
 const assert = require('node:assert/strict');
@@ -63,19 +63,19 @@ async function seedBeat(m, lib, name, { stems = false } = {}) {
 }
 
 // La tienda sobre el laboratorio. stripe: el doble, o un cliente real en modo de prueba (scripts/prueba-manual/pago-iva-real.mjs). → { m, stripe, mails, store, delivery, webhooks, send(evento), seller(), … }
-function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '', taxes = '', publishableKey = 'pk_test_lab0123456789', stripe = stripeDouble() } = {}) {
+function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '', taxes = '', publishableKey = 'pk_test_lab0123456789', stripe = stripeDouble(), sendMail = null } = {}) {
   const m = modules(pool);
   const pp = createPaypalFake();
   const mails = []; const logs = [];
   const svc = buildStoreServices({ pool, authority: m.a, keyring: testKeyring(), fileKeys: m.fileKeys, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET, BEATGALER_STORE_BUYER_COUNTRIES: buyers, BEATGALER_STORE_SELLER_COUNTRIES: sellers, BEATGALER_STORE_SELLER_HANDLES: handles, BEATGALER_STORE_PAYPAL_COUNTRIES: paypal, BEATGALER_STORE_TAX_COUNTRIES: taxes, STRIPE_PUBLISHABLE_KEY: publishableKey }, webOrigin: WEB, stripe,
     paypal: createPaypalClient({ clientId: 'paypal-test-client-id', clientSecret: 'paypal-test-client-secret', webhookId: 'WH0TEST1234567890', fetchImpl: pp.fetch }), log: (line) => logs.push(line),
-    inbox: createInbox({ pool }), sendMail: async (msg) => { mails.push(msg); } });
+    inbox: createInbox({ pool }), sendMail: async (msg) => { await sendMail?.(msg); mails.push(msg); } });
   stops.push(svc.stop);
   let evt = 0;
   // Un evento firmado como lo firma Stripe; se recibe y se vacía la bandeja. → { received, results }
   async function send(type, object, { account, id = `evt_${crypto.randomBytes(6).toString('hex')}${++evt}`, created = Math.floor(Date.now() / 1000), signature } = {}) {
     const rawBody = Buffer.from(JSON.stringify({ id, type, created, account, data: { object } }));
-    const received = await svc.webhooks.receive({ rawBody, signatureHeader: signature ?? signPayload({ rawBody, secret: SECRET }) });
+    const received = await svc.webhooks.receive('STRIPE', { rawBody, headers: { 'stripe-signature': signature ?? signPayload({ rawBody, secret: SECRET }) } });
     const results = [];
     for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
     return { id, received, results };
@@ -104,7 +104,7 @@ function shop({ buyers = 'US,MX,ES', sellers = 'MX,US', handles = '', paypal = '
   }
   // Un aviso de PayPal recibido y procesado. → { received, results }
   async function paypalNotice(type, resource, opts) {
-    const received = await svc.webhooks.receivePaypal(pp.notice(type, resource, opts));
+    const received = await svc.webhooks.receive('PAYPAL', pp.notice(type, resource, opts));
     const results = [];
     for (let r = await svc.webhooks.processOnce(); r; r = await svc.webhooks.processOnce()) results.push(r);
     return { id: received.eventId, received, results };

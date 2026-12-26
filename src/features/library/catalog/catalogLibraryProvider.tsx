@@ -1,9 +1,9 @@
-// T16 / V08-A — Resolución de la composición por autoridad y servicios del provider POSTGRES (plan B §3; NATIVO r2.1 §2/§3.3).
-// Se resuelve GET /context ANTES de elegir adaptador: `ready` → POSTGRES (store acotado V04, InteractionStore V07-A, sesión musical V06, medios T14,
-// mutaciones T13, transferencias T12); cualquier otro estado → bloqueado (fail-closed, sin fallback a INDEX). El cambio de cuenta
+// Crea los servicios de la galería de una cuenta y los reparte a React: consulta (catalogQueryStore), selección (catalogInteractionStore),
+// reproducción, medios, mutaciones y transferencias.
+// Antes se resuelve GET /context: `ready` → servicios; cualquier otro estado → bloqueado (fail-closed). El cambio de cuenta
 // invalida y remonta: todos los servicios tienen teardown por cuenta.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createCatalogApi, DEFAULT_FILTERS, filtersKey, type CatalogApi, type CatalogContext } from "./catalogApi";
+import { createCatalogApi, DEFAULT_FILTERS, filtersKey, type CatalogApi, type CatalogBeatDto, type CatalogContext } from "./catalogApi";
 import { withFolderScope } from "./catalogQueryIdentity";
 import { createCatalogFoldersApi, type CatalogFoldersApi } from "./catalogFoldersApi";
 import { createCatalogHistoryApi, type CatalogHistoryApi } from "./catalogHistoryApi";
@@ -13,9 +13,8 @@ import { createSharedItems, isSharedKey, type SharedItems } from "./catalogShare
 import { createMyProfileApi, type MyProfileApi } from "../../profile/myProfileApi";
 import { createLooksApi, type LooksApi } from "../../looks/looksApi";
 import { createBuyerApi, type BuyerApi } from "../../store/buyerApi";
-import { createSellerApi } from "../../store/seller/sellerApi";
-import { createSelectedBeatsReader } from "../../store/seller/selectedBeats";
-import type { SellingService } from "../../store/seller/useSelling";
+import { createSellerApi, type SellerApi } from "../../store/seller/sellerApi";
+import { createSelectedBeatsReader } from "./selectedBeats";
 import { createReportApi, type ReportApi } from "../../moderation/reportApi";
 import { browserFirstBlockCache, identityOf, type FirstBlockCache } from "./catalogFirstBlockCache";
 import { parseLegacyBgPage, readNavigationState } from "./catalogNavigation";
@@ -47,33 +46,34 @@ export interface CatalogServices {
   playback: CatalogPlaybackSession;
   media: CatalogMediaClient;
   mutations: CatalogMutations;
-  /** Copia local del primer bloque (E66), si está disponible: para invalidar beats concretos tras mutaciones que cambian lo que se ve. */
+  /** Copia local del primer bloque, si está disponible: para invalidar beats concretos tras mutaciones que cambian lo que se ve. */
   firstBlockCache?: FirstBlockCache | null;
-  /** E75: coordinador del MAIN de prefijos (null si el servidor no lo anuncia o no hay plano directo/caché). */
+  /** Coordinador del MAIN de prefijos (null si el servidor no lo anuncia o no hay plano directo/caché). */
   mainPack?: MainPackCoordinator | null;
-  /** E80: uso y limpieza de las copias locales de este dispositivo (Settings). */
+  /** Uso y limpieza de las copias locales de este dispositivo (Settings). */
   localCaches?: CatalogLocalCaches;
-  /** Ola 3: packs y enlaces del dueño; null si el servidor no anuncia `capabilities.sharing` (los controles siguen «Coming soon»). */
+  /** Packs y enlaces del dueño; null si el servidor no anuncia `capabilities.sharing` (los controles siguen «Coming soon»). */
   inboxSend?: SharesApi["sendToFriend"];
   shares?: SharesApi | null;
-  /** Ola 4: the owner's folders; null unless the server announces `capabilities.folders` (nothing is drawn and nothing is asked). */
+  /** The owner's folders; null unless the server announces `capabilities.folders` (nothing is drawn and nothing is asked). */
   folders?: CatalogFoldersApi | null;
   visibility?: boolean;
-  /** Ola 4: the owner's profile (its @ and line); null unless the server announces `capabilities.profile`. */
+  /** The owner's profile (its @ and line); null unless the server announces `capabilities.profile`. */
   profile?: MyProfileApi | null;
   moderation?: ReportApi;
-  /** Ola 6: versions of one's own beats; null unless the server announces `capabilities.history`. */
+  /** Versions of one's own beats; null unless the server announces `capabilities.history`. */
   history?: CatalogHistoryApi | null;
-  /** Ola 6: collaborating on a friend's beats; null unless the server announces `capabilities.cowork`. */
+  /** Collaborating on a friend's beats; null unless the server announces `capabilities.cowork`. */
   cowork?: CatalogCoworkApi | null;
-  /** Ola 6: the beats friends share with me, mixed in the Gallery (with `cowork` only). */
+  /** The beats friends share with me, mixed in the Gallery (with `cowork` only). */
   sharedItems?: SharedItems | null;
-  /** Ola 6: files and cover of a friend's beat, replaced through its grant (with `cowork` and Direct only). */
+  /** Files and cover of a friend's beat, replaced through its grant (with `cowork` and Direct only). */
   coworkReplace?: ((target: CoworkTarget) => CoworkReplace) | null;
-  /** Ola 8: the account's BeatGaler picture; null unless the server announces `capabilities.looks`. */
+  /** The account's BeatGaler picture; null unless the server announces `capabilities.looks`. */
   looks?: LooksApi | null;
-  /** Ola 7: selling beats, and my purchases; null unless the server announces `capabilities.store`. */
-  selling?: SellingService | null;
+  /** Selling beats, and my purchases; null unless the server announces `capabilities.store`. */
+  selling?: SellerApi | null;
+  /** Every beat of the current selection, also the ones the page has not loaded. */ selectedBeats(signal?: AbortSignal): Promise<CatalogBeatDto[]>;
   purchases?: BuyerApi | null;
   teardown(): Promise<void>;
 }
@@ -98,14 +98,14 @@ function startupQuery(search: string, folders: boolean) {
   const nav = readNavigationState(search, typeof window !== "undefined" ? window.history.state : null);
   return nav.anchor ? null : { filters: withFolderScope(nav.filters, folders), sort: nav.sort, order: nav.order };
 }
-/** Ola 4: the server announces folders. */
+/** The server announces folders. */
 const hasFolders = (context: Pick<CatalogContext, "capabilities">) => context.capabilities?.folders === true;
 
-/** Servicios POSTGRES para una cuenta: creados una vez por (cuenta, época) y liberados juntos. */
-export function createCatalogServices({ api, accountId, context, fetchImpl, baseUrl, token, csrf, firstBlockCache, direct, prefixCache: prefixCacheIn, artworkCache: artworkCacheIn, prefixSyncDelayMs, directPreconnectDelayMs }: { api: CatalogApi; accountId: string; context: { authority_era: string; authority_epoch: string } & Partial<CatalogContext>; fetchImpl?: typeof fetch; baseUrl?: () => string; token?: () => string | null; csrf?: () => string | null; firstBlockCache?: FirstBlockCache; direct?: DirectPort | null; prefixCache?: PrefixCache | null; artworkCache?: ArtworkCache | null; prefixSyncDelayMs?: number | null; /** E73 (D): null lo desactiva; por defecto solo con el puerto real. */ directPreconnectDelayMs?: number | null }): CatalogServices {
+/** Los servicios de una cuenta: creados una vez por (cuenta, época) y liberados juntos. */
+export function createCatalogServices({ api, accountId, context, fetchImpl, baseUrl, token, csrf, firstBlockCache, direct, prefixCache: prefixCacheIn, artworkCache: artworkCacheIn, prefixSyncDelayMs, directPreconnectDelayMs }: { api: CatalogApi; accountId: string; context: { authority_era: string; authority_epoch: string } & Partial<CatalogContext>; fetchImpl?: typeof fetch; baseUrl?: () => string; token?: () => string | null; csrf?: () => string | null; firstBlockCache?: FirstBlockCache; direct?: DirectPort | null; prefixCache?: PrefixCache | null; artworkCache?: ArtworkCache | null; prefixSyncDelayMs?: number | null; /** Conexión adelantada con el almacén: null la desactiva; por defecto solo con el puerto real. */ directPreconnectDelayMs?: number | null }): CatalogServices {
   const common = { fetchImpl, baseUrl, token, csrf, headers: () => ({ era: context.authority_era, epoch: context.authority_epoch }) };
   const commands = createCatalogCommandsApi(common);
-  // Direct B: el navegador habla con Telegram si el servidor lo anuncia (capabilities.direct). E77: es el único transporte de archivos; sin él no hay
+  // Direct B: el navegador habla con Telegram si el servidor lo anuncia (capabilities.direct). Es el único transporte de archivos; sin él no hay
   // subidas ni lecturas (error claro), nunca bytes a través del Cloud.
   const directPort: DirectPort | null = direct !== undefined ? direct : context.capabilities?.direct === true
     ? createLazyDirectPort({ enabled: () => true, load: async () => {
@@ -119,21 +119,23 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   // Cada primer bloque confirmado por PostgreSQL renueva la copia local de arranque de su identidad exacta (cuenta/vault/era/época/generación).
   const identity = firstBlockCache?.available && context.user_id && context.vault_id && context.generation_id ? identityOf(accountId, context as CatalogContext) : null;
   const cowork = context.capabilities?.cowork === true ? createCatalogCoworkApi(common) : null;
-  // E79: caché persistente de portadas originales (IndexedDB; clave = cuenta + época + archivo + revisión). Se abre al pedir la primera portada.
+  // Caché persistente de portadas originales (IndexedDB; clave = cuenta + época + archivo + revisión). Se abre al pedir la primera portada.
   const artworkCache: ArtworkCache | null = artworkCacheIn !== undefined ? artworkCacheIn : typeof indexedDB !== "undefined" ? createArtworkCache() : null;
-  // E71: caché local de prefijos (IndexedDB; clave = cuenta + SHA-256 del archivo completo). La subida guarda el prefijo de los bytes originales.
+  // Caché local de prefijos (IndexedDB; clave = cuenta + SHA-256 del archivo completo). La subida guarda el prefijo de los bytes originales.
   const prefixCache: PrefixCache | null = prefixCacheIn !== undefined ? prefixCacheIn : typeof indexedDB !== "undefined" ? createPrefixCache() : null;
   const ownMedia = createCatalogMediaClient({ ...common, accountId: () => accountId, direct: directPort, prefixCache, artworkCache });
-  // Ola 6: con Cowork, la lista trae lo compartido mezclado; cada beat compartido entra con su clave y todo lo suyo va por su permiso.
+  // Con Cowork, la lista trae lo compartido mezclado; cada beat compartido entra con su clave y todo lo suyo va por su permiso.
   const sharedItems = cowork ? createSharedItems({ cowork, media: ownMedia }) : null;
   const media: CatalogMediaClient = sharedItems ? Object.freeze({ ...ownMedia,
     loadArtwork: (ref, beatId, options) => (isSharedKey(beatId) ? sharedItems.loadArtwork(ref, beatId, options) : ownMedia.loadArtwork(ref, beatId, options)) } satisfies CatalogMediaClient) : ownMedia;
   const store = createCatalogQueryStore({ api: sharedItems ? sharedItems.wrapApi(api) : api, accountId, initialFilters: withFolderScope(DEFAULT_FILTERS, hasFolders(context)), onFirstPage: identity && firstBlockCache ? (page, q) => { if (page.authorityEra === identity.era && page.epoch === identity.epoch && page.generationId === identity.generationId) void firstBlockCache.write(identity, q.queryKey, page); } : undefined });
   const interaction = createCatalogInteractionStore({ commands, api, accountId: () => accountId });
+  const selectedBeats = createSelectedBeatsReader({ listBeats: api.listBeats, getSelection: commands.getSelection,
+    query: () => { const { filters, sort, order } = store.getSnapshot(); return { ...filters, sort, order }; }, selection: () => interaction.getSnapshot().selection });
   const onMasterPrepared = prefixCache ? (file: Blob, spec: { plainSha256: string; mime?: string | null; filename?: string | null }) => {
     if (isMp3Master(spec)) void prefixCache.putFromBlob({ account: accountId, fileSha256: spec.plainSha256, blob: file }).catch(() => {});
   } : undefined;
-  // E75 — MAIN de prefijos: solo con plano directo, caché local y la capacidad anunciada por el servidor. El coordinador decide (con el recuento
+  // MAIN de prefijos: solo con plano directo, caché local y la capacidad anunciada por el servidor. El coordinador decide (con el recuento
   // de PostgreSQL) cuándo reconstruir: nunca durante un lote de subidas y una sola vez al terminar. La versión de MAIN conocida vive en este navegador.
   const mainPackLifecycle = createMainPackService({ accountId, context, media, prefixCache, directPort });
   const mainPack = mainPackLifecycle.service;
@@ -141,15 +143,15 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     onTransferActivity: mainPack ? (e) => { if (e.phase === "start") mainPack.transferStarted(); else mainPack.transferFinished(e.committedMasterMp3); } : undefined });
   // Restauración desde el MAIN en segundo plano, diferida para no competir con el primer bloque ni con la Playbar.
   mainPackLifecycle.scheduleOpen(prefixSyncDelayMs);
-  // Comandos musicales del servidor (T14): los sirve `commands` con su mismo transporte (base del Cloud, timeout, CatalogNetworkError,
-  // 401 → UNAUTHENTICATED). Antes había aquí un `call` propio sin timeout ni error de red tipado (piloto F1).
+  // Comandos musicales del servidor: los sirve `commands` con su mismo transporte (base del Cloud, timeout, CatalogNetworkError,
+  // 401 → UNAUTHENTICATED).
   const playbackApi: PlaybackApi = commands;
   const playbackSets = createPlaybackSetCache(commands, accountId);
   const playback = createCatalogPlaybackSession({
     api: playbackApi,
     ...playbackSets.service,
     resolveFile: async (beatId) => { if (sharedItems && isSharedKey(beatId)) return sharedItems.playbackFile(beatId); const d = await commands.getBeat(beatId); return d.playback ? { fileId: d.playback.fileId, version: d.version } : null; },
-    // E71: streaming MSE (prefijo local + resto por rangos) cuando el navegador lo admite; si no, descarga completa como antes.
+    // Streaming MSE (prefijo local + resto por rangos) cuando el navegador lo admite; si no, descarga completa como antes.
     acquireSource: (fileId, beatId) => (sharedItems && isSharedKey(beatId) ? sharedItems.acquire(beatId) : media.acquireStream(fileId, "player")),
     // Siguiente canción: concesión y prefijo local listos antes de pulsar Next (una precarga fallida solo pierde la ventaja).
     prefetch: (fileId) => { void media.prefetch(fileId).catch(() => {}); },
@@ -173,15 +175,14 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
     playbackSets.dispose,
   ];
   return Object.freeze({
-    api, store, interaction, playback, media, mutations, firstBlockCache: firstBlockCache ?? null, mainPack,
+    api, store, interaction, playback, media, mutations, selectedBeats, firstBlockCache: firstBlockCache ?? null, mainPack,
     inboxSend: context.capabilities?.inboxSend ? createSharesApi(common).sendToFriend : undefined,
     shares: context.capabilities?.sharing === true ? createSharesApi(common) : null,
     visibility: context.capabilities?.visibility === true,
     folders: hasFolders(context) ? createCatalogFoldersApi(common) : null,
     profile: context.capabilities?.profile === true ? createMyProfileApi(common) : null,
     looks: context.capabilities?.looks === true ? createLooksApi(common) : null,
-    selling: context.capabilities?.store === true ? Object.freeze({ ...createSellerApi(common), selectedBeats: createSelectedBeatsReader({ listBeats: api.listBeats, getSelection: commands.getSelection,
-      query: () => { const { filters, sort, order } = store.getSnapshot(); return { ...filters, sort, order }; }, selection: () => interaction.getSnapshot().selection }) }) : null,
+    selling: context.capabilities?.store === true ? createSellerApi(common) : null,
     purchases: context.capabilities?.store === true ? createBuyerApi(common) : null,
     moderation: context.capabilities?.reports === true ? createReportApi(common) : undefined,
     history: context.capabilities?.history === true ? createCatalogHistoryApi(common) : null,
@@ -197,7 +198,7 @@ export function createCatalogServices({ api, accountId, context, fetchImpl, base
   });
 }
 
-/** Hook de composición: resuelve la autoridad por cuenta y expone los servicios POSTGRES o el estado bloqueado. */
+/** Lo que puede montar la galería de la cuenta: sus servicios o el estado bloqueado. */
 export function useLibraryComposition(options: UseLibraryCompositionOptions): { state: LibraryCompositionState; services: CatalogServices | null } {
   const api = useMemo(() => options.api ?? createCatalogApi({ fetchImpl: options.fetchImpl, baseUrl: options.baseUrl, token: options.token, csrf: options.csrf }), [options.api, options.fetchImpl, options.baseUrl, options.token, options.csrf]);
   const [state, setState] = useState<LibraryCompositionState>({ status: "resolving" });

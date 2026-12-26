@@ -5,8 +5,8 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TagNavigation from "../../src/features/design/GALLERY/TagNavigation";
-import { getTagColor, setTagColor } from "../../src/lib/tagColors";
-import { SYSTEM_TAG_STYLE, YOUTUBE_SYSTEM_TAG, systemTagOf, withSystemTag } from "../../src/lib/systemTags";
+import { setTagColor, useTagColors } from "../../src/lib/tagColors";
+import { YOUTUBE_SYSTEM_TAG, systemTagOf, withSystemTag } from "../../src/lib/systemTags";
 import { tagAsPublished, type PublishedTagPort } from "../../src/features/publishing/publishedTag";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 
@@ -14,6 +14,14 @@ let root: Root | null = null;
 let host: HTMLElement;
 beforeEach(() => { installDomPolyfills(); host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host); });
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; localStorage.clear(); });
+
+/** The colours as whoever paints a tag gets them. */
+function shownColors() {
+  let colors: ReturnType<typeof useTagColors> = {};
+  const Reader = () => { colors = useTagColors(); return null; };
+  act(() => root!.render(<Reader />));
+  return colors;
+}
 
 describe("system tags", () => {
   it("«youtube» of any case is the YouTube tag; added once, at the end, keeping the stored order", () => {
@@ -28,9 +36,9 @@ describe("system tags", () => {
   it("its colour is fixed: the palette neither repaints nor clears it, and other tags keep theirs", () => {
     setTagColor("YouTube", "#34C759");
     setTagColor("youtube", null);
-    expect(getTagColor("youtube")).toBe(YOUTUBE_SYSTEM_TAG.color);
+    expect(shownColors().youtube).toBe(YOUTUBE_SYSTEM_TAG.color);
     setTagColor("dark", "#FF3B30");
-    expect(getTagColor("Dark")).toBe("#FF3B30");
+    expect(shownColors().dark).toBe("#FF3B30");
     expect(JSON.parse(localStorage.getItem("beatvault:tag-colors:v1")!)).toEqual({ dark: "#FF3B30" });
   });
 
@@ -41,7 +49,7 @@ describe("system tags", () => {
     const labels = [...host.querySelectorAll(".bgs-tag")].map((b) => b.textContent);
     expect(labels).toEqual(["All", "YouTube", "dark", "afro"]);
     const yt = host.querySelector<HTMLButtonElement>('.bgs-tag[data-system]')!;
-    expect(yt.querySelector("svg.bg-icon") !== null).toBe(SYSTEM_TAG_STYLE === "icon");
+    expect(yt.querySelector("svg.bg-icon")).not.toBeNull();
     const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
     act(() => { yt.dispatchEvent(menu); });
     expect(menu.defaultPrevented).toBe(true);

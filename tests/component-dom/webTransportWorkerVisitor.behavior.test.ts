@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 3 (W2): sesión de solo lectura del visitante de un enlace en el Worker de datos real, a través de WebTransportWorkerClient({ visitor }).
+// Sesión de solo lectura del visitante de un enlace en el Worker de datos real, a través de WebTransportWorkerClient({ visitor }).
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebTransportWorkerClient } from "../../src/features/cloud/webTransportWorkerClient";
 import type { WebTransportSession } from "../../src/features/cloud/webTransportSession";
@@ -67,7 +67,7 @@ afterAll(unloadWorker);
 
 beforeEach(() => { setItem.mockClear(); });
 
-describe("visitor read-only session in the data Worker (Ola 3 W2)", () => {
+describe("visitor read-only session in the data Worker", () => {
   it("opens read-only: no peer hints from the browser, no drawer marked writable", () => {
     const init = bridge!.postMessage.mock.calls.map(([command]) => command).find(command => command.op === "initialize");
     expect(init).toMatchObject({ op: "initialize", readOnly: true });

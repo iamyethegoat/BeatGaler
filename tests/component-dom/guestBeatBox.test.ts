@@ -1,4 +1,4 @@
-// O2-1: la caja local del invitado (IndexedDB de mentira): sobrevive a la recarga, admite dos beats y no pierde el
+// La caja local del invitado (IndexedDB de mentira): sobrevive a la recarga, admite dos beats y no pierde el
 // beat cuando el navegador no puede guardarlo.
 import { describe, expect, it } from "vitest";
 import { createGuestBeatBox, GUEST_BOX_DB, GuestBoxFull, type GuestBeatMeta } from "../../src/features/guest/guestBeatBox";

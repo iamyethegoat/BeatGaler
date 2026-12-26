@@ -11,7 +11,8 @@
    page itself. The pile stays (it is what a folder and a pack look like in BeatGaler) but still: the top cover straight, two peeking behind. */
 [data-kind="pack"] > .sm-body { max-width: 560px; margin: 0 auto; }
 [data-kind="pack"] .sm-head { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; justify-items: start; text-align: start; padding: 0 8px; }
-[data-kind="pack"] .sm-head > .bg-pile { grid-column: 1 / -1; justify-self: center; width: min(66vw, 300px); margin: 12px 0 40px; cursor: default; pointer-events: none; }
+[data-kind="pack"] .sm-head > .bg-pile { grid-column: 1 / -1; justify-self: center; width: min(66vw, 300px); margin: 12px 0 40px; cursor: default;
+  pointer-events: none; }
 [data-kind="pack"] .sm-head > .bg-pile > * { inset: 0; width: 100%; height: 100%; border-radius: var(--bg-r-24); box-shadow: 0 24px 40px -24px #000; }
 [data-kind="pack"] .sm-head > .bg-pile > :nth-last-child(3) { transform: translateX(-2.5%) rotate(-3deg); }
 [data-kind="pack"] .sm-head > .bg-pile > :nth-last-child(2) { transform: translateX(2.5%) rotate(3deg); }
@@ -26,10 +27,11 @@
 [data-kind="pack"] .sm-body .bg-list { margin-top: 28px; padding: 0; border-radius: 0; background: none; }
 [data-kind="pack"] .sm-body .bg-row { padding-inline: 8px; }
 /* A cover still on its way: the dark square of a cover not yet decoded. */
-[data-kind="pack"] .sm-body .bg-row > img, [data-kind="pack"] .sm-head > .bg-pile > img { background: #161617; }
+[data-kind="pack"] .sm-body .bg-row > img, [data-kind="pack"] .sm-head > .bg-pile > img { background: var(--bg-cover-empty); }
 
 /* A name that is a button (it plays, as its whole row does) reads as the name. */
-.bg-row-text > b > button { display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bg-row-text > b > button { display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left;
+  cursor: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* What a row can do is there but quiet: the names are what is read. */
 .sm-row-actions { display: flex; align-items: center; flex: none; margin-inline: auto -8px; }
@@ -38,7 +40,8 @@
 
 /* A computer: the same cover and title, larger and still, beside the list. */
 @media (min-width: 900px) {
-  [data-kind="pack"] > .sm-body { display: grid; grid-template-columns: min(400px, 36vw) minmax(0, 1fr); gap: clamp(56px, 8vw, 112px); align-items: start; max-width: 1120px; }
+  [data-kind="pack"] > .sm-body { display: grid; grid-template-columns: min(400px, 36vw) minmax(0, 1fr); gap: clamp(56px, 8vw, 112px); align-items: start;
+    max-width: 1120px; }
   [data-kind="pack"] .sm-head { position: sticky; top: 48px; padding: 0; }
   [data-kind="pack"] .sm-head > .bg-pile { width: 100%; margin: 0 0 36px; }
   [data-kind="pack"] .sm-head > h1 { font-size: 34px; letter-spacing: -.8px; }

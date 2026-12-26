@@ -9,7 +9,7 @@ import { SHARE_TEXT, ShareGone, SharePackPage, ShareSkeleton, type ShareSession 
 type ShareView = { state: "loading" } | { state: "ready"; session: ShareSession } | { state: "missing" } | { state: "failed" };
 
 /**
- * Arranque de la página de un enlace (§4.1): el Worker de datos y `open` salen a la vez, antes de pintar nada con React; el esqueleto
+ * Arranque de la página de un enlace: el Worker de datos y `open` salen a la vez, antes de pintar nada con React; el esqueleto
  * ya está en `share.html`. Una ruta que no es un enlace no gasta ni Worker ni red.
  */
 export function startSharePage(container: HTMLElement, { pathname, prewarm, connect }: {

@@ -3,10 +3,10 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { sha256String } = require('../auth-helpers');
-const {
-  createIdentityAccountAuth, loginCandidate, emailCandidate, tokenCandidate, requireProof, requireSession,
-  permitSensitive, spendRecoveryCode, oauthSnapshot, requireOAuthEpoch, requirePublicOAuthProof, listNotices,
-} = require('../identity-account-auth');
+const { createIdentityAccountAuth } = require('../identity-account-auth');
+const { loginCandidate, emailCandidate, tokenCandidate } = require('../identity-account-reads');
+const { requireProof, requireSession, permitSensitive, spendRecoveryCode, oauthSnapshot, requireOAuthEpoch,
+  requirePublicOAuthProof } = require('../identity-proofs');
 const { EXPORTED_ACCOUNT_FIELDS } = require('../account-projection');
 const { createDeliveryPreparer, createDeliveryProcessor } = require('../identity-account-delivery');
 const { encryptSecretForStorage, decryptSecretFromStorage } = require('../secret-envelope');
@@ -168,7 +168,7 @@ test('reset and verification request recheck the current email and leave no outb
   for (const kind of ['password_reset', 'email_verification']) {
     const args = { userId, email, kind, tokenHash, noticeId: 'notice', delivery: f.prepare(kind, tokenHash) };
     const insert = [/^INSERT INTO account_tokens/, 1, [tokenHash, userId, kind, date]];
-    // E2: a new reset code replaces the account's previous one (one live short code per account).
+    // A new reset code replaces the account's previous one (one live short code per account).
     const replace = kind === 'password_reset'
       ? [[/^DELETE FROM account_tokens WHERE user_id = \$1 AND kind = 'password_reset'$/, 1, [userId]]] : [];
     const before = f.mail.snapshot();
@@ -390,16 +390,7 @@ test('deletion removes all auth tables, cancels mail and retains signup and vaul
   after.done();
 });
 
-test('notices are read with S alone, without locking U', async () => {
-  const f = fixture();
-  const rows = [{ id: 'n1', type: 'email_verified', details: {}, created_at: date }];
-  const result = await f.run([readSession,
-    [/^SELECT id, type, details, created_at FROM account_notices WHERE user_id = \$1/, rows, [userId]]],
-  tx => listNotices(tx, actor));
-  assert.deepEqual(result, [{ ...rows[0], created_at: date }]);
-});
-
-// Crosses P2-A and P2-C: the payload auth encrypts must be the one the worker claims.
+// What auth encrypts must be exactly what the delivery worker claims.
 test('every account mail prepared by auth is claimed by the delivery worker after real decryption', async () => {
   const key = Buffer.alloc(32, 5);
   const expiresAt = new Date(date);

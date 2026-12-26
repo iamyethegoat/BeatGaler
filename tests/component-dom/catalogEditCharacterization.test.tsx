@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// M3.1 — Caracterización (R3) de las secuencias de edición del catálogo Web. Fija el comportamiento ACTUAL observado desde fuera:
+// Caracterización de las secuencias de edición del catálogo Web. Fija el comportamiento ACTUAL observado desde fuera:
 // peticiones al Cloud falso (método, ruta, cuerpo, cabeceras de idempotencia/versión), envíos al Puerto Direct falso, avisos, evento de
 // tarjeta ocupada/completa, refrescos (listBeats) y DOM del Drawer. No nombra funciones privadas ni mira internos. Etiqueta: FAKES.
-// Los fallos conocidos se fijan TAL CUAL con `// FALLO CONOCIDO (Xnn): se conserva hasta M9`.
+// Los fallos conocidos se fijan TAL CUAL con `// FALLO CONOCIDO`: si se arregla, la prueba cambia con el arreglo.
 //  S1 guardar metadatos (PATCH)             S2 guardar el Drawer (individual y lote)        S3 soltar audio
 //  S4 soltar portada                        S5 papelera (tarjeta y lote; el Drawer no tiene acción de papelera)
 import React, { act } from "react";
@@ -42,18 +42,18 @@ const sig = (reqs: Array<{ method: string; path: string }>) => reqs.map((r) => `
 const setValue = (el: HTMLInputElement, v: string) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v); el.dispatchEvent(new Event("input", { bubbles: true })); };
 
 /** Drawer montado con la capacidad de guardado de `CatalogAppShell`. */
-async function openDrawer(ids: string[], props: Omit<Partial<React.ComponentProps<typeof Drawer>>, "onSaved"> & {
-  saveReview?: React.ComponentProps<typeof Drawer>["onSaved"];
+async function openDrawer(ids: string[], props: Partial<React.ComponentProps<typeof Drawer>> & {
+  saveReview?: (updated: Beat) => Promise<void>;
 } = {}) {
   const sc = () => h.scope();
-  for (const id of ids.length > 1 ? ids : []) await act(async () => { sc().selection.toggleSelection(sc().toBeat(h.dto(id)), false); });
+  for (const id of ids.length > 1 ? ids : []) await act(async () => { sc().actions.toggleSelection(sc().toBeat(h.dto(id)), false); });
   const beat = sc().toBeat(h.dto(ids[0]));
   const selected = ids.length > 1 ? sc().selection.selectedBeats : undefined;
   const onClose = vi.fn(); const host = document.createElement("div"); document.body.appendChild(host); const root = createRoot(host); roots.push(root);
   const { saveReview, ...drawerProps } = props;
-  await act(async () => { root.render(<Drawer beat={beat} mode="edit" onClose={onClose} onReleaseAudio={() => {}} tagSuggestions={[]}
+  await act(async () => { root.render(<Drawer beat={beat} mode="edit" onClose={onClose} tagSuggestions={[]}
     selectedBeats={selected} mutationAllowed onWebSave={(request) => request.kind === "review" && saveReview
-      ? saveReview(request.updated, request.onProgress)
+      ? saveReview(request.updated)
       : sc().editor.saveWebDrawer(request)} {...drawerProps} />); });
   const buttons = () => Array.from(host.querySelectorAll("button"));
   const find = (re: RegExp) => buttons().find((b) => re.test(b.textContent?.trim() ?? ""));
@@ -76,27 +76,24 @@ async function openDrawer(ids: string[], props: Omit<Partial<React.ComponentProp
   };
 }
 
-describe("M3.2b · guardar desde el Drawer Web", () => {
-  it.each(["add", "replace", "remove"] as const)("lote %s: aplica el modo elegido en una operación", async (mode) => {
+describe("guardar desde el Drawer Web", () => {
+  it.each(["add", "remove"] as const)("lote %s: aplica el modo elegido en una operación", async (mode) => {
     h = await mountFor("success");
     const d = await openDrawer(["g0", "g1"], {
       selectedBeats: ["g0", "g1"].map((id) => ({ ...h.scope().toBeat(h.dto(id)), tags: ["shared"] })),
     });
-    // The mode is the small «Add · Replace · Remove» control over the tags; removing suggests the tags the selection shares.
+    // The mode is the small «Add · Remove» control over the tags; removing suggests the tags the selection shares.
     if (mode === "remove") {
       await d.click("Remove");
       await d.click("shared");
-    } else {
-      if (mode === "replace") await d.click("Replace");
-      await d.addTag("Rock");
-    }
+    } else await d.addTag("Rock");
     const m = h.mark();
     await d.save();
     const operations = h.writes(m).filter((r) => r.path === "/catalog/v1/operations");
     expect(operations).toHaveLength(1);
     expect(operations[0].body.kind).toBe("BULK_PATCH");
-    expect(operations[0].body.patch).toEqual(mode === "replace" ? { tags: ["rock"] } : {});
-    expect(operations[0].body.tagsOp).toEqual(mode === "replace" ? undefined : { op: mode, tags: [mode === "remove" ? "shared" : "rock"] });
+    expect(operations[0].body.patch).toEqual({});
+    expect(operations[0].body.tagsOp).toEqual({ op: mode, tags: [mode === "remove" ? "shared" : "rock"] });
     expect(d.onClose).toHaveBeenCalledOnce();
   });
 
@@ -117,18 +114,19 @@ describe("M3.2b · guardar desde el Drawer Web", () => {
     expect(d.onClose).toHaveBeenCalledOnce();
   });
 
-  it("en revisión de importación espera el guardado antes de cerrar", async () => {
+  it("en revisión de importación no se puede guardar otra vez mientras se guarda, y la cierra quien la abrió", async () => {
     h = await mountFor("success");
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
-    const onSaved = vi.fn(() => pending);
-    const d = await openDrawer(["g0"], { reviewInfo: { current: 1, total: 1 }, saveReview: onSaved });
+    const saveReview = vi.fn(() => pending);
+    const d = await openDrawer(["g0"], { reviewInfo: { current: 1, total: 1 }, saveReview });
     await d.click("Save and finish");
-    expect(onSaved).toHaveBeenCalledOnce();
-    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: "g0", cloud_status: "PENDING_UPLOAD" }), expect.any(Function));
-    expect(d.onClose).not.toHaveBeenCalled();
+    expect(saveReview).toHaveBeenCalledOnce();
+    expect(saveReview).toHaveBeenCalledWith(expect.objectContaining({ id: "g0" }));
+    await d.click("Saving…");
+    expect(saveReview).toHaveBeenCalledOnce();
     await act(async () => { finish(); await pending; });
-    expect(d.onClose).toHaveBeenCalledOnce();
+    expect(d.onClose).not.toHaveBeenCalled();
   });
 });
 
@@ -196,7 +194,7 @@ describe("S2 · guardar el Drawer con archivos (REPLACE) — éxito / incierto /
     h = await mountFor(kind); arm(kind, "g0"); const d = await openDrawer(["g0"]); const r0 = h.refreshes();
     await d.pickRow("MASTER", mp3(), "Replace"); await d.save(kind === "timeout" ? 420 : 6);
     expect(d.text()).toContain(PENDING); expect(d.text()).toContain("Pending: new.mp3"); expect(d.onClose).not.toHaveBeenCalled();
-    expect(h.refreshes() - r0).toBe(1); // el pendiente del Drawer SÍ refresca (contraste con X04 en S3/S4)
+    expect(h.refreshes() - r0).toBe(1); // el pendiente del Drawer SÍ refresca (al soltar un archivo, S3 y S4, no)
     expect(h.server.directSent).toHaveLength(1);
   });
   it("conflicto de versión al confirmar: aviso de conflicto, el Drawer queda abierto, sin refresco", async () => {
@@ -223,7 +221,7 @@ describe("S2 · guardar el Drawer con archivos (REPLACE) — éxito / incierto /
   });
   it("quitar portada + archivo en el mismo guardado: dos pasos (PATCH artwork:null con expectedVersion y luego REPLACE con la versión confirmada)", async () => {
     h = await mountFor("success"); const sc = h.scope(); const beat = sc.toBeat(h.dto("g0")); const m = h.mark();
-    await h.drive(sc.editor.saveDrawerToCatalog({ original: { ...beat, image_base64: "data:image/png;base64,AAAA" }, updated: { ...beat, image_base64: null }, files: { MASTER: mp3() }, artworkRemoved: true }));
+    await h.drive(sc.editor.saveWebDrawer({ kind: "edit", original: { ...beat, image_base64: "data:image/png;base64,AAAA" }, updated: { ...beat, image_base64: null }, files: { MASTER: mp3() }, artworkRemoved: true, onProgress: () => {} })!);
     const w = h.writes(m);
     expect(w[0]).toMatchObject({ method: "PATCH", path: "/catalog/v1/beats/g0", body: { expectedVersion: "1", patch: { artwork: null } } });
     const op = w.find((r) => r.path === "/catalog/v1/operations")!; expect(op.body).toMatchObject({ kind: "REPLACE", expectedVersion: "2" });
@@ -231,15 +229,8 @@ describe("S2 · guardar el Drawer con archivos (REPLACE) — éxito / incierto /
   });
   it("quitar portada sin archivos: un solo PATCH con artwork:null", async () => {
     h = await mountFor("success"); const sc = h.scope(); const beat = sc.toBeat(h.dto("g0")); const m = h.mark();
-    await h.drive(sc.editor.saveDrawerToCatalog({ original: { ...beat, image_base64: "data:image/png;base64,AAAA" }, updated: { ...beat, image_base64: null }, files: {}, artworkRemoved: true }));
+    await h.drive(sc.editor.saveWebDrawer({ kind: "edit", original: { ...beat, image_base64: "data:image/png;base64,AAAA" }, updated: { ...beat, image_base64: null }, files: {}, artworkRemoved: true, onProgress: () => {} })!);
     expect(h.writes(m).map((r) => [r.method, r.body])).toEqual([["PATCH", { expectedVersion: "1", patch: { artwork: null } }]]);
-  });
-  // FALLO CONOCIDO (X03): se conserva hasta M9. La vía `commitDrawerCloudMutation` (solo la alcanza el Drawer en Desktop) da un error genérico y NO refresca ante incierto;
-  // `createBeatEditor().saveDrawer` (la vía Web) da el aviso «pendiente» y refresca. Se fija la vía genérica llamándola como lo hace el Drawer.
-  it("X03 · commitDrawerCloudMutation ante incierto: error genérico «La operación quedó en estado uncertain…», sin refresco", async () => {
-    h = await mountFor("uncertain"); arm("uncertain", "g0"); const sc = h.scope(); const beat = sc.toBeat(h.dto("g0")); const r0 = h.refreshes();
-    const err = await h.drive(sc.editor.commitDrawerCloudMutation({ ...beat, image_base64: "data:image/png;base64,iVBORw0KGgo=" }).then(() => null, (e: Error) => e));
-    expect(err?.message).toBe("The operation ended as uncertain; the server keeps the result."); expect(h.refreshes() - r0).toBe(0);
   });
 });
 
@@ -253,32 +244,29 @@ describe("S2 · guardado en lote del Drawer (varios beats seleccionados)", () =>
     expect(h.scope().notice?.text ?? null).toBe("Bulk edit: 2/2 confirmed."); expect(h.refreshes() - r0).toBeGreaterThanOrEqual(1); expect(d.onClose).toHaveBeenCalledOnce();
     expect(h.server.beats.get("g0")!.tags).toContain("rock"); expect(h.server.beats.get("g1")!.tags).toContain("rock");
   });
-  it("X06 · desde la interfaz del Drawer el tag escrito con mayúsculas llega en minúsculas tanto en lote como individual", async () => {
+  it("desde la interfaz del Drawer el tag escrito con mayúsculas llega en minúsculas tanto en lote como individual", async () => {
     h = await mountFor("success");
     const bulk = await openDrawer(["g0", "g1"]); await bulk.addTag("Rock"); const m = h.mark(); await bulk.save();
     expect(h.writes(m).find((r) => r.path === "/catalog/v1/operations")!.body.tagsOp.tags).toEqual(["rock"]);
     const one = await openDrawer(["g2"]); await one.addTag("Rock"); const m2 = h.mark(); await one.save();
     expect(h.writes(m2)[0].body.patch.tags).toContain("rock"); expect(h.writes(m2)[0].body.patch.tags).not.toContain("Rock");
   });
-  // FALLO CONOCIDO (X06): se conserva hasta M9. Por debajo del Drawer las dos vías NO coinciden: el lote normaliza a minúsculas en el cliente
-  // (Drawer.tsx, rama isBulk) pero `applyBulkUpdate` en sí envía lo que recibe, y el guardado individual (`saveDrawerToCatalog`) tampoco normaliza.
-  it("X06 · por debajo del Drawer: applyBulkUpdate y saveDrawerToCatalog envían los tags tal cual, sin pasar a minúsculas", async () => {
+  // FALLO CONOCIDO. Por debajo del Drawer las dos vías NO coinciden: el lote normaliza a minúsculas en el cliente
+  // (Drawer.tsx, rama isBulk) pero el lote en sí envía lo que recibe, y el guardado individual tampoco normaliza.
+  it("por debajo del Drawer: el lote y el guardado individual envían los tags tal cual, sin pasar a minúsculas", async () => {
     h = await mountFor("success"); const sc = h.scope(); const beat = sc.toBeat(h.dto("g0"));
-    await h.drive(sc.editor.saveDrawerToCatalog({ original: beat, updated: { ...beat, tags: ["Rock"] }, files: {}, artworkRemoved: false }));
+    await h.drive(sc.editor.saveWebDrawer({ kind: "edit", original: beat, updated: { ...beat, tags: ["Rock"] }, files: {}, artworkRemoved: false, onProgress: () => {} })!);
     expect(h.writes()[h.writes().length - 1].body.patch.tags).toEqual(["Rock"]);
-    await act(async () => { h.scope().selection.toggleSelection(h.scope().toBeat(h.dto("g1")), false); }); await act(async () => { h.scope().selection.toggleSelection(h.scope().toBeat(h.dto("g2")), false); });
-    const m = h.mark(); await act(async () => { h.scope().selection.applyBulkUpdate({ tags: ["Rock"] }, { tagsMode: "add" }); }); await settle();
+    await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g1")), false); }); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g2")), false); });
+    const m = h.mark(); await act(async () => { void h.scope().editor.saveWebDrawer({ kind: "bulk", change: { tagsOp: { op: "add", tags: ["Rock"] } } }); }); await settle();
     expect(h.writes(m).find((r) => r.path === "/catalog/v1/operations")!.body.tagsOp).toEqual({ op: "add", tags: ["Rock"] });
   });
-  it("reemplazar tags en lote viaja como patch.tags (no como tagsOp)", async () => {
-    h = await mountFor("success"); await act(async () => { h.scope().selection.toggleSelection(h.scope().toBeat(h.dto("g0")), false); }); await act(async () => { h.scope().selection.toggleSelection(h.scope().toBeat(h.dto("g1")), false); });
-    const m = h.mark(); await act(async () => { h.scope().selection.applyBulkUpdate({ tags: ["x1"] }, { tagsMode: "replace" }); }); await settle();
-    const body = h.writes(m).find((r) => r.path === "/catalog/v1/operations")!.body; expect(body.patch).toEqual({ tags: ["x1"] }); expect(body.tagsOp).toBeUndefined();
-  });
-  it("conflicto (la biblioteca cambió tras seleccionar): el lote no se aplica y el aviso lo cuenta", async () => {
-    h = await mountFor("success"); await act(async () => { h.scope().selection.toggleSelection(h.scope().toBeat(h.dto("g0")), false); }); await act(async () => { h.scope().selection.toggleSelection(h.scope().toBeat(h.dto("g1")), false); });
-    h.server.externalEdit("g3"); await act(async () => { h.scope().selection.applyBulkUpdate({ rating: 4 }); }); await settle();
-    expect(h.server.beats.get("g0")!.rating).not.toBe(4); expect(h.scope().notice?.text ?? null).toMatch(/SELECTION_CONFLICT|library revision changed|conflict/i);
+  it("conflicto (la biblioteca cambió tras seleccionar): el lote no se aplica y lo sabe quien lo pidió", async () => {
+    h = await mountFor("success"); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g0")), false); }); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g1")), false); });
+    h.server.externalEdit("g3");
+    await act(async () => { await expect(h.scope().editor.saveWebDrawer({ kind: "bulk", change: { rating: 4 } })).rejects.toMatchObject({ code: "SELECTION_CONFLICT" }); });
+    await settle();
+    expect(h.server.beats.get("g0")!.rating).not.toBe(4);
   });
 });
 
@@ -311,9 +299,9 @@ describe("S3 · reemplazar audio soltando un archivo sobre la tarjeta", () => {
     await h.drive(h.scope().editor.replaceAudioByDrop("g0", new File(["x"], "nota.txt", { type: "text/plain" })));
     expect(h.since(m)).toEqual([]); expect(confirmMock).not.toHaveBeenCalled(); expect(h.busy).toEqual([]); expect(h.scope().notice?.text ?? null).toBe("Only MP3 or WAV files can be dropped here.");
   });
-  // FALLO CONOCIDO (X04): se conserva hasta M9. «Pendiente» (incierto/bloqueado/agotado): el aviso dice que se actualizará si se recibió, pero la tarjeta
+  // FALLO CONOCIDO. «Pendiente» (incierto/bloqueado/agotado): el aviso dice que se actualizará si se recibió, pero la tarjeta
   // termina como NO completada y la biblioteca NO se refresca (el Drawer y la importación sí refrescan en pendiente).
-  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("X04 · %s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
+  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("%s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
     h = await mountFor(kind); arm(kind, "g0"); const r0 = h.refreshes();
     await h.drive(h.scope().editor.replaceAudioByDrop("g0", mp3()), 1500, 500);
     expect(h.scope().notice?.text ?? null).toBe(PEND); expect(h.busy).toEqual([{ beatId: "g0", active: true, success: false }, { beatId: "g0", active: false, success: false }]);
@@ -364,8 +352,8 @@ describe("S4 · reemplazar portada soltando una imagen sobre la tarjeta", () => 
     expect(h.since(m)).toEqual([]); expect(h.scope().notice?.text ?? null).toBe("Couldn't change the artwork: file: unsupported image format");
     expect(h.busy).toEqual([{ beatId: "g0", active: true, success: false }, { beatId: "g0", active: false, success: false }]);
   });
-  // FALLO CONOCIDO (X04): se conserva hasta M9 (misma regla que S3: pendiente ⇒ tarjeta no completada y sin refresco).
-  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("X04 · %s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
+  // FALLO CONOCIDO (misma regla que S3: pendiente ⇒ tarjeta no completada y sin refresco).
+  it.each<[Kind]>([["uncertain"], ["blocked"], ["timeout"]])("%s: aviso «no lo repitas», tarjeta NO completada y SIN refresco", async (kind) => {
     h = await mountFor(kind); arm(kind, "g0"); const r0 = h.refreshes();
     await h.drive(h.scope().editor.replaceArtworkByDrop("g0", src(png())), 1500, 500);
     expect(h.scope().notice?.text ?? null).toBe(PEND); expect(h.busy.at(-1)).toEqual({ beatId: "g0", active: false, success: false }); expect(h.refreshes() - r0).toBe(0); expect(h.server.directSent).toHaveLength(1);
@@ -394,30 +382,30 @@ describe("S4 · reemplazar portada soltando una imagen sobre la tarjeta", () => 
 describe("S5 · papelera (tarjeta y lote; el Drawer del catálogo no tiene acción de papelera)", () => {
   it("tarjeta · éxito: POST /beats/trash con expectedVersion e idempotencia; refresca; sin aviso", async () => {
     h = await mountFor("success"); const beat = h.scope().toBeat(h.dto("g0")); const m = h.mark(); const r0 = h.refreshes();
-    await act(async () => { h.scope().editor.deleteBeat(beat); }); await settle(2);
+    await act(async () => { h.scope().actions.onDelete(beat); }); await settle(2);
     const w = h.writes(m); expect(sig(w)).toEqual(["POST /catalog/v1/beats/trash"]);
     expect(w[0].body).toEqual({ items: [{ beatId: "g0", expectedVersion: "1" }] }); expect(w[0].headers["Idempotency-Key"]).toMatch(/\S{8,}/);
     expect(h.server.beats.get("g0")!.state).toBe("TRASH"); expect(h.refreshes() - r0).toBe(1); expect(h.scope().notice?.text ?? null).toBeNull();
   });
   it("tarjeta · conflicto de versión: nada se aplica, aviso de «la biblioteca cambió» y refresca igualmente; un solo intento", async () => {
     h = await mountFor("success"); const beat = h.scope().toBeat(h.dto("g0")); h.server.externalEdit("g0"); const m = h.mark(); const r0 = h.refreshes();
-    await act(async () => { h.scope().editor.deleteBeat(beat); }); await settle(2);
+    await act(async () => { h.scope().actions.onDelete(beat); }); await settle(2);
     expect(sig(h.writes(m))).toEqual(["POST /catalog/v1/beats/trash"]); expect(h.server.beats.get("g0")!.state).toBe("ACTIVE");
     expect(h.scope().notice?.text ?? null).toBe("Your library changed on another device; check before deleting."); expect(h.refreshes() - r0).toBe(1);
   });
   it("tarjeta · cualquier error de API (503) se presenta con el MISMO aviso de conflicto (se conserva tal cual)", async () => {
     h = await mountFor("success"); const beat = h.scope().toBeat(h.dto("g0")); h.server.setFailure({ route: /\/beats\/trash$/, status: 503, code: "UNAVAILABLE" });
-    await act(async () => { h.scope().editor.deleteBeat(beat); }); await settle(2);
+    await act(async () => { h.scope().actions.onDelete(beat); }); await settle(2);
     expect(h.scope().notice?.text ?? null).toBe("Your library changed on another device; check before deleting."); expect(h.server.beats.get("g0")!.state).toBe("ACTIVE");
   });
   it("tarjeta · beat desconocido para la ventana: no se emite nada", async () => {
     h = await mountFor("success"); const m = h.mark();
-    await act(async () => { h.scope().editor.deleteBeat({ ...h.scope().toBeat(h.dto("g0")), id: "no-existe" }); }); await settle(2);
+    await act(async () => { h.scope().actions.onDelete({ ...h.scope().toBeat(h.dto("g0")), id: "no-existe" }); }); await settle(2);
     expect(h.writes(m)).toEqual([]);
   });
   it("lote · éxito: BULK_TRASH sobre la selección; aviso con recuento y refresco", async () => {
-    h = await mountFor("success"); await act(async () => { h.scope().selection.toggleSelection(h.scope().toBeat(h.dto("g0")), false); }); await act(async () => { h.scope().selection.toggleSelection(h.scope().toBeat(h.dto("g1")), false); });
-    const m = h.mark(); const r0 = h.refreshes(); await act(async () => { h.scope().selection.handleRemoveBulk(); }); await settle();
+    h = await mountFor("success"); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g0")), false); }); await act(async () => { h.scope().actions.toggleSelection(h.scope().toBeat(h.dto("g1")), false); });
+    const m = h.mark(); const r0 = h.refreshes(); await act(async () => { h.scope().actions.onBulkDelete(); }); await settle();
     const op = h.writes(m).find((r) => r.path === "/catalog/v1/operations")!; expect(op.body.kind).toBe("BULK_TRASH"); expect(op.headers["Idempotency-Key"]).toBeTruthy();
     expect(h.scope().notice?.text ?? null).toBe("Moved to trash: 2/2 confirmed."); expect(h.refreshes() - r0).toBeGreaterThanOrEqual(1);
     expect(h.server.beats.get("g0")!.state).toBe("TRASH"); expect(h.server.beats.get("g1")!.state).toBe("TRASH");

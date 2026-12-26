@@ -1,12 +1,12 @@
 'use strict';
 
-// B9: los build* del catálogo son fábricas puras: devuelven la instancia (nueva en cada llamada),
+// Los build* del catálogo son fábricas puras: devuelven la instancia (nueva en cada llamada),
 // o null si falta la configuración mínima; no guardan estado de módulo.
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const pool = { query: async () => ({ rows: [] }), connect: async () => ({ query: async () => ({ rows: [] }), release() {} }) };
-const authority = { config: { nativeEnabled: true }, availability: async () => {}, requireLibraryForMutation: async () => ({}), resolveContext: async () => ({}) };
+const authority = { availability: async () => {}, requireLibraryForMutation: async () => ({}), resolveContext: async () => ({}) };
 const base = { pool, authority };
 
 const cases = [

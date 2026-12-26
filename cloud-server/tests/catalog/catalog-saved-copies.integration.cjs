@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S6/S7 — copias guardadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`): dueño A, receptor V, archivos sembrados
+// Copias guardadas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dueño A, receptor V, archivos sembrados
 // como el navegador (Direct B sobre el Telegram FAKE) y las piezas reales: door-store, saved-copies, file-keys, media, queries, purge y el Inbox.
 // Cubre: sin puerta / token ajeno / beat propio → 404 idéntico; INBOX entre no amigos con el grafo real; guardar por
 // LINK; repetición idempotente y clave reutilizada; ALREADY_SAVED; COPY_LIMIT; sufijo de nombre; fuente cambiada entre la lectura y
@@ -113,7 +113,7 @@ test('S6b guardar: solo con acceso vigente; idempotencia, ya guardada, límite, 
   assert.deepEqual([replay.replay, replay.beatId, replay.copy.savedAt], [true, saved.beatId, saved.copy.savedAt]);
   await rejects(save({ idempotencyKey: k1 }), 'IDEMPOTENCY_MISMATCH');
   await rejects(save({ doorToken: link.doorToken }), 'ALREADY_SAVED', (e) => e.status === 409 && e.detail.beatId === saved.beatId);
-  // S5: entre amigos la puerta INBOX sí deja pasar (y aquí choca con la copia ya guardada)
+  // Entre amigos la puerta INBOX sí deja pasar (y aquí choca con la copia ya guardada)
   await rejects(m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat }), 'ALREADY_SAVED');
 
   // 6) Aviso COPY_SAVED al autor, con el receptor como actor
@@ -246,4 +246,25 @@ test('S6c purga cruzada: el mensaje que la otra parte aún usa queda KEPT; se bo
   // y otra vez guardable: una copia liberada no cuenta como ya guardada
   const again = await m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: two, doorToken: link.doorToken });
   assert.notEqual(again.beatId, c2.beatId);
+}));
+
+test('hacer públicos todos los beats: la copia guardada se queda privada y los propios sí cambian', () => withDb(async (pool) => {
+  const A = await nativeLibrary(pool); const V = await nativeLibrary(pool);
+  const m = modules(pool);
+  const beat = await seedBeat(pool, m, A, 'Haze');
+  const saved = await m.copies.saveCopy({ ...hdrOf(V), idempotencyKey: key(), ownerId: A.userId, beatId: beat, doorToken: (await linkFor(m, A, beat)).doorToken });
+  const mine = await seedBeat(pool, m, V, 'Mine');
+  const set = await m.q.createQuerySet({ userId: V.userId, query: {}, consumer: { id: 'tab', kind: 'SELECTION' } });
+  while ((await m.q.stepQuerySet({ userId: V.userId, setId: set.setId, batch: 240 })).status === 'BUILDING');
+  const sel = await m.cmd.createSelection({ ...hdrOf(V), setId: set.setId, sort: 'manual', defaultSelected: true, consumerId: 'tab' });
+  const op = await m.cmd.createOperation({ ...hdrOf(V), idempotencyKey: key(), kind: 'BULK_PATCH', selectionId: sel.selectionId, selectionVersion: '0', sharing: { privacy: 'PUBLIC' } });
+  let step;
+  do step = await m.cmd.stepOperation({ ...hdrOf(V), operationId: op.operationId }); while (['QUEUED', 'RUNNING'].includes(step.status));
+  assert.deepEqual([step.status, step.progress.confirmed, step.progress.notExecuted], ['PARTIAL', 1, 1]);
+  const skipped = (await pool.query("SELECT beat_id, detail FROM catalog_operation_batch_items WHERE user_id = $1 AND operation_id = $2 AND result = 'NOT_EXECUTED'", [V.userId, op.operationId])).rows;
+  assert.deepEqual(skipped, [{ beat_id: saved.beatId, detail: 'COPY_NOT_SHAREABLE' }]);
+  const open = (await pool.query("SELECT beat_id FROM catalog_beat_sharing WHERE owner_user_id = $1 AND privacy = 'PUBLIC'", [V.userId])).rows;
+  assert.deepEqual(open, [{ beat_id: mine }]);
+  const version = (await pool.query('SELECT version::text AS v FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [V.userId, saved.beatId])).rows[0].v;
+  await rejects(m.cmd.patchBeat({ ...hdrOf(V), idempotencyKey: key(), beatId: saved.beatId, expectedVersion: version, sharing: { privacy: 'PUBLIC' } }), 'COPY_NOT_SHAREABLE');
 }));

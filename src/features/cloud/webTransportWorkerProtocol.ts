@@ -14,7 +14,7 @@ export type WebTransportVerifiedPeers = Array<{ chatId: string; peer: WebVaultPe
 
 /** Chat de almacenamiento de cada lectura y envío: un cajón de la sesión; el Worker rechaza sin tocar Telegram uno ajeno a ella. */
 type StorageChatTarget = { chatId: string };
-/** E70 (Direct B): envío con la identidad (random_id) y el caption fijados por el servidor en el ticket. */
+/** Envío con la identidad (random_id) y el caption fijados por el servidor en el ticket. */
 export interface WebTransportCatalogSendInput extends StorageChatTarget {
   /** Bot del ticket (`transport_bots.id`): si no es el de la sesión, SESSION_BOT_MISMATCH sin efecto. */
   transportId: string;
@@ -79,7 +79,7 @@ export type WebTransportWorkerCommand =
       /** Con `renewal`: el arriendo nuevo sustituye al vigente con otro bot (la página ya comprobó que lo reemplaza). */
       handover?: boolean;
       /**
-       * Ola 3: sesión de solo lectura del visitante de un enlace (bot VISITOR). Ningún cajón admite envíos (`catalog_send` → ROUTE_MISSING), el
+       * Sesión de solo lectura del visitante de un enlace (bot VISITOR). Ningún cajón admite envíos (`catalog_send` → ROUTE_MISSING), el
        * peer de cada cajón se resuelve en su primera lectura y un FLOOD_WAIT de más de 5 s se avisa con el evento `flood`.
        */
       readOnly?: boolean;

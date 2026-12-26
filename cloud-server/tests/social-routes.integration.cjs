@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S4: /social/v1 over real HTTP in loopback on the real graph and Inbox, against the throwaway PostgreSQL that
+// /social/v1 over real HTTP in loopback on the real graph and Inbox, against the throwaway PostgreSQL that
 // `node scripts/run-cloud-tests.mjs --integration` creates for this file (DATABASE_URL). The session is a Bearer naming the user (the
 // session resolver and CSRF are covered with the real Cloud boot in social-routes.test.cjs). Covers: request → the Inbox poll changes its
 // ETag (304 while equal) → the notice with the sender's card and its actions → accept → friends on both sides; silent decline (the sender
@@ -163,7 +163,7 @@ test('People: friends with status, at most 60 a minute (429 with Retry-After); s
   const friends = await call(a, 'GET', '/people?filter=friends');
   assert.equal(friends.status, 200);
   assert.deepEqual(friends.body.items.map((i) => [i.user, i.relationship, i.status.text, i.counts.friends]), [[cardOf(b), 'FRIEND', 'cooking', 1]]);
-  assert.deepEqual((await call(a, 'GET', '/people')).body, { items: [], next: null }, 'Everyone needs the directory of Ola 4');
+  assert.deepEqual((await call(a, 'GET', '/people')).body, { items: [], next: null }, 'Everyone needs the public directory');
   assert.equal((await call(a, 'GET', '/people?q=a')).status, 400, 'at least 2 characters');
   assert.deepEqual((await call(b, 'PUT', '/me/status', { body: { text: null } })).body, { status: null });
 

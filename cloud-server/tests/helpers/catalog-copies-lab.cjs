@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 — laboratorio de copias guardadas sobre un PostgreSQL ya migrado: bibliotecas nativas, beats subidos como el navegador (Direct B sobre el
+// Laboratorio de copias guardadas sobre un PostgreSQL ya migrado: bibliotecas nativas, beats subidos como el navegador (Direct B sobre el
 // Telegram FAKE) y las piezas reales (door-store, saved-copies, file-keys, media, queries, purge, Inbox). Lo comparten la suite del catálogo
 // (catalog-saved-copies.integration.cjs) y el recorrido por HTTP (catalog-copies-http.integration.cjs). Etiqueta FAKE: sin proveedor real.
 const assert = require('node:assert/strict');
@@ -28,7 +28,6 @@ const { createInbox } = require('../../social/inbox.js');
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
@@ -39,7 +38,7 @@ async function prepareLab(pool) {
   await pool.query(`INSERT INTO catalog_native_activation(environment_id, run_id, transport_bot_ids, direct_token_exposure, manifest_sha256, instance_inventory) VALUES ('lab', 'run-1', '["Bot20"]', 'FRESH_BOTS', $1, '[]')`, [sha('x')]);
   await seedDrawer(pool);
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 function modules(pool, { maxCopies = null } = {}) {
   const a = auth(pool);
@@ -102,7 +101,7 @@ async function purchaseDoor(pool, m, lib, beatId, memberUserIds) {
     return door;
   });
 }
-// Ola 3: los enlaces y los packs los crea share-store (door-store responde KIND_MANAGED); el token sale de su ruta /l/<token> o /p/<token>.
+// Los enlaces y los packs los crea share-store (door-store responde KIND_MANAGED); el token sale de su ruta /l/<token> o /p/<token>.
 const tokenOf = (share) => share.path.split('/').pop();
 const linkFor = async (m, lib, beatId) => { const { link } = await m.shares.linkForBeat({ ...hdrOf(lib), idempotencyKey: key(), beatId }); return { ...link, doorToken: tokenOf(link) }; };
 const packFor = async (m, lib, beatIds) => { const { pack } = await m.shares.createPack({ ...hdrOf(lib), idempotencyKey: key(), title: 'Pack', beatIds, expires: 'never' }); return { ...pack, doorToken: tokenOf(pack) }; };

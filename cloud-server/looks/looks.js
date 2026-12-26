@@ -1,5 +1,5 @@
 'use strict';
-// Ola 8 · fase 1 · la foto de perfil por capas (DISENO-OLA8; migración 0110). Servicios sobre SQL; el HTTP está en looks/routes.js y
+// La foto de perfil por capas (migración 0110). Servicios sobre SQL; el HTTP está en looks/routes.js y
 // la carga del catálogo, el relleno, los regalos y los códigos del dueño en operator/looks-cli.js.
 //  - La foto de inicio se crea cuando la persona crea su perfil (start → look_start de 0110: fondo y silueta al azar entre los 48 tonos y
 //    el Beta Hat). Antes no hay foto (created: false), pero la colección ya puede tener piezas (metas, códigos, regalos).
@@ -305,7 +305,7 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
   // Los tonos del sorteo y las piezas dibujadas activas, para la Web: el muro de fotos de ejemplo y la ruleta de «Create profile».
   // Solo datos públicos del catálogo (nada de ninguna cuenta). → { tones:[{tone, background, silhouette}], pieces:[Item] }
   async function palette() {
-    // Las piezas de temporada de otros meses no salen (no se ven hasta tenerlas: DISENO-OLA8 §12); la de este mes sí.
+    // Las piezas de temporada de otros meses no salen (no se ven hasta tenerlas); la de este mes sí.
     const rows = (await pool.query(`SELECT id, slot, name, asset_json, tone, starter FROM look_items i WHERE state = 'ACTIVE'
       AND NOT EXISTS (SELECT 1 FROM look_seasons s WHERE s.item_id = i.id AND s.month <> (look_month_start(now()) AT TIME ZONE 'UTC')::date)
       ORDER BY sort, id`)).rows;

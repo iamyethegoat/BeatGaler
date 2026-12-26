@@ -1,17 +1,16 @@
-// T12 — Cliente de transferencias por capacidad (NATIVO r2.1 §8.6; CONTRATO C7; api-manifest v5 `delivered` T12).
-// El navegador nunca recibe chat, message_id, random_id ni credenciales: pide una capacidad opaca por parte y sube los bytes al gateway
-// con PUT en streaming. Reglas fail-closed del cliente:
-//  - rechazo sin efecto (503 SEND_REJECTED / UPLOAD_FAILED / TRANSFER_BUSY) → esperar Retry-After y pedir OTRA capacidad para la MISMA
-//    parte (el servidor conserva la identidad random_id); número de intentos acotado;
-//  - 202 UNCERTAIN o 409 PART_UNCERTAIN → nunca reenviar: la reconciliación la hace el worker; el cliente solo observa la operación;
-//  - 409 PART_BYTES_MISMATCH → el archivo reseleccionado no es el declarado: se pide reselección (C7.9), sin efecto en el proveedor;
-//  - 403 (capacidad inválida/expirada, permanente, cerco) → error visible; no se improvisa otra identidad.
-// Ola 2 (BGE1): todo lo que se sube va cifrado con una clave nueva por contenido (una por slot de cada operación; el MAIN cifra el suyo en
+// Subir y reemplazar archivos: una operación con sus partes. Por cada parte, un ticket del Cloud (con la identidad del envío ya guardada),
+// el envío del navegador a Telegram y el recibo; después, el commit. Reglas fail-closed del cliente:
+//  - rechazo sin efecto (SEND_REJECTED / UPLOAD_FAILED) → esperar y pedir OTRO ticket para la MISMA parte (el servidor conserva la
+//    identidad random_id); número de intentos acotado;
+//  - resultado incierto (UNCERTAIN o 409 PART_UNCERTAIN) → nunca reenviar: la reconciliación la hace el worker; el cliente solo observa;
+//  - 409 PART_BYTES_MISMATCH → el archivo reseleccionado no es el declarado: se pide volver a elegirlo, sin efecto en el proveedor;
+//  - rechazo permanente → error visible; no se improvisa otra identidad.
+// Todo lo que se sube va cifrado con una clave nueva por contenido (una por slot de cada operación; el MAIN cifra el suyo en
 // catalogMainPack). Antes de crear la operación se cifra una vez sin guardar lo cifrado (prepareEncryptedPart, en su propio Worker) para fijar
 // tamaños y SHA-256, más el SHA-256 en claro de cada parte de subida; el Worker de transporte compara cada parte antes de cifrarla y no sube
 // nada si el contenido no es el declarado (PART_BYTES_MISMATCH). La clave en crudo solo viaja al Cloud en el cuerpo de POST /operations y nunca
 // entra en un error ni en un log.
-// Ola 6: con `target` (Cowork) la misma operación REPLACE va a /cowork/:grantId/operations del DUEÑO: era y época de su biblioteca en
+// Con `target` (Cowork) la misma operación REPLACE va a /cowork/:grantId/operations del DUEÑO: era y época de su biblioteca en
 // toda petición (también en las lecturas), If-Match "<versión del beat>" y la versión del permiso al crearla. Sin `target`, nada cambia.
 import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import { CatalogApiError } from "./catalogApi";
@@ -40,9 +39,9 @@ export interface TransferPartSpec {
   filename?: string | null;
   mime?: string | null;
 }
-/** Clave de un slot tal como la recibe el Cloud (§2.3): `key` es la clave en crudo en base64url. Solo existe dentro del cuerpo de la petición. */
+/** Clave de un slot tal como la recibe el Cloud: `key` es la clave en crudo en base64url. Solo existe dentro del cuerpo de la petición. */
 interface TransferKey { slotKey: string; keyId: string; key: string; plainSha256: string }
-/** Clave de archivo de un slot: `raw` son sus 32 bytes. Fuera de este navegador solo la recibe el Cloud; el invitado la guarda con su beat (D11). */
+/** Clave de archivo de un slot: `raw` son sus 32 bytes. Fuera de este navegador solo la recibe el Cloud; el invitado la guarda con su beat. */
 export interface SlotKey { slotKey: string; keyId: string; raw: Uint8Array }
 export interface TransferIntent {
   kind: TransferKind;
@@ -76,7 +75,7 @@ export interface TransferOperationDto {
 // El navegador envió a Telegram; el recibo es un candidato (nivel CLIENT) que el worker verifica con el proveedor.
 type UploadOutcome = { state: "RECEIPT"; partKey: string; attempt: number; level: "CLIENT"; verification: "PENDING_PROVIDER" };
 /**
- * Ticket de envío directo (E70): identidad persistida por el servidor ANTES del efecto. Ola 2: el servidor ata la parte al bot del arriendo que
+ * Ticket de envío directo: identidad persistida por el servidor ANTES del efecto. El servidor ata la parte al bot del arriendo que
  * nombra la petición (`botId`); `size` y `declaredSha256` son los de los bytes cifrados.
  */
 export interface SendTicket { operationId: string; partKey: string; attempt: number; randomId: string; caption: string; chatId: string; botId: string; sessionId?: string; filename: string | null; mime: string; size: number; plainSize?: number; declaredSha256: string; level: "CLIENT" }
@@ -88,12 +87,16 @@ export interface PartCipher { key: CryptoKey; keyId: string; partIndex: number; 
 export type UploadPartResult = { state: "RECEIPT"; attempt: number; operation: TransferOperationDto } | { state: "UNCERTAIN"; attempt: number; operation: TransferOperationDto | null };
 export type CommitResult = { status: "COMMITTED"; operation: TransferOperationDto } | { status: "CONFLICT" | "BLOCKED" | "CANCELED" | "FAILED" | "RECONCILE"; operation: TransferOperationDto; error: CatalogApiError | null } | { status: "TIMEOUT"; operation: TransferOperationDto | null };
 
+/** Why an operation ended FAILED, as the server wrote it down: the answer to the commit may have gone to its worker, not to this page. */
+export const rejectionOf = (op: TransferOperationDto): CatalogApiError | null =>
+  op.status === "FAILED" && op.lastError ? new CatalogApiError(409, op.lastError, "The server did not accept this upload.", { operationId: op.operationId }) : null;
+
 export interface CatalogTransferOptions {
   fetchImpl?: typeof fetch;
   baseUrl?: () => string;
   token?: () => string | null;
   csrf?: () => string | null;
-  /** Cabeceras C5 de la biblioteca (era/época del contexto resuelto). */
+  /** Cabeceras de la biblioteca (era/época del contexto resuelto). */
   headers: () => { era: string; epoch: string };
   timeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
@@ -102,9 +105,9 @@ export interface CatalogTransferOptions {
   pollIntervalMs?: number;
   maxPollMs?: number;
   idempotencyKey?: () => string;
-  /** Direct B: puerto navegador ↔ Telegram. E77: único transporte de archivos; sin él (o sin sesión) la subida falla con DIRECT_UNAVAILABLE. */
+  /** Direct B: puerto navegador ↔ Telegram. Único transporte de archivos; sin él (o sin sesión) la subida falla con DIRECT_UNAVAILABLE. */
   direct?: DirectPort | null;
-  /** Ola 6: reemplazar archivos del beat de otra persona con su permiso Cowork. El envío usa la sesión Direct propia. */
+  /** Reemplazar archivos del beat de otra persona con su permiso Cowork. El envío usa la sesión Direct propia. */
   target?: CoworkTarget | null;
 }
 
@@ -175,7 +178,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
     return (await request<TransferOperationDto>("GET", operationPath(operationId), { signal })).body;
   }
   /**
-   * E70 — envío directo de una parte: ticket (identidad persistida y despacho ANTES del efecto) → envío del navegador a Telegram → recibo.
+   * Envío directo de una parte: ticket (identidad persistida y despacho ANTES del efecto) → envío del navegador a Telegram → recibo.
    *  - El ticket nombra el arriendo Direct vigente: el servidor ata la parte a su bot y el Worker sube con ese bot (o falla sin efecto).
    *  - Fallo sin efecto (rechazo, flood, subida) → se informa y se pide otro ticket con la MISMA identidad (random_id), tras la espera.
    *  - Los bytes cifrados no son los declarados (otro archivo) → se informa y no se envía nada (PART_BYTES_MISMATCH, sin reintento).
@@ -219,7 +222,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
       let sent;
       try {
         if (signal?.aborted) throw abortError();
-        // E80: el avance es la fracción que el transporte Direct B confirma haber enviado (sobre su propio total, el cifrado), llevada a la escala del archivo en claro.
+        // El avance es la fracción que el transporte Direct B confirma haber enviado (sobre su propio total, el cifrado), llevada a la escala del archivo en claro.
         sent = await direct.send({ blob, filename: ticket.filename || partKey, mime: ticket.mime, caption: ticket.caption, randomId: ticket.randomId, chatId: ticket.chatId, transportId: ticket.botId, size,
           cipher: { ...cipher, partPlainSize: blob.size, declaredSha256: ticket.declaredSha256 } } satisfies DirectSendRequest,
         { signal, onProgress: onProgress ? (uploaded, total) => onProgress(Math.max(0, Math.min(blob.size, Math.round((uploaded * blob.size) / (total > 0 ? total : size))))) : undefined });
@@ -255,10 +258,10 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
   }
 
   /**
-   * Sube una parte (MASTER, WAV, portada o PROJECT): SIEMPRE navegador → Telegram por Direct B; el Cloud nunca recibe bytes (E77).
+   * Sube una parte (MASTER, WAV, portada o PROJECT): SIEMPRE navegador → Telegram por Direct B; el Cloud nunca recibe bytes.
    * La disponibilidad se decide UNA vez y antes de cualquier efecto: sin sesión directa en un plazo razonable → error claro y nada enviado.
    */
-  async function uploadPart({ operationId, partKey, blob, cipher, signal, onProgress }: { operationId: string; partKey: string; /** En claro: el Worker lo cifra al subir. */ blob: Blob; cipher: PartCipher; signal?: AbortSignal; /** E80: bytes de ESTA parte ya enviados por Direct B. */ onProgress?: (uploadedBytes: number) => void }): Promise<UploadPartResult> {
+  async function uploadPart({ operationId, partKey, blob, cipher, signal, onProgress }: { operationId: string; partKey: string; /** En claro: el Worker lo cifra al subir. */ blob: Blob; cipher: PartCipher; signal?: AbortSignal; /** Bytes de ESTA parte ya enviados por Direct B. */ onProgress?: (uploadedBytes: number) => void }): Promise<UploadPartResult> {
     const direct = options.direct ?? null;
     const available = direct ? await direct.ready(signal, { maxWaitMs: DIRECT_WAIT.sendMs }).catch((error) => { if (signal?.aborted) throw error; return false; }) : false;
     if (!direct || !available) throw new CatalogApiError(503, "DIRECT_UNAVAILABLE", DIRECT_UNAVAILABLE_MESSAGE, { reason: direct ? "SESSION_NOT_READY" : "NO_DIRECT", partKey });
@@ -270,7 +273,7 @@ export function createCatalogTransfer(options: CatalogTransferOptions) {
     const started = Date.now();
     const terminal = (op: TransferOperationDto, error: CatalogApiError | null): CommitResult | null => {
       if (op.status === "COMMITTED") return { status: "COMMITTED", operation: op };
-      if (!INFLIGHT.has(op.status)) return { status: op.status as "CONFLICT" | "BLOCKED" | "CANCELED" | "FAILED" | "RECONCILE", operation: op, error };
+      if (!INFLIGHT.has(op.status)) return { status: op.status as "CONFLICT" | "BLOCKED" | "CANCELED" | "FAILED" | "RECONCILE", operation: op, error: error && error.code !== "OPERATION_TRANSITION_INVALID" ? error : rejectionOf(op) ?? error };
       return null;
     };
     const postCommit = async () => (await request<TransferOperationDto>("POST", operationPath(operationId, "/commit"), { signal })).body;

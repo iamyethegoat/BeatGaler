@@ -1,5 +1,5 @@
 'use strict';
-// Ola 6 · galería mixta contra PostgreSQL real aislado (suite integration de scripts/catalog-check.cjs). Decisiones del propietario
+// Galería mixta contra PostgreSQL real aislado (suite integration de scripts/catalog-check.cjs). Decisiones del propietario
 // (19-dic-2026): solo se colabora en carpetas; lo que un amigo me comparte por un permiso Cowork ACTIVE sale mezclado con mis beats en
 // GET /beats (orden, búsqueda, tags, facetas), marcado con su dueño, y `shared=only` deja solo eso; la galería por defecto con carpetas
 // (loose=true) es solo mía, la carpeta compartida sale en GET /cowork/folders y se abre con shared=only&grant=. Permisos reales (cowork.js: invitar, aceptar, dejar, retirar),
@@ -231,8 +231,6 @@ test('shared=only, facetas y SHARED: lo compartido solo, contadores sumados y la
   const rest = await q.listFacets({ userId: me.userId, query: { limit: '2', cursor: paged.nextCursor } });
   assert.deepEqual([...paged.items, ...rest.items].map((f) => f.key), facets.items.map((f) => f.key));
   assert.deepEqual((await q.listFacets({ userId: me.userId, query: { q: 'dr' } })).items.map((f) => [f.key, f.count]), [['drill', 1]]);
-  const active = await q.activeFacets({ userId: me.userId, keys: ['trap', 'drill', 'secret'] });
-  assert.deepEqual([active.items.map((f) => [f.key, f.count]).sort(), active.missing], [[['drill', 1], ['trap', 5]], ['secret']]);
   const trashFacets = await q.listFacets({ userId: me.userId, query: { scope: 'TRASH' } });
   assert.deepEqual([trashFacets.items, trashFacets.sharedFacet], [[], null]);
   // El dueño no ve lo mío en su galería (lo compartido es de un lado).

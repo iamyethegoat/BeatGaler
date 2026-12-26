@@ -1,9 +1,8 @@
-// Ola 4 · W5: client of the owner's profile (/catalog/v1/me/profile, DISENO-OLA4 §2.2 and §2.8, with the owner's decisions
-// of §8). The @ is the account's X username when X is connected, and then it does not change; any other ends in the 4 numbers
+// Client of the owner's profile (/catalog/v1/me/profile).
+// The @ is the account's X username when X is connected, and then it does not change; any other ends in the 4 numbers
 // BeatGaler gave the account, which never change: only the name before them does, once every 30 days, and the old one is free at once. The profile is written with a precondition: `If-None-Match: *` the first time
 // (it does not exist yet) and `If-Match: W/"p-<version>"` afterwards.
-import { CatalogApiError, catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "../library/catalog/catalogHttp";
-import type { CatalogWriteHeaders } from "../library/catalog/catalogCommandsApi";
+import { CatalogApiError, createCatalogHttp, type CatalogHttpOptions, type LibraryEra, type SignedRequest } from "../library/catalog/catalogHttp";
 
 export interface MyProfile {
   profileId: string; handle: string; line: string; colors: string[];
@@ -14,22 +13,11 @@ export interface MyProfile {
 /** `profile` null: nothing was made public or edited yet. `suggestion`: the @ the account would get now. */
 export interface MyProfileRead { profile: MyProfile | null; suggestion: string; etag?: string }
 
-export function createMyProfileApi(options: CatalogHttpOptions & { headers: () => CatalogWriteHeaders }) {
+export function createMyProfileApi(options: CatalogHttpOptions & { headers: () => LibraryEra }) {
   const http = createCatalogHttp(options, 20_000);
-  async function request<T>(method: "GET" | "PUT", path: string, { body, headers = {}, signal }: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<{ body: T; etag: string | null }> {
-    const all: Record<string, string> = { ...headers };
-    if (method !== "GET") {
-      const csrf = http.csrf();
-      if (csrf) all["X-BeatGaler-CSRF"] = csrf;
-      const { era, epoch } = options.headers();
-      all["X-Catalog-Era"] = era; all["X-Catalog-Epoch"] = epoch;
-      all["Content-Type"] = "application/json";
-    }
-    const response = await http.send(method, `/catalog/v1/me/profile${path}`, { headers: all, body, signal });
-    const payload = await readCatalogJson(response);
-    if (!response.ok) throw catalogHttpError(response, payload);
-    return { body: payload as T, etag: response.headers.get("ETag") };
-  }
+  const request = <T>(method: "GET" | "PUT", path: string, init: Omit<SignedRequest, "library"> = {}) =>
+    http.json<T>(method, `/catalog/v1/me/profile${path}`, { ...init, library: options.headers })
+      .then(({ body, headers }) => ({ body, etag: headers.get("ETag") }));
   return Object.freeze({
     getMine: async (signal?: AbortSignal) => {
       const { body, etag } = await request<MyProfileRead>("GET", "", { signal });

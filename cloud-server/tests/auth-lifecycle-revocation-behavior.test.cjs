@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { account, withCloud } = require('./helpers/composition-cloud.cjs');
-const { SESSION_COOKIE } = require('../session-security');
+const { SESSION_COOKIE } = require('../account-request-credentials');
 const { sha256String } = require('../auth-helpers');
 
 test('revocation by another authority runtime rejects both bearer and cookie without affecting another session', async () => {

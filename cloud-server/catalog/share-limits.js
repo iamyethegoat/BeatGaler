@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · límites de la API pública /share/v1 (DISENO-OLA3 §2.1 y §5). En la memoria del proceso: un solo proceso Cloud (ADR-0004).
+// Límites de la API pública /share/v1. En la memoria del proceso: un solo proceso Cloud (ADR-0004).
 // Las claves son hashes (origen del día, visitante, puerta), nunca una IP ni un token. Ventanas fijas por clave, con barrido cuando el mapa
 // crece: un atacante que inventa claves no hace crecer la memoria sin límite. Un origen son muchas personas
 // (los teléfonos de una compañía salen por pocas IP): sus topes dejan llegar a unas 150 en un minuto, como VISITOR_CAPS.perOrigin.

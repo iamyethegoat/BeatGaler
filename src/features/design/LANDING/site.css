@@ -1,0 +1,28 @@
+/* What the Landing and the legal texts share: the page, its header and its footer (SiteFooter). */
+:is(.lab-landing-page,.lab-legal-page) a { text-decoration:none; }
+.lab-landing-page,.lab-legal-page { height:100vh; height:100svh; background:var(--bg-page); --lab-side:max(24px,calc(50vw - 540px)); }
+.bg-design:is(.lab-landing-page,.lab-legal-page) :is(a,button):focus-visible { outline:2px solid var(--bg-ring-page); outline-offset:4px; }
+
+.lab-landing-header { position:sticky; top:0; z-index:var(--bg-z-scrim); height:72px; display:flex; align-items:center; justify-content:space-between;
+  padding:0 var(--lab-side); }
+.lab-landing-header::before { content:""; position:absolute; inset:0 0 -24px; z-index:-1; pointer-events:none;
+  background:linear-gradient(var(--bg-page) 66%,rgba(var(--bg-page-rgb),0)); opacity:0; transition:opacity var(--bg-slow) var(--bg-ease); }
+.lab-landing-header[data-past]::before { opacity:1; }
+.lab-landing-header nav { display:flex; align-items:center; gap:8px; }
+
+.lab-site-footer { border-top:1px solid var(--bg-fill-2); display:flex; justify-content:space-between; align-items:flex-start; gap:24px;
+  padding:32px var(--lab-side) 60px; }
+.lab-site-footer-brand { display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
+.lab-site-footer-brand>a,.lab-legal-brand>a { color:var(--bg-text-1); font-size:26px; font-weight:730; letter-spacing:-.085em; line-height:1.3;
+  text-decoration:none; }
+footer.lab-site-footer small { font-size:12px; color:var(--bg-text-3); }
+.lab-site-footer nav { display:flex; gap:24px; flex-wrap:wrap; align-items:center; }
+.lab-site-footer nav a { color:var(--bg-text-2); font-size:14px; min-height:44px; display:inline-flex; align-items:center; text-decoration:none; }
+.lab-site-footer nav a:hover { color:var(--bg-text-1); text-decoration:underline; text-underline-offset:4px; }
+
+@media(max-width:720px) {
+  .lab-landing-page,.lab-legal-page { --lab-side:20px; }
+  .lab-landing-header { height:64px; }
+  .lab-site-footer { flex-direction:column; gap:16px; }
+  .lab-site-footer nav { gap:8px 20px; }
+}

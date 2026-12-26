@@ -6,7 +6,7 @@ const {
   normalizeListResult,
   selectSubscription,
   BillingReconciliationError,
-} = require('../billing-reconciliation');
+} = require('../billing-reconciliation-snapshot');
 const {
   createBillingLogEntry,
   sanitizeDetails,

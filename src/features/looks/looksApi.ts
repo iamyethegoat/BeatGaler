@@ -1,6 +1,6 @@
-// Ola 8: client of /looks/v1, the layered BeatGaler profile picture (cloud-server/looks/api-manifest.json). Nobody uploads a photo: every
+// Client of /looks/v1, the layered BeatGaler profile picture (cloud-server/looks/api-manifest.json). Nobody uploads a photo: every
 // account's picture is a silhouette over a background, with pieces it was given. Writes carry the session's CSRF, like /catalog/v1.
-import { CatalogApiError, catalogHttpError, createCatalogHttp, readCatalogJson, type CatalogHttpOptions } from "../library/catalog/catalogHttp";
+import { CatalogApiError, createCatalogHttp, type CatalogHttpOptions } from "../library/catalog/catalogHttp";
 
 export type LookSlot = "BACKGROUND" | "SILHOUETTE" | "HEAD" | "NECK" | "EYES" | "HAT" | "EARS" | "STICKER" | "BORDER" | "TILT";
 export type LookTab = "BACKGROUND" | "SILHOUETTE" | "HEAD" | "HAT" | "ACCESSORY" | "EXTRA";
@@ -39,18 +39,8 @@ export const REQUIRED: readonly LookSlot[] = ["BACKGROUND", "SILHOUETTE"];
 
 export function createLooksApi(options: CatalogHttpOptions) {
   const http = createCatalogHttp(options, 20_000);
-  async function request<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    const headers: Record<string, string> = {};
-    if (method !== "GET") {
-      const csrf = http.csrf();
-      if (csrf) headers["X-BeatGaler-CSRF"] = csrf;
-      headers["Content-Type"] = "application/json";
-    }
-    const response = await http.send(method, `/looks/v1${path}`, { headers, body: method === "GET" ? undefined : body ?? {}, signal });
-    const payload = await readCatalogJson(response);
-    if (!response.ok) throw catalogHttpError(response, payload);
-    return payload as T;
-  }
+  const request = <T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, signal?: AbortSignal) =>
+    http.json<T>(method, `/looks/v1${path}`, { body: method === "GET" ? undefined : body ?? {}, signal }).then((reply) => reply.body);
   return Object.freeze({
     me: (signal?: AbortSignal) => request<LooksMe>("GET", "/me", undefined, signal),
     /** «Create profile»: the server draws the picture once; again returns the same one. */

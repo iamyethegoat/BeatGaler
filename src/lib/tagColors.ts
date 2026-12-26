@@ -1,6 +1,6 @@
 // Colores de tags (paleta estilo Apple), persistidos y compartidos entre
 // todos los lugares donde se muestran tags (barra de filtro arriba,
-// TagPill en BeatCard/Drawer, etc). Mismo patrón que jobStore.ts: un store
+// TagPill en BeatCard/Drawer, etc). Un store
 // chico fuera de React para que cualquier componente lea/escriba sin
 // prop drilling.
 import { useEffect, useState } from "react";
@@ -34,10 +34,6 @@ function notify() {
   for (const l of listeners) l(colors);
 }
 function key(tag: string) { return tag.trim().toLowerCase(); }
-
-export function getTagColor(tag: string): string | null {
-  return colors[key(tag)] ?? null;
-}
 
 // hex === null limpia el color ("Ninguno"). El de un tag del sistema no cambia.
 export function setTagColor(tag: string, hex: string | null) {

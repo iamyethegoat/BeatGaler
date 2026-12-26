@@ -1,6 +1,6 @@
 'use strict';
 
-// The D8 deletion mechanism is retired (X80-C U2): its behaviour is now in account-lifecycle.test.cjs on the P8-A port.
+// Deleting an account is covered by account-lifecycle.test.cjs on the memory port.
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');

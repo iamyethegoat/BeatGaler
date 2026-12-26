@@ -1,5 +1,5 @@
 'use strict';
-// T03 — Contrato del catálogo PostgreSQL: valores cerrados y validación de identidad de tenant/generación.
+// Contrato del catálogo PostgreSQL: valores cerrados y validación de identidad de tenant/generación.
 // Espejo de CHECKs de 0026_catalog_core.sql; la DB sigue siendo la autoridad de las restricciones.
 
 const AUTHORITY = Object.freeze(['LEGACY', 'POSTGRES']);
@@ -13,6 +13,14 @@ const QUERY_SET_STATUS = Object.freeze(['BUILDING', 'READY', 'STALE', 'FAILED', 
 const LEGACY_SCOPES = Object.freeze(['root', 'garbage', 'deleted', 'trash_wrapper', 'topic_map']);
 const DIRECT_SCOPE_ID_RE = /^[A-Za-z0-9._:@+-]{1,192}$/;
 const GENERATION_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+// Forma de los identificadores que pone el servidor (operaciones, tandas, selecciones, purgas).
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+// Forma de las claves que pone el cliente: la de idempotencia y la de quien usa un conjunto de consulta.
+const CLIENT_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+// Límites de los cuerpos que no llevan archivos, y de lo que cabe en una tanda.
+const BATCH_MAX = 50;
+const BODY_METADATA_BYTES = 64 * 1024;
+const BODY_BATCH_BYTES = 256 * 1024;
 
 class CatalogContractError extends Error {
   constructor(code, message) { super(`${code}: ${message}`); this.code = code; }
@@ -23,7 +31,8 @@ function requireUserId(userId) {
   return userId;
 }
 function requireGenerationId(generationId) {
-  if (typeof generationId !== 'string' || !GENERATION_ID_RE.test(generationId)) throw new CatalogContractError('CATALOG_GENERATION_REQUIRED', 'generationId requerido');
+  if (typeof generationId !== 'string' || !GENERATION_ID_RE.test(generationId))
+    throw new CatalogContractError('CATALOG_GENERATION_REQUIRED', 'generationId requerido');
   return generationId;
 }
 function requireScope(scope) {
@@ -44,7 +53,7 @@ function beatIdIssues(id) {
   return issues;
 }
 
-// T16/V09 (hallazgo con cliente real): los job ids de partes incluían la partKey del cliente ('MASTER:0', 'FILES:0:0') y violaban
+// Los job ids de partes incluían la partKey del cliente ('MASTER:0', 'FILES:0:0') y violaban
 // catalog_jobs_job_id_check (^[A-Za-z0-9_-]{1,64}$). Un solo constructor para verify/reconcile: caracteres fuera del alfabeto → '_' y,
 // si el id excede 64, sufijo sha256 corto (nunca un recorte que pueda colisionar entre partes de la misma operación).
 function partJobId(kind, operationId, partKey) {
@@ -56,6 +65,7 @@ function partJobId(kind, operationId, partKey) {
 
 module.exports = {
   AUTHORITY, MIGRATION_STATES, GENERATION_STATUS, GENERATION_TRANSITIONS, BEAT_STATES, FILE_ROLES, FILE_STATUS,
-  QUERY_SET_STATUS, LEGACY_SCOPES, DIRECT_SCOPE_ID_RE, GENERATION_ID_RE,
+  QUERY_SET_STATUS, LEGACY_SCOPES, DIRECT_SCOPE_ID_RE, GENERATION_ID_RE, ID_RE, CLIENT_KEY_RE,
+  BATCH_MAX, BODY_METADATA_BYTES, BODY_BATCH_BYTES,
   CatalogContractError, requireUserId, requireGenerationId, requireScope, beatIdIssues, partJobId,
 };

@@ -7,8 +7,8 @@ const { decryptSecretFromStorage, encryptSecretForStorage } = require('./secret-
 const { normalizeSecretKeyring } = require('./secret-keyring');
 const { failure } = require('./identity-command');
 const { requireRowCount } = require('./identity-transaction');
-const { addNotice, lockUser, requireProof, requireSession, spendRecoveryCode,
-  requireOAuthEpoch } = require('./identity-account-auth');
+const { addNotice } = require('./identity-account-writes');
+const { lockUser, requireOAuthEpoch, requireProof, requireSession, spendRecoveryCode } = require('./identity-proofs');
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const SETUP_TTL_MS = 900_000;
@@ -72,7 +72,7 @@ function encryptStored(plaintext, keyring, aad) {
   return encryptSecretForStorage(plaintext, { key: keyring.encryptKey, keyVersion: keyring.activeKeyVersion, aad });
 }
 
-// P9 uses the same state discriminator and AAD for rotation. The caller owns the rotation transaction.
+// Rotation uses the same state discriminator and AAD. The caller owns the rotation transaction.
 function reencryptAccountReceipt(row, sourceKeyring, targetKeyring) {
   return encryptStored(decryptStored(row, 'receipt', row.receipt_key_version, sourceKeyring, receiptAad(row)),
     targetKeyring, receiptAad(row));

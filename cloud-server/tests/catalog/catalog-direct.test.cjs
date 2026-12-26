@@ -1,12 +1,14 @@
 'use strict';
-// E70 — Direct B: cableado HTTP del plano directo con módulos FALSOS (sin red externa, sin PostgreSQL) + validaciones puras de direct.js.
+// Direct B: cableado HTTP del plano directo con módulos FALSOS (sin red externa, sin PostgreSQL) + validaciones puras de direct.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
 const express = require('express');
 const { createCatalogRouter } = require('../../catalog/routes.js');
 const { CatalogQueryError } = require('../../catalog/cursor.js');
-const { createCatalogDirect, SESSION_PROTOCOL } = require('../../catalog/direct.js');
+const { createCatalogDirect } = require('../../catalog/direct.js');
+const { SESSION_PROTOCOL } = require('../../catalog/direct-session.js');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 function listen(router) { const app = express(); app.use(express.json()); app.use(router); return new Promise((resolve) => { const server = http.createServer(app); server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })); }); }
 function raw(port, method, p, { headers = {}, body = null } = {}) {
@@ -45,7 +47,6 @@ test('rutas Direct B: sesión sin cabeceras X-Catalog; ticket/informe/recibo con
     async issueSendTicket(a) { calls.push(['ticket', a]); return { operationId: a.operationId, partKey: a.partKey, attempt: 1, randomId: '-1', caption: 'c', chatId: '-1001' }; },
     async reportSend(a) { calls.push(['report', a]); if (a.outcome === 'BAD') throw new CatalogQueryError('INPUT_INVALID', 400, 'bad', {}); return { state: a.outcome }; },
     async submitReceipt(a) { calls.push(['receipt', a]); return { operationId: a.operationId, upload: { state: 'RECEIPT' } }; },
-    async listAttempts(a) { calls.push(['attempts', a]); return { operationId: a.operationId, attempts: [] }; },
   };
   const mediaMod = { async issueAccess(a) { calls.push(['access', a]); return { fileId: a.fileId, parts: [] }; }, async confirmBytes(a) { calls.push(['bytes', a]); return { level: 'BYTES', bytesVerified: true }; } };
   const ops = new Proxy({}, { get: () => async () => ({}) });
@@ -68,9 +69,7 @@ test('rutas Direct B: sesión sin cabeceras X-Catalog; ticket/informe/recibo con
     assert.equal((await raw(port, 'POST', '/catalog/v1/operations/top-1/parts/m0/send-report', { headers: H, body: { attempt: 1, outcome: 'BAD' } })).body.code, 'INPUT_INVALID');
     r = await raw(port, 'PUT', '/catalog/v1/operations/top-1/parts/m0/direct-receipt', { headers: H, body: { attempt: 2, receipt: { messageId: 9, size: 3 } } });
     assert.deepEqual([r.status, calls.at(-1)[1].attempt, calls.at(-1)[1].receipt], [200, 2, { messageId: 9, size: 3 }]);
-    r = await raw(port, 'GET', '/catalog/v1/operations/top-1/attempts', { headers: J });
-    assert.deepEqual([r.status, calls.at(-1)], [200, ['attempts', { userId: 'u1', operationId: 'top-1' }]]);
-    // E77: no existen rutas de bytes (capacidad, subida, PROJECT por Cloud ni medios por token): 501 explícito
+    // No existen rutas de bytes (capacidad, subida, PROJECT por Cloud ni medios por token): 501 explícito
     for (const [m, p] of [['POST', '/catalog/v1/operations/top-1/parts/m0/capability'], ['PUT', `/catalog/v1/transfer/upload/${'T'.repeat(43)}`], ['PUT', '/catalog/v1/operations/top-1/parts/PROJECT:0/project'], ['GET', `/catalog/v1/media/${'T'.repeat(43)}`]]) assert.equal((await raw(port, m, p, { headers: H })).status, 501, `${m} ${p}`);
     // lectura: el acceso solo autoriza y devuelve referencias; el parámetro ?direct ya no existe
     await raw(port, 'POST', '/catalog/v1/files/f-1/access?direct=1', { headers: H });
@@ -191,7 +190,7 @@ test('direct.js sesión: si el bot deja de ser elegible, la renovación devuelve
   assert.equal(d.metrics.handovers, 1);
 });
 
-// E73 (C): precalentamiento acotado, secuencial y fail-soft de la autorización permanente de los próximos bots que tomaría un arriendo.
+// Precalentamiento acotado, secuencial y fail-soft de la autorización permanente de los próximos bots que tomaría un arriendo.
 test('direct.js prewarm: los candidatos de drawers (límite), sin vinculación, secuencial con pausa, se detiene en el primer fallo y nunca lanza', async () => {
   const asked = []; const sourced = []; const bound = []; const sleeps = []; let active = 0; let maxActive = 0;
   const drawers = { leaseForTicket: never, async prewarmCandidates(n) { asked.push(n); return ['Bot20', 'Bot21', 'Bot22'].slice(0, n); }, async liveDrawers() { return [{ chatId: '-1002', writable: false }, { chatId: '-1001', writable: true }]; } };
@@ -217,12 +216,13 @@ test('direct.js prewarm: los candidatos de drawers (límite), sin vinculación, 
   assert.deepEqual(await createCatalogDirect({ ...sqlFree, pool: { connect: never, query: never }, drawers }).prewarm(), []);
 });
 
-// ---------- Ola 6 · S8: el colaborador usa su sesión Direct sobre la parte del dueño ----------
-test('S8 colaborador: ticket, informe y recibo con su arriendo y su bot sobre la parte del dueño, con el tope de PROJECT del dueño; el dueño no avanza esa parte', async () => {
+// ---------- el colaborador usa su sesión Direct sobre la parte del dueño ----------
+test('colaborador: ticket, informe y recibo con su arriendo y su bot sobre la parte del dueño, con el tope de PROJECT del dueño; el dueño no avanza esa parte', async () => {
   const h = { userId: 'guest', grantId: 'g', webSessionHash: HASH, sessionId: SID, era: 'e', epoch: '1', operationId: 'top-1', partKey: 'm' };
   const part = { delegated: true, role: 'PROJECT', op_status: 'PREPARED', dispatch_state: 'PENDING', sender_id: 'UNBOUND', chat_id: '-1001', declared_size: '100', plain_size: '84' };
   const seen = { leases: [], project: [], jobs: [], receipts: [], sql: [] }; let cap = null;
-  const client = { async query(sql, args = []) {
+  const client = { async query(text, args = []) {
+    const sql = plainSql(text);
     seen.sql.push(sql);
     if (sql.includes('FROM catalog_operation_parts')) { assert.equal(args[0], 'owner'); return { rows: [part] }; }
     if (sql.startsWith('SELECT coalesce')) return { rows: [{ n: 1 }] };

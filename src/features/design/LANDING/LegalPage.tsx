@@ -1,7 +1,5 @@
 import type {ReactNode} from "react";
-import "../shared/tokens.css";
-import "../../../design-system/tokens.css";
-import "./landing.css";
+import "./legal.css";
 import {SiteFooter} from "./SiteFooter";
 
 function Privacy() {
@@ -43,7 +41,7 @@ function Terms(){
     <h2>6. Copyright</h2><p>We remove material that infringes copyright and close the accounts of repeat infringers. The <a href="/copyright">Copyright Policy</a> explains how to send a notice, how to answer one, and how strikes work. It is part of these Terms.</p>
     <h2>7. Prohibited conduct</h2><p>Do not infringe intellectual property rights, use the Service unlawfully, interfere with security, impersonate others, use unauthorized automation or redistribute the Service without permission.</p>
     <h2>8. Third-party integrations</h2><p>X may be used for sign-in. BeatGaler offers optional video publishing using YouTube API Services. By using BeatGaler's YouTube integration, you agree to be bound by the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>. Third-party services have their own terms and privacy policies.</p>
-    <h2>9. Intellectual property</h2><p>The BeatGaler software, brand and design are protected by applicable intellectual property laws. These Terms do not transfer ownership of those elements.</p>
+    <h2>9. Intellectual property</h2><p>The BeatGaler software, brand and design are protected by applicable intellectual property laws. These Terms do not transfer ownership of those elements.</p><p><a href="/licenses/mp3-encoder.txt">Open-source licenses</a></p>
     <h2>10. Beta and availability</h2><p>Beta features may change or experience interruptions. Keep backups of important files. The Service is provided as available, subject to applicable law.</p>
     <h2>11. Limitation of liability</h2><p>Liability is limited to the extent permitted by applicable law. Nothing in these Terms limits rights that cannot legally be waived.</p>
     <h2>12. Termination</h2><p>You may stop using the Service and delete your account in Settings at any time. Deleting it cancels a paid subscription right away, without a refund for the time left, except where the law requires one. Licenses that you sold or bought stay valid: save your files and contracts first. We may suspend or terminate access for violations, abuse or legal requirements.</p>

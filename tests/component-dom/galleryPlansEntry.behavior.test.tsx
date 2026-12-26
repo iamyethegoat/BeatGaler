@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// O1-5 y O1-7 — la galería abre la pantalla de planes por su cuenta (límite de beats, PROJECT fuera del plan) y la cierra cuando vuelve a haber sitio.
+// La galería abre la pantalla de planes por su cuenta (límite de beats, PROJECT fuera del plan) y la cierra cuando vuelve a haber sitio.
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ plan: vi.fn() }));
-vi.mock("../../src/features/auth/webSession", async (original) => ({ ...(await original<object>()), getBeatGalerCurrentPlan: api.plan }));
+vi.mock("../../src/features/auth/accountApi", async (original) => ({ ...(await original<object>()), getBeatGalerCurrentPlan: api.plan }));
 
 import { mountEditHarness, type EditHarness } from "../helpers/catalogEditHarness";
 

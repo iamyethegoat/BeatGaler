@@ -3,7 +3,7 @@ import { artworkFromDataUrl, dataUrlToFile, isMp3Master } from "../../src/featur
 
 const bytesOf = (f: File) => new Promise<number[]>((ok, ko) => { const r = new FileReader(); r.onload = () => ok(Array.from(new Uint8Array(r.result as ArrayBuffer))); r.onerror = () => ko(r.error); r.readAsArrayBuffer(f); });
 
-describe("catalogFileKinds (C13)", () => {
+describe("catalogFileKinds", () => {
   it("dataUrlToFile: png por defecto sin MIME, nombre del beat saneado, bytes base64", async () => {
     const f = dataUrlToFile("data:;base64,AQID", 'a/b:c*"d')!;
     expect(f.name).toBe("a_b_c_d.png");

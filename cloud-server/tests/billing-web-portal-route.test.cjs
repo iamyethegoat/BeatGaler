@@ -12,7 +12,7 @@ function fixture(overrides = {}) {
     owned_customer_id: 'cus_owned', owned_external_id: 'user_owned',
     ...overrides.row,
   };
-  // E5 §8: admitSession reads `U FOR SHARE` and then the live session; `admit` scripts each admission in order.
+  // admitSession reads `U FOR SHARE` and then the live session; `admit` scripts each admission in order.
   const admissions = [...(overrides.admissions ?? [true, true])];
   const pool = { async query(sql, params) {
     calls.queries.push({ sql, params });
@@ -121,7 +121,7 @@ test('runtime configuration fails closed on invalid origin or missing provider',
   assert.equal(runtime.configure({ pool, adapter, env: { NODE_ENV: 'production' } }).ready, true);
 });
 
-test('E5 §8: sin admisión antes de Polar no se pide nada; sin la segunda, la URL no sale', async () => {
+test('sin admisión antes de Polar no se pide nada; sin la segunda, la URL no sale', async () => {
   {
     const { service, calls } = fixture({ admissions: [false] });
     const handlers = createPortalHandlers({ getUser: () => ({ id: 'user_owned' }), getActor: actorOf, currentPortal: () => service });

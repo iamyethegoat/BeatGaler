@@ -1,11 +1,14 @@
 'use strict';
-// T06 — Consultas: parseo C12 §4.1, hash de filtros, SQL generado y contratos de cursor/errores con pool falso. Sin red ni DB.
+// Consultas: parseo, hash de filtros, SQL generado y contratos de cursor/errores con pool falso. Sin red ni DB.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const queries = require('../../catalog/queries.js');
+const listRequest = require('../../catalog/list-request.js');
+const listSql = require('../../catalog/list-sql.js');
 const authority = require('../../catalog/authority.js');
 const { itemDto } = require('../../catalog/beat-projection');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const LIB = { user_id: 'u1', vault_id: 'v1', authority: 'POSTGRES', migration_state: 'IDLE', authority_era: 'era-1', authority_epoch: '1', revision: '5', active_generation_id: 'native-g',
@@ -17,7 +20,7 @@ function fakePool({ lib = LIB, rows = [], count = '3', onQuery = null } = {}) {
   const statements = [];
   const client = {
     async query(sql, params) {
-      const text = String(sql); statements.push({ sql: text, params: params || [] });
+      const text = plainSql(sql); statements.push({ sql: text, params: params || [] });
       const custom = onQuery && onQuery(text, params);
       if (custom) return custom;
       if (/FROM control_plane_flush_quarantine/.test(text)) return { rows: [] };
@@ -32,7 +35,7 @@ function fakePool({ lib = LIB, rows = [], count = '3', onQuery = null } = {}) {
   return { statements, client, connect: async () => client, query: client.query };
 }
 function make(pool, opts = {}) {
-  const auth = authority.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+  const auth = authority.createCatalogAuthority({ pool });
   return queries.createCatalogQueries({ pool, authority: auth, cursorKeys: KEYS, ...opts });
 }
 
@@ -54,43 +57,43 @@ test('LIST conserva la forma y el orden del beat en la respuesta', async (t) => 
   }
 });
 
-test('parseListRequest: defaults C12 §4.1, enums/limit estrictos, escalares repetidos, cursor+edge, q canónico y conjuntos de tags por bytes', () => {
-  const d = queries.parseListRequest({});
+test('parseListRequest: valores por defecto, enums/limit estrictos, escalares repetidos, cursor+edge, q canónico y conjuntos de tags por bytes', () => {
+  const d = listRequest.parseListRequest({});
   assert.deepEqual([d.state, d.sort, d.order, d.includeMode, d.limit, d.includeTotal, d.q, d.includeTags, d.excludeTags, d.cursor, d.edge], ['ACTIVE', 'rating', 'asc', 'any', 100, false, '', [], [], null, null]);
-  assert.equal(queries.parseListRequest({ order: 'desc' }).order, 'desc');
-  const bad = (q, reason) => assert.throws(() => queries.parseListRequest(q), (e) => e.code === 'INPUT_INVALID' && e.status === 400 && e.detail.reason === reason, JSON.stringify(q));
+  assert.equal(listRequest.parseListRequest({ order: 'desc' }).order, 'desc');
+  const bad = (q, reason) => assert.throws(() => listRequest.parseListRequest(q), (e) => e.code === 'INPUT_INVALID' && e.status === 400 && e.detail.reason === reason, JSON.stringify(q));
   bad({ state: 'PURGED' }, 'ENUM'); bad({ sort: 'id' }, 'ENUM'); bad({ order: 'DESC' }, 'ENUM'); bad({ order: '' }, 'ENUM'); bad({ order: ['asc', 'desc'] }, 'REPEATED_SCALAR'); bad({ includeMode: 'ANY' }, 'ENUM'); bad({ includeTotal: '1' }, 'ENUM'); bad({ edge: 'first' }, 'ENUM');
   for (const l of ['0', '241', '1e2', '100.0', '-1', ' 100', '0100']) bad({ limit: l }, 'LIMIT');
-  assert.equal(queries.parseListRequest({ limit: '240' }).limit, 240); assert.equal(queries.parseListRequest({ limit: '1' }).limit, 1);
+  assert.equal(listRequest.parseListRequest({ limit: '240' }).limit, 240); assert.equal(listRequest.parseListRequest({ limit: '1' }).limit, 1);
   bad({ q: ['a', 'b'] }, 'REPEATED_SCALAR'); bad({ sort: ['rating', 'name'] }, 'REPEATED_SCALAR');
   bad({ cursor: 'x', edge: 'last' }, 'CURSOR_AND_EDGE'); bad({ bgPage: '2' }, 'LEGACY_PARAM_ON_CATALOG_LIST');
   bad({ q: 'x'.repeat(64 * 1024 + 1) }, 'QUERY_TOO_LARGE');
-  const r = queries.parseListRequest({ q: '  TrAp ', includeTag: ['b', 'a', 'b', '😀', 'z'], excludeTag: 'Dark' });
+  const r = listRequest.parseListRequest({ q: '  TrAp ', includeTag: ['b', 'a', 'b', '😀', 'z'], excludeTag: 'Dark' });
   assert.equal(r.q, 'trap');
   assert.deepEqual(r.includeTags, ['a', 'b', 'z', '😀'], 'conjunto ordenado por bytes UTF-8 (astral al final), sin duplicados');
   assert.deepEqual(r.excludeTags, ['Dark']);
   // filterHash: independiente del orden de tags y de los parámetros de paginación; sensible a texto exacto
-  const h1 = queries.parseListRequest({ q: 'a', includeTag: ['x', 'y'], limit: '10', sort: 'name' }).filterHash;
-  const h2 = queries.parseListRequest({ q: ' A ', includeTag: ['y', 'x'], limit: '240', sort: 'bpm', includeTotal: 'true' }).filterHash;
+  const h1 = listRequest.parseListRequest({ q: 'a', includeTag: ['x', 'y'], limit: '10', sort: 'name' }).filterHash;
+  const h2 = listRequest.parseListRequest({ q: ' A ', includeTag: ['y', 'x'], limit: '240', sort: 'bpm', includeTotal: 'true' }).filterHash;
   assert.equal(h1, h2);
-  assert.notEqual(h1, queries.parseListRequest({ q: 'a', includeTag: ['x', 'Y'] }).filterHash, 'Y ≠ y: tags exactos');
-  assert.notEqual(h1, queries.parseListRequest({ q: 'a', includeTag: ['x', 'y'], includeMode: 'all' }).filterHash);
-  assert.notEqual(h1, queries.parseListRequest({ q: 'a', includeTag: ['x', 'y'], state: 'TRASH' }).filterHash);
-  assert.equal(queries.likePattern('50%_\\x'), '%50\\%\\_\\\\x%');
+  assert.notEqual(h1, listRequest.parseListRequest({ q: 'a', includeTag: ['x', 'Y'] }).filterHash, 'Y ≠ y: tags exactos');
+  assert.notEqual(h1, listRequest.parseListRequest({ q: 'a', includeTag: ['x', 'y'], includeMode: 'all' }).filterHash);
+  assert.notEqual(h1, listRequest.parseListRequest({ q: 'a', includeTag: ['x', 'y'], state: 'TRASH' }).filterHash);
+  assert.equal(listSql.likePattern('50%_\\x'), '%50\\%\\_\\\\x%');
 });
 
-test('parseListRequest Ola 4: folder, loose y visibility entran en el hash solo si se piden (los cursores de hoy siguen valiendo)', () => {
+test('parseListRequest con carpetas: folder, loose y visibility entran en el hash solo si se piden (los cursores de hoy siguen valiendo)', () => {
   const { canonicalJson, sha256Hex } = authority;
-  const plain = queries.parseListRequest({ q: 'a' });
+  const plain = listRequest.parseListRequest({ q: 'a' });
   assert.equal(plain.filterHash, sha256Hex(canonicalJson({ state: 'ACTIVE', q: 'a', includeMode: 'any', include: [], exclude: [] })), 'sin filtros nuevos: el mismo hash que antes');
-  assert.equal(queries.parseListRequest({ q: 'a', loose: 'false' }).filterHash, plain.filterHash);
+  assert.equal(listRequest.parseListRequest({ q: 'a', loose: 'false' }).filterHash, plain.filterHash);
   const folder = 'fo-00000000-0000-4000-8000-000000000000';
-  const hashes = [plain, queries.parseListRequest({ q: 'a', folder }), queries.parseListRequest({ q: 'a', loose: 'true' }),
-    queries.parseListRequest({ q: 'a', visibility: 'PUBLIC' }), queries.parseListRequest({ q: 'a', visibility: 'PRIVATE' })].map((r) => r.filterHash);
+  const hashes = [plain, listRequest.parseListRequest({ q: 'a', folder }), listRequest.parseListRequest({ q: 'a', loose: 'true' }),
+    listRequest.parseListRequest({ q: 'a', visibility: 'PUBLIC' }), listRequest.parseListRequest({ q: 'a', visibility: 'PRIVATE' })].map((r) => r.filterHash);
   assert.equal(new Set(hashes).size, hashes.length);
-  const r = queries.parseListRequest({ folder, visibility: 'PUBLIC' });
+  const r = listRequest.parseListRequest({ folder, visibility: 'PUBLIC' });
   assert.deepEqual([r.folder, r.loose, r.visibility], [folder, false, 'PUBLIC']);
-  const bad = (q, reason) => assert.throws(() => queries.parseListRequest(q), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, JSON.stringify(q));
+  const bad = (q, reason) => assert.throws(() => listRequest.parseListRequest(q), (e) => e.code === 'INPUT_INVALID' && e.detail.reason === reason, JSON.stringify(q));
   bad({ folder: 'fo-1' }, 'FOLDER'); bad({ folder: [folder, folder] }, 'REPEATED_SCALAR'); bad({ folder, loose: 'true' }, 'FOLDER_AND_LOOSE');
   bad({ loose: 'yes' }, 'ENUM'); bad({ visibility: 'public' }, 'ENUM');
 });
@@ -247,11 +250,9 @@ test('sin biblioteca POSTGRES delega en resolveContext (404/409), error SQL → 
   const quarantined = fakePool({ onQuery: (sql) => (/FROM control_plane_flush_quarantine/.test(sql) ? { rows: [{ '?column?': 1 }] } : null) });
   await assert.rejects(make(quarantined).listBeats({ userId: 'u1' }), (e) => e.code === 'VAULT_QUARANTINED' && e.status === 409);
   await assert.rejects(make(fakePool()).listBeats({ userId: '' }), /CATALOG_TENANT_REQUIRED/);
-  // flag apagado → 503 antes de tocar la DB
-  const off = fakePool();
-  const auth = authority.createCatalogAuthority({ pool: off, env: {}, controlPlaneAuthority: 'postgres' });
-  await assert.rejects(queries.createCatalogQueries({ pool: off, authority: auth, cursorKeys: KEYS }).listBeats({ userId: 'u1' }), (e) => e.code === 'CATALOG_UNAVAILABLE' && e.detail.reason === 'NATIVE_FLAG_DISABLED');
-  assert.equal(off.statements.length, 0);
+  // sin pool → 503
+  await assert.rejects(queries.createCatalogQueries({ authority: authority.createCatalogAuthority(), cursorKeys: KEYS }).listBeats({ userId: 'u1' }),
+    (e) => e.code === 'CATALOG_UNAVAILABLE' && e.detail.reason === 'POSTGRES_UNAVAILABLE');
 });
 
 test('filtros globales en SQL: q por proyección search-js-v1 (name/tags/key/bpm, LIKE escapado COLLATE "C"), tags exactos ANY/ALL y exclusión; COUNT exacto solo con includeTotal', async () => {

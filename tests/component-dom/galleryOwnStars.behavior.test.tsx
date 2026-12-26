@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// Ola 6 · the stars of my own cards (owner's decision, 2026-12-19): clicking a star rates the beat right on its card, through the same
+// The stars of my own cards (owner's decision, 2026-12-19): clicking a star rates the beat right on its card, through the same
 // PATCH /catalog/v1/beats/:id as Edit (expectedVersion of the version shown, an Idempotency-Key per click); clicking the current star
 // clears it. The stars show at once and go back if saving fails; a 409 is never written over (the Gallery reloads and shows what is saved).
 // A click never opens the card or plays it; while selecting, the stars only show and the click selects. The Gallery runs on the doubles.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import { CatalogBeatCard } from "../../src/features/library/catalog/CatalogBeatCards";
@@ -13,6 +13,9 @@ import type { Beat } from "../../src/types";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const LIB = { era: "era-fake", epoch: "1" };
@@ -142,7 +145,7 @@ describe("the stars of my own card", () => {
 });
 
 describe("while selecting", () => {
-  const beat = { id: "g1", name: "Beat g1", bpm: "120", key: "Cm", tags: [], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
+  const beat = { id: "g1", name: "Beat g1", bpm: "120", key: "Cm", tags: [], rating: 3, path: "", added_at: 1 } as unknown as Beat;
   const noop = () => undefined;
   const render = (props: { selectMode: boolean; interactive?: boolean }) => {
     const onRate = vi.fn(); const onToggleSelect = vi.fn(); const onPlay = vi.fn(); const onEdit = vi.fn();

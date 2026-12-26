@@ -4,128 +4,112 @@
 
 ## Topología de producción
 
-- EC2 `i-0f42024c9a80e7f65` (`galer-cloud-prod`, us-east-2), nginx + `beatgaler-cloud.service` + `beatgaler-catalog-worker.service`.
-- RDS PostgreSQL 18 `galer-cloud-prod`; credenciales en Secrets Manager (`beatgaler/prod/postgres`).
-- Salida a Internet del Cloud para medición: con `BEATGALER_DEPLOYMENT_ENV=production`, cada compra confirmada envía un evento a `eu.i.posthog.com` (`billing-purchase-analytics.js`). Si no llega, el cobro y el acceso no cambian.
+- Una instancia EC2 (us-east-2) con nginx, `beatgaler-cloud.service` y `beatgaler-catalog-worker.service`. Los identificadores de AWS están en `scripts/aws/`.
+- RDS PostgreSQL 18; credenciales en Secrets Manager (`beatgaler/prod/postgres`).
 - Cloud: `/home/ec2-user/BeatGaler-releases/<sha12>/` (inmutable, `RELEASE_SHA`), activa = symlink `current`.
 - Web: `/var/www/beatgaler-web/releases/<sha12>/` (con `.well-known/source-sha.txt`), activa = symlink `current`.
-- **Estado persistente** (sesiones, vínculos de instalación, snapshots JSON, ciclo de vida, diagnóstico Direct): `/var/lib/beatgaler/state` (`BEATGALER_STATE_DIR`). Transporte (pool, MASTER, vaults): `/var/lib/beatgaler/runtime`. Ninguno vive dentro de una release.
+- Estado local del servidor: `/var/lib/beatgaler/state` (`BEATGALER_STATE_DIR`) y `/var/lib/beatgaler/runtime` (pool de bots, MASTER). Ninguno vive dentro de una release. Cuentas, sesiones y catálogo están solo en PostgreSQL.
+- nginx: `deploy/web/beatgaler.com.conf` (Web) y `deploy/web/api.beatgaler.com.conf` (API).
 - Arranque: `/usr/local/bin/beatgaler-start cloud|worker`, instalado desde `deploy/aws/beatgaler-start.sh` del SHA activo. Sin secretos en el script: los lee de `/etc/beatgaler-direct.env`, `/etc/beatgaler-production.env`, `/etc/beatgaler-oauth.env`, Secrets Manager y `LoadCredential`.
+- Con `BEATGALER_DEPLOYMENT_ENV=production`, cada compra de plan confirmada envía un evento a PostHog (`billing-purchase-analytics.js`). Si no llega, el cobro y el acceso no cambian.
 
-## Un solo Cloud por autoridad PostgreSQL (M7.4d)
+## Un solo Cloud por autoridad PostgreSQL
 
 - **Invariante:** un único proceso Cloud por autoridad PostgreSQL. Lo impone `cloud-server/single-cloud-guard.js`: advisory lock `0x424753434c4f5544` en un cliente dedicado, tomado antes de escuchar. Un segundo Cloud reintenta 30 s y sale con `STOP-ENV CLOUD_AUTHORITY_ALREADY_HELD`; si el Cloud pierde el lock (cae la conexión) drena y sale con código 1. El worker (`beatgaler-catalog-worker`) no lo toma.
-- **Nota operativa:** el SQL de identidad hecho fuera del Cloud (SQL manual, `native-cli --reset`) con el Cloud vivo **no se ve hasta reiniciarlo** (el almacén de identidad es por proceso). Con dos procesos la contraseña antigua seguiría valiendo en el que no la cambió (X87/X110); por eso existe la guarda. X87 queda **acotada**, no cerrada: la solución completa (lectura por fila) es M7.5n-n5.
-- **Requisitos para DESPLEGAR la guarda (NO VERIFICADOS; los confirma el propietario):**
-  1. `Restart=` en `beatgaler-cloud.service` (unidad no versionada). Sin él, al perder el lock el Cloud queda caído.
-  2. Confirmar por lectura en el host (A5) que corre un solo Cloud y que la base no la comparte otro entorno: `systemctl cat beatgaler-cloud beatgaler-catalog-worker`, `pgrep -fa 'cloud-server/server.js'`, `nginx -T` (upstream/`proxy_pass`).
-  3. Comportamiento ante failover o reinicio de RDS: el Cloud sale y systemd lo reinicia.
+- El worker no toma el cerrojo. Al perderlo, el Cloud depende de que systemd lo reinicie (`Restart=` en la unidad, que no está versionada).
 
 ## Presupuesto de conexiones PostgreSQL
 
 - `BEATGALER_POSTGRES_EXTERNAL_WAIT_POOL_MAX` limita las sesiones que esperan a Polar o Telegram (entero 1–100, por defecto 3). La adquisición usa `BEATGALER_POSTGRES_CONNECT_TIMEOUT_MS`.
 - Cloud con autoridad PostgreSQL: `BEATGALER_POSTGRES_POOL_MAX` + espera externa + 1 del cerrojo (14 por defecto). Worker de catálogo: solo el pool principal (10 por defecto). Ambos suman 24 por defecto.
-- Por CLI adicional: conciliación 10 + espera, reparación Direct 3 + espera, sandbox e2e 6 + espera, daily 6 + espera + 1, failed-renewal 8 + espera + 1, daily-repair 10. Sumar también las conexiones administrativas que coincidan.
+- Por CLI adicional: conciliación 10 + espera. Sumar también las conexiones administrativas que coincidan.
 - El límite efectivo de RDS y la reserva administrativa siguen **NO VERIFICADOS**.
 
 ## Desplegar
 
+Solo desde `main`, con autorización del propietario.
+
 ```bash
 aws login                      # sesión AWS válida
-git push origin <rama>         # el SHA debe estar publicado
+git push origin main           # el SHA debe estar publicado
+bash scripts/aws/server.sh backup   # snapshot manual de RDS antes de cada despliegue
 bash scripts/aws/deploy.sh
 ```
 
-El script: comprueba árbol versionado limpio y push → `npm run build:web` + `source-sha.txt` → `git archive` del Cloud → S3 (`beatgaler-deploy-…/releases/<sha>/`) → URLs prefirmadas (1 h) → SSM ejecuta `deploy/aws/activate-release.sh` de ese SHA.
+`deploy.sh`: comprueba rama, árbol limpio y push → `npm run build:web` (se detiene si el build no lleva el cliente de Google del Publisher) + `source-sha.txt` → `git archive` del Cloud → S3 → URLs prefirmadas (1 h) → SSM ejecuta `deploy/aws/activate-release.sh` de ese SHA.
 
-`activate-release.sh`: verifica SHA-256 de artefactos; crea las releases (reutiliza `node_modules` si el lock es idéntico); respalda scripts/unidades en `/home/ec2-user/beatgaler-backups/activate-*`; la primera vez migra el estado a `/var/lib/beatgaler/state` y extrae X OAuth/MASTER a `/etc/beatgaler-oauth.env` sin imprimirlos; cambia symlinks atómicamente; arranca y exige `/readyz` con `sourceSha` = SHA y `source-sha.txt` = SHA. **Si algo falla, NO hay rollback automático** (E5, corte P10+P11+E6): la release previa escribía cuentas en JSON y no es compatible con la autoridad PostgreSQL (0047); el script detiene Cloud y worker y pide restauración manual (`POSTGRES-RESTORE.md`). Solo migra `cloud-data.json`; los archivos JSON de cuentas ya no se exigen. Nunca borra releases antiguas.
+`activate-release.sh`: verifica el SHA-256 de los artefactos; crea las releases (reutiliza `node_modules` si el lock es idéntico); respalda scripts y unidades en `/home/ec2-user/beatgaler-backups/activate-*`; cambia los symlinks atómicamente; arranca y exige `/readyz` con `sourceSha` = SHA y `source-sha.txt` = SHA. **Si algo falla NO hay rollback automático:** detiene Cloud y worker y dice la orden para volver. Nunca borra releases antiguas.
 
-## Rollback manual
+## Volver a la release anterior
 
 ```bash
-ln -sfn /home/ec2-user/BeatGaler-releases/<sha12-anterior> /home/ec2-user/BeatGaler-releases/current.tmp && mv -T …/current.tmp …/current
-ln -sfn /var/www/beatgaler-web/releases/<sha12-anterior> /var/www/beatgaler-web/current.tmp && mv -T …/current.tmp …/current
-systemctl restart beatgaler-cloud beatgaler-catalog-worker
+bash scripts/aws/server.sh rollback                    # lista las releases del servidor
+bash scripts/aws/server.sh rollback <sha12-anterior>   # vuelve Cloud, worker y Web a esa release
 ```
 
-**Migraciones y vuelta atrás.** El Cloud aplica las migraciones nuevas al arrancar. Un binario anterior se niega a arrancar (Cloud y worker) si la base tiene migraciones que no conoce (`CATALOG_SCHEMA_AHEAD`, `cloud-server/postgres-migrations.js:263-271`), (desde el corte E5 ya no hay rollback automático en `activate-release.sh`). Antes de desplegar un SHA que añade migraciones (p. ej. `0043_account_tombstones.sql`, X111), hacer el respaldo SQL y decidir el procedimiento de vuelta atrás. Volver a un SHA sin esa migración exige retirar su fila de `schema_migrations`; la tabla aditiva puede quedarse, porque el código anterior no la usa. Esa operación es manual, sobre la base de producción, y necesita autorización del propietario.
+Vale con todo en marcha o parado por un despliegue fallido. No toca la base: ni la restaura ni borra filas de `schema_migrations`. `deploy/aws/rollback-release.sh` comprueba primero que puede volver y, si no, se niega sin cambiar nada; luego para los servicios, instala el arranque de esa release, cambia los dos enlaces y exige `/readyz` con su SHA, el worker activo y la Web con su SHA. **No cambies los enlaces a mano:** la release anterior no arrancaría si hay migraciones nuevas.
 
-**Primer despliegue tras la limpieza (0043–0047), simulado en laboratorio el 2026-12-03** (`POSTGRES-RESTORE.md` §9). Cada migración se aplica en su propia transacción. Si `0047` falla (en el simulacro, por `lock_timeout` con una sesión ajena abierta), `0043`–`0046` quedan aplicadas y ni el Cloud nuevo ni el anterior arrancan. La recuperación probada es corregir la causa y volver a arrancar el Cloud nuevo, o restaurar el backup previo en una base nueva y volver al binario anterior. Por eso hay que parar Cloud y worker antes de activar, y el backup previo es obligatorio.
+**Migraciones y vuelta atrás.** El Cloud aplica las migraciones nuevas al arrancar, cada una en su transacción. Un binario anterior se niega a arrancar (Cloud y worker) si la base tiene migraciones que no conoce (`CATALOG_SCHEMA_AHEAD`, `cloud-server/postgres-migrations.js`). Por eso la vuelta atrás copia a la release anterior los `.sql` que le faltan y ya están aplicados, y solo si figuran en `cloud-server/migrations/rollback-safe.txt`: las que el código anterior aguanta sin conocerlas. Cada migración nueva se apunta ahí o no, al escribirla. Con una que no figure, la orden se niega: corregir la causa y volver a arrancar el Cloud nuevo, o restaurar el respaldo previo en una base nueva y volver al binario anterior ([POSTGRES-RESTORE.md](POSTGRES-RESTORE.md)). Si una migración falla, las anteriores quedan aplicadas y la que falló no se copia. Con migraciones que toquen tablas de cuentas, parar antes Cloud y worker: una sesión ajena abierta hace fallar la migración por `lock_timeout`. Tocar `schema_migrations` a mano es una operación sobre producción que necesita autorización.
 
 ## Proxy y límites por IP (A1)
 
 `beatgaler-start` fija `BEATGALER_TRUST_PROXY_HOPS=1` si los archivos de entorno no dan otro valor: la API llega a través de nginx, un salto. El valor por defecto del código sigue siendo 0.
 - Al arrancar, el registro del Cloud debe decir `[proxy] trust-proxy-hops=1`.
 - El puerto 4000 del Cloud no debe ser accesible desde fuera de la instancia (grupo de seguridad y escucha). Si lo fuera, cualquiera podría falsificar `X-Forwarded-For` y saltarse los límites por IP: **STOP en el despliegue**.
-- El vhost de `api.beatgaler.com` no está en el repositorio (`deploy/web/beatgaler.com.conf` es el de la Web). Comprobar en el host que es un solo salto (nada delante de nginx) y que nginx escribe la IP real como ÚLTIMA entrada: `proxy_set_header X-Forwarded-For $remote_addr;` o `$proxy_add_x_forwarded_for;` (como el bloque `/beatgaler-api/` de la Web; con 1 salto Express toma la última entrada, la que añade nginx). Si no fija la cabecera (reenvía la del cliente sin añadir nada) o hay otro proxy o CDN delante: **STOP en el despliegue**.
+- El proxy es un solo salto: nginx escribe la IP real del cliente en `X-Forwarded-For` (`deploy/web/api.beatgaler.com.conf`). Si se pone otro proxy o CDN delante: **STOP**.
 
-## Cierre de todas las sesiones (una vez, al publicar la retirada de Desktop)
+## Cierre de todas las sesiones
 
-Decisión del propietario (2026-12-02): desde ese despliegue, entrar, restaurar, renovar una sesión y darse de alta exigen la cabecera de la Web (`X-BeatGaler-Client: web`), y las sesiones existentes se cierran todas, porque no se pueden separar las de la app de escritorio. La cabecera retira Desktop; no es un control de acceso. Solo lo lanza el integrador, con autorización. **No se ejecuta al arrancar.**
+Comando de operador para echar a todo el mundo (`cloud-server/scripts/close-all-sessions.cjs`). Solo con autorización del propietario; no se deshace.
 
-El comando es `cloud-server/scripts/close-all-sessions.cjs`. **Por defecto solo cuenta; cierra solo con `--execute`.**
-- No lee `.env` ni ningún otro archivo de configuración: solo el entorno del proceso.
-- Se lanza con el entorno y el **usuario del servicio**, con `beatgaler-start close-sessions`, que reutiliza la preparación del Cloud sin mostrar valores. El usuario es `ec2-user`; comprobarlo con `systemctl show -p User beatgaler-cloud`.
-- Se niega si falta `BEATGALER_STATE_DIR`, si el directorio no existe o es de otro usuario, o si `session-security-state.json` es de otro usuario o no tiene 0600, que son los permisos con que el Cloud lo reescribe. Lanzado como root dejaría un archivo que el servicio no podría leer, y las revocadas se perderían.
-- Informa solo de recuentos: `DRY_RUN`, `STATE_FILE_FOUND`, `SESSIONS_FOUND`, `LOCAL_ALREADY_REVOKED` y `SESSIONS_CLOSED`.
+1. Parar el Cloud: `systemctl stop beatgaler-cloud` (el comando se niega si está activo).
+2. `sudo -u ec2-user /usr/local/bin/beatgaler-start close-sessions` solo cuenta (`SESSIONS_FOUND`); con `--execute` cierra en una transacción y revoca las capacidades vivas.
+3. Arrancar: `systemctl start beatgaler-cloud` y comprobar `/readyz`.
 
-1. Desplegar el SHA con la retirada (`scripts/aws/deploy.sh`). A partir de ahí no se crean sesiones nuevas fuera de la Web.
-2. Parar solo el Cloud: `systemctl stop beatgaler-cloud`. Con el Cloud en marcha, su memoria y su archivo de estado devolverían las sesiones. `beatgaler-start close-sessions` lo comprueba con `systemctl is-active beatgaler-cloud`: solo sigue con `inactive` o `failed`; con cualquier otro estado, o sin `systemctl`, se niega (`STOP`, salida 2).
-3. Comprobar dueño y permisos: `stat -c '%U %a' /var/lib/beatgaler/state /var/lib/beatgaler/state/session-security-state.json`. Deben ser del usuario del servicio, y el archivo, 600.
-4. Ensayo y cierre:
-   - `sudo -u ec2-user /usr/local/bin/beatgaler-start close-sessions`: cuenta, `SESSIONS_FOUND: N`.
-   - `sudo -u ec2-user /usr/local/bin/beatgaler-start close-sessions --execute`: el cierre normal. Revoca en el estado local, revoca las capacidades vivas de Direct de esas sesiones y las borra de PostgreSQL en una transacción. Responde `SESSIONS_CLOSED: N`.
-   - De nuevo sin `--execute`: `SESSIONS_FOUND: 0`.
-5. Arrancar: `systemctl start beatgaler-cloud`, comprobar `/readyz` y `[proxy] trust-proxy-hops=1`.
+Los usuarios vuelven a entrar; no pierden datos.
 
-**Qué ve el usuario:** su sesión deja de valer y tiene que volver a entrar en la Web; no pierde datos. Desktop ya no puede entrar ni darse de alta.
-**Vuelta atrás:** se puede volver al código anterior (rollback manual), pero **las sesiones cerradas no vuelven**. Si el comando falla a medias, se repite: primero escribe el estado local y después PostgreSQL.
+## Banderas
 
-## Flags efectivos (catálogo)
+El arranque (`deploy/aws/beatgaler-start.sh`) fija las del catálogo nativo: `NATIVE`, `GATEWAY`, `DIRECT`, `PREFIX_PACKS` y `OWNER_G2_RISK_ACCEPTED` (bots reutilizados sin rotar: excepción aceptada por el propietario, **no** es G2 PASS), además de `DIRECT_PREWARM_BOTS=1`. `BEATGALER_CATALOG_JOURNAL_DIR` **no se configura**: la eliminación física está deshabilitada a propósito.
 
-| Flag | LOCAL (LAB real3) | AWS |
+Las funciones opcionales se encienden en `/etc/beatgaler-production.env`, igual para Cloud y worker; apagadas, sus rutas responden 404. Su valor vigente se lee del servidor, no de este documento.
+
+| Bandera | Enciende | Notas |
 |---|---|---|
-| `BEATGALER_CATALOG_NATIVE_ENABLED` | true | true |
-| `BEATGALER_CATALOG_DIRECT_ENABLED` | true | true |
-| `BEATGALER_CATALOG_PREFIX_PACKS_ENABLED` | true | true |
-| `BEATGALER_CATALOG_GATEWAY_ENABLED` | real preload (sandbox) | true |
-| `BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED` | — | true (bots reutilizados sin rotar; **no** es G2 PASS) |
-| `BEATGALER_CATALOG_DIRECT_PREWARM_BOTS` | 3 (por defecto) | 1 |
-| `BEATGALER_CATALOG_JOURNAL_DIR` (eliminación física) | — | **no configurado** (deshabilitada a propósito) |
-| Pool de bots | Bot20 `managed:false` | Bot01–Bot79 gestionados por MANAGER (`getManagedBotToken`) |
-| `BEATGALER_DOORS_ENABLED` (puertas de acceso compartido, Ola 2) | — | **no configurado** (apagado: sus rutas responden 404) |
-| `BEATGALER_SOCIAL_ENABLED` (amigos, Inbox y copias guardadas, Ola 5; exige también las puertas) | — | **no configurado** (apagado: `/social/v1` y `POST /catalog/v1/copies` responden 404) |
-| `BEATGALER_HISTORY_ENABLED` (historial de versiones, Ola 6) | — | **no configurado** (apagado) |
-| `BEATGALER_COWORK_ENABLED` (colaborar, Ola 6; exige también historial, puertas y social) | — | **no configurado** (apagado) |
-| `BEATGALER_LOOKS_ENABLED` (foto de perfil, Create profile e invitaciones, Ola 8; ver [looks-launch.md](looks-launch.md)) | — | **no configurado** (apagado: `/looks/v1` responde 404) |
+| `BEATGALER_DOORS_ENABLED` | Puertas, enlaces, perfiles públicos | Requisito de social y tienda |
+| `BEATGALER_SOCIAL_ENABLED` | Amigos, Inbox, copias guardadas | |
+| `BEATGALER_HISTORY_ENABLED` | Historial de versiones | |
+| `BEATGALER_COWORK_ENABLED` | Colaborar | Exige historial y social |
+| `BEATGALER_LOOKS_ENABLED` | Foto de perfil | [looks-launch.md](looks-launch.md) |
+| `BEATGALER_STORE_ENABLED` | Tienda | [APERTURA.md](../plans/tienda/APERTURA.md) |
 
-Desde el PC (Git Bash), sin entrar a la instancia: `bash scripts/aws/server.sh backup` (snapshot manual de RDS `galer-cloud-prod` en us-east-2, antes de cada deploy), `bash scripts/aws/server.sh env` (ver banderas), `set CLAVE=valor …` (cambiarlas;
-guarda una copia del archivo antes), `restart` y `start <orden>` (`beatgaler-start` como ec2-user, p. ej. `start native inspect --environment prod-aws-307631711572 --allow-write-role`).
+Desde el PC (Git Bash), sin entrar a la instancia: `bash scripts/aws/server.sh backup` (snapshot manual de RDS, antes de cada deploy), `bash scripts/aws/server.sh env` (ver banderas), `set CLAVE=valor …` (cambiarlas;
+guarda una copia del archivo antes), `restart` y `start <orden>` (`beatgaler-start` como ec2-user, p. ej. `start native readiness`).
 
-### Antes de encender historial o Cowork (Ola 6)
+### Antes de encender historial o Cowork
 
 1. Migrar (0090–0093) y **reiniciar Cloud y worker**: los dos guardan en memoria `access_door_kinds` la primera vez que lo leen y no ven el tipo `COWORK` hasta reiniciar.
-2. Ejecutar `beatgaler-start native inspect --environment prod-aws-307631711572 --allow-write-role` (solo lectura) y revisar la sección `ola6` hasta que diga `CLEAR`:
+2. Ejecutar `beatgaler-start native readiness` (solo lectura) y revisar la sección `ola6` hasta que diga `CLEAR`:
    - `legacy_cowork_doors`: puertas `COWORK` sin permiso en `catalog_cowork`. Revisarlas con el propietario antes de encender.
    - `history_not_intact`: archivos vigentes que no pasan la comprobación de historial. Con el historial encendido, editar ese beat falla con `BGN04` hasta reparar el archivo.
    - `delegated_in_flight`: operaciones de un colaborador sin terminar. Esperar a que terminen o cancelarlas; con Cowork apagado, cancelar las cierra (`FAILED`, `COWORK_CLOSED`).
 3. Hacer un snapshot de RDS justo antes de cambiar las banderas (vuelta atrás: [POSTGRES-RESTORE.md](POSTGRES-RESTORE.md); un restore cierra todos los permisos de Cowork y sus operaciones en vuelo).
 4. Encender las banderas **iguales en Cloud y worker** (`/etc/beatgaler-production.env` lo leen los dos) y reiniciar ambos. Con Cowork apagado solo en el worker, su commit cierra (`FAILED`) las operaciones de los colaboradores en vez de instalarlas.
 
-## Cajones compartidos (Ola 2)
+## Cajones compartidos
 
-- Ninguna cuenta crea grupo propio: las bibliotecas guardan sus archivos cifrados en cajones compartidos. `BEATGALER_VAULT_CREATION` y la línea `vault-creation=` del arranque ya no existen.
+- Ninguna cuenta crea grupo propio: las bibliotecas guardan sus archivos cifrados en cajones compartidos.
 - Los cajones y la pertenencia de sus bots los prepara el operador con `cloud-server/operator/drawers-cli.js` (MASTER, fuera del Cloud). Sin un cajón OPEN y al menos un bot elegible, el alta de biblioteca, la sesión Direct, los tickets y el MAIN responden `503 DRAWERS_NOT_READY`; `/readyz` no lo muestra.
 - El Cloud arranca el monitor de membresía (cada 10 min, con su propia sesión MASTER, nunca dentro de una petición) y lo escribe en el log como `[catalog] drawer-monitor …` o `drawer-monitor-failed`. La línea de arranque `[catalog] …` dice `drawers=on|off doors=on|off share=on|off` (`share`: la API pública `/share/v1`, que pide puertas y Direct B).
 
-### Preparar producción (M2): bots y cajones
+### Bots y cajones
 
-Tras desplegar el SHA de la Ola 2. Todo en la instancia como `ec2-user` con `beatgaler-start drawers …`: usa el pool (`TRANSPORT_BOTS_FILE`), MANAGER y MASTER del Cloud, y le pasa la URL de PostgreSQL por nombre de variable. Ningún token sale en la salida. Sin `--apply` solo simula. Con `--apply`, `--confirm <destino>` hace de confirmación (por SSM no hay terminal). Se puede hacer con el Cloud en marcha. Si coincide con el monitor responde `MASTER_BUSY`: repetir en unos minutos. Ante `FLOOD_WAIT` o `MASTER_DEADLINE_EXCEEDED` se para: repetir más tarde (todo es idempotente).
+Todo en la instancia como `ec2-user` con `beatgaler-start drawers …`: usa el pool (`TRANSPORT_BOTS_FILE`), MANAGER y MASTER del Cloud, y le pasa la URL de PostgreSQL por nombre de variable. Ningún token sale en la salida. Sin `--apply` solo simula. Con `--apply`, `--confirm <destino>` hace de confirmación (por SSM no hay terminal). Se puede hacer con el Cloud en marcha. Si coincide con el monitor responde `MASTER_BUSY`: repetir en unos minutos. Ante `FLOOD_WAIT` o `MASTER_DEADLINE_EXCEEDED` se para: repetir más tarde (todo es idempotente).
 
 Por SSM (cada orden, primero sin `--apply`; leer la salida con `aws ssm get-command-invocation --instance-id … --command-id …`):
 
 ```bash
-aws ssm send-command --region us-east-2 --instance-ids i-0f42024c9a80e7f65 --document-name AWS-RunShellScript \
+aws ssm send-command --region us-east-2 --instance-ids <instancia> --document-name AWS-RunShellScript \
   --parameters 'commands=["sudo -u ec2-user /usr/local/bin/beatgaler-start drawers status"]'
 ```
 
@@ -145,12 +129,6 @@ Cambiar el papel de un bot de la familia: `drawers set-role --bot BotNN --role T
 
 Procedimiento, alcance y pasos pendientes de verificar: [POSTGRES-RESTORE.md](POSTGRES-RESTORE.md).
 
-## Nota de sucesión — X80-C E6 (2026-12-02, unión 2 · U3a)
-
-- Las cuentas, sesiones y vínculos viven solo en PostgreSQL: `BEATGALER_STATE_DIR` ya no contiene estado de cuentas (los JSON antiguos no se leen; prueba `state-dir-account-writes.test.cjs`). Las líneas anteriores sobre sesiones/vínculos en `STATE_DIR` y la revocación con `session-security-state.json` son de la versión previa.
-- `BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256` deja de exigirse (`scripts/v1-deploy-preflight.mjs`); la autoridad debe ser `postgres`.
-- Host tras el proxy: el Cloud usa solo la cabecera `Host` (nginx envía `Host $host`) y la compara con el host exacto de `BEATGALER_OAUTH_PUBLIC_BASE`; `X-Forwarded-Host` se ignora.
-
 ## Correo transaccional (Resend principal, SES alternativo)
 
 - Proveedor principal: Resend, remitente `BeatGaler <no-reply@beatgaler.com>` (`BEATGALER_MAIL_FROM` lo cambia). Plantillas y lógica de cuentas son las de siempre (`account-email-ses.js` las define).
@@ -158,7 +136,7 @@ Procedimiento, alcance y pasos pendientes de verificar: [POSTGRES-RESTORE.md](PO
 - Alternativo: `BEATGALER_MAIL_PROVIDER=ses` en `/etc/beatgaler-production.env` (usa `BEATGALER_SES_REGION`/`BEATGALER_SES_FROM_EMAIL`). No hay conmutación automática: reenviar por otro proveedor tras un fallo ambiguo duplicaría códigos.
 - Sin duplicados: cada entrega de la bandeja lleva su id como `Idempotency-Key`; un reintento de la misma fila no reenvía. Ni la clave ni el código ni el destinatario aparecen en errores o registros.
 
-## Aviso de caídas (O1-13, creado el 2026-12-05)
+## Aviso de caídas
 
 Vigila desde fuera de nuestra cuenta que el servicio responde y avisa por correo al propietario cuando cae y cuando vuelve.
 
@@ -170,6 +148,8 @@ Vigila desde fuera de nuestra cuenta que el servicio responde y avisa por correo
 | Aviso | Tema SNS `beatgaler-disponibilidad` (`us-east-1`) con una suscripción de correo. |
 
 - Un fallo suelto no avisa: hacen falta unos 3–4 minutos de caída real.
-- No ve el Worker: si solo cae el Worker, las subidas no terminan y esto no avisa. Pendiente.
-- Coste: unos 2 USD al mes.
+- No ve el Worker ni lo que se queda atascado por dentro: eso lo vigila el propio Cloud cada 5 minutos (`cloud-server/stuck-watch.js`) y
+  avisa por correo a `BEATGALER_MODERATION_ALERT_TO` cuando un problema empieza y cuando se resuelve.
+- Ver qué está atascado: `bash scripts/aws/server.sh start moderation stuck`. Reintentar una cosa: `… start moderation retry job <id>
+  --moderator <nombre>`; sin `--apply --confirm <id>` solo simula.
 - Probar sin parar producción: `aws route53 update-health-check --health-check-id <id> --inverted`, esperar el correo de caída, y `--no-inverted` para el de recuperación.

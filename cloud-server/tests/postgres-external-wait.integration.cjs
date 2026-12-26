@@ -16,7 +16,7 @@ const { createBillingLifecycle } = require('../billing-lifecycle');
 
 const provider = { provider: 'polar', environment: 'sandbox' };
 const eventType = 'subscription.active';
-// Ola 2: el catálogo ya no espera a Telegram dentro de una petición; quedan las esperas de facturación.
+// El catálogo ya no espera a Telegram dentro de una petición; quedan las esperas de facturación.
 const kinds = ['checkout', 'reconcile', 'webhook'];
 const waitMax = kinds.length;
 
@@ -48,7 +48,7 @@ async function beforeDeadline(work, message, ms = 2000) {
 test('aislamiento y serialización de las esperas externas con PostgreSQL efímero', async t => {
   const { url } = runnerDatabase();
   const env = {
-    DATABASE_URL: url, BEATGALER_POSTGRES_ENABLED: 'true', BEATGALER_POSTGRES_SSL_MODE: 'disable',
+    DATABASE_URL: url, BEATGALER_POSTGRES_SSL_MODE: 'disable',
     BEATGALER_POSTGRES_POOL_MAX: '2', BEATGALER_POSTGRES_EXTERNAL_WAIT_POOL_MAX: String(waitMax),
     BEATGALER_POSTGRES_CONNECT_TIMEOUT_MS: '1000',
   };
@@ -68,7 +68,7 @@ test('aislamiento y serialización de las esperas externas con PostgreSQL efíme
     const id = kind + '_' + n;
     const email = id + '@example.test';
     await pool.query('INSERT INTO users(id, email) VALUES ($1, $2)', [id, email]);
-    // E5 §8: el checkout admite al actor; cada usuario sembrado tiene una sesión viva.
+    // El checkout admite al actor; cada usuario sembrado tiene una sesión viva.
     await pool.query(`INSERT INTO auth_sessions (session_key_hash, user_id, created_at, expires_at)
       VALUES ($1, $2, now(), now() + interval '1 hour')`, [sessionHashOf(id), id]);
     return { id, email };

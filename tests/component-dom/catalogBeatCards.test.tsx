@@ -1,4 +1,4 @@
-// C11: las BeatCards del catálogo. La viva es la BeatCard misma; la de una subida en curso (E83) produce el MISMO DOM que BeatCard
+// Las BeatCards del catálogo. La viva es la BeatCard misma; la de una subida en curso produce el MISMO DOM que BeatCard
 // con sus props inertes explícitas y no reacciona: sin reproducción, sin menú y sin selección.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -16,7 +16,7 @@ async function mount(el: React.ReactElement): Promise<HTMLElement> {
   await act(async () => { root!.render(el); });
   return host;
 }
-const beat = { id: "beat-1", name: "Mi Beat", bpm: "120", key: "Cm", tags: ["trap", "dark"], rating: 3, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
+const beat = { id: "beat-1", name: "Mi Beat", bpm: "120", key: "Cm", tags: ["trap", "dark"], rating: 3, path: "", added_at: 1 } as unknown as Beat;
 const fn = () => undefined;
 const actions = () => ({ onBulkEdit: vi.fn(), onBulkDelete: vi.fn(), onPlay: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), onAddToQueue: vi.fn(), onCloudFiles: vi.fn(), onToggleSelect: vi.fn() });
 
@@ -25,7 +25,7 @@ describe("CatalogBeatCard / ProvisionalBeatCard", () => {
     expect(CatalogBeatCard).toBe(BeatCard);
   });
 
-  it("provisional (E83): el mismo DOM que BeatCard con sus props inertes explícitas", async () => {
+  it("provisional: el mismo DOM que BeatCard con sus props inertes explícitas", async () => {
     const a = (await mount(<BeatCard beat={beat} interactive={false} playbackInteractive={false} playing={false} selected={false} selectedCount={0} selectMode={false}
       onBulkEdit={fn} onBulkDelete={fn} onPlay={fn} onEdit={fn} onDelete={fn} onAddToQueue={fn} onCloudFiles={fn} onToggleSelect={fn} />)).innerHTML;
     await act(async () => { root!.unmount(); }); host!.remove(); root = null;

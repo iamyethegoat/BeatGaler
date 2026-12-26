@@ -7,7 +7,7 @@ const test = require('node:test');
 const { hashPassword } = require('../password-kdf');
 const { login, seedAccount, sessionHashes, sha256, signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 
-test('M7.1f: dos procesos y un reinicio: sesiones y clave salen de PostgreSQL; el estado JSON heredado se ignora', async () => {
+test('dos procesos y un reinicio: sesiones y clave salen de PostgreSQL; el estado JSON heredado se ignora', async () => {
   await withAccountsPostgres(async ({ pool, start }) => {
     const account = await seedAccount(pool, 'pg-delta', 1);
     const resetAccount = await seedAccount(pool, 'pg-reset', 2);
@@ -42,7 +42,7 @@ test('M7.1f: dos procesos y un reinicio: sesiones y clave salen de PostgreSQL; e
     const { rows: [resetRow] } = await pool.query('SELECT password_hash, password_salt FROM users WHERE id=$1', [resetAccount.id]);
     assert.equal(resetRow.password_hash, await hashPassword(newPassword, resetRow.password_salt));
 
-    // E6 retiró el estado JSON de cuentas: ningún proceso lo escribe y, si una instalación antigua lo dejó (override de
+    // No hay estado JSON de cuentas: ningún proceso lo escribe y, si una instalación antigua lo dejó (override de
     // clave y lápida recuperable), el arranque con PostgreSQL lo ignora sin tocarlo. La lápida real vive en
     // account_tombstones (account-tombstone-postgres).
     await a.stop();

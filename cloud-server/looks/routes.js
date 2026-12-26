@@ -1,5 +1,5 @@
 'use strict';
-// Ola 8 · fase 1 — HTTP de la foto de perfil por capas: /looks/v1 (DISENO-OLA8; contrato en looks/api-manifest.json).
+// HTTP de la foto de perfil por capas: /looks/v1 (contrato en looks/api-manifest.json).
 // Solo pegamento: la sesión que aceptó el resolvedor (cookie + CSRF, como /catalog/v1 y /social/v1), delegación a looks.js y errores estables.
 //  - BEATGALER_LOOKS_ENABLED apagada (o sin PostgreSQL) → toda ruta responde 404 NOT_FOUND.
 //  - Cache-Control: no-store; todo error es {error, code, detail}; 429 RATE_LIMITED lleva Retry-After (segundos).
@@ -11,6 +11,7 @@ const express = require('express');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { CatalogQueryError, inputInvalid } = require('../catalog/cursor');
 const { createLooks, USERS_MAX } = require('./looks');
+const { recordError } = require('../error-log');
 
 const LOOKS_PREFIX = '/looks/v1';
 const CODE_LIMIT = Object.freeze({ max: 10, windowMs: 3_600_000 }); // intentos de canje por cuenta y hora
@@ -67,7 +68,7 @@ function looksRoutes(looks) {
 }
 
 // looks: buildLooks(...) o null (bandera apagada). authenticate y getActor: los mismos del catálogo.
-function createLooksRouter({ looks = null, authenticate, getActor, log = () => {} } = {}) {
+function createLooksRouter({ looks = null, authenticate, getActor } = {}) {
   if (typeof authenticate !== 'function' || typeof getActor !== 'function') throw new Error('createLooksRouter requires authenticate and getActor');
   const router = express.Router();
   router.use(LOOKS_PREFIX, (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
@@ -87,7 +88,7 @@ function createLooksRouter({ looks = null, authenticate, getActor, log = () => {
       if (payload === undefined) res.status(status).end();
       else res.status(status).json(payload);
     } catch (error) {
-      if (!(error instanceof CatalogAuthorityError)) log('[looks] unexpected error', error?.message || error);
+      if (!(error instanceof CatalogAuthorityError) || error.status >= 500) recordError('looks', error);
       if (!res.headersSent) respondError(res, error);
     }
   };

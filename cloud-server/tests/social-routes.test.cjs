@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S4: /social/v1 over real HTTP in loopback, without a database (the services are recording doubles; the PostgreSQL flow is in
+// /social/v1 over real HTTP in loopback, without a database (the services are recording doubles; the PostgreSQL flow is in
 // social-routes.integration.cjs). Covers: the real Cloud boot mounts the router behind the session resolver (401 without a session,
 // 403 CSRF_REQUIRED on a write without the CSRF header, the session user is the only one acted for); flag off → 404 everywhere; every
 // manifest endpoint reaches its service and the router serves exactly the manifest; ETag/304 on the summary; 428 without

@@ -12,3 +12,4 @@
 VERSION text eol=lf
 *.sh text eol=lf
 *.onnx binary
+cloud-server/migrations/*.txt text eol=lf

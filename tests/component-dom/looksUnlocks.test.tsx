@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 8 · pendientes del dueño (19-dic): «Create profile» shows what the account already has after the Beta Hat (not a fixed order),
+// «Create profile» shows what the account already has after the Beta Hat (not a fixed order),
 // every piece unlocked later gets its own screen and an Inbox notice, and the slide rows move smoothly.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

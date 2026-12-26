@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Ola 0 — SHA-256 compartido (catalogDigest): WebCrypto cuando está y los bytes caben; si no, el SHA-256 en JavaScript de siempre.
+// SHA-256 compartido (catalogDigest): WebCrypto cuando está y los bytes caben; si no, el SHA-256 en JavaScript de siempre.
 // Mismo resultado por los dos caminos y con cualquier forma de entrada (Blob, bytes); un byte distinto cambia el resultado. Los Blobs grandes
 // se leen de uno en uno (importación de varios archivos a la vez).
 import { afterEach, describe, expect, it, vi } from "vitest";

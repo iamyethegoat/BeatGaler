@@ -1,5 +1,6 @@
 /* The contract, to be read: a sunk page that scrolls on its own, so what is under it (Back, Save my copy) stays in place. */
-.bgb-license { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 20px; border-radius: var(--bg-r-24); background: var(--bg-well-soft); color: var(--bg-text-2);
+.bgb-license { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 20px; border-radius: var(--bg-r-24); background: var(--bg-well-soft);
+  color: var(--bg-text-2);
   font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .bgb-license:focus-visible { outline: 2px solid var(--bg-ring); outline-offset: -2px; }
 .bgb-license > :first-child { margin-top: 0; }

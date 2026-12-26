@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S8: the hourly Inbox sweep as the Cloud runs it (social/inbox-sweep.js over periodic-pass.js), with a short interval and a
+// The hourly Inbox sweep as the Cloud runs it (social/inbox-sweep.js over periodic-pass.js), with a short interval and a
 // recording inbox. Covers: one pass at a time, on schedule; a failing pass is logged and the next still runs; stop() cancels the timer
 // and waits for the pass in flight, but never longer than stopMs.
 const assert = require('node:assert/strict');

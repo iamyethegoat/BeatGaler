@@ -548,7 +548,7 @@ describe("Galer Cloud single-file Web Worker", () => {
   });
 });
 
-describe("Galer Cloud Worker bound temporary session (M10: comportamiento)", () => {
+describe("Galer Cloud Worker bound temporary session", () => {
   it("remembers the bind message id and never lets permanent secrets reach the MTProto client", async () => {
     const ids = (set: Set<any>) => [...set].map(value => [value.low, value.high]);
     const secretSession = workerSession({ bot_token: "123:SECRET-BOT-TOKEN", telegram_api_hash: "SECRET-API-HASH", permanentKeyBytes: new Uint8Array(256).fill(9) });

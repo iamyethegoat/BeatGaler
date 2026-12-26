@@ -2,7 +2,7 @@
 // (exclude, recolour, rename).
 import { useRef, type CSSProperties } from "react";
 import { Icon } from "../../design-system/components";
-import { SYSTEM_TAG_STYLE, systemTagOf } from "../../lib/systemTags";
+import { systemTagOf } from "../../lib/systemTags";
 import { useSidewaysRow } from "../library/shell/useSidewaysRow";
 
 export function ProfileTags({ tags, colors, chosen, onChoose }: {
@@ -17,7 +17,7 @@ export function ProfileTags({ tags, colors, chosen, onChoose }: {
         const color = colors[tag.trim().toLowerCase()], system = systemTagOf(tag);
         return <button type="button" className="bgs-tag" key={tag} aria-pressed={chosen === tag} data-tinted={color ? "" : undefined} data-system={system ? "" : undefined}
           style={color ? { "--tint": color } as CSSProperties : undefined} onClick={() => onChoose(tag)}>
-          {SYSTEM_TAG_STYLE === "icon" && system?.icon && <Icon name={system.icon} />}{system ? system.label : tag}</button>;
+          {system && <Icon name={system.icon} />}{system ? system.label : tag}</button>;
       })}
     </div>
   </nav>;

@@ -2,13 +2,13 @@
  * picture of covers, on a made-up clock and queue. No accounts, Cloud calls, audio or user data; covers are procedural.
  * Open it at a phone's width (the phone presentation is on in development). `?idle` shows the song paused.
  */
+import "../../src/design-system/base";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PhonePlayer } from "../../src/features/phone/PhonePlayer";
 import { getProceduralBeatBackgroundDataUrl } from "../../src/lib/proceduralBeatBackground";
 import type { AudioClock } from "../../src/hooks/useAudio";
 import type { Beat } from "../../src/types";
-import "../../src/styles/design-foundations.css";
 
 const names = ["midnight drive", "paper planes", "no sleep", "velvet", "afterglow", "blue hour"];
 const beats = names.map((name, i) => ({ id: `g${i}`, name, key: ["Am", "F#m", "Cm", "Gm"][i % 4], bpm: String([140, 92, 150, 124][i % 4]),

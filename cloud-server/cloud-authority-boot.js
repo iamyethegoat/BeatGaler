@@ -1,22 +1,13 @@
 'use strict';
 
-// E5 · P10 (corte, unión 1). Boot contract of the Cloud with PostgreSQL as the ONLY account authority (contract §10.3):
+// Boot contract of the Cloud with PostgreSQL as the ONLY account authority:
 //
-//   exclusion → single-Cloud lock + epoch → schema check and P7 preflight (only while 0047 is pending)
-//   → migrate (0047 included) → exact schema, tombstones and preflight → compose → listen.
+//   exclusion → single-Cloud lock + epoch → schema check → migrate → exact schema and tombstones → compose → listen.
 //
-// `json` and PostgreSQL unavailable fail before anything listens. Every step is injected so the order is testable; the
+// No DATABASE_URL or PostgreSQL unavailable fail before anything listens. Every step is injected so the order is testable; the
 // defaults are the product modules. Nothing here retries or reconnects: losing the lock closes the authority and exits.
 
-// The declared account authority (the only read of BEATGALER_CONTROL_PLANE_AUTHORITY at boot).
-function controlPlaneAuthorityName(env) {
-  return String(env?.BEATGALER_CONTROL_PLANE_AUTHORITY || 'json').trim().toLowerCase();
-}
 const { listMigrations, applyMigrations, assertKnownMigrations } = require('./postgres-migrations');
-const { analyzeAccountPreflight } = require('./identity-account-preflight');
-const { readAccountPreflightSnapshot } = require('./account-preflight-reader');
-
-const AUTHORITY_VERSION = '0047';
 
 function stop(kind, message, code) {
   const error = new Error(`${kind} ${message}`);
@@ -24,18 +15,11 @@ function stop(kind, message, code) {
   return error;
 }
 
-// Exclusion: before any connection. Only `postgres` with PostgreSQL enabled may serve accounts; `json` is retired.
+// Exclusion: before any connection. Accounts live only in PostgreSQL.
 function assertAccountAuthorityConfig(env) {
-  const authority = controlPlaneAuthorityName(env);
-  const postgresEnabled = String(env?.BEATGALER_POSTGRES_ENABLED || '').trim().toLowerCase() === 'true';
-  if (authority === 'json') {
-    throw stop('STOP-ENV', 'ACCOUNT_AUTHORITY_JSON_RETIRED: PostgreSQL is the only account authority.', 'ACCOUNT_AUTHORITY_JSON_RETIRED');
+  if (!String(env?.DATABASE_URL || '').trim()) {
+    throw stop('STOP-ENV', 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED: DATABASE_URL is required.', 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED');
   }
-  if (authority !== 'postgres' || !postgresEnabled) {
-    throw stop('STOP-ENV', 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED: BEATGALER_CONTROL_PLANE_AUTHORITY=postgres and '
-      + 'BEATGALER_POSTGRES_ENABLED=true are required.', 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED');
-  }
-  return Object.freeze({ authority: 'postgres' });
 }
 
 // Versions applied, without changing anything. A missing ledger is a fresh database.
@@ -65,22 +49,14 @@ async function assertTombstones(pool) {
   }
 }
 
-function assertPreflight(result) {
-  if (result?.status === 'READY') return result;
-  const blockers = (result?.blockers ?? []).map(({ code, count }) => `${code}=${count}`).join(', ');
-  throw stop(result?.status === 'APPROVAL_REQUIRED' ? 'STOP-APPROVAL' : 'STOP-DATA',
-    `ACCOUNT_PREFLIGHT_${result?.status ?? 'INVALID'}: ${blockers || 'no result'}.`, 'ACCOUNT_PREFLIGHT_BLOCKED');
-}
-
 async function defaultClosePools(pools) {
   await Promise.allSettled(Object.values(pools ?? {}).filter(pool => typeof pool?.end === 'function').map(pool => pool.end()));
 }
 
 // Runs the boot contract up to (not including) listen. Returns what the caller needs to compose and serve.
 async function bootAccountAuthority({
-  env, openPools, acquireGuard, compose, onLost, log = () => {}, closePools = defaultClosePools,
+  env, openPools, acquireGuard, compose, onLost, closePools = defaultClosePools,
   migrations = listMigrations(), migrate = applyMigrations, readApplied = readAppliedVersions,
-  readPreflight = readAccountPreflightSnapshot, analyzePreflight = analyzeAccountPreflight,
   exactSchema = assertExactSchema, tombstones = assertTombstones,
 }) {
   assertAccountAuthorityConfig(env);
@@ -99,21 +75,14 @@ async function bootAccountAuthority({
     if (!/^[0-9a-f]{32}$/.test(String(guard?.epoch))) throw stop('STOP-ENV', 'CLOUD_AUTHORITY_EPOCH_MISSING.', 'CLOUD_AUTHORITY_EPOCH_MISSING');
     steps.push('lock');
 
-    // Schema check before migrating: a database ahead of this binary stops here, and while 0047 is pending on a
-    // database that already holds accounts, P7 classifies every row first.
-    const applied = new Set((await readApplied(pool)).map(row => String(row.version)));
+    // Schema check before migrating: a database ahead of this binary stops here.
     const known = new Set(migrations.map(migration => migration.version));
-    const ahead = [...applied].filter(version => !known.has(version));
+    const ahead = (await readApplied(pool)).map(row => String(row.version)).filter(version => !known.has(version));
     if (ahead.length) {
       throw stop('STOP-ENV', `CATALOG_SCHEMA_AHEAD: the database has migrations this binary does not know (${ahead.join(', ')}).`,
         'CATALOG_SCHEMA_AHEAD');
     }
     steps.push('schema');
-    if (applied.size > 0 && !applied.has(AUTHORITY_VERSION)) {
-      const result = assertPreflight(analyzePreflight(await readPreflight(pool)));
-      log(`[control-plane] account preflight before ${AUTHORITY_VERSION}: ${JSON.stringify(result.counts)}`);
-      steps.push('preflight');
-    }
     guard.assertHeld();
     const migrated = await migrate(pool, migrations);
     steps.push('migrate');
@@ -134,8 +103,8 @@ async function bootAccountAuthority({
   }
 }
 
-// Explicit injection for tests only (X80-C §3 «puerto memoria por inyección explícita en composición del server.js
-// real»): a test hands the boot of server.js a function that returns `{ authority }` (the P8-A memory port composed like
+// Explicit injection for tests only: a test hands the boot of server.js a function that returns `{ authority }` (the
+// memory port composed like
 // identity-authority) instead of opening PostgreSQL. It is consumed once, and refused outright in production.
 let injected = null;
 
@@ -161,5 +130,5 @@ function takeAccountAuthorityBoot(env) {
   return boot;
 }
 
-module.exports = { AUTHORITY_VERSION, assertAccountAuthorityConfig, assertExactSchema, assertPreflight, assertTombstones,
+module.exports = { assertAccountAuthorityConfig, assertExactSchema, assertTombstones,
   bootAccountAuthority, injectAccountAuthorityForTests, readAppliedVersions, takeAccountAuthorityBoot };

@@ -1,19 +1,19 @@
 'use strict';
 
-// M7.4-char: medición (no aserción de rendimiento) del coste por petición autenticada con N cuentas en PostgreSQL.
+// Medición (no aserción de rendimiento) del coste por petición autenticada con N cuentas en PostgreSQL.
 // Solo corre con BEATGALER_M74_MEASURE_N=<N> (un tamaño por ejecución: cada ejecución usa su propia base); sin ella no hace nada, para no gastar tiempo en CI.
-// Imprime TSV: N, arranque (ms), media/p95 de /auth/lifecycle/status y /auth/sessions, media de login (ruta de escritura).
+// Imprime TSV: N, arranque (ms), media/p95 de /auth/account y /auth/sessions, media de login (ruta de escritura).
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { signIn, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
 
-const { seedAccount } = require('./helpers/u4b-postgres.cjs');
+const { seedAccount } = require('./helpers/identity-postgres.cjs');
 const sizes = String(process.env.BEATGALER_M74_MEASURE_N || '').split(',').filter(Boolean).map(Number)
   .filter(n => Number.isSafeInteger(n) && n > 0);
 const p95 = values => [...values].sort((a, b) => a - b)[Math.floor(values.length * 0.95)];
 const mean = values => values.reduce((a, b) => a + b, 0) / values.length;
 
-test('M7.4-char: coste por petición autenticada con N cuentas (medición)', { skip: !sizes.length }, async () => {
+test('coste por petición autenticada con N cuentas (medición)', { skip: !sizes.length }, async () => {
   const rows = [];
   for (const n of sizes) {
     await withAccountsPostgres(async ({ pool, start }) => {
@@ -32,14 +32,14 @@ test('M7.4-char: coste por petición autenticada con N cuentas (medición)', { s
         for (let i = 0; i < 30; i += 1) { const t = process.hrtime.bigint(); await cloud.post(route, body, token); samples.push(Number(process.hrtime.bigint() - t) / 1e6); }
         return samples.slice(3);
       };
-      const status = await time('lifecycle/status');
+      const status = await time('account');
       const sessions = await time('sessions');
       const logins = [];
       for (let i = 0; i < 5; i += 1) { const t = process.hrtime.bigint(); await signIn(cloud, account); logins.push(Number(process.hrtime.bigint() - t) / 1e6); }
       rows.push([n, bootMs, `${mean(status).toFixed(1)}/${p95(status).toFixed(1)}`, `${mean(sessions).toFixed(1)}/${p95(sessions).toFixed(1)}`, mean(logins).toFixed(0)].join('\t'));
     });
   }
-  console.log('N\tarranque_ms\tlifecycle/status ms (media/p95)\tsessions ms (media/p95)\tlogin ms (media)');
+  console.log('N\tarranque_ms\taccount ms (media/p95)\tsessions ms (media/p95)\tlogin ms (media)');
   console.log(rows.join('\n'));
   assert.equal(rows.length, sizes.length);
 });

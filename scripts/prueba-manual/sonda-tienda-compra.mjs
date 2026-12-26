@@ -1,4 +1,4 @@
-// Ola 7 · comprar en la tienda, todo local y con dobles: el perfil público de «maya» con precios, la hoja de licencias, una página de pago FALSA y la
+// Comprar en la tienda, todo local y con dobles: el perfil público de «maya» con precios, la hoja de licencias, una página de pago FALSA y la
 // página del pedido. Ningún Cloud, ninguna cuenta, ningún Stripe y ningún proveedor de almacenamiento.
 //  - `--camino`: el recorrido entero sobre un solo estado, en teléfono y computadora: conectar → poner en venta → comprar → pedido → Gallery → Sales.
 //    Comprueba cada paso y falla si algo no llega al siguiente (la compra con cuenta se simula con la marca que deja en el navegador).
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createServer } from 'vite';
 import { remote } from 'webdriverio';
-import { localChromeOptions, sleep } from '../catalog-lab/browser-common.mjs';
+import { localChromeOptions, sleep } from './navegador.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { values } = parseArgs({ options: { salida: { type: 'string' }, solo: { type: 'string' }, equipo: { type: 'string' }, ver: { type: 'boolean' }, camino: { type: 'boolean' } } });

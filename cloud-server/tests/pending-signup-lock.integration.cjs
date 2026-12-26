@@ -5,7 +5,7 @@ const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Client, Pool } = require('pg');
 const { runnerDatabase, withAccountsPostgres } = require('./helpers/accounts-postgres.cjs');
-const { openAccounts } = require('./helpers/u4b-postgres.cjs');
+const { openAccounts } = require('./helpers/identity-postgres.cjs');
 
 // Todos los casos del archivo comparten la base: cada uno usa su propio correo.
 const signupInput = email => ({ email, usernameBase: 'lockfixture', password: 'lock-fixture-password', mailAllowed: true });
@@ -48,7 +48,7 @@ function fixture(observer, email) {
   return { service, locks, backend, close: () => Promise.all(pools.map(pool => pool.end())) };
 }
 
-test('P9-B: cancelar al alta que espera deja intacto al dueño; COMMIT libera el cerrojo de correo', async () => {
+test('cancelar al alta que espera deja intacto al dueño; COMMIT libera el cerrojo de correo', async () => {
   await withAccountsPostgres(async ({ pool }) => {
     const email = 'lock@signup.example.test';
     const lab = fixture(pool, email);
@@ -88,7 +88,7 @@ test('P9-B: cancelar al alta que espera deja intacto al dueño; COMMIT libera el
 });
 
 for (const [n, mode] of ['rollback confirmado', 'rollback no enviado', 'acuse del cerrojo perdido'].entries()) {
-  test(`P9-B: ${mode} libera el cerrojo y permite alta desde otra conexión`, async () => {
+  test(`${mode} libera el cerrojo y permite alta desde otra conexión`, async () => {
     await withAccountsPostgres(async ({ pool }) => {
       const email = `lock-fault-${n}@signup.example.test`;
       const lab = fixture(pool, email);

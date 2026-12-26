@@ -6,7 +6,6 @@ const paths = {
   version: path.join(root, "VERSION"),
   packageJson: path.join(root, "package.json"),
   packageLock: path.join(root, "package-lock.json"),
-  indexHtml: path.join(root, "index.html"),
 };
 
 function fail(message) {
@@ -57,8 +56,6 @@ function writeVersionFile(version) {
   fs.writeFileSync(paths.version, `${parseSemver(version).raw}\n`, "utf8");
 }
 
-const productName = "BeatGaler";
-
 function resolveRequestedVersion(input, channel, currentVersion) {
   let base = input === "bump" ? nextPatch(currentVersion) : input;
   parseSemver(base);
@@ -81,23 +78,14 @@ function resolveRequestedVersion(input, channel, currentVersion) {
   fail(`Unknown channel "${channel}". Use beta or stable.`);
 }
 
-function updateIndexHtml(raw, productName) {
-  const pattern = /<title>[^<]*<\/title>/i;
-  if (!pattern.test(raw)) fail("Could not locate <title> in index.html.");
-  return raw.replace(pattern, `<title>${productName}</title>`);
-}
-
 function sync(version) {
   const nextVersion = parseSemver(version).raw;
 
   // Validate/read everything first so a bad source file cannot leave a half-written version update.
   const packageJson = readJson(paths.packageJson);
   const packageLock = readJson(paths.packageLock);
-  const indexRaw = readRequired(paths.indexHtml);
 
   if (!packageLock.packages?.[""]) fail('package-lock.json does not contain packages[""].');
-
-  const nextIndex = updateIndexHtml(indexRaw, productName);
 
   packageJson.version = nextVersion;
   packageLock.version = nextVersion;
@@ -105,23 +93,19 @@ function sync(version) {
   writeVersionFile(nextVersion);
   writeJson(paths.packageJson, packageJson);
   writeJson(paths.packageLock, packageLock);
-  fs.writeFileSync(paths.indexHtml, nextIndex, "utf8");
 
   console.log(`BeatGaler version synced: ${nextVersion}`);
-  console.log(`App name: ${productName}`);
 }
 
 function currentVersions() {
   const packageJson = readJson(paths.packageJson);
   const packageLock = readJson(paths.packageLock);
-  const index = readRequired(paths.indexHtml);
 
   return {
     VERSION: readVersionFile(),
     "package.json": packageJson.version,
     "package-lock.json": packageLock.version,
     "package-lock root": packageLock.packages?.[""]?.version,
-    htmlTitle: index.match(/<title>([^<]*)<\/title>/i)?.[1],
   };
 }
 
@@ -137,22 +121,16 @@ function check() {
 
   for (const key of ["VERSION", ...versionKeys]) console.log(`${key}: ${versions[key] ?? "MISSING"}`);
 
-  const nameMismatches = ["htmlTitle"].filter((key) => versions[key] !== productName);
-  console.log(`htmlTitle: ${versions.htmlTitle ?? "MISSING"}`);
-
-  if (mismatches.length || nameMismatches.length) {
-    const details = [
-      ...mismatches.map((key) => `${key}=${versions[key] ?? "MISSING"}`),
-      ...nameMismatches.map((key) => `${key}=${versions[key] ?? "MISSING"}`),
-    ];
-    fail(`Version/name mismatch. VERSION is the source of truth (${expected}): ${details.join(", ")}`);
+  if (mismatches.length) {
+    const details = mismatches.map((key) => `${key}=${versions[key] ?? "MISSING"}`);
+    fail(`Version mismatch. VERSION is the source of truth (${expected}): ${details.join(", ")}`);
   }
 
-  console.log(`PASS version guard: VERSION is the single source of truth (${expected}); Web title is ${productName}.`);
+  console.log(`PASS version guard: VERSION is the single source of truth (${expected}).`);
 }
 
 function help() {
-  console.log(`\nBeatGaler version manager — VERSION is the source of truth\n\nCommands:\n  npm run version:show\n  npm run version:check\n  npm run version:sync\n  npm run version:set -- 0.3.1 beta\n  npm run version:set -- 0.3.1 stable\n  npm run version:set -- 0.3.1-beta.2 beta\n  npm run version:bump -- beta\n  npm run version:bump -- stable\n\nExamples:\n  0.3.1 + beta   -> 0.3.1-beta.1 / Galer\n  0.3.1 + stable -> 0.3.1 / Galer\n`);
+  console.log(`\nBeatGaler version manager — VERSION is the source of truth\n\nCommands:\n  npm run version:show\n  npm run version:check\n  npm run version:sync\n  npm run version:set -- 0.3.1 beta\n  npm run version:set -- 0.3.1 stable\n  npm run version:set -- 0.3.1-beta.2 beta\n  npm run version:bump -- beta\n  npm run version:bump -- stable\n\nExamples:\n  0.3.1 + beta   -> 0.3.1-beta.1\n  0.3.1 + stable -> 0.3.1\n`);
 }
 
 const [mode = "help", ...args] = process.argv.slice(2);

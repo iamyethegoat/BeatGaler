@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · S2 — tokens derivados de las puertas PACK y LINK (door-tokens.js), sin base de datos. El valor esperado se calcula aquí con la
+// Tokens derivados de las puertas PACK y LINK (door-tokens.js), sin base de datos. El valor esperado se calcula aquí con la
 // receta del contrato (HKDF de la clave del anillo → HMAC de `${ownerId}|${doorId}` → 16 bytes base64url), no con el módulo.
 const test = require('node:test');
 const assert = require('node:assert/strict');

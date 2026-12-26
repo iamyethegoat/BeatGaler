@@ -1,6 +1,7 @@
 'use strict';
 
-const { PolarSandboxConfigError, PolarSandboxAdapterError, createPolarAdapter } = require('./billing-polar-sandbox');
+const { PolarConfigError, PolarAdapterError } = require('./billing-polar-config');
+const { createPolarAdapter } = require('./billing-polar');
 const { getCheckoutReadyOffer } = require('./billing-commercial-catalog');
 const { textRequirer } = require('./billing-safe-log');
 
@@ -16,12 +17,12 @@ const REFUND_REASONS = Object.freeze(new Set([
   'other',
 ]));
 
-const requiredText = textRequirer(message => new PolarSandboxConfigError(message));
+const requiredText = textRequirer(message => new PolarConfigError(message));
 
 function positiveSafeInteger(value, label) {
   const number = Number(value);
   if (!Number.isSafeInteger(number) || number < 1) {
-    throw new PolarSandboxConfigError(`${label} must be a positive integer.`);
+    throw new PolarConfigError(`${label} must be a positive integer.`);
   }
   return number;
 }
@@ -29,7 +30,7 @@ function positiveSafeInteger(value, label) {
 function isoTimestamp(value, label) {
   const date = value instanceof Date ? value : new Date(String(value == null ? '' : value));
   if (!Number.isFinite(date.getTime())) {
-    throw new PolarSandboxConfigError(`${label} must be a valid timestamp.`);
+    throw new PolarConfigError(`${label} must be a valid timestamp.`);
   }
   return date.toISOString();
 }
@@ -37,7 +38,7 @@ function isoTimestamp(value, label) {
 function refundReason(value) {
   const reason = requiredText(value == null ? 'customer_request' : value, 'reason');
   if (!REFUND_REASONS.has(reason)) {
-    throw new PolarSandboxConfigError('reason is not supported by the Polar sandbox refund contract.');
+    throw new PolarConfigError('reason is not supported by the Polar refund contract.');
   }
   return reason;
 }
@@ -45,7 +46,7 @@ function refundReason(value) {
 function validateDiscoveryLimit(value) {
   const number = value == null ? DEFAULT_DISCOVERY_LIMIT : Number(value);
   if (!Number.isInteger(number) || number < 1 || number > MAX_DISCOVERY_ITEMS) {
-    throw new PolarSandboxConfigError(`limit must be between 1 and ${MAX_DISCOVERY_ITEMS}.`);
+    throw new PolarConfigError(`limit must be between 1 and ${MAX_DISCOVERY_ITEMS}.`);
   }
   return number;
 }
@@ -66,8 +67,8 @@ async function collectList(raw, maxItems) {
     for await (const page of raw) {
       const batch = pageItems(page);
       if (!batch) {
-        throw new PolarSandboxAdapterError(
-          'Polar sandbox paginated response is invalid.',
+        throw new PolarAdapterError(
+          'Polar paginated response is invalid.',
           'POLAR_SANDBOX_LIST_INVALID',
         );
       }
@@ -99,8 +100,8 @@ async function collectList(raw, maxItems) {
     });
   }
 
-  throw new PolarSandboxAdapterError(
-    'Polar sandbox list response is invalid.',
+  throw new PolarAdapterError(
+    'Polar list response is invalid.',
     'POLAR_SANDBOX_LIST_INVALID',
   );
 }

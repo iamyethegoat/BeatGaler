@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P10 (§10.3): the catalog worker starts after the Cloud, on the exact schema, without migrating or reading accounts.
+// The catalog worker starts after the Cloud, on the exact schema, without migrating or reading accounts.
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { main, requireWorkerAuthority } = require('../catalog-worker');
@@ -32,14 +32,9 @@ test('un esquema distinto del binario detiene el worker antes de mirar el Cloud,
   assert.equal(asked, false);
 });
 
-test('con autoridad json o sin PostgreSQL el worker se niega antes de abrir conexiones', async t => {
+test('sin DATABASE_URL el worker se niega antes de abrir conexiones', async t => {
   const saved = process.env;
   t.after(() => { process.env = saved; });
-  for (const env of [
-    { BEATGALER_CATALOG_WORKER_ENABLED: 'true', BEATGALER_CONTROL_PLANE_AUTHORITY: 'json' },
-    { BEATGALER_CATALOG_WORKER_ENABLED: 'true', BEATGALER_CONTROL_PLANE_AUTHORITY: 'postgres', BEATGALER_POSTGRES_ENABLED: 'false' },
-  ]) {
-    process.env = { ...env };
-    await assert.rejects(main(), /STOP-ENV ACCOUNT_AUTHORITY_(JSON_RETIRED|POSTGRES_REQUIRED)/);
-  }
+  process.env = {};
+  await assert.rejects(main(), { code: 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED' });
 });

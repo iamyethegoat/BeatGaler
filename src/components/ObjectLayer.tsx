@@ -4,8 +4,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Overlay } from "../design-system/components";
-import "../design-system/tokens.css";
-import "../design-system/system.css";
 import "./objects.css";
 
 export type ObjectLayerKind = "beat" | "meta" | "add" | "rename" | "download" | "share" | "social" | "player" | "over";
@@ -19,7 +17,9 @@ export function ObjectLayer({ kind, onClose, dismissable = true, children }: {
 
 /** An object over another open object (a decision inside Edit): Escape and Enter reach it alone, so the object below neither closes
  *  nor saves; a click outside or Escape closes only this one. Mounted on the page itself, whatever object asked for it. */
-export function OverLayer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+export function OverLayer({ onClose, dismissable, children }: {
+  onClose: () => void; /** false: a click outside does nothing, so work in progress is not lost by a slip; Escape still closes. */ dismissable?: boolean; children: ReactNode;
+}) {
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -31,5 +31,5 @@ export function OverLayer({ onClose, children }: { onClose: () => void; children
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, []);
-  return createPortal(<ObjectLayer kind="over" onClose={() => close.current()}>{children}</ObjectLayer>, document.body);
+  return createPortal(<ObjectLayer kind="over" dismissable={dismissable} onClose={() => close.current()}>{children}</ObjectLayer>, document.body);
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 5 · W2/W3 — the Inbox, the header's entry and People, on the /social/v1 manifest's double.
+// The Inbox, the header's entry and People, on the /social/v1 manifest's double.
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
@@ -20,6 +20,7 @@ import type { Beat } from "../../src/types";
 import { InboxObject } from "../../src/features/social/inbox/InboxObject";
 import { AccountMenu, PlacesMenu } from "../../src/features/library/shell/HeaderMenus";
 import { PeoplePlace } from "../../src/features/social/people/PeoplePlace";
+import { setOwnerLooksSource } from "../../src/features/looks/ownerLooks";
 import { inboxSummary } from "../../src/features/social/inboxSummary";
 import { socialView } from "../../src/features/social/socialView";
 import { card, createSocialFake, notice, person } from "../helpers/socialFakeApi";
@@ -238,13 +239,34 @@ describe("header and People", () => {
     expect(host.querySelector(".bgs-account-dot")).toBeNull();
   });
 
-  it("People shows the profile line with its default avatar", async () => {
-    const mika = person("mika");
-    mika.user.line = "Producer";
-    fake.state.people = [mika];
+  it("People: each person wears their own picture (the plain silhouette until they make one), with name, number and line", async () => {
+    const mika = person("mika"), nine = person("nine");
+    Object.assign(mika.user, { line: "Producer", number: 1 });
+    fake.state.people = [mika, nine];
+    setOwnerLooksSource({ users: async () => ({ "u-mika": { layers: [{ slot: "BACKGROUND", itemId: "red", asset: { kind: "COLOR", color: "#ff0000" } }] } }) });
     await render(<PeoplePlace header={null} />);
-    await click(host.querySelector('[data-person="mika"]')!);
-    expect(document.body.textContent).toContain("Producer");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+    const orb = (name: string) => host.querySelector(`[data-person="${name}"]`)!;
+    expect(orb("mika").querySelector('.bgl-look rect[fill="#ff0000"]')).not.toBeNull();
+    expect(orb("mika").textContent).toBe("mika #1Producer");
+    expect(orb("nine").querySelector(".bgl-look[data-empty]")).not.toBeNull();
+    expect(orb("nine").textContent).toBe("nine");
+    await click(orb("mika"));
+    expect(document.querySelector(".bgs-person")!.textContent).toContain("mika #1Producer");
+    setOwnerLooksSource(null);
+  });
+
+  it("two people turn too: the ring moves by itself", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    fake.state.people = [person("mika"), person("nine")];
+    await render(<PeoplePlace header={null} />);
+    const place = () => host.querySelector<HTMLElement>('[data-person="mika"]')!.style.getPropertyValue("--orb-scale");
+    const before = place();
+    for (let t = 1; t <= 30; t += 1) act(() => frames.splice(0).forEach((run) => run(t * 50)));
+    expect(place()).not.toBe(before);
+    vi.unstubAllGlobals();
   });
 
   it("People: Everyone / Friends, search from two letters, Requests opens the Inbox", async () => {

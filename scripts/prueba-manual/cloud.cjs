@@ -7,7 +7,7 @@
 //  - Telegram: doble en memoria (catalog-fake-mtproto) con un cajón compartido OPEN y el bot Bot20 como miembro; bytes cifrados (BGE1),
 //    sesiones Direct por arriendo real del Cloud con la clave temporal simulada; sin MASTER (el monitor de membresía falla sin tocar nada);
 //  - worker del catálogo en este mismo proceso (el Telegram falso vive en su memoria) y siembra de la cuenta de ejemplo.
-// No es el LAB de scripts/catalog-lab ni un proveedor real: solo sirve para probar a mano.
+// No es un proveedor real: solo sirve para probar a mano.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -146,7 +146,7 @@ function installDoubles(pool) {
   cloud('./billing-web-runtime').configure = async () => ({ ready: false, failureCode: 'PRUEBA_MANUAL_SIN_COBRO' });
 }
 
-// ---------- Telegram falso, worker y siembra (mismo flujo que scripts/catalog-lab/lab-preload.cjs) ----------
+// ---------- Telegram falso, worker y siembra ----------
 function installTelegram(pool) {
   const { Api } = cloud('telegram');
   const bigInt = cloud('big-integer');
@@ -298,6 +298,8 @@ async function prepareDatabase(pool) {
   await cloud('./postgres-migrations').applyMigrations(pool);
   await pool.query("INSERT INTO control_plane_cutovers(id, snapshot_sha256, state) VALUES ('legacy-json-v1', $1, 'READY')",
     [process.env.BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256]);
+  // Las piezas de la foto de perfil, como las carga el operador (looks-cli sync).
+  await cloud('./operator/looks-cli').createLooksCli({ pool, confirm: async () => true }).run(['sync', '--apply']);
   // Un cajón compartido OPEN (chat del Telegram falso) con Bot20 como miembro ACTIVE de su familia.
   await pool.query("INSERT INTO transport_drawer_families(family_id) VALUES ('A')");
   await pool.query("INSERT INTO transport_drawers(drawer_id, family_id, chat_id, master_id, state, opened_at) VALUES ('dr-prueba-1', 'A', '-1009000000001', 'prueba-master', 'OPEN', now())");

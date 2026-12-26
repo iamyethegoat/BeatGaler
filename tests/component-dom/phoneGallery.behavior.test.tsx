@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// F2: the Gallery's header on a phone (☰ · search · account; «Done» while selecting; the field and Back while searching), the rows
+// The Gallery's header on a phone (☰ · search · account; «Done» while selecting; the field and Back while searching), the rows
 // above the grid, the account's picture that opens the profile, and the selection bar with three actions and «···».
 import { act, useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
-import type { GalleryChromeScope } from "../../src/features/design/GALLERY/GalleryChrome";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { PeoplePlace, type GalleryChromeScope } from "../../src/features/design/GALLERY/GalleryChrome";
 import { AccountMenu } from "../../src/features/library/shell/HeaderMenus";
 import { SelectionDock } from "../../src/features/library/shell/SelectionDock";
 import { PhoneChrome, PhoneTopRows } from "../../src/features/phone/PhoneChrome";
@@ -11,9 +11,10 @@ import { socialView } from "../../src/features/social/socialView";
 import { mount, stubPhoneMedia } from "./phoneMedia";
 
 vi.mock("../../src/features/social/inboxSummary", () => ({ useInboxSummary: () => ({ status: "on", unread: 0 }), inboxSummary: () => ({ setInboxOpen() {} }) }));
-vi.mock("../../src/features/social/inbox/InboxObject", () => ({ InboxLayer: () => null }));
+vi.mock("../../src/features/social/inbox/InboxLayer", () => ({ InboxLayer: () => null }));
 vi.mock("../../src/features/social/people/PeoplePlace", () => ({ PeoplePlace: () => "People is open" }));
 
+beforeAll(() => PeoplePlace.preload()); // la trae la Gallery en reposo
 afterEach(() => { vi.unstubAllGlobals(); act(() => socialView.go("gallery")); });
 
 const noop = () => undefined;
@@ -131,7 +132,7 @@ it("barra de selección compacta: carpeta, enviar y papelera a la vista; el rest
   expect(act1.onTrash).toHaveBeenCalledTimes(1);
   tap(labelled("More", bar));
   const menu = document.querySelector<HTMLElement>('[role="dialog"] [role="menu"]')!;
-  expect([...menu.querySelectorAll("button")].map((item) => item.firstChild?.nextSibling?.textContent)).toEqual(["Select All", "Quick Pack", "Edit", "Download"]);
+  expect([...menu.querySelectorAll("button")].map((item) => item.firstChild?.nextSibling?.textContent)).toEqual(["Select All", "Edit", "Quick Pack", "Download"]);
   tap(named("Edit", menu));
   expect(act1.onEdit).toHaveBeenCalledTimes(1);
   expect(document.querySelector('[role="dialog"]')).toBeNull();

@@ -1,4 +1,4 @@
-// Normalizadores de archivos del catálogo Web (C13): data URL → File y detección de MASTER MP3.
+// Normalizadores de archivos del catálogo Web: data URL → File y detección de MASTER MP3.
 // Las variantes NO son equivalentes y se conservan con nombre explícito:
 //  - `dataUrlToFile`: sin validar MIME (por defecto image/png), nombre `<beat>.<ext>` (ruta manual del Drawer y replaceBeat).
 //  - `artworkFromDataUrl`: valida MIME soportado, sin MIME por defecto, nombre fijo `artwork.<ext>`, rechaza vacío (soltar portada).

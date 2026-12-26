@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
-import { WEB_SESSION_MARKER_KEY } from "../../src/features/auth/webSessionBootstrap";
+import { WEB_SESSION_MARKER_KEY } from "../../src/lib/sessionMarker";
 import WebExperience from "../../src/app/WebExperience";
 
 const renderAuth = vi.hoisted(() => vi.fn(() => null));

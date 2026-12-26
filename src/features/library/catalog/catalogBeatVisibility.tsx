@@ -1,8 +1,10 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { Beat } from "../../../types";
 import { ObjectLayer } from "../../../components/ObjectLayer";
 import { MakePublicObject } from "./folderPicker";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
+import { codeOf, messageOf } from "../../../lib/errorCode";
+import { beatsOf } from "../../../lib/words";
 import { profileAddress } from "../../profile/myProfileApi";
 import type { MyProfileScope } from "../../profile/useMyProfile";
 import type { CatalogBeatSharing } from "./catalogCommandsApi";
@@ -10,7 +12,7 @@ import type { CatalogMutations } from "./catalogMutations";
 
 type Privacy = CatalogBeatSharing["privacy"];
 
-export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOffline, notify, refresh, onSaved, requireProfile }: {
+export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOffline, notify, refresh, onSaved, requireProfile, selection, saveSelection }: {
   enabled: boolean;
   mutations: Pick<CatalogMutations, "getBeat" | "patchBeat">;
   profile: MyProfileScope;
@@ -18,10 +20,15 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
   notify: (notice: Notice) => void;
   refresh: () => void;
   onSaved: (id: string, change: Pick<Beat, "visibility">) => void;
-  /** Ola 8: nothing is public without a profile; true when it opened «Create profile» instead. */
+  /** Nothing is public without a profile; true when it opened «Create profile» instead. */
   requireProfile?: () => boolean;
+  /** The selected beats that are loaded; `count` is the whole selection, which can be more. */
+  selection: { beats: readonly Beat[]; count: number };
+  /** Resolves when the server accepts the change; its result leaves its own notice. */
+  saveSelection: (privacy: Privacy) => Promise<void>;
 }) {
-  const [confirming, setConfirming] = useState<Beat | null>(null);
+  /** What is about to be public: a beat, or how many of the selection. */
+  const [confirming, setConfirming] = useState<Beat | number | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(new Set<string>());
   const save = useCallback(async (beat: Beat, privacy: Privacy) => {
@@ -34,7 +41,7 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
       if (detail.copy) return false;
       const result = await mutations.patchBeat({ beatId: beat.id, expectedVersion: detail.version, etag: detail.etag, sharing: { privacy } });
       if (result.status !== "ok") {
-        const code = (result.error as { code?: string }).code;
+        const code = codeOf(result.error);
         if (code === "LOOK_PROFILE_REQUIRED" && requireProfile?.()) return false;
         notify(errorNotice(code === "FOLDER_CONTROLS_VISIBILITY" ? "This beat takes its visibility from its folder. Change it in the folder."
           : result.status === "conflict" ? "This beat changed on another device. Try again."
@@ -60,16 +67,40 @@ export function useCatalogBeatVisibility({ enabled, mutations, profile, rejectOf
     if (privacy === "PUBLIC") { if (!requireProfile?.()) setConfirming(beat); }
     else void save(beat, privacy);
   }, [save, requireProfile]);
+  const latest = useRef({ selection, saveSelection });
+  useLayoutEffect(() => { latest.current = { selection, saveSelection }; });
+  const saveBulk = useCallback(async (privacy: Privacy) => {
+    try { await latest.current.saveSelection(privacy); return true; }
+    catch (error) { notify(errorNotice(messageOf(error))); return false; }
+  }, [notify]);
+  const bulkPublic = useCallback(() => {
+    if (rejectOffline("Changing visibility") || requireProfile?.()) return;
+    // The server leaves saved copies and the beats of a folder as they are; the loaded copies are not counted.
+    const { beats, count } = latest.current.selection;
+    setConfirming(count - beats.filter((beat) => beat.copy).length);
+  }, [rejectOffline, requireProfile]);
+  const bulkPrivate = useCallback(() => {
+    if (!rejectOffline("Changing visibility")) void saveBulk("PRIVATE");
+  }, [rejectOffline, saveBulk]);
+  const partly = selection.beats.length < selection.count;
+
   const close = () => { if (!busy) setConfirming(null); };
+  const several = typeof confirming === "number" && confirming > 1;
   const layer = enabled && confirming && <ObjectLayer kind="share" onClose={close} dismissable={!busy}>
-    <MakePublicObject name={confirming.name} handle={profile.handle} intro="It will show" busy={busy}
-      firstBeat={Boolean(profile.handle && !profile.current?.publicBeats && !profile.current?.publicFolders)} onClose={close}
+    <MakePublicObject name={typeof confirming === "number" ? beatsOf(confirming) : confirming.name} handle={profile.handle} busy={busy}
+      intro={several ? "They will show" : "It will show"} onClose={close}
+      first={Boolean(profile.handle && !profile.current?.publicBeats && !profile.current?.publicFolders)
+        && (several ? "They're your first public beats" : "It's your first public beat")}
       onSave={async () => {
         setBusy(true);
-        try { if (await save(confirming, "PUBLIC")) setConfirming(null); }
+        try { if (await (typeof confirming === "number" ? saveBulk("PUBLIC") : save(confirming, "PUBLIC"))) setConfirming(null); }
         finally { setBusy(false); }
       }} />
   </ObjectLayer>;
 
-  return { fromMenu: enabled ? fromMenu : undefined, save, layer };
+  return {
+    fromMenu: enabled ? fromMenu : undefined, save, layer,
+    onBulkPublic: enabled && (partly || selection.beats.some((beat) => !beat.copy && beat.visibility !== "PUBLIC")) ? bulkPublic : undefined,
+    onBulkPrivate: enabled && (partly || selection.beats.some((beat) => beat.visibility === "PUBLIC")) ? bulkPrivate : undefined,
+  };
 }

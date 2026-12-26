@@ -13,12 +13,6 @@ import { useCatalogGalleryScope, type CatalogGalleryScope } from "../../src/feat
 import type { Beat } from "../../src/types";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 
-vi.mock("../../src/platform", () => ({
-  platform: {
-    media: { resolveUrl: (url: string) => url, releasePlayback: vi.fn() },
-  },
-}));
-
 type DeleteOutcome = "expired" | "conflict" | "offline" | "confirmed";
 const renamed = "Nombre cambiado en otro dispositivo";
 const cleanups: Array<() => Promise<void>> = [];
@@ -143,7 +137,7 @@ async function mountCatalog(outcome: DeleteOutcome, { holdTrash = false, unavail
     target, release, resident, audioElement, playAudio,
     get scope() { return scope; },
     async playBeat(index = 0) {
-      await act(async () => { scope.transport.handlePlay(scope.toBeat(store.itemAt(index)!)); });
+      await act(async () => { scope.actions.onPlay(scope.toBeat(store.itemAt(index)!)); });
     },
     async endAudio() {
       await act(async () => {
@@ -156,8 +150,8 @@ async function mountCatalog(outcome: DeleteOutcome, { holdTrash = false, unavail
     async deliverSource() { await act(async () => deliverSource()); },
     async playAndEvict() {
       await act(async () => {
-        scope.transport.handlePlay(beat);
-        scope.transport.addToQueue(beat);
+        scope.actions.onPlay(beat);
+        scope.actions.onAddToQueue(beat);
       });
       await act(async () => {
         store.observeViewport({ firstOrdinal: 2, lastOrdinal: 3, perViewport: 1 });
@@ -168,7 +162,7 @@ async function mountCatalog(outcome: DeleteOutcome, { holdTrash = false, unavail
       expect(scope.playback).toMatchObject({ current: { beatId: beat.id }, source: { cacheKey: dto.playback?.fileId } });
     },
     async deleteBeat(targetBeat: Beat = beat) {
-      await act(async () => scope.editor.deleteBeat(targetBeat));
+      await act(async () => scope.actions.onDelete(targetBeat));
       expect(fetchImpl).toHaveBeenCalledOnce();
       const [url, request] = fetchImpl.mock.calls[0];
       expect([url, request?.method]).toEqual(["https://catalog.invalid/catalog/v1/beats/trash", "POST"]);
@@ -182,7 +176,6 @@ describe("Borrado individual del catálogo", () => {
     const h = await mountCatalog("expired");
     await h.deleteBeat();
     expect(h.scope.snapshot).toMatchObject({ status: "unauthenticated", edgeError: { status: 401, code: "UNAUTHENTICATED" } });
-    expect(h.scope.cloudSessionVerified).toBe(false);
     expect(h.resident().map((item) => item.id)).toContain(h.target.id);
   });
 
@@ -233,7 +226,7 @@ it("la pausa de Gallery invalida una selección que todavía está cargando", as
   await h.playBeat(1);
   expect(h.scope.playback.status).toBe("loading");
   expect(h.scope.audio).toMatchObject({ playingId: h.target.id, isPlaying: true });
-  await act(async () => h.scope.transport.togglePause());
+  await act(async () => h.scope.playbar.onToggle());
   await h.deliverSource();
   expect(h.scope.playback).toMatchObject({ current: { beatId: h.target.id }, status: "paused" });
   expect(h.scope.audio).toMatchObject({ playingId: h.target.id, isPlaying: false });
@@ -246,7 +239,7 @@ it("Next: la Playbar muestra el siguiente beat en el acto, aunque su audio aún 
   await h.playBeat();
   expect(h.scope.currentBeat?.id).toBe(h.target.id);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); // el vecino ya se preguntó al empezar a sonar
-  await act(async () => { h.scope.transport.handleNext(); });
+  await act(async () => { h.scope.playbar.onNext(); });
   // el audio de g1 sigue retenido: suena el anterior, pero lo mostrado ya es el siguiente
   expect(h.scope.playback).toMatchObject({ status: "loading", pending: { beatId: "g1" }, current: { beatId: h.target.id } });
   expect(h.scope.audio).toMatchObject({ playingId: h.target.id, isPlaying: true });
@@ -297,8 +290,8 @@ it("repite una pista al terminar con el elemento de audio fuera del DOM", async 
   await h.playBeat();
   expect(h.audioElement.isConnected).toBe(false);
   expect(document.querySelector("audio")).toBeNull();
-  await act(async () => { h.scope.transport.cycleRepeat(); });
-  await act(async () => { h.scope.transport.cycleRepeat(); });
+  await act(async () => { h.scope.playbar.onCycleRepeat(); });
+  await act(async () => { h.scope.playbar.onCycleRepeat(); });
   expect(h.scope.playback.repeat).toBe("one");
   await h.endAudio();
   expect(h.audioElement.currentTime).toBe(0);

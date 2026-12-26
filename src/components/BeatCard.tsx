@@ -1,20 +1,16 @@
 // The real BeatCard. Markup and classes are the design system's card (`.bg-card*`, src/design-system), so one set of
 // rules styles the prototype and the product; here live the real behaviours: playback, selection, file drop targets,
-// upload states, warnings and the card menus.
-import "../design-system/tokens.css";
-import "../design-system/system.css";
-import "../features/design/shared/beatCard.css";
+// upload states and the card menus.
 import { isBeatCloudUpdateBusy } from "../features/cloud/beatCloudUpdateBusy";
 import { BeatTagRow } from "../features/design/shared/BeatTagRow";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Beat } from "../types";
-import { Artwork } from "./ui";
+import { Artwork } from "./Artwork";
 import { CardMenu, closeCardMenus } from "./CardMenu";
 import { useTagColors } from "../lib/tagColors";
-import { beatCardPlaybackBlocked } from "../features/components/componentLogic";
 import { playTrace } from "../features/playback/playTrace";
 import { soonItem, type SoonFeature } from "../features/comingSoon";
-import { OwnerFace } from "../features/social/ownerAvatar";
+import { OwnerFace } from "../features/social/UserFace";
 import { LicensedMark } from "../features/store/orders/Purchased";
 import { usePhone } from "../lib/phone";
 import { Dot, Icon, Stars, shortKey, type IconName, type MenuItem } from "../design-system/components";
@@ -32,7 +28,7 @@ interface Props {
   /** Edit: the menu's first entry and the click on the name (the owner's decision, 2026-12-19: there is no separate detail view here). */
   onEdit: (beat: Beat) => void;
   onDelete: (beat: Beat) => void;
-  /** Phone: «Select» in the card's menu (F4). */
+  /** Phone: «Select» in the card's menu. */
   onSelect?: (beat: Beat) => void;
   /** Absent where there is no queue (the visitor's one beat). */ onAddToQueue?: (beat: Beat) => void;
   /** Present only where publishing to YouTube is available: it adds the card menu entry. */
@@ -56,12 +52,14 @@ interface Props {
   /** Present where the server has folders: «Add to folder» opens the picker. */
   onAddToFolder?: (beat: Beat) => void;
   onBulkAddToFolder?: () => void;
+  /** Several selected beats: present where one of them would change. */ onBulkPublic?: () => void; onBulkPrivate?: () => void;
+  onBulkDownload?: () => void;
   /** Present inside an open folder: the menu can take the beat out of it. */
   onRemoveFromFolder?: (beat: Beat) => void;
-  /** Ola 6: a friend's beat shared with me (`beat.sharedBy`): its menu is Play, Download, Save a copy, Edit and Leave. */
+  /** A friend's beat shared with me (`beat.sharedBy`): its menu is Play, Download, Save a copy, Edit and Leave. */
   onKeepCopy?: (beat: Beat) => void;
   onLeave?: (beat: Beat) => void;
-  /** Ola 6 · the card's stars (owner's decisions, 2026-12-19): on my beat, its rating (the same write as Edit); on a friend's beat, MY own
+  /** The card's stars (owner's decisions, 2026-12-19): on my beat, its rating (the same write as Edit); on a friend's beat, MY own
    *  stars on it (everyone rates for themselves). A click gives that many stars, a click on the current one clears them. Without it, they
    *  only show. */
   onRate?: (beat: Beat, stars: number) => Promise<void> | void;
@@ -91,7 +89,7 @@ export default React.memo(BeatCard);
 function BeatCard({
   beat, interactive = true, playbackInteractive = interactive, playing, selected, selectedCount, selectMode,
   onPlay, onEdit, onDelete, onSelect, onAddToQueue, onUpload, onCloudFiles, onBulkEdit, onBulkUpload, onBulkDelete, onToggleSelect,
-  shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onRemoveFromFolder,
+  shared = false, showPublic = false, onVisibility, onSend, onBulkSend, onQuickPack, onBulkQuickPack, onCopyLink, onAddToFolder, onBulkAddToFolder, onBulkPublic, onBulkPrivate, onBulkDownload, onRemoveFromFolder,
   onKeepCopy, onLeave, onRate,
 }: Props) {
   const phone = usePhone();
@@ -99,7 +97,6 @@ function BeatCard({
   const closeMenu = useCallback(() => setMenu(null), []);
   const [imageDragOver, setImageDragOver] = useState(false);
   const [folderUpdateDragOver, setFolderUpdateDragOver] = useState(false);
-  const [uploadErrorOpen, setUploadErrorOpen] = useState(false);
   // Una tarjeta que se monta con el beat ya «ocupado» (p. ej. importación en segundo plano tras «Save and finish») nace con el overlay de carga.
   const [slotUpdating, setSlotUpdating] = useState(() => isBeatCloudUpdateBusy(beat.id));
   const [slotUpdateComplete, setSlotUpdateComplete] = useState(false);
@@ -171,14 +168,6 @@ function BeatCard({
 
   const tagColors = useTagColors();
 
-  const cloudUploading = beat.cloud_status === "UPLOADING";
-  const playbackPreparing = beat.cloud_status === "PLAYBACK_PREPARING";
-  const cloudUploadComplete = beat.cloud_status === "UPLOAD_COMPLETE";
-  const visualUploadComplete = cloudUploadComplete || slotUpdateComplete;
-  const cloudUploadError = beat.cloud_status === "ERROR";
-  const playbackBlocked = beatCardPlaybackBlocked(beat, slotUpdating);
-  const working = cloudUploading || playbackPreparing || slotUpdating;
-
   const openMenu = (e: React.MouseEvent) => {
     e.stopPropagation();
     closeCardMenus();
@@ -213,7 +202,7 @@ function BeatCard({
   /** Phone: the way into selecting, from the menu. */
   const select: MenuEntry[] = onSelect ? [{ id: "select", label: "Select", icon: "select", run: () => onSelect(beat) }] : [];
   const menuEntries: MenuEntry[] = !menu ? [] : owner ? [
-    // Ola 6: only the owner shares, moves or removes it; a collaborator edits it, plays it, downloads every file, keeps a copy or leaves (and
+    // Only the owner shares, moves or removes it; a collaborator edits it, plays it, downloads every file, keeps a copy or leaves (and
     // rates it for themselves, on the card's stars).
     { id: "edit", label: "Edit", icon: "edit", run: () => onEdit(beat) },
     { id: "play", label: "Play", icon: "play", run: () => onPlay(beat) },
@@ -223,10 +212,13 @@ function BeatCard({
     ...(onLeave ? [{ kind: "separator", id: "s" } as const, { id: "leave", label: "Leave", icon: "out", danger: true, run: () => onLeave(beat) } as const] : []),
   ] : bulkMenu ? [
     { id: "edit", label: "Edit all", icon: "edit", run: onBulkEdit },
-    { id: "pack", label: "Quick Pack", icon: "pack", ...(onBulkQuickPack ? { run: onBulkQuickPack } : { soon: "quickPacks" as const }) },
     ...(onBulkSend && !beat.copy ? [{ id: "send", label: "Send to friend", icon: "people", run: onBulkSend } as const] : []),
+    { id: "pack", label: "Quick Pack", icon: "pack", ...(onBulkQuickPack ? { run: onBulkQuickPack } : { soon: "quickPacks" as const }) },
+    { kind: "separator", id: "s-share" },
     ...(onBulkAddToFolder ? [{ id: "folder", label: "Add to folder", icon: "folder", run: onBulkAddToFolder } as const] : []),
-    { id: "download", label: "Download", icon: "download", soon: "bulkDownload" },
+    ...(onBulkPublic ? [{ id: "public", label: "Make public", icon: "globe", run: onBulkPublic } as const] : []),
+    ...(onBulkPrivate ? [{ id: "private", label: "Make private", icon: "lock", run: onBulkPrivate } as const] : []),
+    { id: "download", label: "Download", icon: "download", run: onBulkDownload },
     ...(onBulkUpload ? [{ id: "youtube", label: "Upload to YouTube", icon: "youtube", run: onBulkUpload } as const] : []),
     { kind: "separator", id: "s" },
     { id: "remove", label: "Remove all", icon: "trash", danger: true, run: onBulkDelete },
@@ -267,10 +259,8 @@ function BeatCard({
       data-playing={playing ? "" : undefined}
       data-selectable={selectMode ? "" : undefined}
       data-selected={selectMode && selected ? "" : undefined}
-      data-busy={working || visualUploadComplete ? "" : undefined}
+      data-busy={slotUpdating || slotUpdateComplete ? "" : undefined}
       data-drop={imageDragOver ? "image" : folderUpdateDragOver ? "audio" : undefined}
-      // Raise the whole card while the diagnostic is open so neighbouring covers never paint over it.
-      data-raised={uploadErrorOpen ? "" : undefined}
       onClick={e => { if (interactive && selectMode) onToggleSelect(beat, e); }}
       onContextMenu={handleContextMenu}
       // The browser never drags a ghost of the cover (or of the card's text) out of the card.
@@ -285,7 +275,7 @@ function BeatCard({
         role={selectMode ? "checkbox" : undefined}
         aria-checked={selectMode ? selected : undefined}
         aria-label={selectMode ? `Select ${beat.name}` : `${playing ? "Pause" : "Play"} ${beat.name}`}
-        aria-disabled={selectMode ? !interactive : playbackBlocked || !playbackInteractive}
+        aria-disabled={selectMode ? !interactive : slotUpdating || !playbackInteractive}
         onClick={e => {
           if (selectMode) {
             if (!interactive) return;
@@ -295,11 +285,10 @@ function BeatCard({
           playTrace("CARD_PLAY_CLICK", {
             beat_id: beat.id,
             playback_interactive: playbackInteractive,
-            playback_blocked: playbackBlocked,
+            playback_blocked: slotUpdating,
             interactive,
-            cloud_status: beat.cloud_status || null,
           });
-          if (!playbackInteractive || playbackBlocked) {
+          if (!playbackInteractive || slotUpdating) {
             playTrace("CARD_PLAY_REJECTED", { beat_id: beat.id });
             return;
           }
@@ -309,40 +298,20 @@ function BeatCard({
       >
         <Artwork beat={beat} size={150} gallery fill={phone} />
         <Icon name={playing ? "pause" : "play"} />
-        {(working || visualUploadComplete) && (
-          <span className="bg-card-busy" data-state={working ? "busy" : "done"}
-            aria-label={working ? "Updating beat in Galer Cloud" : "Update complete"}>
-            {visualUploadComplete && <i className="bg-card-busy-glow" />}
-            <i className="bg-card-busy-mark" data-done={visualUploadComplete ? "" : undefined} />
+        {(slotUpdating || slotUpdateComplete) && (
+          <span className="bg-card-busy" data-state={slotUpdating ? "busy" : "done"}
+            aria-label={slotUpdating ? "Updating beat in Galer Cloud" : "Update complete"}>
+            {slotUpdateComplete && <i className="bg-card-busy-glow" />}
+            <i className="bg-card-busy-mark" data-done={slotUpdateComplete ? "" : undefined} />
           </span>
         )}
         {imageDragOver && <span className="bg-card-drop">Drop image</span>}
       </button>
       {beat.has_wav && !selectMode && <span className="bg-card-hq">HQ</span>}
-      {beat.needs_resolution && !selectMode && (
-        <button type="button" className="bg-card-flag" data-tone="conflict" title="Conflict — edit metadata" aria-label={`Resolve conflict in ${beat.name}`}
-          onClick={e => { e.stopPropagation(); onEdit(beat); }}>?</button>
-      )}
-      {cloudUploadError && !selectMode && (
-        <span className="bg-card-flag" data-tone="error" aria-label="Background upload failed"
-          onMouseEnter={() => setUploadErrorOpen(true)} onMouseLeave={() => setUploadErrorOpen(false)}>
-          !
-          {uploadErrorOpen && (
-            <span className="bg-card-tip">
-              {[
-                "UPLOAD FAILED",
-                "",
-                "No detailed diagnostic was recorded for this failure.",
-                "Retry the cloud upload from the beat menu. If it fails again, the next error should include the exact stage and raw error.",
-              ].join("\n")}
-            </span>
-          )}
-        </span>
-      )}
 
       <div className="bg-card-name">
         {showPublic ? <Dot tone="public" /> : shared && <Dot tone="shared" />}
-        <button type="button" className="bg-card-title bg-beat-detail" title={beat.name}
+        <button type="button" className="bg-card-title" title={beat.name}
           // While selecting, the whole card selects: the click goes on to the card.
           onClick={e => { if (selectMode) return; e.stopPropagation(); if (interactive) onEdit(beat); }}>{beat.name}</button>
         <button type="button" ref={node => { dotsRef.current = node; }} className="bg-card-more" aria-label={`More options for ${beat.name}`} disabled={!interactive} onClick={openMenu}>···</button>
@@ -351,7 +320,7 @@ function BeatCard({
         <Stars value={shownRating} onRate={rate} />
         <LicensedMark beat={beat} />
         {owner && <OwnerFace className="bg-card-owner" owner={owner} />}
-        {beat.has_flp && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
+        {beat.has_project && <img className="bg-card-project" src="/beatgaler-icons/box.png" alt="" title="Project file" aria-label="Includes project file" />}
         <span className="bg-card-meta" title={`${beat.bpm} BPM · ${beat.key}`}>{beat.bpm || "—"} · {shortKey(beat.key) || "—"}</span>
       </div>
       <BeatTagRow tags={beat.tags} colors={tagColors} />

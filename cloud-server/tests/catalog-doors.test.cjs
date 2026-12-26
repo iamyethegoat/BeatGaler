@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · doors base: table-driven check of the single access rule (catalog/doors.js, DISENO-OLA2 §5). Pure: no DB, no network.
+// Doors base: table-driven check of the single access rule (catalog/doors.js). Pure: no DB, no network.
 // Expected values come from the owner's rule written out here, not from the module's table.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -117,7 +117,7 @@ test('no doors: only the owner gets in', () => {
   }
 });
 
-test('door life: paused (Ola 3), revoked, time window [startsAt, expiresAt), not covering, no token, anonymous never a member', () => {
+test('door life: paused, revoked, time window [startsAt, expiresAt), not covering, no token, anonymous never a member', () => {
   const ROWS = [
     [{}, null, true], [{ state: 'REVOKED' }, null, false], [{ state: 'PAUSED' }, null, false], [{ coversBeat: false }, null, false], [{ tokenMatch: false }, null, false],
     [{ startsAt: NOW + 1 }, null, false], [{ startsAt: NOW }, null, true], [{ startsAt: new Date(NOW - 1) }, null, true],

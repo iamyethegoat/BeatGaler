@@ -20,6 +20,11 @@ if (!browserImport.includes("id3BrowserParser")) fail("Web metadata import stopp
 
 if (!tempAuthBoundary.includes('const cacheKey = `${transportId}:${credentialVersion}`') ||
     !tempAuthBoundary.includes('permanentByTransport.set(cacheKey, promise)')) fail("per-bot permanent authorization coalescing is missing");
+// A preparation step without a deadline would leave the upload session waiting forever.
+if (!tempAuthBoundary.includes('timeout(loadMtcuteInternals(), "mtcute internals load")') ||
+    !tempAuthBoundary.includes('timeout(makeCrypto(m), "temporary auth crypto initialization")')) fail("a temporary authorization step lost its deadline");
+const cloudDependencies = Object.keys(JSON.parse(read("cloud-server/package.json")).dependencies || {});
+if (cloudDependencies.some(name => /^(multer|busboy|formidable|multiparty|express-fileupload)$/.test(name))) fail("the Cloud must not parse multipart uploads: bytes travel browser <-> Telegram");
 // The legacy credential_refresh wrapper of /transport/session|operation/* was retired with those routes; the catalog
 // session strips permanent secrets in transformSession (behaviour: cloud-server/tests/unit.test.cjs, direct-public-json).
 

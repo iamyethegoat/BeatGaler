@@ -1,9 +1,9 @@
 'use strict';
 const { databaseUrlArg, operatorSsl } = require('./database-url-arg');
-// Ola 8 · fase 1 · CLI del dueño para la foto de perfil (DISENO-OLA8): cargar el catálogo de piezas (looks/catalog.json), poner al día las
+// CLI del dueño para la foto de perfil: cargar el catálogo de piezas (looks/catalog.json), poner al día las
 // cuentas que ya existían, regalar una pieza y crear códigos. Como moderation-cli: simulación por defecto (corre todo en una transacción
 // y la deshace); con --apply enseña el plan y pide escribir la palabra de confirmación. Proceso aparte: nunca corre dentro del Cloud.
-const { parseArgs, NativeCliError } = require('../catalog/native-cli');
+const { OperatorError, usage, stop, parseArgs } = require('./cli-args');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { loadCatalog, CATALOG_FILE } = require('../looks/catalog');
 const { createLooks, syncCatalogInTx, backfillInTx } = require('../looks/looks');
@@ -36,8 +36,6 @@ Comandos:
                                                  publicar tras «Create profile»). Los perfiles públicos no se borran: su página queda oculta
                                                  hasta «Create profile». Ver docs/operations/looks-launch.md. Confirmar: launch`;
 
-const usage = (message) => new NativeCliError('USAGE', 'USAGE', message);
-const stop = (kind, code, message, detail = {}) => new NativeCliError(code, kind, message, detail);
 
 // Una transacción que se confirma solo si apply; si no, se deshace (simulación con los mismos efectos).
 async function inTx(pool, apply, fn) {
@@ -117,7 +115,7 @@ function createLooksCli({ pool, confirm }) {
     return { exitCode: 0, result: { command, mode: 'apply', result } };
   }
   function describeError(error) {
-    if (error instanceof NativeCliError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
+    if (error instanceof OperatorError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
     if (error instanceof CatalogQueryError) return { stop: 'STOP-DATA', code: error.code, message: error.message, detail: error.detail || {}, exit_code: 3 };
     if (error instanceof TypeError && /^looks catalog:/.test(error.message)) return { stop: 'STOP-DATA', code: 'CATALOG_INVALID', message: error.message, detail: {}, exit_code: 3 };
     return { stop: 'ERROR', code: error && typeof error.code === 'string' ? error.code : 'UNEXPECTED', message: String(error && error.message ? error.message : error), detail: {}, exit_code: 4 };

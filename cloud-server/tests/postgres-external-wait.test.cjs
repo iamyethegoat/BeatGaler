@@ -15,11 +15,9 @@ const { createBillingReconciliationService } = require('../billing-reconciliatio
 const { createDurableWebhookInbox } = require('../billing-webhook-durable');
 const { createLifecycleWorker } = require('../billing-lifecycle-runtime');
 const { createExternalWaitLock } = require('../postgres-external-wait');
-const { createSandboxRunGuard, drainPending, waitForRunSignal } = require('../scripts/polar-sandbox-daily-e2e.cjs');
 
 const provider = { provider: 'polar', environment: 'sandbox' };
 const env = {
-  BEATGALER_POSTGRES_ENABLED: 'true',
   DATABASE_URL: 'postgres://example.invalid/test',
   BEATGALER_POSTGRES_SSL_MODE: 'disable',
   BEATGALER_POSTGRES_EXTERNAL_WAIT_POOL_MAX: '1',
@@ -66,7 +64,7 @@ test('checkout espera capacidad sin pedir el pool principal ni llamar a Polar', 
   const externalWaitPool = offlinePool(t, sql => {
     if (sql.includes('pg_advisory_lock')) locks += 1;
     if (sql.includes("SET state='OPEN'")) return row({ state: 'OPEN', provider_checkout_id: 'checkout_1' });
-    // E5 §8: la admisión del actor va por el mismo cliente externo (U FOR SHARE y la sesión viva).
+    // La admisión del actor va por el mismo cliente externo (U FOR SHARE y la sesión viva).
     if (sql.includes('FOR SHARE')) return row({ id: 'checkout-user' });
     if (sql.includes('FROM auth_sessions s JOIN users u')) return row({ email: 'listener@example.test' });
     return lockQuery(sql) || empty;
@@ -233,34 +231,15 @@ test('el worker continúa con las acciones y reintenta el inbox en el ciclo sigu
   await worker.stop();
 });
 
-test('la pérdida del cerrojo sandbox cancela la espera y deja de iniciar trabajo', async () => {
-  const run = createSandboxRunGuard(env.DATABASE_URL, 'TEST_RUN_LOCK_LOST');
-  const waiting = assert.rejects(waitForRunSignal(run.signal), { code: 'TEST_RUN_LOCK_LOST' });
-  let events = 0;
-  let calls = 0;
-  const adapter = run.guardAdapter({ createCheckout() { calls += 1; } });
-  adapter.createCheckout();
-  await drainPending({
-    inbox: { processNext() {
-      events += 1;
-      run.lock.emit('error', new Error('simulated connection loss'));
-      return {};
-    } },
-    actions: { processNext() { assert.fail('El cerrojo ya se perdió'); } },
-    lifecycle: { handlers: {} }, workerId: 'guard-test', observe: () => assert.fail('El cerrojo ya se perdió'), onError: assert.fail,
-    shouldContinue: () => !run.signal.aborted,
-  });
-  await waiting;
-  assert.throws(() => adapter.createCheckout(), { code: 'TEST_RUN_LOCK_LOST' });
-  assert.deepEqual([events, calls], [1, 1]);
-});
-
 // Arranca el server.js real con dobles hasta que falla o termina de arrancar. La configuración, la autoridad, el pool y el
 // puerto de sesiones son los del caso, y los adaptadores de sesiones son los reales. `events` registra lo que sigue a la
 // comprobación de producción. Nada detiene el arranque antes, así que si faltara o llegara tarde, se vería ahí.
-async function startServer(t, { nodeEnv, authority, postgres }) {
+async function startServer(t, { nodeEnv, databaseUrl = env.DATABASE_URL }) {
   const serverPath = require.resolve('../server');
   const bootstrapPath = require.resolve('../postgres-bootstrap');
+  // server.js and the billing pieces it starts: both run for real over the doubles.
+  const billingPath = require.resolve('../cloud-billing-boot');
+  const bootPaths = new Set([serverPath, billingPath]);
   const constructed = [];
   const configured = new Map();
   const events = [];
@@ -273,8 +252,7 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
     async end() { this.closed = true; }
   }
   const settings = {
-    ...env, NODE_ENV: nodeEnv, BEATGALER_POSTGRES_ENABLED: String(postgres), BEATGALER_POSTGRES_POOL_MAX: '2',
-    BEATGALER_CONTROL_PLANE_AUTHORITY: authority, BEATGALER_POSTGRES_CUTOVER_SNAPSHOT_SHA256: 'a'.repeat(64),
+    ...env, NODE_ENV: nodeEnv, DATABASE_URL: databaseUrl, BEATGALER_POSTGRES_POOL_MAX: '2',
   };
   const configure = name => options => { configured.set(name, options); return { ready: true }; };
   const record = (name, result) => () => { events.push(name); return result; };
@@ -298,17 +276,16 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
     },
     './identity-port-alerts': { createPortAlerts: () => ({ alert() {} }) },
     './identity-authority': {
-      createIdentityAuthority: ({ epoch }) => ({ epoch, port: { vaults: {} }, isOpen: () => true, close() {} }),
+      createIdentityAuthority: ({ epoch }) => ({ epoch, port: { vaults: {} }, isOpen: () => true, close: record('authority closed') }),
       signupPepperFrom: () => 'pepper',
     },
     './cloud-account-composition': {
-      createAccountComposition: () => ({ startWorker() {}, async stopWorker() {} }),
+      createAccountComposition: () => ({ startWorker() {}, async stopWorker() { await delay(0); events.push('mail worker stopped'); } }),
       publicRegistrationOpen: () => false,
     },
     './cloud-boot': { prepareCloudBoot() {}, prepareCloudCatalog() {} },
     './catalog/config': { readCatalogConfig: () => ({}) },
     './catalog-assembly': {
-      prepareControlPlaneCutover: async () => ({ authority, identitySessions }),
       assembleServerCatalog: async ({ ctx }) => { configure('catalog')(ctx); return {}; },
     },
     './operations-runtime': { operationsRuntime: { recordCondition() {} } },
@@ -320,6 +297,7 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
     './billing-reconciliation-runtime': {
       configure: configure('reconciliation'), start: () => outcome.resolve('started'), async stop() {},
     },
+    './stuck-watch': { createStuckWatch: () => ({ start: () => async () => {} }) },
     './account-email-ses': { createSesEmailNotifier: record('email notifier') },
     get './server-core'() {
       events.push('core loaded');
@@ -329,13 +307,13 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
   // Las funciones de los demás módulos no hacen nada.
   const inert = new Proxy({}, { get: () => () => {} });
   const original = Module._load;
-  const passthrough = new Set(['./postgres-bootstrap', './postgres-runtime-config']);
+  const passthrough = new Set(['./postgres-bootstrap', './cloud-billing-boot', './postgres-runtime-config', 'node:timers/promises']);
   t.mock.method(Module, '_load', (id, parent, isMain) => {
     if (parent?.filename === bootstrapPath && id === 'pg') return { Pool: FakePool };
     if (parent?.filename === bootstrapPath && id === './postgres-migrations') {
       return { async applyMigrations() {}, async assertKnownMigrations() {} };
     }
-    if (parent?.filename === serverPath && !passthrough.has(id)) return mocks[id] ?? inert;
+    if (bootPaths.has(parent?.filename) && !passthrough.has(id)) return mocks[id] ?? inert;
     return original(id, parent, isMain);
   });
   t.mock.method(console, 'error', (message, detail) => {
@@ -344,14 +322,14 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
   const originalExitCode = process.exitCode;
   t.after(() => {
     process.exitCode = originalExitCode;
-    delete require.cache[serverPath];
+    for (const file of bootPaths) delete require.cache[file];
     for (const [signal, previous] of [['SIGTERM', baseSignal], ['SIGINT', baseInterrupt]]) {
       for (const listener of process.listeners(signal)) {
         if (!previous.includes(listener)) process.removeListener(signal, listener);
       }
     }
   });
-  delete require.cache[serverPath];
+  for (const file of bootPaths) delete require.cache[file];
   require(serverPath);
   return {
     result: await outcome.promise, events, constructed, configured, settings,
@@ -359,23 +337,15 @@ async function startServer(t, { nodeEnv, authority, postgres }) {
   };
 }
 
-for (const [authority, postgres, code] of [
-  ['json', false, 'ACCOUNT_AUTHORITY_JSON_RETIRED'],
-  ['json', true, 'ACCOUNT_AUTHORITY_JSON_RETIRED'],
-  ['postgres', false, 'ACCOUNT_AUTHORITY_POSTGRES_REQUIRED'],
-]) {
-  test(`server.js rejects ${authority}/${postgres} before opening pools or listening`, async t => {
-    const { result, constructed, events } = await startServer(t, { nodeEnv: 'production', authority, postgres });
-    assert.match(result, new RegExp(code));
-    assert.deepEqual(constructed, []);
-    assert.deepEqual(events, []);
-  });
-}
+test('server.js rejects a missing DATABASE_URL before opening pools or listening', async t => {
+  const { result, constructed, events } = await startServer(t, { nodeEnv: 'production', databaseUrl: '' });
+  assert.match(result, /ACCOUNT_AUTHORITY_POSTGRES_REQUIRED/);
+  assert.deepEqual(constructed, []);
+  assert.deepEqual(events, []);
+});
 
 test('server.js entrega los dos pools distintos a sus consumidores y los cierra', async t => {
-  const { result, constructed, configured, shutdown } = await startServer(t, {
-    nodeEnv: 'production', authority: 'postgres', postgres: true,
-  });
+  const { result, constructed, configured, events, shutdown } = await startServer(t, { nodeEnv: 'production' });
   assert.equal(result, 'started');
   assert.equal(constructed.length, 2);
   const [principal, externalWaitPool] = constructed;
@@ -387,11 +357,13 @@ test('server.js entrega los dos pools distintos a sus consumidores y los cierra'
     assert.equal(configured.get(name).pool, principal, name);
     assert.equal(configured.get(name).externalWaitPool, externalWaitPool, name);
   }
-  // Ola 2: el catálogo no espera a Telegram dentro de una petición (sin pertenencia por chat), así que no recibe el pool de espera.
+  // El catálogo no espera a Telegram dentro de una petición (sin pertenencia por chat), así que no recibe el pool de espera.
   assert.equal(configured.get('catalog').pool, principal);
   assert.equal(configured.get('catalog').externalWaitPool, undefined);
+  events.length = 0;
   shutdown();
-  await delay(0);
+  await delay(20);
+  assert.deepEqual(events, ['mail worker stopped', 'authority closed'], 'el correo en curso termina antes de cerrar la autoridad');
   assert.deepEqual(constructed.map(pool => pool.closed), [true, true]);
 });
 

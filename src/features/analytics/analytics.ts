@@ -1,10 +1,11 @@
-// Medición del embudo y registro de errores (plan de lanzamiento comercial, D9 y T15). Única puerta hacia PostHog: el resto de la aplicación
+// Medición del embudo y registro de errores. Única puerta hacia PostHog: el resto de la aplicación
 // solo llama a `track`, `identifyAccount`, `forgetAccount` y `reportError`.
 // Reglas: solo eventos explícitos; nada se guarda en el dispositivo (`persistence: 'memory'`); nunca viajan nombres de beats, archivos, correos,
 // nombres de usuario ni tokens. Fuera de producción no se carga la biblioteca ni se envía nada.
-import type { PostHogConfig } from "posthog-js";
+import type { PostHogConfig } from "posthog-js/dist/module.slim";
+import { codeOf } from "../../lib/errorCode";
 
-// Clave pública del proyecto (va en el paquete del navegador por diseño). Región del proyecto: Unión Europea (D9).
+// Clave pública del proyecto (va en el paquete del navegador por diseño). Región del proyecto: Unión Europea.
 const PROJECT_KEY = "phc_oHHnSp8N5itWhuKhjEMK73dfR9b2Carw4ydFVWLghw8N";
 const API_HOST = "https://eu.i.posthog.com";
 const PRODUCTION_HOSTS = ["beatgaler.com", "www.beatgaler.com"];
@@ -40,7 +41,7 @@ export type AnalyticsEvent =
   // Desde el teléfono se pidió por correo la dirección de la app, para seguir en la computadora.
   | "app_link_sent"
   | "beat_limit_reached" | "plans_viewed" | "checkout_started" | "checkout_ended"
-  // Entrada sin registro (O2-7). Solo cuentan pasos: nunca llevan nombres ni datos de un beat.
+  // Entrada sin registro. Solo cuentan pasos: nunca llevan nombres ni datos de un beat.
   | "guest_gallery_opened" | "guest_beat_added" | "guest_second_beat_attempted" | "guest_migration_completed" | "guest_migration_failed";
 export type AnalyticsProps = Record<string, string | number | boolean>;
 
@@ -52,8 +53,8 @@ export function beatsRange(count: number): string {
 
 /** El código de un fallo conocido («SIGNUP_CODE_INVALID»), nunca su texto: un mensaje puede traer lo que la persona escribió. */
 export function failureReason(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && /^[A-Z][A-Z0-9_]{2,60}$/.test(code) ? code : "UNKNOWN";
+  const code = codeOf(error);
+  return code && /^[A-Z][A-Z0-9_]{2,60}$/.test(code) ? code : "UNKNOWN";
 }
 
 export interface AnalyticsClient {
@@ -94,7 +95,8 @@ export function campaignProps(search: string, referrer: string): AnalyticsProps 
 const inProduction = !import.meta.env.DEV && typeof window !== "undefined" && PRODUCTION_HOSTS.includes(window.location.hostname);
 
 export const { track, identifyAccount, forgetAccount, reportError } = createAnalytics(inProduction ? async () => {
-  const { default: posthog } = await import("posthog-js");
-  posthog.init(PROJECT_KEY, CONFIG);
+  // La edición corta de la biblioteca (la mitad de peso), más la pieza que da forma a los errores: lo demás está apagado en CONFIG.
+  const { posthog, ErrorTrackingExtensions } = await import("./posthogSlim");
+  posthog.init(PROJECT_KEY, { ...CONFIG, __extensionClasses: ErrorTrackingExtensions });
   return posthog;
 } : null);

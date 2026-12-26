@@ -15,7 +15,7 @@ async function mountDialog(overrides: Partial<DialogProps>) {
   root = createRoot(host);
   const props: DialogProps = {
     rename: { oldTag: "dark", newTag: "dim", stage: "name" },
-    busy: false, error: null, affectedCount: 2, mp3Count: 1, wavCount: 1,
+    busy: false, error: null, affectedCount: 2,
     onNewTagChange: vi.fn(), onContinue: vi.fn(), onBack: vi.fn(), onCancel: vi.fn(), onConfirm: vi.fn(),
     ...overrides,
   };
@@ -48,9 +48,16 @@ describe("tag rename dialog", () => {
     expect(button("Continue").disabled).toBe(true);
   });
 
-  it("confirm stage: warns about the recovery journal, shows errors, and locks Back/confirm while busy or with nothing affected", async () => {
+  it("name stage: says why it can't go on", async () => {
+    await mountDialog({ error: "Enter a different name." });
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe("Enter a different name.");
+  });
+
+  it("confirm stage: says how many beats change and that it can be left alone, shows errors, and locks Back/confirm while busy or with nothing affected", async () => {
     const props = await mountDialog({ rename: { oldTag: "dark", newTag: "dim", stage: "confirm" }, error: "boom" });
-    expect(document.body.textContent).toContain("A recovery journal will roll back an interrupted operation on the next start.");
+    expect(document.body.textContent).toContain("2 beats will change, those in the trash included.");
+    expect(document.body.textContent).toContain("Once it starts, it finishes even if you close Beat Galer.");
+    expect(document.body.textContent).not.toMatch(/journal|MP3|WAV/);
     expect(document.body.textContent).toContain("boom");
     await act(async () => button("Back").click());
     expect(props.onBack).toHaveBeenCalledOnce();

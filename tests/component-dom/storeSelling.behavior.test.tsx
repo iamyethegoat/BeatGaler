@@ -1,19 +1,19 @@
 // @vitest-environment jsdom
-// Ola 7 · the producer's side of the store, on the signed-in Gallery with the store's contract in memory (tests/helpers/storeFakeServer):
+// The producer's side of the store, on the signed-in Gallery with the store's contract in memory (tests/helpers/storeFakeServer):
 // with the store off nothing shows; Settings → Selling connects Stripe and keeps the prices; «For sale» in Edit; «Sell» on a selection,
 // more than fits on screen included; the sales, also from the Inbox.
 import { createRequire } from "node:module";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
 import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppShell";
 import { inboxRow } from "../../src/features/social/inbox/inboxRows";
 import { SellingPane } from "../../src/features/store/seller/SellingPane";
-import { sellBeats, bulkText } from "../../src/features/store/seller/bulkSell";
+import { sellBeats, bulkText, type SaleBeat } from "../../src/features/store/seller/bulkSell";
 import { LICENSES } from "../../src/features/store/licenses";
 import { listingTiers, SUGGESTED } from "../../src/features/store/seller/prices";
-import { createSelectedBeatsReader, type SaleBeat } from "../../src/features/store/seller/selectedBeats";
+import { createSelectedBeatsReader } from "../../src/features/library/catalog/selectedBeats";
 import { createSellerApi, type Sale } from "../../src/features/store/seller/sellerApi";
 import { openSales } from "../../src/features/store/seller/storeReturn";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
@@ -23,6 +23,9 @@ import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeComm
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
 import { notice } from "../helpers/socialFakeApi";
 import { sellerOf, storeServer, type FakeStoreBeat } from "../helpers/storeFakeServer";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const LIB = { era: "era-fake", epoch: "1" };
@@ -157,6 +160,11 @@ describe("Settings → Selling", () => {
     expect([sent.method, sent.path, sent.body]).toEqual(["POST", "/seller/onboarding", { country: "MX", legalName: "Alex Rivera", termsVersion: "v2", accept: true }]);
     expect(sent.headers.get("X-BeatGaler-CSRF")).toBe("csrf-1");
     expect(h.go).toHaveBeenCalledWith("https://connect.stripe.com/setup/s/test");
+    // Back with the browser's own Back, the same page is shown again: it can go on.
+    const submit = () => document.querySelector<HTMLButtonElement>('.bgsl-setup button[type="submit"]')!;
+    expect(submit().disabled).toBe(true);
+    act(() => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
+    expect(submit().disabled).toBe(false);
   });
   it("a country where the store is not open cannot go on", async () => {
     await pane();
@@ -324,6 +332,17 @@ describe("«For sale» in Edit", () => {
     await press(toggle("For sale"));
     expect(g.puts().at(-1)).toEqual(["/beats/g0/listing", { tiers: {}, includeProject: false }]);
     expect(toggle("For sale")!.getAttribute("aria-checked")).toBe("false");
+  });
+  it("when it can't be taken off the store, that is said as the error it is", async () => {
+    let gone = false;
+    const g = await mountGallery({ beats: () => (gone ? null : { public: true, classes: ["MP3"] }) });
+    await g.openEdit("g0");
+    await press(toggle("For sale"));
+    await press(byText("Put on sale"));
+    gone = true;
+    await press(toggle("For sale"));
+    expect(document.querySelector("[data-notice-tone]")?.getAttribute("data-notice-tone")).toBe("error");
+    expect(toggle("For sale")!.getAttribute("aria-checked")).toBe("true");
   });
   it("only the MP3: what can't be sold is off and blocked, says what it needs, and is not sent", async () => {
     const g = await mountGallery();

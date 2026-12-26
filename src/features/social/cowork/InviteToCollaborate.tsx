@@ -1,11 +1,9 @@
-// Ola 6 · Cowork — «Invite to collaborate» on one of my own folders (Studio sketch o6-invite-folder, DISENO-OLA6 §3 and §7; owner's decision
+// «Invite to collaborate» on one of my own folders (owner's decision
 // 19-dic-2026: only folders are shared, never a single beat). One object invites and shows who is already in, so removing someone needs no other screen:
 //  - «Copy invite link» on top: a one-time link (/collab#…) for one person, seven days, needs signing in; accepting makes you friends.
 //  - pick one friend (search) and «Invite <name>»; it waits in their Inbox for seven days.
 //  - who is in: Remove (collaborating) or Cancel (invited, or the open link).
 // Every write carries its own idempotency key (one per action until it succeeds) and, on a grant, If-Match of the version read.
-import "./cowork.css";
-import "../../../components/objects.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Field, GlassObject, Icon, List, Row } from "../../../design-system/components";
 import { successNotice, type Notice } from "../../../lib/notice";
@@ -13,8 +11,10 @@ import { defaultIdempotencyKey } from "../../../lib/idempotencyKey";
 import type { CatalogCoworkApi, CoworkGrant, CoworkScope } from "../../library/catalog/catalogCoworkApi";
 import { actionKeys, socialApi, type SocialApi, type UserCard } from "../socialApi";
 import { loadFriends } from "../send/sendToFriend";
-import { userAvatar } from "../userAvatar";
-import { COWORK_CAN, COWORK_FOLDER_LATER, COWORK_OWNER_ONLY, codeOf, coworkErrorText, type CoworkTargetKind } from "./coworkText";
+import { UserFace } from "../UserFace";
+import { codeOf } from "../../../lib/errorCode";
+import { CoworkCan } from "./CoworkCan";
+import { COWORK_OWNER_ONLY, coworkErrorText, type CoworkTargetKind } from "./coworkText";
 
 /** What is shared: one of my folders, as the object's first row shows it (only folders are shared). */
 export interface InviteSubject { kind: Extract<CoworkTargetKind, "FOLDER">; id: string; name: string; image: string | null; note: string }
@@ -118,21 +118,15 @@ export function InviteToCollaborate({ api, subject, social = socialApi(), notify
       <List style={{ maxHeight: 268, overflow: "auto" }}>
         {matches?.map((user) => {
           const grant = byGuest.get(user.userId);
-          if (grant) return <Row key={user.userId} hover={false} image={userAvatar(user)} round title={nameOf(user)} note={grant.state === "ACTIVE" ? "Collaborating" : "Invited · waiting for an answer"}
+          if (grant) return <Row key={user.userId} hover={false} image={<UserFace userId={user.userId} size={40} />} title={nameOf(user)} note={grant.state === "ACTIVE" ? "Collaborating" : "Invited · waiting for an answer"}
             end={<Button size={36} disabled={Boolean(busy)} onClick={() => void close(grant, nameOf(user))}>{grant.state === "ACTIVE" ? "Remove" : "Cancel"}</Button>} />;
           const current = picked?.userId === user.userId;
-          return <Row key={user.userId} image={userAvatar(user)} round title={nameOf(user)} note={user.line?.trim() || undefined} current={current}
+          return <Row key={user.userId} image={<UserFace userId={user.userId} size={40} />} title={nameOf(user)} note={user.line?.trim() || undefined} current={current}
             end={current ? <Icon name="check" /> : undefined} onClick={() => { if (!busy) { setError(""); setPicked(current ? null : user); } }} />;
         })}
         {!matches?.length && <Row hover={false} title={friends ? (friends.length ? "No friends found" : "Add friends in People to invite them") : "Loading friends…"} />}
       </List>
-      <div className="bgc-can">
-        <span>{who} will be able to</span>
-        <ul>
-          {COWORK_CAN.map((line) => <li key={line}><Icon name="check" />{line}</li>)}
-          {subject.kind === "FOLDER" && <li><Icon name="check" /><b>{COWORK_FOLDER_LATER}</b></li>}
-        </ul>
-      </div>
+      <CoworkCan title={`${who} will be able to`} folder={subject.kind === "FOLDER"} />
       {error && <div className="bgc-alert" role="alert">{error}</div>}
       <Button className="bgo-wide" variant="primary" size={48} disabled={!picked || Boolean(busy)} onClick={() => { if (picked) void invite(picked); }}>
         {busy?.startsWith("invite:") ? "Inviting…" : picked ? `Invite ${nameOf(picked)}` : "Invite"}

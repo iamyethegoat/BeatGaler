@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 0 — Monitor de rendimiento oculto: guarda los bloqueos (≥100 ms) con su contexto y la latencia de las reproducciones; se lee solo
+// Monitor de rendimiento oculto: guarda los bloqueos (≥100 ms) con su contexto y la latencia de las reproducciones; se lee solo
 // escribiendo `beatgalerreport` en la consola (devuelve el texto e intenta copiarlo). Nunca escribe en la consola, no nombra al proveedor de
 // almacenamiento y se conserva en este navegador (pagehide / cada 10 s) para leerlo tras recargar.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

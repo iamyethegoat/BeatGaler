@@ -1,25 +1,29 @@
 'use strict';
-// Ola 4 · S6 CLI de moderación (DISENO-OLA4 §2.6; D4/D5: modera el propietario y nada se oculta sin su decisión) sobre
-// catalog/moderation.js (createModerationDesk). Simulación por defecto, como drawers-cli: sin --apply no escribe nada; con --apply enseña el
+// CLI de moderación (modera el propietario y nada se oculta sin su decisión) sobre
+// catalog/moderation-desk.js. Simulación por defecto, como drawers-cli: sin --apply no escribe nada; con --apply enseña el
 // plan y pide escribir el id del objeto. Proceso aparte: nunca corre dentro del servicio Cloud. Solo PostgreSQL (los avisos quedan en
 // moderation_mail_outbox y los envía el Cloud), salvo store-close, que además lee la orden en PayPal.
-const { parseArgs, NativeCliError } = require('../catalog/native-cli');
+const { OperatorError, usage, stop, parseArgs } = require('./cli-args');
 const { CatalogQueryError } = require('../catalog/cursor');
-const { createModerationDesk } = require('../catalog/moderation');
-const { salesByCountry, storeIssues } = require('../store/store');
+const { createModerationDesk } = require('../catalog/moderation-desk');
+const { salesByCountry, storeIssues } = require('../store/operator-reports');
 const { taxByQuarter, unfinishedTaxes } = require('../store/tax-report');
 const { closePaypalOrder } = require('../store/paypal-close');
 const { createPaypalClient } = require('../store/paypal');
 const { getRuntimeEnv } = require('../runtime-env');
+const { RETRY_KINDS, stuckWork, retryStuck } = require('../stuck-work');
+const { databaseUrlArg, operatorSsl } = require('./database-url-arg');
 
 const HELP = `moderation-cli — denuncias y retiradas (Ola 4)
 
 Uso:
-  node cloud-server/operator/moderation-cli.js --database-url <url> <comando> [opciones] [--moderator <nombre>] [--apply]
+  node cloud-server/operator/moderation-cli.js --database-url <url> <comando> [opciones] [--moderator <nombre>] [--apply [--confirm <id>]]
 
-La URL de PostgreSQL se pasa SIEMPRE con --database-url; DATABASE_URL y el resto del entorno se ignoran (store-close,
+En el servidor: beatgaler-start moderation <comando> [opciones].
+
+La URL de PostgreSQL se pasa SIEMPRE con --database-url (o --database-url-env <NOMBRE>); DATABASE_URL y el resto del entorno se ignoran (store-close,
 además, lee PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET y PAYPAL_WEBHOOK_ID: las mismas del Cloud). Sin --apply todo es simulación:
-nada se escribe. Con --apply se muestra el plan y hay que escribir el id para confirmarlo. --moderator es obligatorio en las órdenes que
+nada se escribe. Con --apply se muestra el plan y hay que escribir el id para confirmarlo; sin terminal (SSM), --confirm <id>. --moderator es obligatorio en las órdenes que
 cambian algo y queda en la auditoría. Salida: JSON en stdout. Códigos: 0 ok, 2 uso, 3 rechazo (detalle en stderr), 4 error inesperado.
 
 Comandos:
@@ -35,11 +39,12 @@ Comandos:
   store-taxes 2027 1                               Tienda: impuesto cobrado y devuelto en ese trimestre, por país, y cobros a medias. Solo lectura.
   purchases mh-… pause|resume                      Tienda: pausar (o reanudar) las descargas de lo ya comprado de un beat retirado.
   appeal-decide ma-… upheld|rejected --note "…"    Apelación: upheld levanta la retirada (denuncia RESTORED); rejected la mantiene.
+  stuck                                            Qué está atascado: worker, trabajos, pagos, tienda y correo. Solo lectura.
+  retry <qué> <id>                                 Volver a intentar una cosa de «stuck». <qué>: ${RETRY_KINDS.join(' | ')}.
+                                                   Ningún archivo se vuelve a enviar.
 
 Reincidencia: pendiente de política (D7); esta herramienta no la aplica.`;
 
-const usage = (message) => new NativeCliError('USAGE', 'USAGE', message);
-const stop = (kind, code, message, detail = {}) => new NativeCliError(code, kind, message, detail);
 const flag = (flags, key) => {
   const value = flags[key];
   if (typeof value !== 'string' || !value.trim()) throw usage(`--${key} is required`);
@@ -55,6 +60,8 @@ const COMMANDS = Object.freeze({
     target: (a) => a.holdId, call: (desk, a) => desk.pausePurchases(a) },
   'store-close': { n: 1, args: ([orderId], f) => ({ orderId, note: flag(f, 'note'), sandbox: f['paypal-sandbox'] === true }), target: (a) => a.orderId,
     call: (_desk, { sandbox, ...a }, { pool, paypal }) => closePaypalOrder({ pool, api: paypal({ sandbox }), ...a }) },
+  retry: { n: 2, args: ([what, id]) => { if (!RETRY_KINDS.includes(what)) throw usage(`retry needs one of: ${RETRY_KINDS.join(', ')}`); return { what, id }; },
+    target: (a) => a.id, call: (_desk, a, { pool }) => retryStuck(pool, a) },
   'appeal-decide': { n: 2, args: ([appealId, decision], f) => ({ appealId, decision, note: flag(f, 'note') }), target: (a) => a.appealId, call: (desk, a) => desk.decideAppeal(a) },
 });
 
@@ -69,6 +76,10 @@ function createModerationCli({ pool, confirm, createDesk = createModerationDesk,
     if (command === 'list') {
       if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
       return { exitCode: 0, result: { command, mode: 'read-only', ...(await desk.list({ state: parsed.flags.state || 'OPEN' })) } };
+    }
+    if (command === 'stuck') {
+      if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
+      return { exitCode: 0, result: { command, mode: 'read-only', ...(await stuckWork(pool)) } };
     }
     if (command === 'store-issues') {
       if (rest.length) throw usage(`unexpected positional arguments: ${rest.join(' ')}`);
@@ -94,12 +105,13 @@ function createModerationCli({ pool, confirm, createDesk = createModerationDesk,
     const { plan } = await spec.call(desk, { ...args, dryRun: true }, { pool, paypal });
     if (parsed.flags.apply !== true) return { exitCode: 0, result: { command, mode: 'dry-run', plan, apply_hint: 'repeat with --apply to make this change' } };
     const target = spec.target(args);
-    if (!(await confirm({ command, target, plan }))) throw stop('STOP-APPROVAL', 'NOT_CONFIRMED', `nothing was changed: the operator did not confirm "${target}"`);
+    const given = parsed.flags.confirm;
+    if (!(given === undefined ? await confirm({ command, target, plan }) : given === target)) throw stop('STOP-APPROVAL', 'NOT_CONFIRMED', `nothing was changed: the operator did not confirm "${target}"`);
     const { result } = await spec.call(desk, { ...args, dryRun: false }, { pool, paypal });
     return { exitCode: 0, result: { command, mode: 'apply', result } };
   }
   function describeError(error) {
-    if (error instanceof NativeCliError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
+    if (error instanceof OperatorError) return { stop: error.stop, code: error.code, message: error.message, detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
     if (error instanceof CatalogQueryError) return { stop: 'STOP-DATA', code: error.code, message: error.message, detail: error.detail || {}, exit_code: 3 };
     return { stop: 'ERROR', code: error && typeof error.code === 'string' ? error.code : 'UNEXPECTED', message: String(error && error.message ? error.message : error), detail: {}, exit_code: 4 };
   }
@@ -130,17 +142,17 @@ async function main(argv) {
     process.stdout.write(`${HELP}\n`);
     return argv.length ? 0 : 2;
   }
-  const at = argv.indexOf('--database-url');
-  if (at < 0 || !argv[at + 1] || String(argv[at + 1]).startsWith('--')) {
-    process.stderr.write(`${JSON.stringify({ stop: 'STOP-ENV', code: 'DATABASE_URL_REQUIRED', message: 'pass --database-url <url> explicitly; inherited environment variables are ignored', exit_code: 2 })}\n`);
+  const database = databaseUrlArg(argv);
+  if (!database) {
+    process.stderr.write(`${JSON.stringify({ stop: 'STOP-ENV', code: 'DATABASE_URL_REQUIRED', message: 'pass --database-url <url> or --database-url-env <NAME> explicitly; inherited environment variables are ignored', exit_code: 2 })}\n`);
     return 2;
   }
   const { Pool } = require('pg');
-  const pool = new Pool({ connectionString: String(argv[at + 1]), max: 2, application_name: 'beatgaler-moderation-cli' });
+  const pool = new Pool({ connectionString: database.url, ssl: operatorSsl(), max: 2, application_name: 'beatgaler-moderation-cli' });
   pool.on('error', () => {});
   const cli = createModerationCli({ pool, confirm: confirmOnTerminal, paypal: paypalFromEnv });
   try {
-    const out = await cli.run(argv.filter((_, i) => i !== at && i !== at + 1));
+    const out = await cli.run(database.rest);
     process.stdout.write(`${typeof out.result.help === 'string' ? out.result.help : JSON.stringify(out.result, null, 2)}\n`);
     return out.exitCode;
   } catch (error) {

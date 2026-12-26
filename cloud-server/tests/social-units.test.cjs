@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · S2/S3 without a database: the notice kinds match their seed (0081), the merge rule of grouped notices, the social limits
+// Social without a database: the notice kinds match their seed (0081), the merge rule of grouped notices, the social limits
 // (owner, 16-dec: the same for every plan) and their 429 with Retry-After. PostgreSQL behaviour: social-graph/social-inbox.integration.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');

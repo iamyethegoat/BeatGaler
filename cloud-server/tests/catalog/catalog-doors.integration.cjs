@@ -1,8 +1,8 @@
 'use strict';
-// Ola 2 · S6b — puertas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`): dueño A, visitante V y otro dueño B, archivos
+// Puertas contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dueño A, visitante V y otro dueño B, archivos
 // sembrados como el navegador (Direct B sobre el Telegram FAKE) y las piezas reales: door-store (hechos y órdenes) y shared-media (acceso).
 // Cubre: beat PRIVATE sin puerta, LINK con token bueno y malo, PACK, PROFILE con beat público y privado, descarga
-// o la puerta (COWORK, PACK), puerta revocada, caducada, aún no abierta y apagada (Ola 3: PACK y LINK por share-store), miembro quitado, puerta de otro dueño ignorada, papelera, cuarentena del
+// o la puerta (COWORK, PACK), puerta revocada, caducada, aún no abierta y apagada (PACK y LINK por share-store), miembro quitado, puerta de otro dueño ignorada, papelera, cuarentena del
 // dueño (404 al visitante, 409 al dueño), idempotencia, versión, guardia BGN04 y la clave ausente de errores y logs. Etiqueta FAKE: sin
 // proveedor real.
 const test = require('node:test');
@@ -16,6 +16,7 @@ const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
 const queries = require('../../catalog/queries.js');
 const commands = require('../../catalog/commands.js');
+const selectionMod = require('../../catalog/selection.js');
 const { createCatalogWorker } = require('../../catalog/worker.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
 const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs');
@@ -45,17 +46,16 @@ const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegr
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 db.validateAdminTarget();
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const H = sha('x');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
 const newToken = () => crypto.randomBytes(16).toString('base64url');
-// Ola 3: PACK y LINK los crea share-store (door-store responde KIND_MANAGED); el token sale de la ruta /p/<token> o /l/<token>.
+// PACK y LINK los crea share-store (door-store responde KIND_MANAGED); el token sale de la ruta /p/<token> o /l/<token>.
 function sharesOf(pool, a) {
   const libraryTx = createLibraryTx({ pool, authority: a, variant: 'doors' });
   return createShareStore({ libraryTx, doorCommands: doorCommands(libraryTx), tokens: createDoorTokens({ keyring: testKeyring() }),
-    resolveAccess: async () => catalogLimits(null), selections: commands.selectedBeatIdsInTx });
+    resolveAccess: async () => catalogLimits(null), selections: selectionMod.selectedBeatIdsInTx });
 }
 const tokenOf = (path) => path.slice(3);
 
@@ -70,7 +70,7 @@ async function withDb(fn) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 function modules(pool) {
   const a = auth(pool);
@@ -124,7 +124,7 @@ function spyConsole() {
   return { lines, restore: () => Object.assign(console, saved) };
 }
 
-test('S7: PATCH del invitado comparte CAS, protege la portada anterior y deduplica después de autorizar', () => withDb(async (pool) => {
+test('PATCH del invitado comparte CAS, protege la portada anterior y deduplica después de autorizar', () => withDb(async (pool) => {
   const owner = await nativeLibrary(pool);
   const guest = await nativeLibrary(pool);
   const otherGuest = await nativeLibrary(pool);
@@ -255,7 +255,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
   const spy = spyConsole();
   let grantedKey; let tLink; let tPack; let tDownload;
   try {
-    // 1) PRIVATE (sin fila de compartir) y sin puertas: nadie, con o sin sesión; el dueño no entra por aquí (D4)
+    // 1) PRIVATE (sin fila de compartir) y sin puertas: nadie, con o sin sesión; el dueño no entra por aquí
     await hidden({}, 'private beat, no door');
     await hidden({ viewerId: null }, 'anonymous, no door');
     await hidden({ slotKey: 'FILES:0' }, 'download slot, no door');
@@ -290,7 +290,7 @@ test('S6b acceso compartido: token, pack, perfil, descarga, revocada, caducada, 
     await rejects(linkFor(B, beatA), 'NOT_FOUND', () => true); // beatA is not B's
     await create(B, { kind: 'PROFILE', beatIds: [] });
 
-    // 4) PROFILE: solo la puerta del perfil (Ola 4: catalog_public_profiles.profile_door_id); beat público sí; privado no; revocada no
+    // 4) PROFILE: solo la puerta del perfil (catalog_public_profiles.profile_door_id); beat público sí; privado no; revocada no
     await sharing('PUBLIC');
     await hidden({ viewerId: null }, "public beat, only B's PROFILE door");
     const stray = await create(A, { kind: 'PROFILE', beatIds: [] });
@@ -583,8 +583,8 @@ test('INBOX: atomic notice and door, replay, lost friendship and renewed friends
   assert.deepEqual(await counts(), { doors: 2, notices: 0 });
 }));
 
-// ---------- Ola 6 · S8: transferencias de un colaborador (Cowork) ----------
-test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del dueño, C7.8, portada retirada con el reemplazo, caída tras el envío, conflicto de versión, plan del dueño y permiso retirado', () => withDb(async (pool) => {
+// ---------- transferencias de un colaborador (Cowork) ----------
+test('Cowork REPLACE: sesión y bot del colaborador sobre la operación del dueño, C7.8, portada retirada con el reemplazo, caída tras el envío, conflicto de versión, plan del dueño y permiso retirado', () => withDb(async (pool) => {
   const { keyedIntent, TEST_SESSION, DRAWER_CHAT } = require('../helpers/catalog-file-keys.cjs');
   const { createCatalogDirect } = require('../../catalog/direct.js');
   const A = await nativeLibrary(pool); const V = await nativeLibrary(pool); const B = await nativeLibrary(pool);
@@ -657,7 +657,7 @@ test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del d
   await rejects(ops.putReceipt({ ...hdrOf(A), operationId: art.operationId, partKey: 'p', receipt: receipt(9000) }), 'NOT_FOUND');
   assert.deepEqual(lessees, []); // para el dueño y para un tercero la parte delegada no existe: ni siquiera se consulta un arriendo
   const first = await api.issueSendTicket(art);
-  // C7.8: al volver el ticket la identidad de envío (bot del colaborador y random_id) y el despacho ya están persistidos.
+  // Al volver el ticket la identidad de envío (bot del colaborador y random_id) y el despacho ya están persistidos.
   assert.deepEqual([first.botId, first.attempt, lessees.at(-1), await partOf(art)], ['Bot20', 1, V.userId, { dispatch_state: 'DISPATCHED', sender_id: 'Bot20', random_id: first.randomId }]);
   assert.equal(JSON.stringify(first).includes('token'), false);
   assert.equal((await api.reportSend({ ...art, attempt: 1, outcome: 'REJECTED' })).retry, 'SAME_IDENTITY');
@@ -714,6 +714,22 @@ test('S8 Cowork REPLACE: sesión y bot del colaborador sobre la operación del d
   await rejects(ops.cowork.commitOperation(waiting), 'PLAN_REQUIRED');
   planOk = true;
   assert.deepEqual([await statusOf(unsent), await statusOf(waiting)], ['PREPARED', 'READY']);
+
+  // --- el colaborador cerró la pestaña durante el envío: pasado el plazo la operación se cierra, con lo enviado en reconciliación
+  const closedTab = await prepare(await request([part('MASTER')]));
+  await api.issueSendTicket(closedTab);
+  assert.equal((await ops.expireAbandoned()).expired, 0);
+  await pool.query('ALTER TABLE catalog_transfer_operations DISABLE TRIGGER USER');
+  await pool.query("UPDATE catalog_transfer_operations SET updated_at = now() - interval '3 hours' WHERE operation_id = $1", [closedTab.operationId]);
+  await pool.query('ALTER TABLE catalog_transfer_operations ENABLE TRIGGER USER');
+  await pool.query('ALTER TABLE catalog_operation_parts DISABLE TRIGGER USER');
+  await pool.query("UPDATE catalog_operation_parts SET dispatched_at = now() - interval '3 hours' WHERE operation_id = $1", [closedTab.operationId]);
+  await pool.query('ALTER TABLE catalog_operation_parts ENABLE TRIGGER USER');
+  await pool.query("UPDATE catalog_transfer_capabilities SET redeemed_at = now() - interval '3 hours' WHERE operation_id = $1", [closedTab.operationId]);
+  assert.deepEqual(await ops.expireAbandoned(), { expired: 1, skipped: 0, failed: 0 });
+  assert.equal(await statusOf(closedTab), 'FAILED');
+  assert.equal(await count("catalog_jobs WHERE operation_id = $1 AND kind = 'TRANSFER_RECONCILE'", [closedTab.operationId]), 1);
+  await pool.query("UPDATE catalog_jobs SET state = 'DONE', completed_at = now() WHERE operation_id = $1", [closedTab.operationId]);
 
   // --- permiso retirado antes del ticket, entre el envío y el recibo, y antes del commit
   const lostTicket = await api.issueSendTicket(lost);

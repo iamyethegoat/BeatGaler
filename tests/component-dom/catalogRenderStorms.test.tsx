@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
-// Ola 0 — Rendimiento de la Gallery: mientras suena un beat, su avance (timeupdate, ~4 por segundo) no vuelve a dibujar la página (Shell),
+// Rendimiento de la Gallery: mientras suena un beat, su avance (timeupdate, ~4 por segundo) no vuelve a dibujar la página (Shell),
 // las BeatCards ni el cuerpo de la Playbar: solo su barra de progreso, que sí avanza. Un desplazamiento que no cambia las filas visibles
 // tampoco redibuja las tarjetas. Se cuentan renders reales: el Shell (su hook de scope), la portada de cada tarjeta (`Artwork gallery`) y la
 // de la Playbar (`Artwork` de 48 px), sobre el Shell y los servicios reales con los dobles del catálogo. Etiqueta: FAKES.
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const renders = vi.hoisted(() => ({ shell: 0, gallery: 0, playbar: 0 }));
-vi.mock("../../src/components/ui", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../src/components/ui")>()),
+vi.mock("../../src/components/Artwork", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/components/Artwork")>()),
   Artwork: (props: { gallery?: boolean; size?: number }) => { if (props.gallery) renders.gallery++; else if (props.size === 48) renders.playbar++; return null; },
 }));
 vi.mock("../../src/features/library/catalog/useCatalogGalleryScope", async (importOriginal) => {
@@ -22,6 +22,9 @@ import { useAudio } from "../../src/hooks/useAudio";
 import { mountEditHarness, type EditHarness } from "../helpers/catalogEditHarness";
 import { FakeAudio } from "../helpers/fakeAudio";
 import type { Beat } from "../../src/types";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,7 +90,7 @@ describe("Gallery sin tormentas de render", () => {
 });
 
 describe("Playbar con el reloj del motor", () => {
-  const beat = { id: "b1", name: "Beat", bpm: "120", key: "cm", tags: [], rating: 0, cloud_status: "SYNCED", path: "", added_at: 1 } as unknown as Beat;
+  const beat = { id: "b1", name: "Beat", bpm: "120", key: "cm", tags: [], rating: 0, path: "", added_at: 1 } as unknown as Beat;
   const noop = () => undefined;
 
   it("solo la barra de progreso sigue la posición; ni la Playbar ni la página se vuelven a dibujar", async () => {

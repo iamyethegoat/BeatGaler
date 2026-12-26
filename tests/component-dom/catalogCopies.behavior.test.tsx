@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ola 5 · W5 — saved copies in the Web: the client of POST /catalog/v1/copies against the contract's double, and what a copy
+// Saved copies in the Web: the client of POST /catalog/v1/copies against the contract's double, and what a copy
 // shows and hides in the card menu, the beat object and the editor.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -13,7 +13,7 @@ vi.mock("../../src/platform", () => ({
 
 import Drawer from "../../src/components/Drawer";
 import { CatalogBeatCard } from "../../src/features/library/catalog/CatalogBeatCards";
-import { createGalleryBeatEditor } from "../../src/features/library/catalog/catalogBeatEditor";
+import { createGalleryBeatEditor } from "../../src/features/library/catalog/catalogGalleryBeatEditor";
 import { createCatalogCopies, createSaveCopyAction } from "../../src/features/library/catalog/catalogCopies";
 import { beatFromCatalogDetail } from "../../src/features/library/catalog/catalogMutations";
 import { errorNotice, successNotice } from "../../src/lib/notice";
@@ -102,7 +102,7 @@ describe("a saved copy in the Gallery", () => {
   const noop = () => undefined;
   const labels = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)].map((node) => node.getAttribute("aria-label") || node.textContent || "");
   const drawer = (beat: Beat, mode: "detail" | "edit" = "detail") => act(async () => root.render(
-    <Drawer beat={beat} mode={mode} onClose={noop} onReleaseAudio={noop} onPlay={noop} onDownload={noop} onWebSave={noop} />));
+    <Drawer beat={beat} mode={mode} onClose={noop} onPlay={noop} onDownload={noop} onWebSave={noop} />));
 
   it("the list marks the copy; only the detail says whose beat it was, and null when that account is gone", () => {
     expect(beatFromCatalogDetail({ ...dto, copy: null }).copy).toBeUndefined();
@@ -115,7 +115,7 @@ describe("a saved copy in the Gallery", () => {
     await drawer(beatFromCatalogDetail(fromSol));
     const object = document.body.querySelector("[data-beat-object]")!;
     expect(object.querySelector(".bgo-by")!.textContent).toBe("Saved from sol.wav");
-    expect(object.querySelector(".bgo-by > img")).not.toBeNull();
+    expect(object.querySelector(".bgo-by > .bgl-look")).not.toBeNull();
     const buttons = labels("[data-beat-object] button");
     expect(buttons).toEqual(expect.arrayContaining(["Play", "Download"]));
     for (const gone of ["Copy link", "Publish to YouTube", "Private", "Public"]) expect(buttons).not.toContain(gone);
@@ -127,14 +127,14 @@ describe("a saved copy in the Gallery", () => {
     await drawer(beatFromCatalogDetail({ ...fromSol, copy: { ...fromSol.copy, source: null } }));
     const line = () => document.body.querySelector(".bgo-by")!;
     expect(line().textContent).toBe("Saved from a deleted account");
-    expect(line().querySelector("img")).toBeNull();
+    expect(line().querySelector(".bgl-look")).toBeNull();
     await drawer(beatFromCatalogDetail(dto));
     expect(line().textContent).toBe("Saved copy");
   });
 
   it("a beat of one's own opens in Edit with all its files and moderation's notice; its sharing lives in the card's menu", async () => {
     await act(async () => root.render(<Drawer beat={beatFromCatalogDetail({ ...dto, copy: null })} mode="edit" notice={<p data-testid="held">Hidden by moderation</p>}
-      onClose={noop} onReleaseAudio={noop} onWebSave={noop} />));
+      onClose={noop} onWebSave={noop} />));
     expect(document.body.querySelector(".bgo-by")).toBeNull();
     expect(document.body.querySelector('[data-testid="held"]')!.textContent).toBe("Hidden by moderation");
     for (const gone of ["Copy link", "Publish to YouTube"]) expect(labels("[data-beat-object] button")).not.toContain(gone);

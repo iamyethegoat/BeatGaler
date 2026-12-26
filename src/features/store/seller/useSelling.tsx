@@ -1,29 +1,38 @@
-// Ola 7: everything the producer's side of the store adds to the Gallery — Settings → Selling, «For sale» in Edit and «Sell» on a
+// Everything the producer's side of the store adds to the Gallery — Settings → Selling, «For sale» in Edit and «Sell» on a
 // selection — in one hook for the shell. With the store off (no `/store/v1` on the server) it gives nothing and nothing is drawn.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Beat } from "../../../types";
+import { later, preloadWhenIdle } from "../../../components/later";
 import { ObjectLayer } from "../../../components/ObjectLayer";
 import { GlassObject } from "../../../design-system/components";
 import { errorNotice, successNotice, type Notice } from "../../../lib/notice";
 import type { CatalogMutations } from "../../library/catalog/catalogMutations";
 import { profileAddress } from "../../profile/myProfileApi";
-import { AcceptTerms } from "./AcceptTerms";
-import { BeatSale, type BeatSaleEdit } from "./BeatSale";
-import { bulkText, sellBeats } from "./bulkSell";
+import type { BeatSaleEdit } from "./BeatSale";
+import type { CatalogBeatDto } from "../../library/catalog/catalogApi";
+import { bulkText, saleBeat, sellBeats, type SaleBeat } from "./bulkSell";
 import { listingTiers, readMyPrices, type Prices } from "./prices";
 import { storeRefusal } from "../storeClient";
-import type { SaleBeat, SelectedBeatsReader } from "./selectedBeats";
 import { countryOf, providerOf, sellerErrorText, sellerStep, type SaleOptions, type SellerApi, type SellerStatus } from "./sellerApi";
-import { SellingPane, type SellingView } from "./SellingPane";
-import { SellMany, type Pending } from "./SellWindow";
+import type { SellingView } from "./SellingPane";
+import type { Pending } from "./SellWindow";
 import { onOpenSales, takeStoreReturn } from "./storeReturn";
+
+// Only who can sell brings the producer's side, all of it at once.
+const loadSelling = () => import("./sellingWindows");
+const AcceptTerms = later(() => loadSelling().then((module) => module.AcceptTerms));
+const BeatSale = later(() => loadSelling().then((module) => module.BeatSale));
+const SellingPane = later(() => loadSelling().then((module) => module.SellingPane));
+const SellMany = later(() => loadSelling().then((module) => module.SellMany));
+export const SELLING_WINDOWS = [AcceptTerms, BeatSale, SellingPane, SellMany];
 
 const FINISH_AGAIN_MS = 2_000;
 
-export interface SellingService extends SellerApi { /** Every beat of the current selection. */ selectedBeats: SelectedBeatsReader }
+/** Every beat of the current selection. */
+type SelectedBeats = (signal?: AbortSignal) => Promise<CatalogBeatDto[]>;
 
-export function useSelling({ service, accountId, mutations, handle, requireProfile, makePublic, rejectOffline, settings, closeEdit, startSelecting, finishSelection, refresh, notify }: {
-  service: SellingService | null; accountId: string; mutations: Pick<CatalogMutations, "patchBeat">; /** The producer's @. */ handle: string | null;
+export function useSelling({ service, selectedBeats, accountId, mutations, handle, requireProfile, makePublic, rejectOffline, settings, closeEdit, startSelecting, finishSelection, refresh, notify }: {
+  service: SellerApi | null; selectedBeats: SelectedBeats; accountId: string; mutations: Pick<CatalogMutations, "patchBeat">; /** The producer's @. */ handle: string | null;
   requireProfile?: () => boolean; makePublic: (beat: Beat) => Promise<boolean>; rejectOffline: (action: string) => boolean;
   settings: { open: boolean; show: (open: boolean) => void }; closeEdit: () => void; startSelecting: () => void; finishSelection: () => void; refresh: () => void; notify: (notice: Notice) => void;
 }): {
@@ -62,13 +71,14 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
   const on = Boolean(service && status && (status.seller || status.sellerCountries.length));
   useEffect(() => (on ? onOpenSales(() => openSelling("sales")) : undefined), [on, openSelling]);
 
+  useEffect(() => (on ? preloadWhenIdle(SELLING_WINDOWS) : undefined), [on]);
+
   const provider = status && providerOf(status, countryOf(status));
   const address = handle ? profileAddress(handle) : "your public profile";
-  const say = useCallback((text: string) => notify(successNotice(text)), [notify]);
   const connect = useCallback(() => { closeEdit(); openSelling("setup"); }, [closeEdit, openSelling]);
   const renderSale = useMemo(() => service && on ? (edit: BeatSaleEdit) => (
-    <BeatSale key={edit.beat.id} {...edit} api={service} provider={provider} prices={() => readMyPrices(accountId)} address={address} makePublic={makePublic} onConnect={connect} notify={say} />
-  ) : undefined, [service, on, provider, accountId, address, makePublic, connect, say]);
+    <BeatSale key={edit.beat.id} {...edit} api={service} provider={provider} prices={() => readMyPrices(accountId)} address={address} makePublic={makePublic} onConnect={connect} notify={notify} />
+  ) : undefined, [service, on, provider, accountId, address, makePublic, connect, notify]);
   const onBulkSell = useMemo(() => on ? () => { if (!rejectOffline("Selling beats")) setBulk(true); } : undefined, [on, rejectOffline]);
   if (!service || !status || !on) return { layer: null };
 
@@ -83,16 +93,16 @@ export function useSelling({ service, accountId, mutations, handle, requireProfi
       onChooseBeats={() => { show(false); startSelecting(); }} /> },
     layer: terms ? <ObjectLayer kind="meta" onClose={() => setTermsLater(true)}>
       <GlassObject size="small" title="Your store is paused" onClose={() => setTermsLater(true)}>
-        <div className="bgsl-window"><AcceptTerms api={service} status={status} seller={seller} onStatus={(next) => { setStatus(next); say("Your store is open again"); }} go={(url) => window.location.assign(url)} /></div>
+        <div className="bgsl-window"><AcceptTerms api={service} status={status} seller={seller} onStatus={(next) => { setStatus(next); notify(successNotice("Your store is open again")); }} go={(url) => window.location.assign(url)} /></div>
       </GlassObject>
-    </ObjectLayer> : bulk && <BulkSell service={service} mutations={mutations} accountId={accountId} requireProfile={requireProfile} connect={step && { ...step, run: connect }}
+    </ObjectLayer> : bulk && <BulkSell service={service} selectedBeats={selectedBeats} mutations={mutations} accountId={accountId} requireProfile={requireProfile} connect={step && { ...step, run: connect }}
       onClose={() => setBulk(false)} onDone={(notice) => { setBulk(false); finishSelection(); refresh(); notify(notice); }} />,
   };
 }
 
 /** «Sell» on a selection: reads every beat of it, says what will happen and does it. */
-function BulkSell({ service, mutations, accountId, requireProfile, connect, onClose, onDone }: {
-  service: SellingService; mutations: Pick<CatalogMutations, "patchBeat">; accountId: string; requireProfile?: () => boolean; connect?: Pending;
+function BulkSell({ service, selectedBeats, mutations, accountId, requireProfile, connect, onClose, onDone }: {
+  service: SellerApi; selectedBeats: SelectedBeats; mutations: Pick<CatalogMutations, "patchBeat">; accountId: string; requireProfile?: () => boolean; connect?: Pending;
   onClose: () => void; onDone: (notice: Notice) => void;
 }) {
   const [all, setAll] = useState<SaleBeat[] | null>(null);
@@ -103,9 +113,9 @@ function BulkSell({ service, mutations, accountId, requireProfile, connect, onCl
   useEffect(() => {
     const controller = new AbortController();
     closed.current = false;
-    service.selectedBeats(controller.signal).then(setAll, () => { if (!controller.signal.aborted) setError("Couldn't read your selection. Close this and try again."); });
+    selectedBeats(controller.signal).then((beats) => setAll(beats.map(saleBeat)), () => { if (!controller.signal.aborted) setError("Couldn't read your selection. Close this and try again."); });
     return () => { closed.current = true; controller.abort(); };
-  }, [service]);
+  }, [selectedBeats]);
   const mine = useMemo(() => all?.filter((beat) => !beat.copy) ?? null, [all]);
   const sell = async (prices: Prices, { makePublic, ...options }: SaleOptions & { makePublic: boolean }) => {
     const beats = mine?.filter((beat) => beat.public || makePublic) ?? [];

@@ -10,6 +10,7 @@
  * `&store=` with `&return=1` is the way back from Stripe; `&store=remote` asks the page's own server instead of a double of its own (the whole
  * path of the store: scripts/prueba-manual/sonda-tienda-compra.mjs).
  */
+import "../../src/design-system/base";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { createCatalogServices } from "../../src/features/library/catalog/catalogLibraryProvider";
@@ -17,14 +18,13 @@ import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppSh
 import { getProceduralBeatBackgroundDataUrl } from "../../src/lib/proceduralBeatBackground";
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
-import { folderId, ola4Server, profileOf } from "../helpers/ola4FakeServer";
+import { folderId, foldersProfileServer, profileOf } from "../helpers/foldersProfileFakeServer";
 import PublicProfilePage from "../../src/features/profile/PublicProfilePage";
 import { createPublicProfileApi, parsePublicProfileRoute } from "../../src/features/profile/publicProfileApi";
 import { sellerOf, storeServer, type FakeStoreBeat } from "../helpers/storeFakeServer";
 import type { Sale, SellerState } from "../../src/features/store/seller/sellerApi";
 import type { LookAsset, LookLayer, LookPiece, LooksMe, LookSlot } from "../../src/features/looks/looksApi";
 import { setTagColor } from "../../src/lib/tagColors";
-import "../../src/styles/design-foundations.css";
 
 // The catalog's double signs its cursors with Node's Buffer: the two calls it makes, for the browser.
 const b64 = { enc: (text: string) => btoa(unescape(encodeURIComponent(text))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), dec: (text: string) => decodeURIComponent(escape(atob(text.replace(/-/g, "+").replace(/_/g, "/")))) };
@@ -36,7 +36,7 @@ const ids = (from: number, count: number) => Array.from({ length: count }, (_, i
 const ref = (beatId: string) => ({ fileId: `art-${beatId}`, revision: "1" });
 
 const catalog = createCatalogFakeCommands({ beats: fakeBeats(N) });
-const ola4 = ola4Server(catalog.fetchImpl, { profile: profileOf(), folders: [
+const server = foldersProfileServer(catalog.fetchImpl, { profile: profileOf(), folders: [
   { folderId: folderId(1), name: "Late nights", visibility: "PRIVATE", version: 1, beatIds: ids(1, 12) },
   { folderId: folderId(2), name: "Best of", visibility: "PUBLIC", version: 4, beatIds: ids(13, 8) },
   { folderId: folderId(3), name: "For placements", visibility: "PRIVATE", version: 1, beatIds: ids(21, 5) },
@@ -93,14 +93,14 @@ const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (remote && new URL(String(input)).pathname.includes("/store/v1/")) return window.fetch(input, init);
   const patched = /\/beats\/(g\d+)$/.exec(new URL(String(input)).pathname)?.[1];
   if (seller !== null && patched && init?.method === "PATCH" && String(init.body).includes('"PUBLIC"')) facts.get(patched)!.public = true;
-  const response = await (store ? store.fetchOver(ola4.fetchImpl) : ola4.fetchImpl)(input, init);
+  const response = await (store ? store.fetchOver(server.fetchImpl) : server.fetchImpl)(input, init);
   if (!new URL(String(input)).pathname.endsWith("/catalog/v1/folders") || (init?.method ?? "GET") !== "GET") return response;
   const body = await response.json() as { items: { covers: { beatId: string; artwork: unknown }[] }[] };
   for (const folder of body.items) for (const cover of folder.covers) cover.artwork = ref(cover.beatId);
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }) as typeof fetch;
 
-const { api } = ola4.withFolders(createCatalogFakeApi({ n: N, generate: (i) => ({ name: names[i % names.length], rating: 1 + (i % 5) }) }));
+const { api } = server.withFolders(createCatalogFakeApi({ n: N, generate: (i) => ({ name: names[i % names.length], rating: 1 + (i % 5) }) }));
 const listBeats = api.listBeats.bind(api);
 const withArt = { ...api, listBeats: async (...args: Parameters<typeof listBeats>) => {
   const page = await listBeats(...args);

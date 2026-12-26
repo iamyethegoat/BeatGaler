@@ -3,13 +3,12 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
-  ACCOUNTS_FILE_NAME,
   normalizeEmail,
   validEmailAsProvided,
-  bearerTokenOptionalRequest,
   sha256String,
   sha256Bytes,
 } = require('../auth-helpers');
+const { bearerToken } = require('../account-request-credentials');
 
 test('normalizeEmail recorta, convierte a minúsculas y usa vacío para valores falsy', () => {
   assert.equal(normalizeEmail(' \tÉL@EXAMPLE.COM\u00a0'), 'él@example.com');
@@ -37,7 +36,7 @@ test('validEmailAsProvided', () => {
   assert.equal(validEmailAsProvided(`${'a'.repeat(249)}İ@b.c`), true);
 });
 
-test('bearerTokenOptionalRequest', () => {
+test('bearerToken', () => {
   for (const [authorization, expected] of [
     ['Bearer token', 'token'],
     ['bEaReR\t  TökEn\u00a0 ', 'TökEn'],
@@ -49,11 +48,11 @@ test('bearerTokenOptionalRequest', () => {
     ['', ''],
     [null, ''],
   ]) {
-    assert.equal(bearerTokenOptionalRequest({ headers: { authorization } }), expected);
+    assert.equal(bearerToken({ headers: { authorization } }), expected);
   }
-  assert.equal(bearerTokenOptionalRequest({}), '');
-  assert.equal(bearerTokenOptionalRequest(undefined), '');
-  assert.equal(bearerTokenOptionalRequest(null), '');
+  assert.equal(bearerToken({}), '');
+  assert.equal(bearerToken(undefined), '');
+  assert.equal(bearerToken(null), '');
 });
 
 const emptyHash = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
@@ -74,8 +73,4 @@ test('sha256Bytes acepta bytes sin coerción y siempre devuelve hex', () => {
   assert.equal(sha256Bytes(''), emptyHash);
   assert.equal(sha256Bytes(Buffer.from([0xff, 0x00]), 'base64'), binaryHash);
   assert.throws(() => sha256Bytes(0), { code: 'ERR_INVALID_ARG_TYPE' });
-});
-
-test('ACCOUNTS_FILE_NAME conserva el nombre del archivo heredado que leen las herramientas de cutover', () => {
-  assert.equal(ACCOUNTS_FILE_NAME, 'accounts-data.json');
 });

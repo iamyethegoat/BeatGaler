@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · piezas puras de la tienda: la tabla de las 5 licencias y su contrato (store/licenses.js sobre store/license-v3.en.md) y el
+// Piezas puras de la tienda: la tabla de las 5 licencias y su contrato (store/licenses.js sobre store/license-v3.en.md) y el
 // cliente de Stripe por HTTP con un `fetch` doble (store/stripe.js). Sin red ni base de datos.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -97,7 +97,7 @@ test('samples sin limpiar: el contrato licencia solo lo del productor, prohíbe 
     assert.match(dirty, /\| \*\*Samples\*\* \| Contains uncleared samples\. See section 9 \|/);
     assert.ok(!dirty.includes('the Beat contains no recording or composition by someone else'), `${tier}: the promise that is not true is gone`);
     for (const said of [/gives no rights in the samples/, /does not promise that their owners will give permission/, /Before releasing, selling or streaming the New Song.*must get written permission/, /it applies before everything else in this agreement/]) assert.match(dirty, said);
-    // §8 vale para las cinco: la exclusiva puede registrar la canción, pero no hasta limpiarlos.
+    // Los samples sin limpiar valen para las cinco: la exclusiva puede registrar la canción, pero no hasta limpiarlos.
     assert.match(/## 8\. Content ID\n\n(.*)/.exec(dirty)[1], /Until the samples are cleared, the Licensee may not register the New Song/, tier);
     const summary = licenses.summaryOf(tier, { files, samples: true });
     assert.deepEqual([summary.samples, summary.highlights[0]], [true, 'Contains uncleared samples.']);

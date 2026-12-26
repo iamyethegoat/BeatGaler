@@ -12,24 +12,20 @@ function integerEnv(value, fallback, { min, max, name }) {
 }
 
 function postgresConfig(env = requiredEnv()) {
-  const enabled = String(env.BEATGALER_POSTGRES_ENABLED || '').toLowerCase() === 'true';
   const connectionString = String(env.DATABASE_URL || '').trim();
-  if (enabled && !connectionString) {
-    throw new Error('BEATGALER_POSTGRES_ENABLED=true requires DATABASE_URL.');
-  }
+  if (!connectionString) throw new Error('PostgreSQL requires DATABASE_URL.');
   const sslMode = String(env.BEATGALER_POSTGRES_SSL_MODE || 'require').toLowerCase();
   if (!['disable', 'require'].includes(sslMode)) {
     throw new Error('BEATGALER_POSTGRES_SSL_MODE must be disable or require.');
   }
   return Object.freeze({
-    enabled,
-    connectionString: enabled ? connectionString : '',
+    connectionString,
     max: integerEnv(env.BEATGALER_POSTGRES_POOL_MAX, 10, { min: 1, max: 100, name: 'BEATGALER_POSTGRES_POOL_MAX' }),
     externalWaitMax: integerEnv(env.BEATGALER_POSTGRES_EXTERNAL_WAIT_POOL_MAX, 3, { min: 1, max: 100, name: 'BEATGALER_POSTGRES_EXTERNAL_WAIT_POOL_MAX' }),
     connectionTimeoutMillis: integerEnv(env.BEATGALER_POSTGRES_CONNECT_TIMEOUT_MS, 5000, { min: 100, max: 60000, name: 'BEATGALER_POSTGRES_CONNECT_TIMEOUT_MS' }),
     idleTimeoutMillis: integerEnv(env.BEATGALER_POSTGRES_IDLE_TIMEOUT_MS, 30000, { min: 1000, max: 600000, name: 'BEATGALER_POSTGRES_IDLE_TIMEOUT_MS' }),
     statementTimeoutMillis: integerEnv(env.BEATGALER_POSTGRES_STATEMENT_TIMEOUT_MS, 15000, { min: 100, max: 300000, name: 'BEATGALER_POSTGRES_STATEMENT_TIMEOUT_MS' }),
-    ssl: enabled && sslMode === 'require' ? { rejectUnauthorized: true } : false,
+    ssl: sslMode === 'require' ? { rejectUnauthorized: true } : false,
   });
 }
 
@@ -37,7 +33,6 @@ function createPostgresPool(Pool, env = requiredEnv(), options = {}) {
   if (typeof Pool !== 'function') throw new Error('A PostgreSQL Pool constructor is required.');
   const { externalWait = false } = options;
   const config = postgresConfig(env);
-  if (!config.enabled) return null;
   const pool = new Pool({
     connectionString: config.connectionString,
     max: options.max ?? (externalWait ? config.externalWaitMax : config.max),

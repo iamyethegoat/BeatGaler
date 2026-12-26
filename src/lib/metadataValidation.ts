@@ -1,4 +1,4 @@
-export type ValidationResult = { valid: true; normalized: string } | { valid: false; normalized: string; reason: string };
+type ValidationResult = { valid: true; normalized: string } | { valid: false; normalized: string; reason: string };
 
 export function normalizeTag(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -83,18 +83,6 @@ export function validateMusicKey(value: string): ValidationResult {
   const accidental = (match[2] || "").toLowerCase();
   const normalized = `${root}${accidental}${isMinor ? "m" : ""}`;
   return { valid: true, normalized };
-}
-
-export function normalizeBeatMetadata<T extends { tags: string[]; bpm: string; key: string }>(beat: T): T {
-  const cleaned = cleanTags(beat.tags || []);
-  const bpm = validateBpm(beat.bpm);
-  const key = validateMusicKey(beat.key);
-  return {
-    ...beat,
-    tags: cleaned.tags,
-    bpm: bpm.valid ? bpm.normalized : beat.bpm,
-    key: key.valid ? key.normalized : beat.key,
-  };
 }
 
 /** Máximo de caracteres (code points) del nombre de un beat. Se rechaza, nunca se recorta: espejo exacto de cloud-server/catalog/metadata-rules.js. */

@@ -1,18 +1,19 @@
 // @vitest-environment jsdom
-// O2-1/O2-2: la galería de invitado enseña el beat de la caja local y edita sobre él; al querer un segundo pide la
+// La galería de invitado enseña el beat de la caja local y edita sobre él; al querer un segundo pide la
 // cuenta sin leer ni guardar nada, y no hace ninguna petición de red.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GuestGallery from "../../src/features/guest/GuestGallery";
 import { createGuestBeatBox, type GuestBeatBox, type GuestBeatMeta } from "../../src/features/guest/guestBeatBox";
+import { Playbar } from "../../src/components/Playbar";
 import { createWebWavMaster } from "../../src/features/import/webWavMaster";
 import { appAlert } from "../../src/lib/dialog";
 import { PHONE_QUERY } from "../../src/lib/phone";
 
 const tracked = vi.hoisted(() => [] as string[]);
 vi.mock("../../src/features/analytics/analytics", () => ({ track: (event: string) => { tracked.push(event); } }));
-// La conversión WAV→MP3 (lamejs) la controla cada prueba; el ID3 de un WAV no aporta nada aquí.
+// La conversión WAV→MP3 la controla cada prueba; el ID3 de un WAV no aporta nada aquí.
 vi.mock("../../src/features/import/webWavMaster", () => ({ createWebWavMaster: vi.fn() }));
 vi.mock("../../src/features/import/webAudioMetadata", () => ({ parseId3FromFile: async () => ({ bpm: "", key: "", tags: [], image_base64: null, rating: 0 }) }));
 vi.mock("../../src/lib/dialog", async (original) => ({ ...(await original<typeof import("../../src/lib/dialog")>()), appAlert: vi.fn(async () => {}) }));
@@ -130,6 +131,7 @@ describe("galería de invitado", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {});
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    await Playbar.preload(); // la trae la galería en reposo
     await open();
     expect(host.querySelector(".bg-catalog-status")!.textContent).not.toContain("Drop");
     await act(async () => root.unmount()); root = createRoot(host);

@@ -3,32 +3,27 @@
 import { memo, useMemo } from "react";
 import type { ReactNode } from "react";
 import TagNavigation, { type FixedTag } from "./TagNavigation";
+import { later } from "../../../components/later";
 import { Button } from "../../../design-system/components";
-import { GalleryTools } from "../../library/shell/GalleryTools";
+import { GalleryTools, type SortKey } from "../../library/shell/GalleryTools";
 import { PlacesMenu } from "../../library/shell/HeaderMenus";
-import { InboxLayer } from "../../social/inbox/InboxObject";
-import { PeoplePlace } from "../../social/people/PeoplePlace";
-import { useSocialView } from "../../social/socialView";
-import type { SortKey } from "../../library/librarySelectors";
+import { InboxLayer } from "../../social/inbox/InboxLayer";
+import { socialView, useSocialView } from "../../social/socialView";
 import type { CatalogOrder } from "../../library/catalog/catalogApi";
 import type { Beat } from "../../../types";
 // The page's styles come here, after every control's own, as they always did (GalleryHeader takes the same files).
-import "../shared/tokens.css";
-import "./gallery.css";
-import "./product-gallery.css";
-import "../../../design-system/tokens.css";
-import "../../../design-system/system.css";
-import "../../library/shell/shell.css";
 import { GalleryHeader } from "../../library/shell/GalleryHeader";
 
 export { GalleryHeader };
+
+export const PeoplePlace = later(() => import("../../social/people/PeoplePlace").then((module) => module.PeoplePlace));
 
 export interface GalleryChromeScope {
   acquireInbox?: import("../../social/inbox/useInboxPlayer").AcquireInbox;
   inboxFile?: import("../../social/inbox/useInboxPlayer").InboxFile;
   onSaveCopy?: (target: import("../../library/catalog/catalogCommandsApi").CatalogCopyTarget) => Promise<import("../../library/catalog/catalogCopies").SaveCopyResult>;
   pauseGallery?: () => void;
-  /** Ola 6: answers Cowork invitations in the Inbox; null without the server's cowork capability. */
+  /** Answers Cowork invitations in the Inbox; null without the server's cowork capability. */
   cowork?: import("../../library/catalog/catalogCoworkApi").CatalogCoworkApi | null;
   /** Asks the Gallery again for its beats and tags (an invitation accepted in the Inbox). */
   refreshShared?: () => void;
@@ -50,12 +45,12 @@ export interface GalleryChromeScope {
   displayedBeats: Beat[];
   /** The account's corner (AccountMenu: «Upgrade», the picture and its menu), the same one the pack page shows. */
   account: ReactNode;
-  /** Ola 4: the owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
+  /** The owner's moderation notices, rows of the Inbox. Absent where Galer Cloud has no reports. */
   inboxNotices?: ReactNode[];
   onPublicGallery?: () => void;
-  /** Ola 4: an open folder. Back to the Gallery takes the place of the Places menu. */
+  /** An open folder. Back to the Gallery takes the place of the Places menu. */
   onBack?: () => void;
-  /** Ola 6: the fixed «Shared» tag of the mixed Gallery; absent without shared beats (or without Cowork). */
+  /** The fixed «Shared» tag of the mixed Gallery; absent without shared beats (or without Cowork). */
   sharedTag?: FixedTag | null;
 }
 
@@ -74,7 +69,7 @@ export function GalleryTags({scope}: {scope: GalleryChromeScope}) {
 export function GalleryLayers({scope, places}: {scope: GalleryChromeScope; places: ReactNode}) {
   const { place } = useSocialView();
   return <>
-    {place === "people" && <PeoplePlace header={<GalleryHeader>{places}{scope.account}</GalleryHeader>} />}
+    {place === "people" && <PeoplePlace header={<GalleryHeader>{places}{scope.account}</GalleryHeader>} onClose={() => socialView.go("gallery")} />}
     <InboxLayer acquire={scope.acquireInbox} file={scope.inboxFile} pauseGallery={scope.pauseGallery} onSaveCopy={scope.onSaveCopy} notices={scope.inboxNotices} cowork={scope.cowork} onCoworkAccepted={scope.refreshShared} />
   </>;
 }

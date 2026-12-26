@@ -1,4 +1,4 @@
-// Ola 7 · la página de pago con IVA en local, con el formulario y los cobros REALES de Stripe en modo de prueba. La tienda es la de verdad sobre un
+// La página de pago con IVA en local, con el formulario y los cobros REALES de Stripe en modo de prueba. La tienda es la de verdad sobre un
 // PostgreSQL desechable; el almacenamiento y PayPal son dobles (los archivos comprados se ven, pero no se descargan). No hace falta recibir avisos
 // de Stripe: los dos cobros se leen de Stripe.
 //

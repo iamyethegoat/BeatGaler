@@ -1,7 +1,7 @@
 'use strict';
-// Ola 8 · «nada público sin perfil» y el lanzamiento (decisiones del dueño, 19-dic) contra el PostgreSQL desechable que
+// «nada público sin perfil» y el lanzamiento (decisiones del dueño, 19-dic) contra el PostgreSQL desechable que
 // `node scripts/run-cloud-tests.mjs --integration` crea para este archivo (DATABASE_URL). Bibliotecas nativas y beats escritos por SQL con
-// la proyección JS (como helpers/catalog-ola4-lab.cjs), sin archivos ni Telegram.
+// la proyección JS (como helpers/catalog-library-lab.cjs), sin archivos ni Telegram.
 // Cubre: con BEATGALER_LOOKS_ENABLED, PATCH, BULK_PATCH, la carpeta y meter beats en una carpeta pública responden 409 LOOK_PROFILE_REQUIRED
 // sin perfil creado y pasan con él; bandera apagada, nada cambia; /context anuncia looks; la página pública lleva la foto del dueño y se
 // oculta sin perfil creado; looks-cli launch cuenta sin escribir y con --apply pasa a privado lo público (sin borrar perfiles).
@@ -33,7 +33,7 @@ if (!DATABASE_URL) throw new Error('DATABASE_URL (a throwaway database from run-
 const pool = new Pool({ connectionString: DATABASE_URL, max: 8 });
 const ON = { looksEnabled: true };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-const auth = () => authorityMod.createCatalogAuthority({ pool, env: { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }, controlPlaneAuthority: 'postgres' });
+const auth = () => authorityMod.createCatalogAuthority({ pool });
 const looks = createLooks({ pool });
 let seq = 0; let k = 0;
 const hdr = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch, idempotencyKey: `k-${++k}` });

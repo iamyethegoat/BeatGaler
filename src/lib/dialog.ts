@@ -1,7 +1,4 @@
 import { sanitizeUserVisibleText } from "./userVisibleError";
-import "../design-system/tokens.css";
-import "../design-system/system.css";
-import "../components/objects.css";
 
 type ConfirmOptions = {
   title: string;
@@ -35,7 +32,7 @@ function makeButton(label: string, variant: "normal" | "primary" | "confirm"): H
   return button;
 }
 
-/** The dialog is a small glass object of the design system over its scrim (objects.css: .bgo-layer[data-kind="dialog"]). */
+/** The dialog is a small glass object of the design system over its scrim (objects.css: .bgo-layer[data-kind="dialog"]; ObjectLayer brings it). */
 function createShell(title: string, message: string) {
   // Only one application dialog can be active at once.
   activeDialogCleanup?.();
@@ -79,6 +76,8 @@ export function appConfirm(options: ConfirmOptions): Promise<boolean> {
     const cancel = makeButton(options.cancelLabel ?? "Cancel", "normal");
     const confirm = makeButton(options.confirmLabel ?? "Confirm", options.danger ? "confirm" : "primary");
 
+    const start = options.danger ? cancel : confirm;
+
     cancel.onclick = () => finish(false);
     confirm.onclick = () => finish(true);
 
@@ -92,15 +91,17 @@ export function appConfirm(options: ConfirmOptions): Promise<boolean> {
         e.stopPropagation();
         finish(false);
       } else if (e.key === "Enter") {
+        // Enter is the focused button's; without focus, the one it starts on.
         e.preventDefault();
         e.stopPropagation();
-        finish(true);
+        const focused = document.activeElement;
+        finish((focused === cancel || focused === confirm ? focused : start) === confirm);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
 
     footer.append(cancel, confirm);
-    requestAnimationFrame(() => cancel.focus());
+    requestAnimationFrame(() => start.focus());
   });
 }
 

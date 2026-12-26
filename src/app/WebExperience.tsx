@@ -1,22 +1,22 @@
-import { lazy, Suspense, useEffect, useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
+import { later } from "../components/later";
 import { captureOAuthReturn } from "../features/auth/oauthReturn";
-import { hasPossibleWebSession } from "../features/auth/webSessionBootstrap";
+import { hasPossibleWebSession } from "../lib/sessionMarker";
 import { parsePublicProfileRoute } from "../features/profile/publicProfileApi";
 import { galleryLocation } from "./galleryLocation";
 import { PublicProfileUnavailable } from "./PublicProfileUnavailable";
 import { captureInviteLink } from "../features/looks/inviteLink";
 import { captureBetaLink } from "../features/billing/betaLink";
-import "../design-system/tokens.css";
-import "../design-system/system.css";
-const PublicProfilePage = lazy(() => import("../features/profile/PublicProfilePage"));
-const LandingPage = lazy(() => import("../features/design/LANDING/LandingPage"));
-const LegalPage = lazy(() => import("../features/design/LANDING/LegalPage"));
-const StoreTermsPage = lazy(() => import("../features/design/LANDING/StoreLegalPage").then(page => ({ default: page.StoreTermsPage })));
-const CopyrightPage = lazy(() => import("../features/design/LANDING/StoreLegalPage").then(page => ({ default: page.CopyrightPage })));
-const AuthenticatedPage = lazy(() => import("./WebGalleryEntry"));
-const SavePage = lazy(() => import("../features/profile/SavePage"));
-const GuestGallery = lazy(() => import("../features/guest/GuestGallery"));
-const CollabPage = lazy(() => import("../features/social/cowork/CollabPage"));
+const PAGE = { page: true, waiting: <main aria-busy="true" aria-label="Loading BeatGaler" /> };
+const PublicProfilePage = later(() => import("../features/profile/PublicProfilePage").then((page) => page.default), PAGE);
+const LandingPage = later(() => import("../features/design/LANDING/LandingPage").then((page) => page.default), PAGE);
+const LegalPage = later(() => import("../features/design/LANDING/LegalPage").then((page) => page.default), PAGE);
+const StoreTermsPage = later(() => import("../features/design/LANDING/StoreLegalPage").then((page) => page.StoreTermsPage), PAGE);
+const CopyrightPage = later(() => import("../features/design/LANDING/StoreLegalPage").then((page) => page.CopyrightPage), PAGE);
+const AuthenticatedPage = later(() => import("./WebGalleryEntry").then((page) => page.default), PAGE);
+const SavePage = later(() => import("../features/profile/SavePage").then((page) => page.default), PAGE);
+const GuestGallery = later(() => import("../features/guest/GuestGallery").then((page) => page.default), PAGE);
+const CollabPage = later(() => import("../features/social/cowork/CollabPage").then((page) => page.default), PAGE);
 
 // Las rutas propias de la Web. El primer segmento de cada una nunca puede ser el @ de un perfil público: una prueba compara esta tabla con
 // las palabras reservadas del Cloud (cloud-server/catalog/handle-rules.js), así una ruta nueva sin reservar hace fallar CI.
@@ -44,7 +44,7 @@ const TITLES: Record<string, string> = {
 // replaceState para que Atrás no vuelva a ella. Si la sesión ya caducó, el gate muestra el inicio de sesión y deja el marcador en «terminada»,
 // que vale más que la cookie, así que no hay bucle. Lo mismo vale para la galería de invitado (`/create`): quien ya tiene cuenta no es invitado.
 function entryPath() {
-  // Ola 8: an invite link (/i/<@>) is kept on this device and the visit goes on as beatgaler.com; the invite is claimed once there is an account.
+  // An invite link (/i/<@>) is kept on this device and the visit goes on as beatgaler.com; the invite is claimed once there is an account.
   captureInviteLink(window.location, window.history);
   // The beta link (/beta) likewise: the place is claimed once there is an account.
   captureBetaLink(window.location, window.history);
@@ -73,8 +73,6 @@ export default function WebExperience() {
     setPath(next);
     window.scrollTo(0, 0);
   };
-  return <Suspense fallback={<main aria-busy="true" aria-label="Loading BeatGaler" />}>
-    {WEB_ROUTES[path]?.() ?? (profileRoute ? <PublicProfilePage key={path} route={profileRoute} onNavigate={navigatePublic} />
-      : <PublicProfileUnavailable />)}
-  </Suspense>;
+  return WEB_ROUTES[path]?.()
+    ?? (profileRoute ? <PublicProfilePage key={path} route={profileRoute} onNavigate={navigatePublic} /> : <PublicProfileUnavailable />);
 }

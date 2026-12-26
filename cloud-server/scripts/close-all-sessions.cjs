@@ -1,7 +1,7 @@
 'use strict';
 
 // Comando de operador (decisión del propietario, 2-12): cierra TODAS las sesiones existentes, porque no hay forma fiable
-// de separar las de la app de escritorio. Es el cierre normal de la autoridad PostgreSQL (X80-C/E6: no hay estado local de
+// de separar las de la app de escritorio. Es el cierre normal de la autoridad PostgreSQL (no hay estado local de
 // sesiones): una sola transacción borra las sesiones y revoca sus capacidades de Direct; cada Cloud lo ve en su
 // siguiente petición, porque resuelve cada sesión en PostgreSQL.
 //
@@ -53,7 +53,7 @@ async function closeAllSessions(pool, { dataDir, execute = false, uid } = {}) {
     DRY_RUN: !execute,
     STATE_FILE_FOUND: stateFileFound,
     SESSIONS_FOUND: hashes.length,
-    LOCAL_ALREADY_REVOKED: 0, // retirado con el estado local (E6); se conserva el campo del informe
+    LOCAL_ALREADY_REVOKED: 0, // retirado con el estado local; se conserva el campo del informe
     SESSIONS_CLOSED: 0,
   };
   if (!execute || !hashes.length) return report;
@@ -83,8 +83,8 @@ async function main(argv = process.argv.slice(2), env = process.env) {
   if (argv.includes('--execute') && argv.includes('--dry-run')) throw fail('Use either --execute or --dry-run.');
   const dataDir = String(env.BEATGALER_STATE_DIR || '').trim();
   checkStateDir(dataDir);
-  const { postgresConfig, createPostgresPool } = require('../postgres-runtime-config');
-  if (!postgresConfig(env).enabled) throw fail('PostgreSQL is not configured in this environment.');
+  const { createPostgresPool } = require('../postgres-runtime-config');
+  if (!String(env.DATABASE_URL || '').trim()) throw fail('PostgreSQL is not configured in this environment.');
   const { Pool } = require('pg');
   const pool = createPostgresPool(Pool, env, { max: 1 });
   try {

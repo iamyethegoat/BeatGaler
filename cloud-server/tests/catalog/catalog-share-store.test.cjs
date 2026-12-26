@@ -1,5 +1,5 @@
 'use strict';
-// Ola 3 · S2 — órdenes del dueño sobre packs y enlaces sin base de datos: lo que se rechaza antes de abrir la transacción y lo que exige el
+// Órdenes del dueño sobre packs y enlaces sin base de datos: lo que se rechaza antes de abrir la transacción y lo que exige el
 // constructor. La semántica SQL (límites del plan, idempotencia, versión, rutas, selección, resumen) se prueba contra PostgreSQL en
 // catalog-share-store.integration.cjs (CI).
 const test = require('node:test');
@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { createShareStore } = require('../../catalog/share-store.js');
 const { doorCommands, DOOR_BEATS_MAX } = require('../../catalog/door-store.js');
 const { createDoorTokens } = require('../../catalog/door-tokens.js');
-const { selectedBeatIdsInTx } = require('../../catalog/commands.js');
+const { selectedBeatIdsInTx } = require('../../catalog/selection.js');
 const { catalogLimits } = require('../../access-runtime.js');
 const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
 

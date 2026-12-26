@@ -1,8 +1,8 @@
 'use strict';
-// Ola 3 · S2 — packs y enlaces del dueño contra PostgreSQL real aislado (solo CI: `node scripts/catalog-check.cjs T14`). Piezas reales:
+// Packs y enlaces del dueño contra PostgreSQL real aislado (solo CI: `node scripts/catalog-check.cjs integration`). Piezas reales:
 // share-store sobre door-store.doorCommands, door-tokens con un anillo de prueba, los límites del plan Free de plan-definitions
 // (access-runtime.catalogLimits) y la selección de commands. Beats sembrados en SQL (sin archivos: aquí no se lee ningún byte).
-// Cubre las pruebas S2 de DISENO-OLA3 §6: límites atómicos, caducado/borrado/apagado al contar, idempotencia, If-Match, rutas estables y
+// Cubre: límites atómicos, caducado/borrado/apagado al contar, idempotencia, If-Match, rutas estables y
 // token fuera de result_json, un enlace por beat, pack desde una selección, PACK_TOO_SMALL, pack ajeno y el resumen (sharedBeatIds). Etiqueta
 // FAKE: sin proveedor real.
 const test = require('node:test');
@@ -14,6 +14,7 @@ const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const queries = require('../../catalog/queries.js');
 const commands = require('../../catalog/commands.js');
+const selectionMod = require('../../catalog/selection.js');
 const codec = require('../../catalog/beat-projection.js');
 const { rebuildDerivedProjections } = require('../../catalog/facets.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
@@ -26,7 +27,6 @@ const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget(); // sin destino aprobado el archivo falla, no se salta
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 let seq = 0; let keyN = 0;
@@ -42,12 +42,12 @@ async function withDb(fn) {
     return await fn(pool);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 // Un share-store como lo montará el ensamblado; otro proceso = otra instancia con el mismo anillo.
 function sharesOf(pool, plan = 'free') {
   const libraryTx = createLibraryTx({ pool, authority: auth(pool), variant: 'shares' });
   return createShareStore({ libraryTx, doorCommands: doorCommands(libraryTx), tokens: createDoorTokens({ keyring: testKeyring() }),
-    resolveAccess: async () => catalogLimits({ quotas: PLAN_DEFINITIONS[plan].quotas }), selections: commands.selectedBeatIdsInTx });
+    resolveAccess: async () => catalogLimits({ quotas: PLAN_DEFINITIONS[plan].quotas }), selections: selectionMod.selectedBeatIdsInTx });
 }
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
@@ -82,7 +82,7 @@ const hdrOf = (lib) => ({ userId: lib.userId, era: lib.era, epoch: lib.epoch });
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `expected ${code}, got ${e.code}: ${e.message}`); return extra(e); });
 const doorRow = async (pool, doorId) => (await pool.query('SELECT kind, mode, state, token_hash, token_kek_version, expires_at FROM access_doors WHERE door_id = $1', [doorId])).rows[0];
 
-test('S2 límites del plan Free: 3 packs vivos (apagado cuenta; caducado y borrado no), 20 beats por pack, y dos creaciones a la vez con 2 vivos → gana una', () => withDb(async (pool) => {
+test('límites del plan Free: 3 packs vivos (apagado cuenta; caducado y borrado no), 20 beats por pack, y dos creaciones a la vez con 2 vivos → gana una', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 25);
   const s = sharesOf(pool);
@@ -128,7 +128,7 @@ test('S2 límites del plan Free: 3 packs vivos (apagado cuenta; caducado y borra
   assert.equal((await s.summary({ userId: A.userId })).packs.length, 4, 'what the higher plan made keeps working');
 }));
 
-test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de result_json; pack ajeno → 404; PACK_TOO_SMALL', () => withDb(async (pool) => {
+test('idempotencia, If-Match, rutas derivadas y estables, token fuera de result_json; pack ajeno → 404; PACK_TOO_SMALL', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 6);
   await seedBeats(pool, B, 1);
@@ -210,7 +210,7 @@ test('S2 idempotencia, If-Match, rutas derivadas y estables, token fuera de resu
   assert.deepEqual((await s.summary({ userId: A.userId })).packs, []);
 }));
 
-test('S2 enlace de un beat: uno para siempre, la descarga depende del beat; pedirlo otra vez lo enciende; PATCH con If-Match', () => withDb(async (pool) => {
+test('enlace de un beat: uno para siempre, la descarga depende del beat; pedirlo otra vez lo enciende; PATCH con If-Match', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 2);
   const s = sharesOf(pool);
@@ -236,7 +236,7 @@ test('S2 enlace de un beat: uno para siempre, la descarga depende del beat; pedi
   assert.deepEqual([both[0].link.linkId === both[1].link.linkId, both.map((x) => x.created).sort()], [true, [false, true]]);
 }));
 
-test('S2 pack desde una selección: los seleccionados de ese momento, en el orden del conjunto; la selección no cambia ni se congela', () => withDb(async (pool) => {
+test('pack desde una selección: los seleccionados de ese momento, en el orden del conjunto; la selección no cambia ni se congela', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 8);
   const s = sharesOf(pool);
@@ -267,7 +267,7 @@ test('S2 pack desde una selección: los seleccionados de ese momento, en el orde
   assert.equal((await cmd.getSelection({ userId: A.userId, selectionId: all.selectionId })).status, 'ACTIVE', 'a stale selection is reported, not marked');
 }));
 
-test('S2 resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encendidas y vigentes, sin beats en la papelera', () => withDb(async (pool) => {
+test('resumen: packs ON y OFF, enlaces y sharedBeatIds solo de puertas encendidas y vigentes, sin beats en la papelera', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool);
   const beats = await seedBeats(pool, A, 7);
   const s = sharesOf(pool);

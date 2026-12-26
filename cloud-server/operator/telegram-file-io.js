@@ -1,10 +1,10 @@
 'use strict';
-// E77 — Lectura y envío de BYTES de archivos en Telegram. FUERA del Cloud: este módulo no lo carga server.js, server-core.js,
+// Lectura y envío de BYTES de archivos en Telegram. FUERA del Cloud: este módulo no lo carga server.js, server-core.js,
 // catalog-worker.js ni ningún módulo de cloud-server/catalog (lo comprueba catalog-contract.test.cjs). El Cloud solo coordina metadatos; los
 // archivos viajan navegador ↔ Telegram por Direct B. Consumidores legítimos:
-//   - herramienta local de operador que verifica por hash los bytes de un backup/restore (scripts/backup/verify-bytes.cjs → catalog/backup.js);
-//   - el doble de «navegador Direct B» de las pruebas de integración y del LAB (el navegador real usa mtcute en su Worker);
-//   - el runner de sandbox T11 (experimentos de identidad de envío con el proveedor).
+//   - herramienta local de operador que verifica por hash los bytes de un backup/restore (scripts/backup/verify-bytes.cjs → catalog/restore.js);
+//   - el doble de «navegador Direct B» de las pruebas de integración (el navegador real usa mtcute en su Worker);
+//   - el runner de sandbox, scripts/catalog-transport-sandbox.cjs (experimentos de identidad de envío con el proveedor).
 // Misma clasificación fail-closed y mismas peticiones TL que usaba el gateway (gramjs 2.26.x); el SDK y el cliente se inyectan.
 const g = require('../catalog/transport-gateway');
 const { GatewayError } = g;
@@ -56,10 +56,10 @@ function createTelegramFileIo({ client, sdk, senderId, resolvePeer } = {}) {
     if (!receipt) { metrics.uncertain++; throw new GatewayError('SEND_UNCERTAIN', 'send response carried no message id for this random_id', { classification: { kind: 'UNCERTAIN', action: 'RECONCILE', code: 'NO_MESSAGE_ID', retryAfterMs: 60_000, effectPossible: true, transient: true, evidence: 'ASSUMED' }, transient: true, retryAfterMs: 60_000, resend: false }); }
     return { messageId: receipt.messageId, documentId: receipt.documentId, size: receipt.size, senderId: sid, chatId: String(chatId), randomId, complete: receipt.complete };
   }
-  /** Parte de una operación C7 (marcador `catalog:v1 op=… part=…`). */
+  /** Parte de una operación (marcador `catalog:v1 op=… part=…`). */
   const sendPart = ({ operationId, partKey, ...rest } = {}) => sendDocument({ ...rest, caption: g.captionFor({ operationId, partKey }) });
 
-  // Bytes de un mensaje por rangos: devuelve un iterable de trozos del SDK. "No encontrado" no prueba borrado (C9).
+  // Bytes de un mensaje por rangos: devuelve un iterable de trozos del SDK. "No encontrado" no prueba borrado.
   async function downloadPart({ chatId, messageId, offset = 0, limit = null, requestSize = 512 * 1024 } = {}) {
     if (typeof client.iterDownload !== 'function') throw new GatewayError('DOWNLOAD_UNSUPPORTED', 'client.iterDownload is required', { transient: false });
     const { peer, channel } = await resolvePeer(chatId);
@@ -95,7 +95,7 @@ function createTelegramFileIo({ client, sdk, senderId, resolvePeer } = {}) {
 }
 
 
-// Cliente completo para herramientas de operador, sandbox T11 y dobles de prueba: los RPC de metadatos del gateway MÁS la lectura/envío de bytes
+// Cliente completo para herramientas de operador, el sandbox y dobles de prueba: los RPC de metadatos del gateway MÁS la lectura/envío de bytes
 // sobre la misma sesión. Nunca se monta en el Cloud (que solo usa createTelegramGateway).
 function createOperatorTelegram(options = {}) {
   const gateway = g.createTelegramGateway(options); const io = createTelegramFileIo(options);

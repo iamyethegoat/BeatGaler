@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 — drawers.js sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs T12`, solo CI): cajón de escritura, contadores, regla
+// drawers.js sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`, solo CI): cajón de escritura, contadores, regla
 // única de elegibilidad, arriendos (menos ocupado, preferido, precalentado, fijo en la renovación, relevo), caducidad de RESERVED a los 2 min,
 // dueño del arriendo, reutilización por sesión web, tope por usuario, tope por bot y el bloqueo que serializa las reservas. Sin Telegram: drawers.js no lo toca.
 const test = require('node:test');

@@ -1,17 +1,17 @@
 'use strict';
-// E70 — Direct B (Web) sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs T12`), con Telegram FAKE:
+// Direct B (Web) sobre PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con Telegram FAKE:
 //  - el «navegador» es OTRA sesión del mismo bot (otra clave de autorización) que envía con el random_id y el caption del ticket;
 //  - el servidor (sesión del gateway) NO envía ni sube bytes: solo verifica (PROVIDER) y reconcilia.
 // Prueba: camino feliz sin bytes en Cloud, reintento sin efecto con la MISMA identidad, incierto → reconciliación sin reenvío (un solo mensaje),
 // ticket sin informe → bloqueado, recibo tardío contradictorio rechazado, aislamiento entre usuarios, sesión por arriendo de bot (cajones,
 // sin credenciales) y el ticket que ata la parte al bot del arriendo (relevo, PART_SENDER_PINNED). Los arriendos son los de drawers.js.
-// NO demuestra aislamiento entre usuarios que comparten un bot en Telegram real (D2 omitido) ni G2.
+// NO demuestra aislamiento entre usuarios que comparten un bot en Telegram real ni G2.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, seedDrawerBots, testDrawers, testFileKeys, keyedOperations, withTestKeys } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, seedDrawerBots, testDrawers, testFileKeys, keyedOperations, withTestKeys } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -30,7 +30,6 @@ const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegr
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 db.validateAdminTarget();
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -47,7 +46,7 @@ async function withDb(fn) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 const resolvePeer = async (chatId) => ({ peer: peerOf(chatId), channel: true });
 function modules(pool, serverOpts = {}) {
@@ -128,7 +127,7 @@ test('camino feliz: ticket → envío del «navegador» → recibo → verificac
     const a = await sendPartDirect(m, lib, op.operationId, 'm0', master); const b = await sendPartDirect(m, lib, op.operationId, 'a0', art);
     // identidad persistida ANTES del efecto: el ticket entrega exactamente el random_id guardado en createOperation
     assert.deepEqual([a.t.randomId, b.t.randomId].sort(), before.rows.map((r) => r.random_id).sort());
-    assert.equal(a.t.caption, `catalog:v1 op=${op.operationId} part=m0`); assert.equal(a.t.chatId, DRAWER_CHAT, 'Ola 2: el ticket va al cajón'); assert.equal(a.t.botId, 'Bot20');
+    assert.equal(a.t.caption, `catalog:v1 op=${op.operationId} part=m0`); assert.equal(a.t.chatId, DRAWER_CHAT, 'el ticket va al cajón'); assert.equal(a.t.botId, 'Bot20');
     assert.deepEqual([a.t.filename, a.t.mime], [`${op.operationId}.m0.bin`, 'application/octet-stream'], 'ADR-0005: en Telegram, nombre y mime neutros (no el del beat)');
     assert.ok(!('bot_token' in a.t) && !('token' in a.t));
     assert.equal((await partRow(pool, lib, op.operationId, 'm0')).dispatch_state, 'RECEIPT');
@@ -196,7 +195,7 @@ test('subida abandonada: con cada intento informado sin efecto se puede descarta
     await m.direct.issueSendTicket({ ...(await tk(m, lib)), operationId: open.operationId, partKey: 'm0' });
     assert.deepEqual([(await get(rejected)).discardable, (await get(open)).discardable, await pending()], [true, false, 2]);
     await pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1 AND operation_id = $2", [lib.userId, open.operationId]);
-    assert.deepEqual(await m.ops.expireAbandonedImports({ limit: 10 }), { expired: 0, skipped: 0, failed: 0 });
+    assert.deepEqual(await m.ops.expireAbandoned({ limit: 10 }), { expired: 0, skipped: 0, failed: 0 });
     const c1 = await m.ops.cancelOperation({ ...hdrOf(lib), operationId: rejected.operationId });
     assert.deepEqual([c1.status, c1.reservation.state, await pending()], ['CANCELED', 'RELEASED', 1]);
     const c2 = await m.ops.cancelOperation({ ...hdrOf(lib), operationId: open.operationId });
@@ -214,7 +213,7 @@ test('subida larga: con la reserva vencida, la parte que se está enviando (tick
     const f = await m.direct.issueSendTicket({ ...(await tk(m, lib)), operationId: gaveUp.operationId, partKey: 'm0' });
     await m.direct.reportSend({ ...hdrOf(lib), operationId: gaveUp.operationId, partKey: 'm0', attempt: f.attempt, outcome: 'UPLOAD_FAILED', code: 'DIRECT_UNAVAILABLE', retryAfterMs: 5000 });
     await pool.query("UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE user_id = $1", [lib.userId]);
-    assert.deepEqual(await m.ops.expireAbandonedImports({ limit: 10 }), { expired: 1, skipped: 0, failed: 0 });
+    assert.deepEqual(await m.ops.expireAbandoned({ limit: 10 }), { expired: 1, skipped: 0, failed: 0 });
     assert.deepEqual([(await m.ops.getOperation({ userId: lib.userId, operationId: gaveUp.operationId })).status, (await m.ops.getOperation({ userId: lib.userId, operationId: long.operationId })).status], ['CANCELED', 'TRANSFERRING']);
     const sent = await browserSend(m, t, master);
     await m.direct.submitReceipt({ ...hdrOf(lib), operationId: long.operationId, partKey: 'm0', attempt: t.attempt, receipt: receiptOf(sent, master) });
@@ -225,7 +224,111 @@ test('subida larga: con la reserva vencida, la parte que se está enviando (tick
   });
 });
 
-test('respuesta perdida (el mensaje SÍ existe): UNCERTAIN → sin reenvío → la reconciliación NO adopta sola (E5/C7.8) y queda para revisión', async () => {
+// Envejece una operación y las sesiones de su dueño, como si todo hubiera pasado `hours` horas antes.
+async function age(pool, lib, operationId, hours) {
+  await pool.query('ALTER TABLE catalog_transfer_operations DISABLE TRIGGER catalog_transfer_operations_transition');
+  const back = `- interval '${hours} hours'`;
+  await pool.query(`UPDATE catalog_transfer_operations SET updated_at = updated_at ${back} WHERE operation_id = $1`, [operationId]);
+  await pool.query('ALTER TABLE catalog_transfer_operations ENABLE TRIGGER catalog_transfer_operations_transition');
+  await pool.query(`UPDATE catalog_operation_parts SET dispatched_at = dispatched_at ${back} WHERE operation_id = $1`, [operationId]);
+  await pool.query(`UPDATE catalog_transfer_capabilities SET redeemed_at = redeemed_at ${back}, resolved_at = resolved_at ${back} WHERE operation_id = $1`, [operationId]);
+  await pool.query(`UPDATE direct_session_leases SET created_at = created_at ${back}, bound_at = bound_at ${back}, expires_at = expires_at ${back} WHERE user_id = $1`, [lib.userId]);
+  await pool.query(`UPDATE catalog_reservations SET expires_at = now() - interval '1 second' WHERE operation_id = $1`, [operationId]);
+}
+const sweeps = async (m, expired) => assert.deepEqual(await m.ops.expireAbandoned({ limit: 10 }), { expired, skipped: 0, failed: 0 });
+// El proveedor de producción no permite buscar: el worker cierra lo cancelado sin saber si llegó.
+const blindWorker = (m) => createCatalogWorker({ pool: m.pool, operations: m.ops, owner: 'blind', options: { renewEveryMs: 100_000 },
+  transport: { ...m.gateway, async searchByRandomId() { throw Object.assign(new Error('no search'), { code: 'SEARCH_UNSUPPORTED', transient: false }); } } });
+
+test('pestaña cerrada durante el envío: pasado el plazo sin señal de vida termina, devuelve plaza y nombre, no reenvía y anota el recibo que llegue tarde', async () => {
+  await withDb(async (pool) => {
+    const lib = await nativeLibrary(pool); const m = modules(pool); const master = Buffer.alloc(1500, 7);
+    const mk = (intent) => m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { parts: [part('m0', master, 'MASTER', 'MASTER')], ...intent } });
+    const get = async (op) => m.ops.getOperation({ userId: lib.userId, operationId: op.operationId });
+    const op = await mk({ kind: 'IMPORT', metadata: { name: 'Closed' } });
+    const t = await m.direct.issueSendTicket({ ...(await tk(m, lib)), operationId: op.operationId, partKey: 'm0' });
+    const sent = await browserSend(m, t, master); // llegó, pero la pestaña se cerró antes de contarlo
+    await age(pool, lib, op.operationId, 1);
+    await sweeps(m, 0);
+    await age(pool, lib, op.operationId, 2);
+    lib.session = await openSession(m, lib.userId, webOf('later')); // volver a abrir la aplicación no la da por viva
+    await sweeps(m, 1);
+    assert.equal((await get(op)).status, 'RECONCILE');
+    await sweeps(m, 0);
+    await drain(blindWorker(m), pool, lib);
+    const ended = await get(op);
+    assert.deepEqual([ended.status, ended.reservation.state, ended.parts[0].dispatchState], ['CANCELED', 'RELEASED', 'DISPATCHED']);
+    assert.equal((await pool.query('SELECT pending_count::int AS n FROM catalog_libraries WHERE user_id = $1', [lib.userId])).rows[0].n, 0);
+    // el recibo llega cuando ya terminó: no la reabre, pero el mensaje queda anotado y comprobado
+    await rejects(m.direct.submitReceipt({ ...hdrOf(lib), operationId: op.operationId, partKey: 'm0', attempt: t.attempt, receipt: receiptOf(sent, master) }), 'OPERATION_TRANSITION_INVALID');
+    await drain(blindWorker(m), pool, lib);
+    const noted = await partRow(pool, lib, op.operationId, 'm0');
+    assert.deepEqual([(await get(op)).status, noted.dispatch_state, noted.msg], ['CANCELED', 'VERIFIED', String(sent.messageId)]);
+    assert.equal(m.server.messages().length, 1, 'un solo envío');
+
+    // un reemplazo así impedía purgar su beat
+    const again = await mk({ kind: 'IMPORT', metadata: { name: 'Closed' } });
+    await sendPartDirect(m, lib, again.operationId, 'm0', master);
+    await drain(m.worker, pool, lib);
+    const { beatId } = await get(again);
+    const replace = await mk({ kind: 'REPLACE', beatId, expectedVersion: '1' });
+    await m.direct.issueSendTicket({ ...(await tk(m, lib)), operationId: replace.operationId, partKey: 'm0' });
+    const neverSent = await mk({ kind: 'REPLACE', beatId, expectedVersion: '1' });
+    await age(pool, lib, replace.operationId, 3); await age(pool, lib, neverSent.operationId, 0);
+    await sweeps(m, 1);
+    await age(pool, lib, neverSent.operationId, 3);
+    await sweeps(m, 1);
+    await drain(blindWorker(m), pool, lib);
+    assert.deepEqual([(await get(replace)).status, (await get(neverSent)).status], ['CANCELED', 'CANCELED']);
+  });
+});
+
+test('una subida larga y viva no se toca: mientras su sesión renueve la clave, también tras un relevo de bot; un envío que su pestaña ya dio por incierto no espera a que se cierre', async () => {
+  await withDb(async (pool) => {
+    const lib = await nativeLibrary(pool); const m = modules(pool); const master = Buffer.alloc(1500, 8);
+    const op = await m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', master, 'MASTER', 'MASTER')], metadata: { name: 'Long' } } });
+    const session = await tk(m, lib);
+    const t = await m.direct.issueSendTicket({ ...session, operationId: op.operationId, partKey: 'm0' });
+    await age(pool, lib, op.operationId, 9);
+    const alive = (sessionId) => pool.query("UPDATE direct_session_leases SET expires_at = now() + interval '9 minutes' WHERE session_id = $1", [sessionId]);
+    await alive(session.sessionId); // la renovación alarga el mismo arriendo
+    await sweeps(m, 0);
+    // relevo: el arriendo viejo ya no se renueva; sigue el que lo sustituye
+    await pool.query("UPDATE direct_session_leases SET status = 'REPLACED', expires_at = now() - interval '5 hours' WHERE session_id = $1", [session.sessionId]);
+    const next = await openSession(m, lib.userId, webOf(lib.userId));
+    await pool.query('UPDATE direct_session_leases SET replaces = $2 WHERE session_id = $1', [next.sessionId, session.sessionId]);
+    await sweeps(m, 0);
+    const sent = await browserSend(m, t, master);
+    await m.direct.submitReceipt({ ...hdrOf(lib), operationId: op.operationId, partKey: 'm0', attempt: t.attempt, receipt: receiptOf(sent, master) });
+    await age(pool, lib, op.operationId, 9);
+    await sweeps(m, 0); // con el recibo ya depende del worker, no de la pestaña
+    await drain(m.worker, pool, lib);
+    assert.equal((await m.ops.getOperation({ userId: lib.userId, operationId: op.operationId })).status, 'COMMITTED');
+
+    // Un recibo que costó guardar deja su ticket UNCERTAIN, pero su parte ya no lo está: la otra puede seguir enviándose durante horas.
+    lib.session = await openSession(m, lib.userId, webOf('two'));
+    const two = await m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { kind: 'IMPORT', metadata: { name: 'Two' },
+      parts: [part('m0', master, 'MASTER', 'MASTER'), part('a0', Buffer.alloc(900, 6), 'ARTWORK', 'ARTWORK')] } });
+    await sendPartDirect(m, lib, two.operationId, 'm0', master);
+    await pool.query("UPDATE catalog_transfer_capabilities SET outcome = 'UNCERTAIN', last_error = 'RECEIPT_PERSIST_FAILED' WHERE operation_id = $1", [two.operationId]);
+    await m.direct.issueSendTicket({ ...(await tk(m, lib)), operationId: two.operationId, partKey: 'a0' });
+    await age(pool, lib, two.operationId, 3);
+    await alive(lib.session.sessionId);
+    await sweeps(m, 0);
+    await m.ops.cancelOperation({ ...hdrOf(lib), operationId: two.operationId });
+
+    lib.session = await openSession(m, lib.userId, webOf('uncertain'));
+    const lost = await m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', master, 'MASTER', 'MASTER')], metadata: { name: 'Lost' } } });
+    const u = await m.direct.issueSendTicket({ ...lib.session, ...hdrOf(lib), operationId: lost.operationId, partKey: 'm0' });
+    await m.direct.reportSend({ ...hdrOf(lib), operationId: lost.operationId, partKey: 'm0', attempt: u.attempt, outcome: 'UNCERTAIN', code: 'ETIMEDOUT' });
+    await sweeps(m, 0);
+    await age(pool, lib, lost.operationId, 3);
+    await alive(lib.session.sessionId);
+    await sweeps(m, 1);
+  });
+});
+
+test('respuesta perdida (el mensaje SÍ existe): UNCERTAIN → sin reenvío → la reconciliación NO adopta sola y queda para revisión', async () => {
   await withDb(async (pool) => {
     const lib = await nativeLibrary(pool); const m = modules(pool); const master = Buffer.alloc(2200, 9);
     const op = await m.ops.createOperation({ ...hdrOf(lib), idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [part('m0', master, 'MASTER', 'MASTER')], metadata: { name: 'Lost' } } });
@@ -313,7 +416,7 @@ test('aislamiento: otro usuario no obtiene ticket, informe ni recibo; PROJECT ex
     await rejects(m.direct.submitReceipt({ ...hdrOf(B), operationId: op.operationId, partKey: 'm0', attempt: t.attempt, receipt: receiptOf(sent, master) }), 'NOT_FOUND');
     await rejects(m.direct.reportSend({ ...hdrOf(A), operationId: op.operationId, partKey: 'm0', attempt: t.attempt, outcome: 'SENT' }), 'INPUT_INVALID');
     await rejects(m.direct.reportSend({ ...hdrOf(A), operationId: op.operationId, partKey: 'm0', attempt: 0, outcome: 'REJECTED' }), 'INPUT_INVALID');
-    await rejects(m.direct.issueSendTicket({ ...(await tk(m, A)), operationId: op.operationId, partKey: 'p0' }), 'PROJECT_ACCESS_UNAVAILABLE'); // E77: PROJECT va por Direct B, pero sin resolver de Access (plan) no se emite ticket
+    await rejects(m.direct.issueSendTicket({ ...(await tk(m, A)), operationId: op.operationId, partKey: 'p0' }), 'PROJECT_ACCESS_UNAVAILABLE'); // PROJECT va por Direct B, pero sin resolver de Access (plan) no se emite ticket
     await rejects(m.direct.issueSendTicket({ ...(await tk(m, A)), epoch: '999', operationId: op.operationId, partKey: 'm0' }), 'CATALOG_EPOCH_STALE');
   });
 });
@@ -366,7 +469,7 @@ test('sesión: un arriendo por sesión en el bot menos ocupado, cajones en lugar
   });
 });
 
-// F6 (verificación en navegador, 2026-12-17): cada carga de la Gallery reserva y vincula un arriendo que vive lo que su clave temporal (10 min).
+// Cada carga de la Gallery reserva y vincula un arriendo que vive lo que su clave temporal (10 min).
 // La Web lo suelta al salir de la página (pagehide → /direct/session/stop); si no llegara ese aviso, el tope por usuario es lo que se ve.
 test('recargas: ocho cargas que no sueltan su arriendo agotan el tope del usuario (429); soltándolo al salir, cada recarga abre sesión y sigue enviando', async () => {
   await withDb(async (pool) => {

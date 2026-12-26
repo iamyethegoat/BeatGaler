@@ -10,8 +10,8 @@ function createPlanMeHandler({ getUser, resolveUserPlan }) {
   };
 }
 
-// The P6 projection (account-projection.accountPayload) of an authority profile, with its lifecycle status: the same
-// fields /auth/lifecycle/status answers, so /auth/account, the login and the OAuth link carry the complete status.
+// The projection (account-projection.accountPayload) of an authority profile, with its lifecycle status: the same
+// status fields, so /auth/account, the login and the OAuth link carry the complete status.
 async function entryAccountPayload({ user, vault, status }, resolveUserPlan, configured = {}) {
   const plan = await resolveUserPlan(user);
   const { token: _token, ...payload } = accountPayload({ user, vault, plan, token: undefined,

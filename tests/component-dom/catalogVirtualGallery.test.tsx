@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// T08 / V05 — Grid virtualizado en fixture: solo filas del rango montadas, desmontaje real contado, placeholders de frontera con
+// Grid virtualizado en fixture: solo filas del rango montadas, desmontaje real contado, placeholders de frontera con
 // reintento, sin pager ni re-sort local, estados de error/vacío, bgPage legacy → bloque + ancla, A→B.
 import React, { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CatalogVirtualGallery } from "../../src/features/library/catalog/CatalogVirtualGallery";
 import { createCatalogQueryStore, type CatalogQueryStore } from "../../src/features/library/catalog/catalogQueryStore";
 import type { CatalogBeatDto } from "../../src/features/library/catalog/catalogApi";
@@ -57,6 +57,18 @@ describe("CatalogVirtualGallery", () => {
     expect(f.host.querySelector('[data-catalog-placeholder="before"]')).toBeNull();
     expect(f.host.textContent).not.toMatch(/Previous|Next|Página|Page \d/);
     expect(f.cards()).toEqual(api.fake.sorted("rating").slice(0, f.cards().length));
+  });
+
+  it("la Gallery escucha el scroll una sola vez, por muchas filas que cambien", async () => {
+    const store = createCatalogQueryStore({ api: createCatalogFakeApi({ n: 1000 }), accountId: "A" });
+    await store.resolve(); await store.loadFirst();
+    const f = await mount(store);
+    const listen = vi.spyOn(f.scroller, "addEventListener");
+    const before = f.cards()[0];
+    await f.scrollTo(G.padTop + 20 * P);
+    await f.scrollTo(G.padTop + 30 * P);
+    expect(f.cards()[0]).not.toBe(before);
+    expect(listen.mock.calls.filter(([type]) => type === "scroll")).toEqual([]);
   });
 
   it("al hacer scroll las tarjetas que salen del overscan se desmontan de verdad y las nuevas se montan; el orden sigue siendo el del servidor (sin re-sort local)", async () => {
@@ -128,7 +140,7 @@ describe("CatalogVirtualGallery", () => {
     expect(f.host.querySelector('[data-catalog-stale-reset="true"]')).not.toBeNull();
   });
 
-  it("bgPage legacy: resolver → bloque + ancla sin pager; fuera de rango abre el último bloque con aviso; >10.000 muestra el copy r4 y la acción Ir al inicio", async () => {
+  it("bgPage legacy: resolver → bloque + ancla sin pager; fuera de rango abre el último bloque con aviso; >10.000 muestra su texto y la acción Ir al inicio", async () => {
     const api = createCatalogFakeApi({ n: 20_500 });
     const store = createCatalogQueryStore({ api, accountId: "A" });
     await store.resolve();
@@ -149,7 +161,7 @@ describe("CatalogVirtualGallery", () => {
     expect(api.fake.counters.listBeats ?? 0).toBe(0);
   });
 
-  it("A→B: teardown del store A deja el grid sin tarjetas y un store B empieza en su propia query; cero llamadas a INDEX/transporte", async () => {
+  it("A→B: teardown del store A deja el grid sin tarjetas y un store B empieza en su propia query; cero llamadas al transporte", async () => {
     const apiA = createCatalogFakeApi({ n: 300, tenant: "A" });
     const a = createCatalogQueryStore({ api: apiA, accountId: "A" });
     await a.resolve(); await a.loadFirst();

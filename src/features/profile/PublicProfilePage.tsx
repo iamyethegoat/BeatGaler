@@ -1,8 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { playerBeat } from "../../share/playbarAudio";
 import { Collection } from "../../share/Collection";
 import { useQueueControls } from "../../share/useQueueControls";
-import { VisitorPlayer } from "../../share/VisitorPlayer";
 import { publicCopy } from "./publicCopy";
 import { Brand } from "../../design-system/Brand";
 import { Button, MenuButton } from "../../design-system/components";
@@ -11,8 +10,12 @@ import { GalleryHeader } from "../library/shell/GalleryHeader";
 import { SearchToggle } from "../library/shell/SearchToggle";
 import { PublicProfileUnavailable } from "../../app/PublicProfileUnavailable";
 import { FloatingNotice } from "../../components/FloatingNotice";
+import { later } from "../../components/later";
+import { Playbar } from "../../components/Playbar";
+import { copyLink } from "../../lib/copyText";
+import { beatsOf } from "../../lib/words";
 import { errorNotice, progressNotice, successNotice, type Notice } from "../../lib/notice";
-import { hasPossibleWebSession } from "../auth/webSessionBootstrap";
+import { hasPossibleWebSession } from "../../lib/sessionMarker";
 import { ProfileAura } from "./ProfileAura";
 import { ProfileLook } from "../looks/ProfileLook";
 import { PlanTags } from "./PlanTags";
@@ -29,9 +32,8 @@ import type { ReportSubject } from "../moderation/ReportObject";
 import ProfileSendBeat, { useProfileSend } from "./ProfileSendBeat";
 import { BeatStore } from "../store/buy/BeatStore";
 import "./publicProfile.css";
-import "../phone/phone-gallery.css"; // the phone look of this same page, also for someone who never opened a Gallery
 
-const VisitorReportObject = lazy(() => import("../moderation/VisitorReportObject"));
+const VisitorReportObject = later(() => import("../moderation/VisitorReportObject").then((module) => module.default));
 
 const publicApi = createPublicProfileApi();
 type ProfileData = Awaited<ReturnType<PublicProfileApi["profile"]>> & {
@@ -228,14 +230,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
   const openMyProfile = () => { requestMyProfile(); onNavigate("/gallery"); };
   // And so does Edit, on your own beats.
   const editBeat = (item: PublicBeat) => { requestBeatEdit(item.beatId); onNavigate("/gallery"); };
-  function copyLink(path: string) {
-    void (async () => {
-      try {
-        await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
-        setNotice(successNotice("Link copied"));
-      } catch { setNotice(errorNotice("Couldn't copy the link")); }
-    })();
-  }
+  const copyPage = (path: string) => { void copyLink(new URL(path, window.location.origin).href, setNotice); };
   const tags = !folder && !beat ? data.tags ?? [] : [];
   const pages = !beat && !empty && <BeatPages key={`${tag ?? ""}\u0000${folder ? "" : query}`} api={api} route={canonicalRoute} tag={tag} q={folder ? undefined : query || undefined}
     emptyText={folder ? "No beats in this folder yet" : query ? `No beats match “${query}”` : undefined} onBeats={folder && setListed}
@@ -243,7 +238,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       beats={beats} prepare={media?.prepare} prepareFirst={media?.prepareLater} playingId={media?.playing ? media.current?.beatId : undefined} loadingId={media?.loading ? media.current?.beatId : undefined} currentId={media?.current?.beatId} loadCover={media?.loadCover}
       folders={tag || (!folder && query) ? [] : data.folders ?? []} coverOf={coverOf} actions={visitor} isOwner={data.viewer.isOwner}
       onFolder={item => onNavigate(publicProfilePath({ handle: owner.handle, folderId: item.folderId }))}
-      onOpen={isOwner ? editBeat : setDetails} onCopyLink={item => copyLink(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
+      onOpen={isOwner ? editBeat : setDetails} onCopyLink={item => copyPage(publicProfilePath({ handle: owner.handle, beatId: item.beatId }))}
       onAction={action => { void action().catch(() => setNotice(errorNotice("Couldn't complete the action"))); }} />} />;
   /** The folder's pile, from the first beats the server names; each its own cover, never a stand-in while it is on its way. */
   const pile = !folder ? [] : pickCoverIds(folder.coverBeatIds, folder.folderId).reverse().map(id => {
@@ -261,7 +256,7 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       {tags.length ? <ProfileTags tags={tags} colors={tagColors} chosen={tag} onChoose={setTag} /> : <span className="bgp-gap" />}
       <div className="bgs-tools">
         {!folder && !beat && !empty && <SearchToggle value={search} onChange={setSearch} />}
-        <Button float icon="link" label="Copy link" onClick={() => copyLink(publicProfilePath(canonicalRoute))} />
+        <Button float icon="link" label="Copy link" onClick={() => copyPage(publicProfilePath(canonicalRoute))} />
         {!beat && !data.viewer.isOwner && <MenuButton items={[{ id: "report", label: "Report" }]} label="Page actions" align="right" onPick={reportPage}>
           {(open, toggle) => <Button float icon="more" label={folder ? "Folder actions" : "Profile actions"}
             aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
@@ -270,13 +265,13 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       </div>
     </GalleryHeader>
     <div className="lab-gallery-main" data-library-scroll="true"><main className="bgp-main" data-kind={folder && "pack"}>
-      {folder ? <Collection covers={pile} title={folder.name} note={<>{face(20)}{owner.handle} · {folder.beatCount} {folder.beatCount === 1 ? "beat" : "beats"}</>}
+      {folder ? <Collection covers={pile} title={folder.name} note={<>{face(20)}{owner.handle} · {beatsOf(folder.beatCount)}</>}
         playing={media?.playing === true} onPlay={visitor.onPlay && listed[0] && (() => { if (media?.current) media.toggle(); else visitor.onPlay?.(listed[0]); })}>
         <div>{pages}</div>
       </Collection> :
         <div className="bgp-hero">
           {face(112)}
-          <div className="bgp-name"><h1>{owner.handle}</h1><PlanTags plan={owner.plan} /></div>
+          <div className="bgp-name"><h1>{owner.handle}</h1>{owner.number ? <span className="bgp-number">#{owner.number}</span> : null}<PlanTags plan={owner.plan} /></div>
           <p>{[owner.line, !empty && `${owner.publicBeats} public ${owner.publicBeats === 1 ? "beat" : "beats"}`,
             visitorPerson && `${visitorPerson.counts.friends} ${visitorPerson.counts.friends === 1 ? "friend" : "friends"}`].filter(Boolean).join(" · ")}</p>
           {data.viewer.isOwner && <div className="public-owner-actions">
@@ -303,15 +298,13 @@ export default function PublicProfilePage({ route, api = publicApi, actions, onN
       onPlay={visitor.onPlay && (() => visitor.onPlay?.(openBeat))}
       onReport={!isOwner && visitor.onReport ? () => visitor.onReport?.(openBeat) : undefined}
       onClose={() => beat ? onNavigate(home) : setDetails(null)} />}
-    {media?.current && <VisitorPlayer beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing} loading={media.loading}
+    {media?.current && <Playbar lockScreen={false} beat={playerBeat(media.current, coverOf?.(media.current.beatId))} clock={media.clock} playing={media.playing} loading={media.loading}
       volume={media.volume} {...queue} menuActions={[]} onToggle={media.toggle} onSeek={media.seek} onVolumeChange={media.setVolume} />}
-    <Suspense fallback={null}>
-      {report && <VisitorReportObject target={report.target}
-        subject={report.target.kind === "BEAT" ? { ...report.subject, image: coverOf?.(report.target.beatId) } : report.subject}
-        onClose={() => setReport(undefined)} />}
-      {sending && visitorPerson && sendContext && <ProfileSendBeat recipient={visitorPerson.user} context={sendContext}
-        onClose={() => setSending(false)} onSent={() => { setSending(false); setNotice(successNotice("Sent to Inbox")); }} />}
-    </Suspense>
+    {report && <VisitorReportObject target={report.target}
+      subject={report.target.kind === "BEAT" ? { ...report.subject, image: coverOf?.(report.target.beatId) } : report.subject}
+      onClose={() => setReport(undefined)} />}
+    {sending && visitorPerson && sendContext && <ProfileSendBeat recipient={visitorPerson.user} context={sendContext}
+      onClose={() => setSending(false)} onSent={() => { setSending(false); setNotice(successNotice("Sent to Inbox")); }} />}
     <FloatingNotice notice={notice} onDismiss={() => setNotice(null)} />
   </div></BeatStore>;
 }

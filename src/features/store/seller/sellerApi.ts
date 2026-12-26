@@ -1,4 +1,4 @@
-// Ola 7: the producer's side of /store/v1 (docs/plans/tienda/CONTRATO.md). With the store off every route answers 404 and nothing of
+// The producer's side of /store/v1 (docs/plans/tienda/CONTRATO.md). With the store off every route answers 404 and nothing of
 // this shows.
 import { createStoreRequest, type StoreAccountOptions } from "../accountRequest";
 import type { FileClass, LicenseTier } from "../licenses";

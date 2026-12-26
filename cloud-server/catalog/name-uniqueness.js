@@ -15,7 +15,7 @@ async function findNameOwner(client, uid, gen, name, exceptBeatId = null) {
   return r.rows[0] ? r.rows[0].beat_id : null;
 }
 
-// `revealOwner: false` (Ola 6, colaborador que edita la biblioteca de otro): el error no nombra el beat que ocupa el nombre, que el
+// `revealOwner: false` (colaborador que edita la biblioteca de otro): el error no nombra el beat que ocupa el nombre, que el
 // colaborador quizá no puede ver; el dueño sí lo recibe para poder abrirlo.
 async function assertNameFree(client, uid, gen, name, exceptBeatId = null, { revealOwner = true } = {}) {
   const owner = await findNameOwner(client, uid, gen, name, exceptBeatId);

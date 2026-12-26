@@ -40,7 +40,7 @@ async function withCloud(exercise, { inMemory = false, prepare, restoreState, ac
   try {
     process.env = {
       NODE_ENV: 'development',
-      // E5 · P10: the only authority server.js accepts; the P8-A memory port is injected below (no pool is opened).
+      // The only authority server.js accepts; the memory port is injected below (no pool is opened).
       ...memoryCloudEnv(),
       BEATGALER_STATE_DIR: stateDir,
       BEATGALER_PUBLIC_REGISTRATION: '1',
@@ -56,7 +56,7 @@ async function withCloud(exercise, { inMemory = false, prepare, restoreState, ac
     };
     prepare?.(stateDir);
 
-    // El alta exige PostgreSQL. En el puerto de memoria P8-A solo se siembra el usuario con un vault ficticio ya
+    // El alta exige PostgreSQL. En el puerto de memoria solo se siembra el usuario con un vault ficticio ya
     // asignado; el login de A emite la sesión.
     const { hashPassword, PASSWORD_HASH_ALGORITHM } = require('../../password-kdf');
     const passwordSalt = '0123456789abcdef0123456789abcdef';

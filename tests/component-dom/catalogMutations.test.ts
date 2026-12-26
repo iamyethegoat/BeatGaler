@@ -1,7 +1,7 @@
-// T13 — Cliente de mutaciones sin INDEX: PATCH con conflicto tipado (sin PATCH automático) y retry con la misma operación; trash/restore
-// por lotes ≤50 con conflicto que detiene lo siguiente; import/reemplazo por operaciones C7 con preparación de archivos conservada
+// Cliente de mutaciones: PATCH con conflicto tipado (sin PATCH automático) y retry con la misma operación; trash/restore
+// por lotes ≤50 con conflicto que detiene lo siguiente; import/reemplazo por operaciones de transferencia con preparación de archivos conservada
 // (strip ID3 / ZIP inyectados), referencias de operación por cuenta (reload, cambio de cuenta), cuota, archivos retenidos tras conflicto;
-// purge pendiente hasta T15; get_index/replace_index = 0 en todas las mutaciones POSTGRES.
+// purge pendiente hasta que el servidor confirma; ninguna mutación llama a get_index/replace_index.
 import { createHash, randomUUID } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -35,7 +35,7 @@ describe("catalogMutations", () => {
     const h = harness();
     const r1 = await h.mutations.patchBeat({ beatId: "g1", expectedVersion: "1", patch: { name: "Renamed" } });
     expect(r1.status).toBe("ok"); if (r1.status === "ok") expect(r1.beat?.version).toBe("2");
-    // otro dispositivo edita; nuestro draft sigue siendo con versión 2 esperada → conflicto tipado
+    // otro dispositivo edita; nuestro borrador sigue siendo con versión 2 esperada → conflicto tipado
     h.server.externalEdit("g1");
     const r2 = await h.mutations.patchBeat({ beatId: "g1", expectedVersion: "2", patch: { bpm: "140" } });
     expect(r2.status).toBe("conflict"); if (r2.status === "conflict") { expect(r2.currentVersion).toBe("3"); expect(r2.expectedVersion).toBe("2"); }
@@ -51,7 +51,7 @@ describe("catalogMutations", () => {
     // patch mínimo: los valores legacy no editados no viajan
     expect(metadataPatch({ name: "a", bpm: "1", key: "C", tags: ["x"], rating: 1, color: "#1", color2: "#2" }, { name: "a ", bpm: "2", key: "C", tags: ["x"], rating: 1, color: "#1", color2: "#2" })).toEqual({ bpm: "2" });
     const beat = beatFromCatalogDetail(detail);
-    expect([beat.id, beat.cloud_status, beat.assets?.master?.object_id]).toEqual(["g1", "SYNCED", "catalog:f-g1"]);
+    expect([beat.id, beat.assets?.master?.object_id]).toEqual(["g1", "catalog:f-g1"]);
   });
 
   it("trash/restore por lotes ≤50: 120 ítems → 3 lotes; un conflicto en el lote 2 detiene el 3 y el reporte nunca es éxito total; restore idempotente", async () => {
@@ -68,7 +68,7 @@ describe("catalogMutations", () => {
     const r3 = await h.mutations.restoreBeats(restoreItems, { idempotencyKey: "restore-1" });
     expect(r3.status).toBe("COMPLETED"); // replay por clave (sin segundo efecto)
     expect(h.server.beats.get("g0")!.version).toBe(3);
-    // purge durable (T15): 202 → pendiente con referencia por cuenta; el estado final solo llega del servidor (PURGED) y entonces se olvida la referencia
+    // purge durable: 202 → pendiente con referencia por cuenta; el estado final solo llega del servidor (PURGED) y entonces se olvida la referencia
     const toTrash = [...h.server.beats.values()].slice(0, 3).map((b) => ({ beatId: b.id, expectedVersion: String(b.version) }));
     await h.mutations.trashBeats(toTrash, { idempotencyKey: "trash-for-purge" });
     const pg = await h.mutations.purgeTrash();
@@ -82,7 +82,7 @@ describe("catalogMutations", () => {
     expect(h.server.legacy).toEqual({ getLibraryIndex: 0, replaceLibraryIndex: 0 });
   });
 
-  it("import: strip ID3/ZIP conservados como preparación, operación C7 (MASTER y PROJECT por Direct B: ticket → envío del navegador → recibo), progreso por etapas, commit; referencia de operación persistida y olvidada al confirmar", async () => {
+  it("import: strip ID3/ZIP conservados como preparación, operación de transferencia (MASTER y PROJECT por Direct B: ticket → envío del navegador → recibo), progreso por etapas, commit; referencia de operación persistida y olvidada al confirmar", async () => {
     const h = harness();
     const stages: string[] = [];
     const r = await h.mutations.importBeat({ beat: { name: "Nuevo", bpm: "120", key: "Cm", tags: ["trap"], rating: 3, color: "#111", color2: "#222", image_base64: null }, files: { master: blob(3000), project: blob(500, "application/zip") }, onProgress: (p) => stages.push(`${p.stage}:${p.uploadedBytes}/${p.totalBytes}`) });
@@ -252,7 +252,7 @@ describe("nombre de beat: máximo 50 caracteres (rechazo claro, nunca recorte)",
   });
 });
 
-describe("subida cifrada (BGE1, Ola 2)", () => {
+describe("subida cifrada (BGE1)", () => {
   const meta = (name: string) => ({ name, bpm: "", key: "", tags: [], rating: 0, color: "", color2: "", image_base64: null });
   const patterned = (n: number, seed: number, type: string, name: string) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * seed + 11) & 0xff; return new File([b], name, { type }); };
   const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");

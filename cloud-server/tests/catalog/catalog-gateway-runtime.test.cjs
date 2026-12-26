@@ -1,7 +1,7 @@
 'use strict';
-// T16/T11 + Ola 2 (S4) — Gateway real sobre cajones compartidos: bot miembro del cajón, cliente perezoso, guardas de arranque, D12 (canal sin
+// Gateway real sobre cajones compartidos: bot miembro del cajón, cliente perezoso, guardas de arranque (canal sin
 // remitente, sin messages.Search). Sin red ni credenciales reales: `resolveBots` falso + Telegram FAKE detrás del adaptador real
-// `createTelegramGateway`. Etiqueta FAKE: no es evidencia de proveedor (G2 NOT_PROVEN; S4 se valida contra Telegram real en M1).
+// `createTelegramGateway`. Etiqueta FAKE: no es evidencia de proveedor (G2 NOT_PROVEN).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
@@ -15,7 +15,7 @@ const TOKEN = '123456789:AAFakeTokenFakeTokenFakeTokenFakeToken00';
 const DEV = { BEATGALER_CATALOG_GATEWAY_ENABLED: 'true', NODE_ENV: 'development' };
 const A = '-1001001'; const B = '-1001002';
 
-// Cajón FAKE (D12): el bot que verifica no es quien publicó, así que Telegram le da la publicación de canal sin from_id, con out=false y
+// Cajón FAKE: el bot que verifica no es quien publicó, así que Telegram le da la publicación de canal sin from_id, con out=false y
 // post=true. Solo los miembros leen (si no, CHANNEL_PRIVATE) y un bot no puede llamar a messages.Search.
 function fakeDrawers() {
   const posts = new Map(); const members = new Map(); const calls = []; let next = 500;
@@ -85,13 +85,13 @@ test('owner-risk exception is explicit and never equals G2 approval', () => {
     BEATGALER_CATALOG_G2_APPROVED: 'false',
     BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED: 'true',
   };
-  assert.throws(() => rt.assertGatewayAllowed(base), /STOP-GATE/);
-  assert.equal(rt.assertGatewayAllowed({ ...base, BEATGALER_CATALOG_NATIVE_ENABLED: 'true' }), true);
+  assert.throws(() => rt.assertGatewayAllowed({ ...base, BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED: 'false' }), /STOP-GATE/);
+  assert.equal(rt.assertGatewayAllowed(base), true);
   assert.equal(rt.G2_FLAG, 'BEATGALER_CATALOG_G2_APPROVED');
   assert.equal(rt.OWNER_EXCEPTION_FLAG, 'BEATGALER_CATALOG_OWNER_G2_RISK_ACCEPTED');
 });
 
-test('cajón: lee un bot MIEMBRO (el primero con sesión abierta; si no hay, el primero); perezoso; interfaz SOLO de metadatos (E77)', async () => {
+test('cajón: lee un bot MIEMBRO (el primero con sesión abierta; si no hay, el primero); perezoso; interfaz SOLO de metadatos', async () => {
   const drawers = fakeDrawers(); drawers.members.set(A, new Set(['20', '21'])); drawers.members.set(B, new Set(['21']));
   const resolveBots = members({ [A]: ['Bot20', 'Bot21'], [B]: ['Bot21'] }); const prov = provider(drawers);
   const { gateway } = rt.gatewayFromEnv({ pool: {}, env: DEV, clientProvider: prov, sdk, resolveBots });
@@ -113,7 +113,7 @@ test('cajón: lee un bot MIEMBRO (el primero con sesión abierta; si no hay, el 
   assert.equal(await fresh.botForChat(A), 'Bot20');
 });
 
-test('D12 en canal: la verificación no depende de out ni del remitente; exige la marca del pie y el documento del recibo', async () => {
+test('en canal: la verificación no depende de out ni del remitente; exige la marca del pie y el documento del recibo', async () => {
   const drawers = fakeDrawers(); drawers.members.set(A, new Set(['21']));
   const { gateway } = rt.createGatewayRuntime({ resolveBots: members({ [A]: ['Bot21'] }), clientProvider: provider(drawers), sdk });
   const p = drawers.post(A, cap('op-1', 'FILES:0:0'), { size: 4096 });
@@ -124,7 +124,7 @@ test('D12 en canal: la verificación no depende de out ni del remitente; exige l
   await assert.rejects(ask({ partKey: 'FILES:1:0' }), (e) => e.code === 'PROVIDER_CAPTION_MISMATCH' && e.transient === false);
   await assert.rejects(ask({ operationId: null, partKey: null }), (e) => e.code === 'PROVIDER_MARKER_REQUIRED' && e.transient === false, 'sin remitente, sin marca no hay prueba de identidad');
   await assert.rejects(ask({ messageId: 4242 }), (e) => e.code === 'PROVIDER_MESSAGE_NOT_FOUND');
-  // El MAIN de prefijos (E75) también es una publicación de canal: se verifica por su marca de paquete.
+  // El MAIN de prefijos también es una publicación de canal: se verifica por su marca de paquete.
   const main = drawers.post(A, g.packCaptionFor('pk-abc'), { size: 777 });
   assert.equal((await gateway.verifyMessage({ chatId: A, messageId: main.messageId, packId: 'pk-abc' })).size, 777);
   await assert.rejects(gateway.verifyMessage({ chatId: A, messageId: main.messageId, packId: 'pk-other' }), (e) => e.code === 'PROVIDER_CAPTION_MISMATCH');
@@ -144,7 +144,7 @@ test('sin miembro listo falla cerrado antes de abrir sesión: cajón vacío, cha
   assert.deepEqual([prov.opened, drawers.calls, metrics.unresolvedChat], [[], [], 4], 'ningún rechazo abrió sesión ni llamó a Telegram');
 });
 
-test('D12 búsqueda: SEARCH_UNSUPPORTED permanente, sin abrir sesión ni llamar a messages.Search (la reconcilia MASTER)', async () => {
+test('búsqueda: SEARCH_UNSUPPORTED permanente, sin abrir sesión ni llamar a messages.Search (la reconcilia MASTER)', async () => {
   const drawers = fakeDrawers(); drawers.members.set(A, new Set(['20'])); const prov = provider(drawers);
   const resolveBots = members({ [A]: ['Bot20'] });
   const { gateway, metrics } = rt.createGatewayRuntime({ resolveBots, clientProvider: prov, sdk });
@@ -237,7 +237,7 @@ test('proveedor real: token solo hacia start(); identidad distinta o fallo → s
   await assert.rejects(noCreds.open('Bot20'), (e) => e.code === 'API_CREDENTIALS_MISSING');
 });
 
-test('FLOOD_WAIT al abrir la sesión del bot (hallazgo G3 real): sin efecto externo, cooldown sin volver a llamar a Telegram; con otro miembro libre se usa ese', async () => {
+test('FLOOD_WAIT al abrir la sesión del bot (visto con Telegram real): sin efecto externo, cooldown sin volver a llamar a Telegram; con otro miembro libre se usa ese', async () => {
   const server = createFakeTelegramServer(); let t = 1_000_000; let opens = 0;
   const flood = () => Object.assign(new Error('FLOOD_WAIT_40'), { code: 420, seconds: 40 });
   const prov = provider(server, { fail: (botId) => { if (botId !== 'Bot20') return null; opens++; return opens === 1 ? flood() : null; } });

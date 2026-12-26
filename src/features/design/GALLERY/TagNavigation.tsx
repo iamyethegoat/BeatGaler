@@ -1,11 +1,13 @@
 import { useContextMenu } from "../../../design-system/useContextMenu";
+import { useDismiss } from "../../../design-system/useDismiss";
 import { useSidewaysRow } from "../../library/shell/useSidewaysRow";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { Icon, type IconName } from "../../../design-system/components";
 import { setTagColor } from "../../../lib/tagColors";
-import { SYSTEM_TAG_STYLE, systemTagOf } from "../../../lib/systemTags";
+import { reducedMotion } from "../../../lib/reducedMotion";
+import { systemTagOf } from "../../../lib/systemTags";
 type GalleryTag = string;
 
 type Filter = "include" | "exclude";
@@ -23,11 +25,11 @@ const PALETTE = [
 // to the front. Right-click (long-press, Shift+F10) opens the tag's menu: colour and rename.
 // DOM order follows visual order for focus and assistive technology.
 // FLIP preserves the current pixel position and velocity when interrupted.
-/** Ola 6: a tag the system draws (the «Shared» of the mixed Gallery): first after All, in its own colour; it can't be renamed, recoloured
+/** A tag the system draws (the «Shared» of the mixed Gallery): first after All, in its own colour; it can't be renamed, recoloured
  *  or removed. Click shows only its beats or everything again. */
 export interface FixedTag { label: string; count: number; color: string; icon?: IconName | null; active: boolean; onToggle: () => void }
 /** A system tag's mark before its name, in the "icon" style (systemTags.ts). */
-const Mark = ({ icon }: { icon?: IconName | null }) => (SYSTEM_TAG_STYLE === "icon" && icon ? <Icon name={icon} /> : null);
+const Mark = ({ icon }: { icon?: IconName | null }) => (icon ? <Icon name={icon} /> : null);
 
 export default function TagNavigation({ filters, onCycleTag, onClear, tagColors, onRename, tags, fixed }: {
   fixed?: FixedTag | null;
@@ -51,7 +53,7 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
   const lastFrame = useRef(0);
   const menu = useContextMenu();
   const preserveScroll = useRef<number | null>(null);
-  // T16/V09: `tags` también es dependencia; en la rama POSTGRES llegan de forma asíncrona (facetas globales) y antes quedaban fuera del memo.
+  // `tags` también es dependencia; llegan de forma asíncrona (facetas globales) y antes quedaban fuera del memo.
   // BeatGaler's own tags first (after «Shared»), then alphabetical, whatever the case; the chosen ones go first, in the same order.
   const ordered = useMemo(() => {
     const sorted = [...tags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
@@ -98,7 +100,7 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
     preserveScroll.current = null;
     itemRefs.current.forEach(node => { node.style.transform = ""; });
     const next = new Map<GalleryTag, Spring>();
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = reducedMotion();
     if (!reduced) itemRefs.current.forEach((node, name) => {
       const oldLeft = before.get(name);
       if (oldLeft === undefined) return;
@@ -115,31 +117,12 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
   // Tags that do not fit: the row scrolls sideways (wheel, keys, touch) and fades at the side where there is more.
   const edges = useSidewaysRow(scrollerRef, contentRef, orderKey);
 
-  useEffect(() => {
-    if (!editingTag) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setEditingTag(null);
-        buttonRefs.current.get(editingTag)?.focus({ preventScroll: true });
-      }
-    };
-    const outside = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (!paletteRef.current?.contains(target) && !buttonRefs.current.get(editingTag)?.contains(target))
-        setEditingTag(null);
-    };
-    // Any scroll (the gallery, the tag row) moves the tag away from its menu.
-    const scrolled = () => setEditingTag(null);
-    document.addEventListener("keydown", escape);
-    document.addEventListener("pointerdown", outside);
-    window.addEventListener("scroll", scrolled, true);
-    return () => {
-      document.removeEventListener("keydown", escape);
-      document.removeEventListener("pointerdown", outside);
-      window.removeEventListener("scroll", scrolled, true);
-    };
-  }, [editingTag]);
+  const editingButton = () => (editingTag ? buttonRefs.current.get(editingTag) : null);
+  // Any scroll (the gallery, the tag row) moves the tag away from its menu.
+  useDismiss(editingTag !== null, () => setEditingTag(null), {
+    inside: () => [paletteRef.current, editingButton()], scroll: true, first: true,
+    onEscape: (event) => { event.preventDefault(); editingButton()?.focus({ preventScroll: true }); },
+  });
 
   useEffect(() => {
     // Alt+T: keyboard shortcut to the tags.
@@ -178,12 +161,12 @@ export default function TagNavigation({ filters, onCycleTag, onClear, tagColors,
     if (event.target === scroller) {
       if (event.key === "Home" || event.key === "End") {
         event.preventDefault();
-        scroller.scrollTo({ left: event.key === "Home" ? 0 : scroller.scrollWidth, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+        scroller.scrollTo({ left: event.key === "Home" ? 0 : scroller.scrollWidth, behavior: reducedMotion() ? "auto" : "smooth" });
       } else if (event.key === "ArrowRight" || event.key === "ArrowLeft" ||
         event.key === "PageDown" || event.key === "PageUp") {
         event.preventDefault();
         const forward = event.key === "ArrowRight" || event.key === "PageDown";
-        scroller.scrollBy({ left: (forward ? 1 : -1) * (event.key.startsWith("Page") ? scroller.clientWidth * .8 : 160), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+        scroller.scrollBy({ left: (forward ? 1 : -1) * (event.key.startsWith("Page") ? scroller.clientWidth * .8 : 160), behavior: reducedMotion() ? "auto" : "smooth" });
       }
       return;
     }

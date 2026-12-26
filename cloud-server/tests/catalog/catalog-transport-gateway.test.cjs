@@ -1,5 +1,5 @@
 'use strict';
-// T11 — Adaptador del contrato de envío (gateway §8.6): conversión Long, caption, peticiones TL exactas del SDK instalado,
+// Adaptador del contrato de envío: conversión Long, caption, peticiones TL exactas del SDK instalado,
 // tabla de errores, reconciliación y gateway sobre el servidor fake. Sin red (la importación de `telegram` no abre conexiones).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -32,7 +32,7 @@ test('caption: marcador no ambiguo op/part, parse estricto, ids inválidos recha
   assert.equal(g.parseCaption('catalog:v0 op=a part=b'), null);
   assert.throws(() => g.captionFor({ operationId: 'top abc', partKey: 'm0' }), (e) => e.code === 'OPERATION_ID_INVALID');
   assert.throws(() => g.captionFor({ operationId: 'top-abc', partKey: 'm 0' }), (e) => e.code === 'PART_KEY_INVALID' && e.effectPossible === false && e.classification.kind === 'PERMANENT');
-  // T16/V09: la gramática del cliente real ('MASTER:0', 'FILES:0:0', 'ARTWORK:0') es la de operations.js y hace roundtrip exacto
+  // La gramática del cliente real ('MASTER:0', 'FILES:0:0', 'ARTWORK:0') es la de operations.js y hace roundtrip exacto
   for (const partKey of ['MASTER:0', 'FILES:0:0', 'ARTWORK:0', 'PROJECT:0', 'a.b-c_d']) assert.deepEqual(g.parseCaption(g.captionFor({ operationId: 'top-abc', partKey })), { operationId: 'top-abc', partKey });
 });
 
@@ -104,7 +104,7 @@ test('reconciliación: candidatos por marcador + remitente + tamaño; 0 → UNCE
   assert.equal(g.receiptFromUpdates({ className: 'Updates', updates: [{ className: 'UpdateMessageID', id: 9, randomId: bigInt('1') }] }, { randomId: '-77' }), null, 'random_id ajeno no se adopta');
 });
 
-test('D12 canal: publicación sin from_id (o con el propio canal) y out=false → sin remitente; la reconciliación la acepta; otro remitente o un mensaje ajeno sin remitente, no', () => {
+test('canal: publicación sin from_id (o con el propio canal) y out=false → sin remitente; la reconciliación la acepta; otro remitente o un mensaje ajeno sin remitente, no', () => {
   const doc = { className: 'MessageMediaDocument', document: { className: 'Document', id: bigInt('77'), size: bigInt('1000'), attributes: [] } };
   const cap = g.captionFor({ operationId: 'top-1', partKey: 'm0' });
   const inChannel = (over = {}) => ({ className: 'Message', id: 7, out: false, peerId: new Api.PeerChannel({ channelId: bigInt('1001') }), message: cap, date: 1, media: doc, ...over });

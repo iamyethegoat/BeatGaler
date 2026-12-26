@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// M10: sustituye la inspección de texto de appStartupBootstrapExtraction («public startup isolated...»).
+// Lo que hace la entrada de la Web: la galería no se monta hasta que la puerta confirma la cuenta, y la dirección la acompaña.
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,9 +21,8 @@ vi.mock("../../src/features/perf/startupTrace", () => ({ installStartupTrace: ca
 vi.mock("../../src/features/auth/webFetchBoundary", () => ({ installWebFetchBoundary: calls.fetchBoundary }));
 vi.mock("../../src/app/WebExperience", () => ({ default: () => createElement("main", { "data-web-experience": "yes" }) }));
 vi.mock("../../src/platform", () => ({ platform: { kind: "web" } }));
-vi.mock("../../src/platform/react", () => ({ PlatformProvider: (p: { children: ReactNode }) => createElement("div", null, p.children) }));
 vi.mock("../../src/features/playback/playTrace", () => ({ playTrace: vi.fn() }));
-vi.mock("../../src/styles/design-foundations.css", () => ({}));
+vi.mock("../../src/design-system/base", () => ({}));
 vi.mock("../../src/styles/auth-ui.css", () => ({}));
 
 describe("Web entry wiring", () => {

@@ -11,10 +11,8 @@ const password = "fake-current-password";
 const permit = "fake-reauth-permit";
 const codes = ["rcv_0011223344556677", "rcv_8899aabbccddeeff"];
 const props = {
-  currentFolder: null,
-  customCursorEnabled: true, onCustomCursorChanged() {}, telegramConnected: false,
-  networkOnline: true, telegramUsername: null, async onDisconnectTelegram() {},
-  onClose() {}, onFolderChanged() {},
+  networkOnline: true, async onLogOut() {},
+  onClose() {},
   trashSource: {
     async listBeats() { return []; },
     async restoreBeat() { throw new Error("Unexpected restore"); },
@@ -308,6 +306,22 @@ describe("SettingsPanel Web · sesiones, exportación, códigos y borrado de cue
     expect(asked()).toBeGreaterThan(0);
     expect(payloads("/auth/account/delete")).toHaveLength(0);
     expect(signedOut()).toBe(0);
+  });
+
+  it("al desconectar X, la fila deja de decir que está conectado sin volver a abrir Ajustes", async () => {
+    let connected = true;
+    routes["/auth/account"] = () => reply({ user: { ...account, mfa_enabled: false, providers: { x: { connected, username: "PurpX" } } } });
+    routes["/auth/oauth/disconnect"] = () => { connected = false; return reply({ ok: true }); };
+    await mount();
+    expect(host.textContent).toContain("Connected with X");
+    await click("Disconnect");
+    const form = host.querySelector<HTMLElement>('[data-account-form="x"]')!;
+    await fill("Current password", password, form);
+    await act(async () => Array.from(form.querySelectorAll("button")).find(node => node.textContent?.includes("Disconnect"))!.click());
+    expect(payloads("/auth/oauth/disconnect")).toEqual([{ provider: "x", reauthToken: permit }]);
+    expect(host.textContent).not.toContain("Connected with X");
+    expect(statusOf("x")).toContain("X disconnected.");
+    expect(events).not.toContain("beatgaler:account-updated");
   });
 
   it("desactivar MFA acepta un código de 6 cifras y el email nuevo puede contener «s»", async () => {

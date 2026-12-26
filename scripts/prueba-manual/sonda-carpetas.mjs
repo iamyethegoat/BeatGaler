@@ -1,4 +1,4 @@
-// Ola 4 · W2/W5: capturas de la Gallery con carpetas, de «My profile», de una pieza recién desbloqueada y de un beat arrastrado sobre otro,
+// Capturas de la Gallery con carpetas, de «My profile», de una pieza recién desbloqueada y de un beat arrastrado sobre otro,
 // en computadora (1440×1000) y, lo que cambia ahí, en teléfono (390×844), sobre el fixture tests/visual/folders.html.
 // Todo local y con dobles: ningún Cloud, ninguna cuenta y ningún proveedor de almacenamiento.
 // Uso: node scripts/prueba-manual/sonda-carpetas.mjs <carpeta de salida fuera del repo> [nombres,separados,por,comas]
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createServer } from 'vite';
 import { remote } from 'webdriverio';
 import { fileURLToPath } from 'node:url';
-import { localChromeOptions, sleep } from '../catalog-lab/browser-common.mjs';
+import { localChromeOptions, sleep } from './navegador.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 if (!process.argv[2]) { console.error('Falta la carpeta de salida.'); process.exit(2); }
 const OUT = path.resolve(process.argv[2]);

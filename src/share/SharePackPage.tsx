@@ -1,4 +1,4 @@
-// Ola 3 (W5) — La página del visitante sin cuenta: un Quick Pack (`/p/<token>`) o el enlace de un beat (`/l/<token>`). Es el prototipo móvil
+// La página del visitante sin cuenta: un Quick Pack (`/p/<token>`) o el enlace de un beat (`/l/<token>`). Es el prototipo móvil
 // aprobado en Studio (W5a, marca arriba); el pack, desde el 24-dic-2026, más sobrio: la portada grande con aire, debajo el título, quién lo
 // comparte y Play a la derecha, y la lista limpia (al lado en un ordenador). Piezas del sistema (Row, List, Button, la pila) y la playbar de la
 // app (Gallery2) con la cola y las acciones del pack.
@@ -11,16 +11,19 @@
 //  - Ocupado: «Too many people are listening right now. Trying again…» mientras el transporte espera; reintenta solo. Ningún texto nombra al
 //    proveedor de almacenamiento.
 import { Brand } from "../design-system/Brand";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
-import { Button, Icon, List, MenuButton, Row } from "../design-system/components";
-import { pickCovers } from "../design-system/pileCovers";
+import { later } from "../components/later";
+import { Playbar } from "../components/Playbar";
+import { Button, Icon, List, MenuButton, Row, beatNote } from "../design-system/components";
+import { PENDING_COVER, pickCovers } from "../design-system/pileCovers";
 import { whenNear } from "../lib/nearView";
-import { Collection, PENDING_COVER, beatNote } from "./Collection";
+import { beatsOf } from "../lib/words";
+import { Collection } from "./Collection";
 import { audioClock, playerBeat } from "./playbarAudio";
 import { getProceduralBeatBackgroundDataUrl } from "../lib/proceduralBeatBackground";
 import { saveBlobWithBrowser } from "../lib/saveBlob";
-import { downloadMaster, mp3Of, packZip, ZIP_LIMIT_BYTES } from "./downloads";
+import { downloadMaster, mp3Of, packZip, ZIP_LIMIT_BYTES, lowMemoryDevice } from "./downloads";
 import type { SubmitReport } from "../features/moderation/reportForm";
 import { useVisitorLogin } from "../features/moderation/useVisitorLogin";
 import type { ShareBeat, SharePage } from "./shareApi";
@@ -28,7 +31,6 @@ import { COVERS_FIRST_MAX_MS, type ShareMedia } from "./shareMedia";
 import { ShareErrorBoundary } from "./ShareErrorBoundary";
 import { createSharePlayer, type SharePlayer, type SharePlayerState } from "./sharePlayer";
 import { useQueueControls } from "./useQueueControls";
-import { VisitorPlayer, preloadVisitorPlayer } from "./VisitorPlayer";
 import "./share.css";
 
 /** The texts the visitor can read about the link itself. None names the storage provider. */
@@ -52,13 +54,12 @@ export interface ShareSession {
   onBusy(listener: (retryAfterMs: number) => void): () => void;
 }
 
-const ShareReport = lazy(() => import("./ShareReport"));
+const ShareReport = later(() => import("./ShareReport").then((module) => module.default));
 
 const IDLE: SharePlayerState = { index: -1, mode: null, waiting: false, error: null };
 const AUDIO_EVENTS = ["play", "pause", "playing", "ended", "emptied"] as const;
 
 /** A touch device (a phone or an iPad): less memory to build the ZIP in. */
-const lowMemoryDevice = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 /** BeatGaler on the visitor's page: its name leads to the Landing; Log in and Sign up open the app's entry. With a session in
  *  this browser (it may begin in another tab, from Report) there is nothing to enter: Open Gallery takes the visitor to theirs. */
@@ -199,7 +200,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
       onChange: setState,
     });
     setPlayer(created);
-    void preloadVisitorPlayer(); // seen only once something plays: fetched after the page is drawn, and the sound never waits for it
+    void Playbar.preload(); // seen only once something plays: fetched after the page is drawn, and the sound never waits for it
     return () => { created.destroy(); media.close(); };
   }, [audio, media]);
   useEffect(() => { document.title = `${page.title} — BeatGaler`; }, [page.title]);
@@ -290,7 +291,7 @@ export function SharePackPage({ session }: { session: ShareSession }) {
       <ShareBrand />
       {busy && <div className="sm-toast sm-busy" role="status"><i className="sm-spin" aria-hidden="true" />{SHARE_TEXT.busy}</div>}
       {pack ? <Collection body={body} covers={[...pile].reverse().map(beat => ({ id: beat.beatId, src: covers[beat.beatId] }))} title={page.title}
-          note={[owner, `${beats.length} ${beats.length === 1 ? "beat" : "beats"}`].filter(Boolean).join(" · ")} playing={pausable} onPlay={playButton}
+          note={[owner, beatsOf(beats.length)].filter(Boolean).join(" · ")} playing={pausable} onPlay={playButton}
           actions={<Button float size={48} icon="download" label="Download all" disabled={zipping !== null} onClick={downloadAll}
             data-progress={zipping !== null ? "" : undefined} style={zipping !== null ? { "--sm-progress": zipping } as CSSProperties : undefined} />}>
           <List>
@@ -320,13 +321,12 @@ export function SharePackPage({ session }: { session: ShareSession }) {
             </div>
           </header></div>
         )}
-      {current && player && <ShareErrorBoundary><VisitorPlayer beat={items[state.index]} playing={pausable} clock={clock} volume={volume} {...queue}
+      {current && player && <ShareErrorBoundary><Playbar lockScreen={false} beat={items[state.index]} playing={pausable} clock={clock} volume={volume} {...queue}
         menuActions={beatActions(current)} onToggle={() => player.toggle()} onSeek={(ratio) => player.seek(ratio * player.duration())}
         onVolumeChange={value => { audio.volume = value; setVolume(audio.volume); }} /></ShareErrorBoundary>}
-      {reportBeat && session.report?.submit && <Suspense fallback={null}>
-        <ShareReport submit={session.report.submit} target={{ kind: "BEAT", beatId: reportBeat.beatId, doorToken: session.report.doorToken }}
-          subject={{ title: reportBeat.name, note: owner ?? undefined, image: artwork(reportBeat.beatId) }} onClose={() => setReportBeat(null)} />
-      </Suspense>}
+      {reportBeat && session.report?.submit && <ShareReport submit={session.report.submit}
+        target={{ kind: "BEAT", beatId: reportBeat.beatId, doorToken: session.report.doorToken }}
+        subject={{ title: reportBeat.name, note: owner ?? undefined, image: artwork(reportBeat.beatId) }} onClose={() => setReportBeat(null)} />}
       {toast && !busy && <div className="sm-toast" role="status">{toast.download && <Icon name="download" />}{toast.text}</div>}
     </main>
   );

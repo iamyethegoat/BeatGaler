@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { dispatchWebDrawerSave } from "../../src/features/library/catalog/catalogBeatEditor";
+import { dispatchWebDrawerSave } from "../../src/features/library/catalog/catalogGalleryBeatEditor";
 import type { Beat } from "../../src/types";
 
 const beat = { id: "b1", name: "Beat" } as Beat;
@@ -8,7 +8,7 @@ function handlers() {
   return { review: vi.fn(async () => {}), edit: vi.fn(async () => {}), bulk: vi.fn() };
 }
 
-describe("dispatchWebDrawerSave (M3.2b)", () => {
+describe("dispatchWebDrawerSave", () => {
   it("envía la revisión de importación solo al guardado de revisión, con su progreso", async () => {
     const h = handlers();
     const onProgress = vi.fn();
@@ -29,12 +29,12 @@ describe("dispatchWebDrawerSave (M3.2b)", () => {
     expect(h.bulk).not.toHaveBeenCalled();
   });
 
-  it("envía el lote con sus cambios y el modo de tags, y sin modo cuando no se tocan tags", () => {
+  it("envía el lote con sus cambios", () => {
     const h = handlers();
-    dispatchWebDrawerSave({ kind: "bulk", updates: { tags: ["a"] }, options: { tagsMode: "remove" } }, h);
-    expect(h.bulk).toHaveBeenLastCalledWith({ tags: ["a"] }, { tagsMode: "remove" });
-    dispatchWebDrawerSave({ kind: "bulk", updates: { bpm: "120" } }, h);
-    expect(h.bulk).toHaveBeenLastCalledWith({ bpm: "120" }, undefined);
+    dispatchWebDrawerSave({ kind: "bulk", change: { tagsOp: { op: "remove", tags: ["a"] } } }, h);
+    expect(h.bulk).toHaveBeenLastCalledWith({ tagsOp: { op: "remove", tags: ["a"] } });
+    dispatchWebDrawerSave({ kind: "bulk", change: { rating: 4 } }, h);
+    expect(h.bulk).toHaveBeenLastCalledWith({ rating: 4 });
     expect(h.bulk).toHaveBeenCalledTimes(2);
     expect(h.review).not.toHaveBeenCalled();
     expect(h.edit).not.toHaveBeenCalled();

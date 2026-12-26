@@ -1,9 +1,9 @@
 'use strict';
-// T14 — Rondas Shuffle persistidas y acceso a medios contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T14`), con el servidor
-// Telegram FAKE detrás del adaptador real del gateway (T11), el transporte T12 y el worker T10. Cubre r4 §5 (N=0/1/2/240/grande, cada
+// Rondas Shuffle persistidas y acceso a medios contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`), con el servidor
+// Telegram FAKE detrás del adaptador real del gateway, el transporte y el worker. Cubre las rondas (N=0/1/2/240/grande, cada
 // miembro una vez por ronda, replay idempotente, sequence CAS, consume explícito, equivalencia con el modelo puro, STALE por revisión y
-// reconstrucción preservando consumidos) y TAREAS §T14.4 (acceso por referencia, Range, multipart completo con hash, denegado en TRASH,
-// recuperado al restaurar, otra cuenta, cierre de sesión). Etiqueta FAKE: sin proveedor real. N=100k/1M se miden en T20 (perf), no aquí.
+// reconstrucción preservando consumidos) y los medios (acceso por referencia, Range, multipart completo con hash, denegado en TRASH,
+// recuperado al restaurar, otra cuenta, cierre de sesión). Etiqueta FAKE: sin proveedor real. N=100k/1M no se miden aquí.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -22,8 +22,9 @@ const { rebuildDerivedProjections } = require('../../catalog/facets.js');
 const { createCatalogWorker } = require('../../catalog/worker.js');
 const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
-const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // E77: los archivos se siembran como el navegador (Direct B)
+const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // Los archivos se siembran como el navegador (Direct B)
 const pb = require('../../catalog/playback.js');
+const { createMemoryRound } = require('../helpers/memory-round.cjs');
 const mediaMod = require('../../catalog/media.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
 const fileKeysMod = require('../../catalog/file-keys.js');
@@ -34,7 +35,6 @@ const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegr
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 db.validateAdminTarget();
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 const LARGE_N = Number(process.env.CATALOG_T14_LARGE_N || 20_000);
 let seq = 0; let keyN = 0;
@@ -54,7 +54,7 @@ async function withDb(fn, { max = 10 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 function modules(pool, { server = createFakeTelegramServer(), rng = crypto.randomBytes, grantTtlMs = 600_000, fileKeys = testFileKeys() } = {}) {
   const a = auth(pool);
@@ -117,6 +117,9 @@ async function drawAll(playback, hdr, roundId, startSeq = 0) {
   const out = []; let sequence = String(startSeq);
   for (;;) { const r = await playback.nextInRound({ ...hdr, roundId, sequence, idempotencyKey: key() }); sequence = r.sequence; if (r.beatId === null) return { out, sequence, final: r }; out.push(r.beatId); }
 }
+const roundRow = async (pool, userId, roundId) => (await pool.query(`SELECT r.status, r.remaining::int AS remaining, r.sequence::text AS sequence,
+  (SELECT count(*)::int FROM catalog_round_consumed c WHERE c.user_id = r.user_id AND c.round_id = r.round_id) AS "consumedCount"
+  FROM catalog_playback_rounds r WHERE r.user_id = $1 AND r.round_id = $2`, [userId, roundId])).rows[0];
 const mappingRows = async (pool, uid, roundId) => (await pool.query('SELECT count(*)::int AS n FROM catalog_round_mapping WHERE user_id = $1 AND round_id = $2', [uid, roundId])).rows[0].n;
 const rejects = (p, code, extra = () => true) => assert.rejects(p, (e) => { assert.equal(e.code, code, `código esperado ${code}, recibido ${e.code}: ${e.message}`); return extra(e); });
 
@@ -135,7 +138,7 @@ test('rondas N=0/1/2/240: cada miembro exactamente una vez, remaining exacto, ro
     assert.deepEqual([...out].sort(), expected, `N=${n}: cada miembro una vez`);
     assert.deepEqual([final.roundComplete, final.remaining, final.beatId], [true, 0, null]);
     assert.equal(await mappingRows(pool, lib.userId, r0.roundId), 0);
-    assert.equal((await playback.getRound({ userId: lib.userId, roundId: r0.roundId })).status, 'COMPLETE');
+    assert.equal((await roundRow(pool, lib.userId, r0.roundId)).status, 'COMPLETE');
     const again = await playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence: final.sequence, idempotencyKey: key() });
     assert.deepEqual([again.beatId, again.roundComplete], [null, true]);
     if (n <= 1) assert.equal(rngCalls, 0, 'N≤1: nunca se llama al RNG'); else assert.ok(rngCalls >= out.length - 1, 'un sorteo por avance (salvo m=1)');
@@ -154,7 +157,7 @@ test('idempotencia y CAS: replay devuelve el mismo beat sin consumir otro; seque
   const results = await Promise.allSettled(Array.from({ length: 5 }, () => playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence: '1', idempotencyKey: key() })));
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1, 'el lock de ronda serializa: una sola respuesta aplica');
   assert.ok(results.filter((r) => r.status === 'rejected').every((r) => r.reason.code === 'SEQUENCE_MISMATCH'));
-  const round = await playback.getRound({ userId: lib.userId, roundId: r0.roundId });
+  const round = await roundRow(pool, lib.userId, r0.roundId);
   assert.deepEqual([round.remaining, round.sequence, round.consumedCount], [38, '2', 2]);
   // consume explícito de un miembro no sorteado
   const drawn = new Set([a.beatId, results.find((r) => r.status === 'fulfilled').value.beatId]);
@@ -175,7 +178,7 @@ test('equivalencia SQL ↔ modelo puro con RNG inyectado (N=12): misma secuencia
   const values = [7n, 100n, 3n, 999999n, 42n, 1n << 47n, 5n, 11n, 0n, 123456789n, 2n, 88n];
   const { q, playback } = modules(pool, { rng: bytesOf(values) }); const hdr = hdrOf(lib); const set = await readySet(q, lib);
   const r0 = await playback.startRound({ ...hdr, setId: set.setId, consumerId: 'c1' });
-  const model = pb.createMemoryRound(12); const modelRng = bytesOf(values); const modelSlots = [];
+  const model = createMemoryRound(12); const modelRng = bytesOf(values); const modelSlots = [];
   while (model.state.remaining > 0) modelSlots.push(model.next(pb.uniformInt(model.state.remaining, modelRng)));
   const sqlSlots = []; let sequence = '0';
   for (;;) { const r = await playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence, idempotencyKey: key() }); sequence = r.sequence; if (r.beatId === null) break; sqlSlots.push(r.slot); }
@@ -189,7 +192,7 @@ test('equivalencia SQL ↔ modelo puro con RNG inyectado (N=12): misma secuencia
   for (let i = 0; i < 300; i++) { const r = await m2.playback.nextInRound({ ...h2, roundId: r2.roundId, sequence: s2, idempotencyKey: key() }); s2 = r.sequence; assert.ok(!seen.has(r.beatId)); seen.add(r.beatId); }
   const ms = Date.now() - t0;
   assert.equal(seen.size, 300); assert.ok((await mappingRows(pool, big.userId, r2.roundId)) <= 300);
-  assert.equal((await m2.playback.getRound({ userId: big.userId, roundId: r2.roundId })).remaining, LARGE_N - 300);
+  assert.equal((await roundRow(pool, big.userId, r2.roundId)).remaining, LARGE_N - 300);
   console.log(`# LAB/CI métrica inicial (no SLO): ${LARGE_N} miembros, 300 avances en ${ms} ms (${(ms / 300).toFixed(1)} ms/avance)`);
 }));
 
@@ -201,7 +204,7 @@ test('revisión externa → ROUND_STALE (sin mezclar revisiones); ronda nueva so
   for (let i = 0; i < 300; i++) { const r = await playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence, idempotencyKey: key() }); sequence = r.sequence; first.push(r.beatId); }
   await cmd.patchBeat({ ...hdr, idempotencyKey: key(), beatId: 'b0499', expectedVersion: '1', patch: { name: 'Edited remote' } });
   await rejects(playback.nextInRound({ ...hdr, roundId: r0.roundId, sequence, idempotencyKey: key() }), 'ROUND_STALE');
-  assert.equal((await playback.getRound({ userId: lib.userId, roundId: r0.roundId })).status, 'STALE');
+  assert.equal((await roundRow(pool, lib.userId, r0.roundId)).status, 'STALE');
   const set2 = await readySet(q, lib);
   assert.notEqual(set2.setId, set.setId);
   const r1 = await playback.startRound({ ...hdr, setId: set2.setId, consumerId: 'c1', fromRoundId: r0.roundId });
@@ -217,7 +220,7 @@ test('revisión externa → ROUND_STALE (sin mezclar revisiones); ronda nueva so
   await rejects(playback.nextInRound({ ...hdr, roundId: r3.roundId, sequence: '0', idempotencyKey: key() }), 'ROUND_RELEASED');
 }));
 
-test('vecino de orden (I2): siguiente/anterior por slot del conjunto; fuera del query → primero/último; bordes; conjunto vacío', () => withDb(async (pool) => {
+test('vecino de orden: siguiente/anterior por slot del conjunto; fuera del query → primero/último; bordes; conjunto vacío', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); await seedBeats(pool, lib, 5);
   const { q, playback } = modules(pool); const set = await readySet(q, lib);
   const n = (beatId, direction) => playback.neighbor({ userId: lib.userId, setId: set.setId, beatId, direction });
@@ -241,7 +244,7 @@ test('vecino de orden (I2): siguiente/anterior por slot del conjunto; fuera del 
   await rejects(playback.neighbor({ userId: lib.userId, setId: set.setId, beatId: 'b0001', direction: 'next', order: 'down' }), 'INPUT_INVALID');
 }));
 
-test('C9: confirmación sin hash declarado conserva la evidencia del proveedor (parte histórica: desde la Ola 2 toda parte nueva declara su hash)', () => withDb(async (pool) => {
+test('confirmación sin hash declarado conserva la evidencia del proveedor (parte histórica: hoy toda parte nueva declara su hash)', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const other = await nativeLibrary(pool);
   const { ops, media } = modules(pool);
@@ -263,7 +266,7 @@ test('C9: confirmación sin hash declarado conserva la evidencia del proveedor (
   await rejects(media.confirmBytes({ ...confirm, userId: other.userId }), 'NOT_FOUND');
 }));
 
-test('medios (E77): acceso por referencia directa (caché por época/revisión, sin concesiones de bytes), lectura del navegador completa y por rangos, multipart con hash, denegado en TRASH y recuperado al restaurar, otra cuenta', () => withDb(async (pool) => {
+test('medios: acceso por referencia directa (caché por época/revisión, sin concesiones de bytes), lectura del navegador completa y por rangos, multipart con hash, denegado en TRASH y recuperado al restaurar, otra cuenta', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const other = await nativeLibrary(pool);
   const { ops, cmd, transport, worker, media, server, gateway, q, playback } = modules(pool);
   const hdr = hdrOf(lib);
@@ -279,7 +282,7 @@ test('medios (E77): acceso por referencia directa (caché por época/revisión, 
   const fileId = (await pool.query("SELECT file_id FROM catalog_current_files WHERE user_id = $1 AND beat_id = $2 AND slot_key = 'MASTER'", [lib.userId, op.beatId])).rows[0].file_id;
   const access = await media.issueAccess({ userId: lib.userId, fileId, epoch: lib.epoch });
   const enc = access.encryption;
-  // §2.4: tamaños en claro y cifrados por parte, la clave BGE1 del archivo; sin sizeBytes/partsTotalBytes/sha256/parts de primer nivel.
+  // Tamaños en claro y cifrados por parte, la clave BGE1 del archivo; sin sizeBytes/partsTotalBytes/sha256/parts de primer nivel.
   assert.deepEqual([access.beatId, access.role, access.slotKey, enc.parts.length, access.plainSize, enc.parts.map((p) => [p.partIndex, p.plainSize, p.cipherSize]), enc.parts.map((p) => p.bytesVerified)],
     [op.beatId, 'MASTER', 'MASTER', 2, 299_920 + 119_968, [[0, 299_920, 300_000], [1, 119_968, 120_000]], [false, false]]);
   assert.deepEqual([enc.scheme, enc.keyId, enc.key], ['BGE1', staged.key_id, rawKey], 'la clave preparada con la operación, desenvuelta solo para el dueño');

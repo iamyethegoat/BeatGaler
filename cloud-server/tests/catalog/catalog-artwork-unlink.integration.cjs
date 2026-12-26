@@ -1,6 +1,6 @@
 'use strict';
-// T07 / E68 — «Remove» de portada = DESVINCULAR en PostgreSQL (decisión del propietario 2026-11-17), contra PostgreSQL real aislado
-// (`node scripts/catalog-check.cjs T07`) con el servidor Telegram FAKE detrás del adaptador real del gateway. Demuestra:
+// «Remove» de portada = DESVINCULAR en PostgreSQL (decisión del propietario 2026-11-17), contra PostgreSQL real aislado
+// (`node scripts/catalog-check.cjs integration`) con el servidor Telegram FAKE detrás del adaptador real del gateway. Demuestra:
 //  - PATCH {artwork:null} + expectedVersion: slot ARTWORK eliminado, versión de archivo RETIRED (+35 días), version/revisión +1, evento, DTO sin portada;
 //  - el objeto físico y sus filas (media_objects PRESENT, partes, ubicaciones) NO se tocan y los bytes originales siguen descargables del proveedor;
 //  - ni el worker (todos los jobs), ni la purga solicitada sobre la papelera, ni un tick posterior borran nada (0 deleteMessage, 0 journal), ni siquiera
@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const { Readable } = require('stream');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -25,7 +25,7 @@ const commands = require('../../catalog/commands.js');
 const { createCatalogWorker } = require('../../catalog/worker.js');
 const g = require('../../catalog/transport-gateway.js');
 const telegramOp = require('../../operator/telegram-file-io.js');
-const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // E77: los archivos se siembran como el navegador (Direct B)
+const { createDirectSeeder } = require('../helpers/catalog-direct-seeder.cjs'); // Los archivos se siembran como el navegador (Direct B)
 const purgeMod = require('../../catalog/purge.js');
 const journalMod = require('../../catalog-deletion-journal.js');
 const { createFakeTelegramServer } = require('../helpers/catalog-fake-mtproto.cjs');
@@ -35,7 +35,6 @@ const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegr
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 db.validateAdminTarget();
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
@@ -54,7 +53,7 @@ async function withDb(fn, { max = 10 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 function modules(pool) {
   const server = createFakeTelegramServer(); const journal = journalMod.createMemoryDeletionJournal();
@@ -74,7 +73,7 @@ async function nativeLibrary(pool, { cleanup = true, hold = false } = {}) {
   await pool.query("INSERT INTO vaults(id, user_id, telegram_chat_id, transport_bot_id) VALUES ($1, $2, $3, 'Bot20')", [`v-${id}`, id, `-100${seq}`]);
   await pool.query('UPDATE vaults SET index_bootstrap_pending = true WHERE id = $1', [`v-${id}`]);
   const ctx = (await auth(pool).provisionLibrary({ userId: id })).context;
-  // Peor caso: limpieza HABILITADA y sin hold (en el laboratorio se fija directamente; en producción lo decide el propietario, T24).
+  // Peor caso: limpieza HABILITADA y sin hold (en el laboratorio se fija directamente; en producción lo decide el propietario).
   await pool.query('UPDATE catalog_libraries SET cleanup_enabled = $2, restore_hold = $3 WHERE user_id = $1', [id, cleanup, hold]);
   return { userId: id, era: ctx.authority_era, epoch: ctx.authority_epoch, generationId: ctx.generation_id, chatId: `-100${seq}` };
 }

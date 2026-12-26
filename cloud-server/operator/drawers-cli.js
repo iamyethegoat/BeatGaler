@@ -1,9 +1,9 @@
 'use strict';
-// Ola 2 · CLI de operador de los cajones (contrato §2.9) sobre drawer-operator.js. Simulación por defecto, como catalog/native-cli.js:
+// CLI de operador de los cajones sobre drawer-operator.js. Simulación por defecto, como catalog-cli.js:
 // sin --apply no escribe en PostgreSQL ni en Telegram. Con --apply enseña el plan y pide escribir el destino antes de hacer nada.
 // Como mucho un EditAdmin cada 2 s (lo garantiza el operador). Proceso aparte: nunca corre dentro del servicio Cloud. La sesión MASTER lleva
 // el cerrojo MASTER (master-storage.js): si el monitor del Cloud u otra herramienta la tiene, se para con STOP-ENV MASTER_BUSY.
-const { parseArgs, NativeCliError } = require('../catalog/native-cli');
+const { OperatorError, usage, stop, parseArgs } = require('./cli-args');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createDrawerOperator, openMasterSession } = require('../drawer-operator');
 const { databaseUrlArg, operatorSsl } = require('./database-url-arg');
@@ -26,7 +26,7 @@ Comandos:
   sync-bots                                      Pool del servidor (TRANSPORT_BOTS_FILE, como el Cloud) → transport_bots: getMe con
                                                  plazo, alta de los que faltan e identidad de los que no la tienen. Idempotente; un
                                                  conflicto de identidad no se toca. Avisa de los que faltan en la activación nativa
-                                                 (native-cli allow-bots) y de los de SQL que ya no están en el pool. Destino: transport_bots.
+                                                 (catalog-cli allow-bots) y de los de SQL que ya no están en el pool. Destino: transport_bots.
   create-drawer --family A                       MASTER crea un canal privado; fila PROVISIONING (crea la familia si no existe).
   add-bots --drawer dr-… --bots B1,B2 --role TRANSPORT|VISITOR
                                                  SQL: miembros PENDING; Telegram: EditAdmin (TRANSPORT solo publica, VISITOR
@@ -47,8 +47,6 @@ Comandos:
   admin-log --drawer dr-…                        Borrados, ediciones y salidas de bots en el registro del canal, con sus arriendos.
                                                  La simulación lee Telegram; --apply los guarda en drawer_membership_events.`;
 
-const usage = (message) => new NativeCliError('USAGE', 'USAGE', message);
-const stop = (kind, code, message, detail = {}) => new NativeCliError(code, kind, message, detail);
 const required = (flags, key) => {
   const value = flags[key];
   if (typeof value !== 'string' || !value.trim()) throw usage(`--${key} is required`);
@@ -111,7 +109,7 @@ function createDrawersCli({ pool, openMaster, confirm, log = () => {}, now, slee
     }
   }
   function describeError(error) {
-    if (error instanceof NativeCliError || (error && error.code === 'MASTER_BUSY')) return { stop: error.stop, code: error.code, message: redact(error.message), detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
+    if (error instanceof OperatorError || (error && error.code === 'MASTER_BUSY')) return { stop: error.stop, code: error.code, message: redact(error.message), detail: error.detail, exit_code: error.stop === 'USAGE' ? 2 : 3 };
     if (error instanceof CatalogQueryError) return { stop: 'STOP-DATA', code: error.code, message: redact(error.message), detail: error.detail || {}, exit_code: 3 };
     return { stop: 'ERROR', code: error && typeof error.code === 'string' ? error.code : 'UNEXPECTED', message: redact(error && error.message ? error.message : error), detail: {}, exit_code: 4 };
   }

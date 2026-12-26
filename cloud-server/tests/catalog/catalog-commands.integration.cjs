@@ -1,6 +1,6 @@
 'use strict';
-// T07 — Mutaciones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T07`). Cada test crea su DB efímera.
-// C(T07) + r4: PATCH/trash/restore con versión, dos conexiones misma versión = 1 éxito/1 conflicto, no-op/replay, claves distintas,
+// Mutaciones contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`). Cada test crea su DB efímera.
+// C + r4: PATCH/trash/restore con versión, dos conexiones misma versión = 1 éxito/1 conflicto, no-op/replay, claves distintas,
 // fallo entre sentencias (rollback íntegro), counter drift, selección CAS/rangos, bulk por lotes con conflicto tras el lote 2,
 // respuesta perdida pre/postcommit, workers duplicados, cancel, rename a existente con TRASH intacto, feed /changes. 0 Telegram.
 const test = require('node:test');
@@ -19,7 +19,6 @@ const { CatalogQueryError } = require('../../catalog/cursor.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const KEYS = [{ kid: 'k1', secret: crypto.randomBytes(32) }];
 const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
@@ -35,7 +34,7 @@ async function withDb(fn, { max = 8 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const mk = (pool, catalogConfig) => ({ cmd: commands.createCatalogCommands({ pool, authority: auth(pool), catalogConfig }), q: queries.createCatalogQueries({ pool, authority: auth(pool), cursorKeys: KEYS }) });
 async function nativeLibrary(pool) {
   const id = `u${++seq}`;
@@ -46,7 +45,7 @@ async function nativeLibrary(pool) {
   return { userId: id, generationId: ctx.generation_id, era: ctx.authority_era, epoch: ctx.authority_epoch };
 }
 
-test('C9: perfiles de transacción, contexto del usuario, locks y cuarentena antes del lock', () => withDb(async (pool) => {
+test('perfiles de transacción, contexto del usuario, locks y cuarentena antes del lock', () => withDb(async (pool) => {
   const own = await nativeLibrary(pool);
   const other = await nativeLibrary(pool);
   const make = (variant, opts = {}) => createLibraryTx({ pool, authority: auth(pool), variant, ...opts });
@@ -99,7 +98,7 @@ test('C9: perfiles de transacción, contexto del usuario, locks y cuarentena ant
     await assert.rejects(commandTx.mutate(own.userId, own, forbiddenBody), { code: 'VAULT_QUARANTINED' });
     await assert.rejects(make('queries').deriveWrite(own.userId, forbiddenBody), { code: 'VAULT_QUARANTINED' });
     await assert.rejects(make('playback').read(own.userId, forbiddenBody), { code: 'VAULT_QUARANTINED' }, 'las lecturas también fallan cerradas');
-    // D13.4: el estado de operaciones, purgas y rondas sigue legible en cuarentena (instantánea, sin contexto de biblioteca).
+    // El estado de operaciones, purgas y rondas sigue legible en cuarentena (instantánea, sin contexto de biblioteca).
     assert.deepEqual(await make('playback').status(own.userId, async ({ uid, ctx, client }) => [uid, ctx,
       (await client.query("SELECT current_setting('transaction_isolation') AS i, current_setting('transaction_read_only') AS ro")).rows[0]]),
     [own.userId, undefined, { i: 'repeatable read', ro: 'on' }]);
@@ -109,7 +108,7 @@ test('C9: perfiles de transacción, contexto del usuario, locks y cuarentena ant
   }
 }));
 
-test('C9: una lectura conserva su revisión mientras otra sesión publica una revisión nueva', () => withDb(async (pool) => {
+test('una lectura conserva su revisión mientras otra sesión publica una revisión nueva', () => withDb(async (pool) => {
   const { userId } = await nativeLibrary(pool);
   const tx = createLibraryTx({ pool, authority: auth(pool), variant: 'queries' });
   await tx.read(userId, async ({ ctx, client }) => {
@@ -119,7 +118,7 @@ test('C9: una lectura conserva su revisión mientras otra sesión publica una re
   assert.equal(await tx.read(userId, ({ ctx }) => ctx.revision), '2');
 }));
 
-test('C9: una excepción revierte la escritura y commit=true conserva la escritura en una mutación', () => withDb(async (pool) => {
+test('una excepción revierte la escritura y commit=true conserva la escritura en una mutación', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool);
   const tx = createLibraryTx({ pool, authority: auth(pool), variant: 'commands' });
   for (const [jobId, commit, count] of [['job-c9-rollback', 'true', 0], ['job-c9-commit', true, 1]]) {
@@ -152,6 +151,8 @@ async function seedBeats(pool, lib, beats, { state = 'ACTIVE' } = {}) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 const gen = (n, f = () => ({})) => Array.from({ length: n }, (_, i) => ({ id: `b${String(i).padStart(4, '0')}`, name: `Beat ${i}`, bpm: '120', key: 'Cm', rating: i % 5, tags: [i % 2 ? 'odd' : 'even', 'all'], ...f(i) }));
+const catalogEvents = async (pool, userId) => (await pool.query(`SELECT event_seq::text AS seq, revision::text AS revision, kind,
+  beat_id AS "beatId", version::text AS version FROM catalog_events WHERE user_id = $1 ORDER BY event_seq`, [userId])).rows;
 const libRow = async (pool, uid) => (await pool.query('SELECT revision::text AS revision, active_count::int AS active, trash_count::int AS trash FROM catalog_libraries WHERE user_id = $1', [uid])).rows[0];
 // Invariante de contadores y proyecciones: contadores = filas; facetas = grupos; grupos = tags distintos por beat.
 async function assertConsistent(pool, lib) {
@@ -193,8 +194,7 @@ test('PATCH: versión, idempotencia (replay / mismatch), no-op sin versión ni r
   assert.deepEqual([page.totalMatched, page.items[0].id, page.revision], [1, 'b0001', '2']);
   const facets = (await q.listFacets({ userId: lib.userId, query: {} })).items.map((f) => [f.key, f.count]);
   assert.deepEqual(facets, [['all', 3], ['even', 2], ['odd', 0].filter(() => false).length ? [] : ['trap', 1]].filter((x) => x.length), 'facetas recalculadas: all 3, even 2, trap 1 (odd desaparece)');
-  const ch = await cmd.listChanges({ userId: lib.userId, query: { after: '0' } });
-  assert.deepEqual(ch.events.map((e) => [e.kind, e.beatId, e.version, e.revision]), [['BEAT_PATCHED', 'b0001', '2', '2']]);
+  assert.deepEqual((await catalogEvents(pool, lib.userId)).map((e) => [e.kind, e.beatId, e.version, e.revision]), [['BEAT_PATCHED', 'b0001', '2', '2']]);
   // beat ajeno/inexistente → 404; patch inválido con detalle → 400; TRASH no editable → 409
   await assert.rejects(cmd.patchBeat({ ...hdr, beatId: 'nope', idempotencyKey: key(), expectedVersion: '1', patch: { name: 'x' } }), (e) => e.code === 'NOT_FOUND');
   await assert.rejects(cmd.patchBeat({ ...hdr, beatId: 'b0000', idempotencyKey: key(), expectedVersion: '1', patch: { tags: ['Bad Tag;'] } }), (e) => e.code === 'INPUT_INVALID' && e.detail.errors[0].field === 'tags[0]');
@@ -209,7 +209,7 @@ test('PATCH: versión, idempotencia (replay / mismatch), no-op sin versión ni r
   const ratingReplay = await cmd.patchBeat(ratingOnly);
   assert.deepEqual([ratingReplay.replay, ratingReplay.revision, ratingReplay.operationId], [true, rating.revision, rating.operationId]);
   assert.deepEqual((await q.listFacets({ userId: lib.userId, query: {} })).items, facetsBeforeRating);
-  const events = (await cmd.listChanges({ userId: lib.userId, query: { after: '0' } })).events;
+  const events = await catalogEvents(pool, lib.userId);
   assert.deepEqual(events.filter((event) => event.seq === rating.eventSeq).map((event) => [event.kind, event.beatId, event.version]),
     [['BEAT_PATCHED', 'b0001', '3']]);
   await assertConsistent(pool, lib);
@@ -239,6 +239,13 @@ test('concurrencia: dos conexiones con la misma expectedVersion → exactamente 
     const tr = await Promise.allSettled([0, 1].map((i) => cmds[i].trashBeats({ ...hdr, idempotencyKey: `t-${i}`, items: [{ beatId: 'b0003', expectedVersion: '1' }] })));
     assert.deepEqual(tr.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
     assert.deepEqual((await libRow(pool, lib.userId)), { revision: '5', active: 3, trash: 1 });
+    // el mismo nombre libre para dos beats a la vez (sin distinguir mayúsculas): uno lo consigue
+    const names = await Promise.allSettled([0, 1].map((i) => cmds[i].patchBeat({ ...hdr, beatId: `b000${i + 1}`, idempotencyKey: `n-${i}`, expectedVersion: '2', patch: { name: ['Destino', 'DESTINO '][i] } })));
+    const loser = names.findIndex((r) => r.status === 'rejected');
+    assert.deepEqual([names.filter((r) => r.status === 'fulfilled').length, names[loser]?.reason.code], [1, 'NAME_TAKEN']);
+    // la papelera no reserva el nombre; al restaurar, manda el que ya lo ocupa
+    await cmds[0].patchBeat({ ...hdr, beatId: `b000${loser + 1}`, idempotencyKey: 'n-free', expectedVersion: '2', patch: { name: 'beat 3' } });
+    await assert.rejects(cmds[1].restoreBeats({ ...hdr, idempotencyKey: 'n-back', items: [{ beatId: 'b0003', expectedVersion: '2' }] }), { code: 'NAME_TAKEN' });
   } finally { await Promise.all(pools.map((p) => p.end())); }
   await assertConsistent(pool, lib);
 }));
@@ -408,7 +415,7 @@ test('bulk: operación congelada sobre selección, lotes de 50 con journal/check
   await assertConsistent(pool, lib);
 }));
 
-test('rename global r4 §6: preview ACTIVE/TRASH, operación por lotes sobre ambos scopes, fusión con tag existente, dedupe exacto, status/fechas/refs intactos, bulk trash/restore con NOT_EXECUTED → PARTIAL, feed /changes', () => withDb(async (pool) => {
+test('rename global: preview ACTIVE/TRASH, operación por lotes sobre ambos scopes, fusión con tag existente, dedupe exacto, status/fechas/refs intactos, bulk trash/restore con NOT_EXECUTED → PARTIAL, feed /changes', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const { cmd, q } = mk(pool, { historyEnabled: true });
   await seedBeats(pool, lib, gen(120, (i) => ({ tags: i % 3 === 0 ? ['Dark', 'dark', 'moody'] : i % 3 === 1 ? ['moody'] : [' dark '], artwork: { telegram_message_id: 1000 + i } })));
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
@@ -455,15 +462,28 @@ test('rename global r4 §6: preview ACTIVE/TRASH, operación por lotes sobre amb
   const c = await cmd.cancelOperation({ ...hdr, operationId: bop.operationId });
   assert.deepEqual([c.status, c.progress.cancelled], ['CANCELLED', 10]);
   assert.deepEqual(await libRow(pool, lib.userId), { revision: (await libRow(pool, lib.userId)).revision, active: 111, trash: 9 });
-  // feed: eventos en orden, cursor next, límite 240 y RESYNC fuera de retención simulada
-  const ch = await cmd.listChanges({ userId: lib.userId, query: { after: '0' } });
-  assert.ok(ch.events.length >= 90 && ch.events[0].kind === 'BEAT_TRASHED' && ch.events.some((e) => e.kind === 'TAGS_RENAMED') && ch.events.some((e) => e.kind === 'OPERATION_STATUS'));
-  const seqs = ch.events.map((e) => Number(e.seq)); assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));
-  const tail = await cmd.listChanges({ userId: lib.userId, query: { after: ch.next } });
-  assert.deepEqual([tail.events.length, tail.hasMore, tail.next], [0, false, ch.next]);
-  await assert.rejects(cmd.listChanges({ userId: lib.userId, query: { after: String(Number(ch.latest) + 5) } }), (e) => e.detail.reason === 'AFTER_AHEAD');
-  await pool.query('UPDATE catalog_events SET event_seq = event_seq + 20000 WHERE user_id = $1', [lib.userId]);
-  await assert.rejects(cmd.listChanges({ userId: lib.userId, query: { after: '0' } }), (e) => e.code === 'RESYNC_REQUIRED' && e.status === 410);
-  await pool.query('UPDATE catalog_events SET event_seq = event_seq - 20000 WHERE user_id = $1', [lib.userId]);
+  // cada cambio deja su evento durable
+  const events = await catalogEvents(pool, lib.userId);
+  assert.ok(events.length >= 90 && events[0].kind === 'BEAT_TRASHED' && events.some((e) => e.kind === 'TAGS_RENAMED') && events.some((e) => e.kind === 'OPERATION_STATUS'));
+  await assertConsistent(pool, lib);
+}));
+
+test('restaurar varios: un nombre ocupado deja fuera ese beat y los demás vuelven (antes el lote entero fallaba y quedaba BLOCKED)', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool); const { cmd, q } = mk(pool);
+  const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
+  await seedBeats(pool, lib, gen(4));
+  const items = ['b0000', 'b0001', 'b0002'].map((beatId) => ({ beatId, expectedVersion: '1' }));
+  await cmd.trashBeats({ ...hdr, idempotencyKey: key(), items });
+  const taken = JSON.parse((await pool.query("SELECT legacy_json FROM catalog_beats WHERE user_id = $1 AND beat_id = 'b0001'", [lib.userId])).rows[0].legacy_json).name;
+  await cmd.patchBeat({ ...hdr, beatId: 'b0003', idempotencyKey: key(), expectedVersion: '1', patch: { name: taken } });
+  const set = await q.createQuerySet({ userId: lib.userId, query: { state: 'TRASH' }, consumer: { id: 't', kind: 'OPERATION' } });
+  while ((await q.stepQuerySet({ userId: lib.userId, setId: set.setId })).status === 'BUILDING');
+  const sel = await cmd.createSelection({ ...hdr, setId: set.setId, sort: 'manual', defaultSelected: true, consumerId: 't' });
+  const op = await cmd.createOperation({ ...hdr, idempotencyKey: key(), kind: 'BULK_RESTORE', selectionId: sel.selectionId, selectionVersion: '0' });
+  let step; do step = await cmd.stepOperation({ ...hdr, operationId: op.operationId }); while (['QUEUED', 'RUNNING'].includes(step.status));
+  assert.equal(step.status, 'PARTIAL');
+  assert.deepEqual((await pool.query('SELECT beat_id, result, detail FROM catalog_operation_batch_items WHERE user_id = $1 AND operation_id = $2 ORDER BY beat_id', [lib.userId, op.operationId])).rows,
+    [{ beat_id: 'b0000', result: 'APPLIED', detail: null }, { beat_id: 'b0001', result: 'NOT_EXECUTED', detail: 'NAME_TAKEN' }, { beat_id: 'b0002', result: 'APPLIED', detail: null }]);
+  assert.deepEqual((await pool.query('SELECT beat_id, state FROM catalog_beats WHERE user_id = $1 ORDER BY beat_id', [lib.userId])).rows.map((r) => r.state), ['ACTIVE', 'TRASH', 'ACTIVE', 'ACTIVE']);
   await assertConsistent(pool, lib);
 }));

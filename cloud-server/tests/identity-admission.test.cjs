@@ -1,6 +1,6 @@
 'use strict';
 
-// E5 · P9-B. Admission rules (identity-admission.js) with a scripted transaction: seal and `ev`, the synchronous
+// Admission rules (identity-admission.js) with a scripted transaction: seal and `ev`, the synchronous
 // beforeCommit hook, the closed admission of vault creation and the FOR SHARE admission of a session. No database.
 const assert = require('node:assert/strict');
 const test = require('node:test');
@@ -104,7 +104,7 @@ test('the vault admission is closed: callbacks, extra keys and mixed proofs are 
   const bad = [
     { kind: 'account', proof: { sessionHash: HASH }, check: () => true },
     { kind: 'account', proof: { sessionHash: HASH, generation: '1' } },
-    // E5 FASE2 punto 8: el origen OAuth (startSnapshot, o el tipo provider) exige la época del Cloud vivo.
+    // El origen OAuth (startSnapshot, o el tipo provider) exige la época del Cloud vivo.
     { kind: 'account', proof: { generation: '1', startSnapshot: '1:2:' } },
     { kind: 'provider', provisionalId: `oauth:google:${HASH}`, installationId: 'i', token: 'oauth:f' },
     { kind: 'account', proof: { sessionHash: 'short' } },
@@ -188,7 +188,7 @@ test('a provider admission needs its provisional, its reservation token and the 
     [/AS valid/, () => ({ rows: [{ valid }] })],
   ]);
   assert.deepEqual(await admitBegin(rules(true).tx, { userId: 'u1', admission }), { kind: 'provider' });
-  // §1.5: a stale epoch is rejected before the first write (the reservation is not renewed).
+  // A stale epoch is rejected before the first write (the reservation is not renewed).
   const stale = rules(true, 1, false);
   await assert.rejects(admitBegin(stale.tx, { userId: 'u1', admission }), { code: 'OAUTH_EPOCH_INVALID' });
   assert.equal(stale.saw(/WITH renewed/), false);

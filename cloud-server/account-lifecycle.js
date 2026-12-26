@@ -1,11 +1,12 @@
 'use strict';
 
-// X80-C U2 · exportación y borrado de la cuenta sobre P2-A/P9-B (E5 §2.4). Sin estado propio: ni archivo de lápidas, ni
-// sesiones revocadas, ni filtros. La TX de P2-A gasta el permiso, guarda el aviso, la lápida y revoca sesiones y
-// capacidades; `resolve` de P9-B excluye las cuentas con lápida, así que no hace falta otro filtro.
+// Exportación y borrado de la cuenta sobre el puerto de cuentas. Sin estado propio: ni archivo de lápidas, ni
+// sesiones revocadas, ni filtros. Su transacción gasta el permiso, guarda el aviso, la lápida y revoca sesiones y
+// capacidades; `resolve` excluye las cuentas con lápida, así que no hace falta otro filtro.
 
 const crypto = require('node:crypto');
-const { addRoute, actorWithPermit, permitBody, permitHeader, recentReauth } = require('./account-sensitive-http');
+const { recentReauth } = require('./account-errors');
+const { addRoute, actorWithPermit, permitBody, permitHeader } = require('./account-sensitive-http');
 
 const MAX_RETENTION_DAYS = 3650;
 const retentionRequired = [503, 'ACCOUNT_RETENTION_POLICY_REQUIRED',
@@ -14,7 +15,7 @@ const scopeDenied = [401, 'REAUTH_SCOPE_DENIED', recentReauth[2]];
 const permitErrors = Object.freeze({ REAUTH_REQUIRED: recentReauth, REAUTH_SCOPE_DENIED: scopeDenied,
   ACCOUNT_RETENTION_POLICY_REQUIRED: retentionRequired });
 
-// `null` = sin política (el borrado con permiso de clave responde 503); D8 inyecta 0.
+// `null` = sin política (el borrado con permiso de clave responde 503); la composición inyecta 0.
 function retentionPolicy(value) {
   if (value === null || value === undefined) return null;
   if (!Number.isInteger(value) || value < 0 || value > MAX_RETENTION_DAYS) {
@@ -24,9 +25,9 @@ function retentionPolicy(value) {
 }
 
 // deps: los comunes de los routers B (express, ipQuota, sessionGuard, csrfGuard, parseJson, bodyGuards,
-// credentialFields, clearSession), `accounts` (P9-B), `retentionDays`, `notifyRevoked(userId)` y `randomBytes`.
+// credentialFields, clearSession), `accounts`, `retentionDays` y `randomBytes`.
 function createAccountLifecycleRoutes(deps) {
-  const { express, accounts, notifyRevoked = () => {}, randomBytes = size => crypto.randomBytes(size) } = deps;
+  const { express, accounts, randomBytes = size => crypto.randomBytes(size) } = deps;
   if (typeof accounts?.exportAccount !== 'function' || typeof accounts?.deleteAccount !== 'function') {
     throw new TypeError('createAccountLifecycleRoutes: accounts.exportAccount and accounts.deleteAccount are required.');
   }
@@ -41,13 +42,7 @@ function createAccountLifecycleRoutes(deps) {
 
   route('/auth/account/delete', async (req, res) => {
     const actor = actorWithPermit(req);
-    let deleted;
-    try {
-      deleted = await accounts.deleteAccount({ actor, receiptId: receipt('delete'), retentionDays });
-    } finally {
-      // Un acuse perdido también puede haber cerrado sesiones: los flujos SSE vuelven a comprobar la suya.
-      notifyRevoked(actor.userId);
-    }
+    const deleted = await accounts.deleteAccount({ actor, receiptId: receipt('delete'), retentionDays });
     deps.clearSession(req, res);
     const body = deleted.receipt?.retention_days === 0
       ? { ...deleted, receipt: { ...deleted.receipt, recoverable_tombstone: false } } : deleted;

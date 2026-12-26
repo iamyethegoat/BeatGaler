@@ -1,5 +1,5 @@
 // P-3: el motor de vídeo visto desde la página: arranca el trabajo en segundo plano, cuenta el progreso, entrega el
-// vídeo y lo detiene al cancelar. La codificación de verdad necesita un navegador real (scripts/publisher-bench).
+// vídeo y lo detiene al cancelar. La codificación de verdad necesita un navegador real.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderStillBeatVideo } from "../../src/features/publishing/stillVideoEngine";
 

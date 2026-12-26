@@ -79,7 +79,7 @@ describe("enlace de reproducción del catálogo", () => {
     expect(engine.play).toHaveBeenCalledTimes(1);
   });
 
-  it("busca el inicio en replay sin reanudar cuando el DOM devuelve null (B4)", async () => {
+  it("busca el inicio en replay sin reanudar cuando el DOM devuelve null", async () => {
     const { session, engine, end } = setup();
     await session.play(first);
     session.setRepeat("one");
@@ -91,7 +91,7 @@ describe("enlace de reproducción del catálogo", () => {
     expect(engine.togglePause).not.toHaveBeenCalled();
   });
 
-  it("delega la repetición de un beat al motor, que alterna pausa (D1)", async () => {
+  it("delega la repetición de un beat al motor, que alterna pausa", async () => {
     const { session, engine } = setup();
     await session.play(first);
     session.enqueue(first);
@@ -103,7 +103,7 @@ describe("enlace de reproducción del catálogo", () => {
     expect(session.getSnapshot().status).toBe("playing");
   });
 
-  it("retiene el lease mientras suena y lo libera en el teardown (D2/B3)", async () => {
+  it("retiene el lease mientras suena y lo libera en el teardown", async () => {
     const { session, release } = setup();
     await session.play(first);
 

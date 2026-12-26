@@ -1,19 +1,20 @@
 'use strict';
 
-// E5 · P9-B. The common port suite (identity-account-contract.cjs) on PostgreSQL, with the real modules composed by
+// The common port suite (identity-account-contract.cjs) on PostgreSQL, with the real modules composed by
 // identity-accounts.js. It creates its own database with a random name on the server the runner verified, applies every
 // migration, and drops it at the end. Run only through `node scripts/run-cloud-tests.mjs --integration`.
 //
 // The pool has ONE client: a command that opened a second client while holding the first would wait and fail by timeout,
 // so a nested connection cannot pass unseen. The OAuth guard epoch is held by a separate client, like the single Cloud.
-// OAuth runs the real P5 engine (oauth-flows) with an injected H4 and readStart from PostgreSQL. `loseNextCommit` makes
+// OAuth runs the real OAuth engine (oauth-flows) with an injected cookie proof and readStart from PostgreSQL. `loseNextCommit` makes
 // the next COMMIT of a port command lose its acknowledgement (applied or rolled back), so ev and the seal decide in PG.
 const { randomBytes } = require('node:crypto');
 const { Client, Pool } = require('pg');
 const { applyMigrations } = require('../postgres-migrations');
 const { sha256String } = require('../auth-helpers');
 const { createIdentityTransactions } = require('../identity-transaction');
-const { createOAuthStart, createPostgresAccounts } = require('../identity-accounts');
+const { createPostgresAccounts } = require('../identity-accounts');
+const { createOAuthStart } = require('../identity-oauth-evidence');
 const { createOAuthFlows } = require('../oauth-flows');
 const { createIdentityVaults } = require('../identity-vaults');
 const { deterministicId } = require('../identity-primitives');
@@ -144,7 +145,7 @@ const seed = {
 defineAccountContract({ name: 'postgres', pending: POSTGRES_PENDING, features: FIXTURE_FEATURES, setup, teardown,
   create: async () => {
     lossy.armed = null;
-    const oauth = createOAuthFlows({ proveH4: ({ proof }) => typeof proof === 'string' && proof.length > 0,
+    const oauth = createOAuthFlows({ proveCookie: ({ proof }) => typeof proof === 'string' && proof.length > 0,
       readStart: createOAuthStart(state.pool, state.epoch) });
     return fixture(oauth);
   } });
@@ -167,6 +168,8 @@ function fixture(oauth) {
     installationOwner: async installationId => (await q(
       'SELECT user_id FROM account_installations WHERE installation_id = $1', [installationId])).rows[0]?.user_id ?? null,
     vaults: createIdentityVaults({ pool: state.pool, transactions: createIdentityTransactions({ pool: state.pool }) }),
+    notices: async userId => (await q('SELECT type, details FROM account_notices WHERE user_id = $1 ORDER BY created_at, id',
+      [userId])).rows,
     capabilityStatus: async hash => (await q('SELECT status FROM direct_capabilities WHERE capability_hash = $1', [hash]))
       .rows[0]?.status ?? null,
     ageSession: async (sessionHash, { startedMsAgo, expiresInMs }) => {
@@ -174,7 +177,7 @@ function fixture(oauth) {
         expires_at = statement_timestamp() + interval '1 millisecond' * $3 WHERE session_key_hash = $1`,
       [sessionHash, startedMsAgo, expiresInMs]);
     },
-    // E2: ages the account's reset code and email-change request past their expiry (sql feature).
+    // Ages the account's reset code and email-change request past their expiry (sql feature).
     expireAccountCodes: async userId => {
       await q(`UPDATE account_tokens SET issued_at = now() - interval '2 hours', expires_at = now() - interval '1 hour'
         WHERE user_id = $1 AND kind = 'password_reset'`, [userId]);

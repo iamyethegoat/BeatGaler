@@ -1,7 +1,7 @@
 'use strict';
 
 // U4a · el cierre masivo de sesiones funciona sobre la autoridad PostgreSQL sola (sin el runtime ni el estado local de
-// session-security, retirados en E6): cuenta sin escribir y, con --execute, una sola transacción revoca capacidades y borra.
+// session-security): cuenta sin escribir y, con --execute, una sola transacción revoca capacidades y borra.
 // La versión con PostgreSQL real: close-all-sessions-postgres.integration.cjs.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

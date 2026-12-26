@@ -10,7 +10,6 @@ import { soonUnless } from "../comingSoon";
 import { useInboxSummary } from "../social/inboxSummary";
 import { socialView, useSocialView } from "../social/socialView";
 import { PhoneMenuSheet } from "./PhoneMenuSheet";
-import "./phone-gallery.css";
 
 /** The rows are gone after this much scroll (the sketch's 150 px). */
 const FADE_SCROLL = 150;

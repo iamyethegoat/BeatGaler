@@ -1,0 +1,2 @@
+/* Card menus: the system's Menu, placed where the pointer or the «···» is. An entry that is not available yet is off. */
+.bg-card-menu { position: fixed; z-index: var(--bg-z-card-menu); }

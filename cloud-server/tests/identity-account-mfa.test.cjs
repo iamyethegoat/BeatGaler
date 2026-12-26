@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { serialize } = require('node:v8');
 const { sha256String } = require('../auth-helpers');
 const { decryptSecretFromStorage } = require('../secret-envelope');
-const { permitSensitive } = require('../identity-account-auth');
+const { permitSensitive } = require('../identity-proofs');
 const { actor, other, fixture } = require('./helpers/identity-mfa-double.cjs');
 
 // The double models the executed SQL over in-memory rows; a failed command discards its draft (ROLLBACK).
@@ -20,7 +20,7 @@ async function enableWithSecret(f, who = actor) {
   return { secret, codes };
 }
 
-// Contract §6, computed here independently of the module.
+// Computed here independently of the module.
 function contractAad(row, kind) {
   return ['account-receipt-v1', row.user_id, row.session_key_hash, kind, row.token_hash,
     kind === 'reauth' ? row.request_hash : ''].join('\0');
@@ -49,7 +49,7 @@ test('enable stores the factor and 8 codes with one bump; setup with MFA active 
   await assert.rejects(f.setup(actor), code('MFA_ALREADY_ENABLED'));
 });
 
-test('X134: with MFA active no other setup can replace the factor or its codes', async () => {
+test('with MFA active no other setup can replace the factor or its codes', async () => {
   const f = fixture();
   const first = await f.setup(actor);
   const { codes } = await enableWithSecret(f, other);

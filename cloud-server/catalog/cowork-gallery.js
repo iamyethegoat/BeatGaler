@@ -1,5 +1,5 @@
 'use strict';
-// Ola 6 · galería mixta (decisión del propietario, 19-dic-2026): los beats que un amigo me compartió por un permiso Cowork ACTIVE aparecen
+// Galería mixta (decisión del propietario, 19-dic-2026): los beats que un amigo me compartió por un permiso Cowork ACTIVE aparecen
 // mezclados con los míos en GET /beats (misma lista, orden, búsqueda y tags) y cuentan en las facetas; `shared=only` deja solo esos y la
 // pseudo-faceta SHARED da cuántos son. Solo con Cowork encendido (cowork-access.enabled); apagado, queries.js no llama a nada de aquí.
 //  - El alcance es el de cowork-access.guestScopeSql (el mismo predicado que autoriza el permiso) más el plan vigente del dueño, que se
@@ -37,7 +37,7 @@ const sharedSetSql = (owners, grant = null) => `SELECT sh.grant_id, sh.grant_ver
 
 // Ficha pública del dueño: el handle de su perfil público si lo es, si no su nombre de usuario (como social-profiles.loadUserCards).
 // Nunca correo ni datos privados. Sin foto: la de perfil (catalog_profile_images) no se sirve a nadie todavía («Coming soon»), así que la
-// Web dibuja su inicial (ownerAvatar); cuando haya una foto o la silueta de la Ola 8 pública, entra aquí como un campo más.
+// Web dibuja su inicial (ownerAvatar); cuando haya una foto o la silueta pública, entra aquí como un campo más.
 const ownerCardSql = (ou, op) => `json_build_object('userId', ${ou}.id, 'handle', coalesce(${op}.handle, ${ou}.username), 'displayName', coalesce(${op}.handle, ${ou}.username))`;
 const OWNER_CARD_SQL = `CASE WHEN pick.grant_id IS NULL THEN NULL ELSE ${ownerCardSql('ou', 'op')} END AS owner_card`;
 const OWNER_JOIN_SQL = `LEFT JOIN users ou ON pick.grant_id IS NOT NULL AND ou.id = pick.ko
@@ -70,7 +70,7 @@ function mergedFacetsSql(owners) {
 
 const sharedFacetDto = (count) => ({ key: SHARED_KEY, label: 'Shared', count, fixed: true });
 
-// Ola 6 · carpetas compartidas conmigo (decisión del propietario, 19-dic-2026: solo se colabora en carpetas): cada permiso ACTIVE de
+// Carpetas compartidas conmigo (decisión del propietario, 19-dic-2026: solo se colabora en carpetas): cada permiso ACTIVE de
 // carpeta, con lo que su tarjeta enseña junto a mis carpetas (nombre, cuántos beats, las tres primeras portadas en el orden del dueño, como
 // folders.js) y la ficha pública del dueño. El alcance es el de guestGrantsSql y availableBeat (lo mismo que autoriza el permiso); una
 // carpeta retenida por moderación no sale. $1 = yo, $2 = dueños con plan vigente (text[]). Como mucho SHARED_FOLDERS_MAX, por nombre.

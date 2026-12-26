@@ -1,4 +1,4 @@
-// Ola 8: the pictures of other accounts (the owner of a folder shared with me), read in batches from GET /looks/v1/users and kept for
+// The pictures of other accounts (the owner of a folder shared with me), read in batches from GET /looks/v1/users and kept for
 // the session. Without the server's pictures (no source) nobody has one and the initial disc stays.
 import { useEffect, useState } from "react";
 import type { LookLayer, LooksApi } from "./looksApi";

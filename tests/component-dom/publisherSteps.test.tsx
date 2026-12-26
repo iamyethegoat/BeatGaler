@@ -4,7 +4,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import PublisherV3, { type PublisherViewBeat } from "../../src/features/publishing/ui/PublisherV3";
+import Publisher from "../../src/features/publishing/ui/Publisher";
+import type { PublisherViewBeat } from "../../src/features/publishing/ui/publisherParts";
 import type { PublishItem, PublishQueueSnapshot } from "../../src/features/publishing/publishQueue";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -13,7 +14,7 @@ const CONNECTED: PublishQueueSnapshot = { channel: { id: "c", name: "Canal", ava
 
 let root: Root; let host: HTMLElement; let published: PublishItem[][];
 function open(beats: PublisherViewBeat[], over: { publishedBefore?: Record<string, string>; queue?: PublishQueueSnapshot } = {}) {
-  act(() => root.render(<PublisherV3 beats={beats} username="purp" presets={{}} presetError={null} onPresets={() => {}} queue={over.queue ?? CONNECTED}
+  act(() => root.render(<Publisher beats={beats} username="purp" presets={{}} presetError={null} onPresets={() => {}} queue={over.queue ?? CONNECTED}
     publishedBefore={over.publishedBefore ?? {}} planRefusal={null} onSeePlans={() => {}} hidden={false}
     onConnect={() => {}} onDisconnect={() => {}} onPublish={(items) => published.push(items)} onCancel={() => {}} onClose={() => {}} />));
 }

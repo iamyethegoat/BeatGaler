@@ -1,6 +1,7 @@
 import type { CatalogStoreSnapshot } from "./catalogQueryStore";
 import type { Beat } from "../../../types";
 import type { appAlert } from "../../../lib/dialog";
+import { codeOf, messageOf } from "../../../lib/errorCode";
 import { cleanTags } from "../../../lib/metadataValidation";
 import { reportError } from "../../analytics/analytics";
 import { errorNotice, infoNotice, progressNotice, sameNotice, successNotice, type Notice } from "../../../lib/notice";
@@ -41,7 +42,7 @@ const IMPORT_NO_FILE_NOTICE = errorNotice("The file for this beat could not be f
 
 export function importFailureMessage(error: unknown): string {
   const e = error as { code?: unknown; detail?: { max?: unknown; used?: unknown; max_bytes?: unknown; name?: unknown }; message?: unknown } | null;
-  if (e?.code === "NAME_TAKEN") return `A beat named "${String(e.detail?.name ?? "")}" already exists. Change the name to continue.`;
+  if (e?.code === "NAME_TAKEN") return `A beat ${e.detail?.name ? `named "${String(e.detail.name)}"` : "with this name"} already exists. Change the name to continue.`;
   if (e?.code === "QUOTA_EXCEEDED") return `You've reached your plan's beat limit${e.detail?.max != null ? ` (${String(e.detail.used ?? "?")} of ${String(e.detail.max)})` : ""}.`;
   if (e?.code === "TRANSFER_UNAVAILABLE") return "File storage isn't available right now. The beat was not saved.";
   if (e?.code === "PROJECT_TOO_LARGE") return "The PROJECT file is larger than your plan allows.";
@@ -180,7 +181,7 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
     const reviewId = review.beat.id;
     blocked = null;
     const refusal = (error: unknown) => {
-      if ((error as { code?: unknown } | null)?.code === "QUOTA_EXCEEDED") {
+      if (codeOf(error) === "QUOTA_EXCEEDED") {
         blocked = { reviewId, updated };
         ports.onBeatLimit();
       }
@@ -306,7 +307,7 @@ export function createImportSession(ports: ImportSessionPorts): ImportSession {
     retryBlocked() {
       const pending = blocked;
       if (!pending || snapshot.review?.beat.id !== pending.reviewId) return;
-      void save(pending.updated).catch((error: unknown) => update({ notice: errorNotice(error instanceof Error ? error.message : String(error)) }));
+      void save(pending.updated).catch((error: unknown) => update({ notice: errorNotice(messageOf(error)) }));
     },
     noteResident(ids) {
       for (const card of snapshot.pendingCards) {

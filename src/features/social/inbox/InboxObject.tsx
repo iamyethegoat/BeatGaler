@@ -1,14 +1,13 @@
-// Ola 5 · W2 — the Inbox: the approved glass object (Studio, Gallery2 Visual), with an internally scrolling list when it fills.
+// The Inbox: the approved glass object (Studio, Gallery2 Visual), with an internally scrolling list when it fills.
 // Each notice has its X (removed at once, put back if Galer Cloud refuses). A friend request answers with Accept / Decline.
-// Closing marks everything shown as read. The one Inbox of the product: moderation notices (Ola 4) come first as rows built by their
+// Closing marks everything shown as read. The one Inbox of the product: moderation notices come first as rows built by their
 // owner (`notices`); where friends are off (`social` false) it shows only those.
-// Ola 6: a Cowork invitation answers with Accept / Decline on its grant; accepted, it says the item is in your gallery and «Open» goes there.
+// A Cowork invitation answers with Accept / Decline on its grant; accepted, it says the item is in your gallery and «Open» goes there.
 // Without the server's cowork capability (`cowork` null) invitations are not shown: nothing here could answer them.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Button, GlassObject, List, Row } from "../../../design-system/components";
 import { FloatingNotice } from "../../../components/FloatingNotice";
-import { ObjectLayer } from "../../../components/ObjectLayer";
 import { errorNotice, successNotice } from "../../../lib/notice";
 import type { Notice } from "../../../lib/notice";
 import { CatalogApiError } from "../../library/catalog/catalogHttp";
@@ -21,9 +20,9 @@ import { coworkErrorText } from "../cowork/coworkText";
 import { useCoworkAnswers } from "../cowork/useCoworkAnswers";
 import { actionKeys, socialApi, socialErrorText } from "../socialApi";
 import type { Notification, SocialApi } from "../socialApi";
-import { inboxSummary, useInboxSummary } from "../inboxSummary";
-import { socialView, useSocialView } from "../socialView";
-import { userAvatar } from "../userAvatar";
+import { inboxSummary } from "../inboxSummary";
+import { socialView } from "../socialView";
+import { UserFace } from "../UserFace";
 import { useInboxPlayer, type AcquireInbox, type InboxFile } from "./useInboxPlayer";
 import { openSales } from "../../store/seller/storeReturn";
 import { inboxRows } from "./inboxRows";
@@ -35,14 +34,14 @@ const LABEL: Record<InboxAction, string> = { ACCEPT: "Accept", DECLINE: "Decline
 const bySeq = (a: Notification, b: Notification) => b.seq - a.seq;
 const Title = ({ parts }: { parts: TitlePart[] }) => <span style={{ fontWeight: 500 }}>{parts.map((part, index) => typeof part === "string" ? part : <b key={index}>{part.bold}</b>)}</span>;
 
-type InboxPorts = {
+export type InboxPorts = {
   acquire?: AcquireInbox;
   /** Downloads a received beat: the MP3 with its tags and cover. */ file?: InboxFile;
   pauseGallery?: () => void;
   onSaveCopy?: (target: CatalogCopyTarget) => Promise<SaveCopyResult>;
   /** Rows that are not social notices (hidden content and its appeal). */ notices?: ReactNode[];
-  /** Ola 6: answers Cowork invitations; null or absent without the server's cowork capability. */ cowork?: CatalogCoworkApi | null;
-  /** Ola 6: an invitation was accepted here: the Gallery asks again for its beats and tags (the shared item and «Shared» show up now). */
+  /** Answers Cowork invitations; null or absent without the server's cowork capability. */ cowork?: CatalogCoworkApi | null;
+  /** An invitation was accepted here: the Gallery asks again for its beats and tags (the shared item and «Shared» show up now). */
   onCoworkAccepted?: () => void;
 };
 
@@ -176,12 +175,12 @@ export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, 
         <List style={{ maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" }}>
           {notices}
           {rows.map((row) => invitations.accepted.has(row.seq) ? (
-            <Row key={row.seq} wrap image={row.actor ? userAvatar(row.actor) : null} round title={<Title parts={["You're collaborating on ", { bold: row.cowork!.name }]} />}
+            <Row key={row.seq} wrap image={row.actor && <UserFace userId={row.actor.userId} size={40} />} title={<Title parts={["You're collaborating on ", { bold: row.cowork!.name }]} />}
               note={`With ${row.actor ? row.actor.displayName || row.actor.handle : "your friend"} · In your gallery`} end={<Button size={36} onClick={() => open(row.seq)}>Open</Button>}
               // Accepting already took the invitation out of the Inbox in Galer Cloud: removing it here is only local.
               onRemove={() => { take(row.seq); }} />
           ) : (
-            <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? userAvatar(row.actor) : row.image ?? null} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
+            <Row key={row.seq} wrap={Boolean(row.cowork)} image={row.actor ? <UserFace userId={row.actor.userId} size={40} /> : row.image} round title={<Title parts={row.title} />} note={row.note} unread={row.unread} meta={row.meta}
               end={player.gone.has(row.seq) || invitations.gone.has(row.seq) ? <><span>No longer available</span><Button size={36} onClick={() => void remove(row.seq)}>Remove</Button></>
                 : row.orderId ? <Button size={36} variant="primary" onClick={() => { socialView.go("gallery"); onClose(); openPurchase(row.orderId!); }}>Open</Button>
                 : row.sale ? <Button size={36} onClick={() => { onClose(); openSales(); }}>View</Button>
@@ -198,17 +197,5 @@ export function InboxObject({ acquire, file, pauseGallery, onSaveCopy, notices, 
       </GlassObject>
       <FloatingNotice notice={notice} onDismiss={() => setNotice(null)} />
     </>
-  );
-}
-
-/** The Inbox over whatever page is open, while the social view says it is open. */
-export function InboxLayer(props: InboxPorts) {
-  const { inbox } = useSocialView();
-  const social = useInboxSummary().status === "on";
-  if (!inbox) return null;
-  return (
-    <ObjectLayer kind="social" onClose={socialView.closeInbox}>
-      <InboxObject {...props} social={social} onClose={socialView.closeInbox} onChanged={() => inboxSummary().refresh()} />
-    </ObjectLayer>
   );
 }

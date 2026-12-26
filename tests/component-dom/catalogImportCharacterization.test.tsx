@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-// M3.1b — Caracterización (R3) de la Sesión de importación del catálogo Web («Add beat» → revisión → «Save and finish»). Fija el comportamiento
+// Caracterización de la Sesión de importación del catálogo Web («Add beat» → revisión → «Save and finish»). Fija el comportamiento
 // ACTUAL observado desde fuera: peticiones al Cloud falso (intents/reservas/recibos/commit, cuerpos, claves de idempotencia), envíos y orden
 // frente al Puerto Direct falso, avisos, tarjeta de subida (`pendingCards`/`uploads`), evento de tarjeta ocupada y refrescos (listBeats).
 // No nombra funciones privadas. Etiqueta: FAKES (ni Telegram, ni Cloud, ni PostgreSQL reales). Los fallos conocidos y las diferencias se fijan
-// TAL CUAL (`// COMPORTAMIENTO ACTUAL` / `// FALLO CONOCIDO (Xnn)`).
+// TAL CUAL (`// COMPORTAMIENTO ACTUAL` / `// FALLO CONOCIDO`).
 //  I1 audio con éxito        I2 portada + PROJECT (y WAV)     I3 incierto/bloqueado/agotado: NO se reenvía (C7.8)
 //  I4 rechazo del Cloud      I5 cancelar revisión / sin archivo   I6 dos importaciones seguidas   I7 secuencia visible de la tarjeta
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/lib/dialog", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../src/lib/dialog")>()), appAlert: vi.fn(async () => {}) }));
 // La revisión usa el Shell, la cabecera y el Drawer reales. jsdom no necesita dibujar las tarjetas.
@@ -24,6 +24,9 @@ import { cipherSizeOf } from "../../src/features/library/catalog/catalogFileCiph
 import { platform } from "../../src/platform";
 import { mountEditHarness, mp3, wav, type EditHarness } from "../helpers/catalogEditHarness";
 import { fakeImporter, reviewBeat } from "../helpers/catalogImportHarness";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,16 +50,17 @@ async function addForReview(name: string, over: { file?: File; slots?: Parameter
   const b = reviewBeat(name, over.beat); fakeImporter.retain(b.id, over.file ?? mp3(`${name}.mp3`), over.slots);
   await act(async () => { sc().imports.addBeatsAndReview([b]); }); return b;
 }
+const saveReview = async (b: ReturnType<typeof reviewBeat>) => { await sc().editor.saveWebDrawer({ kind: "review", updated: b, onProgress: () => {} }); };
 /** «Save and finish»: resuelve cuando la revisión se cierra (primer byte enviado) o la importación se rechaza antes de subir. */
 async function save(b: ReturnType<typeof reviewBeat>) {
-  let error: unknown = null; await h.drive(sc().imports.saveReview(b).catch((e) => { error = e; })); return error as Error | null;
+  let error: unknown = null; await h.drive(saveReview(b).catch((e) => { error = e; })); return error as Error | null;
 }
 /** Línea visible de la tarjeta/avisos para fijar la SECUENCIA de estados (no milisegundos). */
 const view = () => { const s = sc(); return `revisión=${s.imports.review?.beat.name ?? "-"} subiendo=${s.imports.uploads.map((u) => u.name).join("+") || "-"} tarjetas=${s.imports.pendingCards.map((c) => c.beat.name).join("+") || "-"} aviso=${s.notice?.text ?? "-"}`; };
 /** Retiene el primer envío al Puerto Direct hasta `release()` (latencia controlada: permite ver la tarjeta mientras «sube»). */
 function gateSend() { const port = h.server.directPort; const orig = port.send.bind(port); let release!: () => void; const gate = new Promise<void>((r) => { release = r; }); port.send = (async (...a: Parameters<typeof orig>) => { await gate; return orig(...a); }) as typeof port.send; return release; }
 /** Guarda sin avanzar más que lo justo (la subida sigue en segundo plano). */
-async function saveQuick(b: ReturnType<typeof reviewBeat>) { const p = sc().imports.saveReview(b); for (let i = 0; i < 4; i++) await act(async () => { await vi.advanceTimersByTimeAsync(5); }); await p; }
+async function saveQuick(b: ReturnType<typeof reviewBeat>) { const p = saveReview(b); for (let i = 0; i < 4; i++) await act(async () => { await vi.advanceTimersByTimeAsync(5); }); await p; }
 const direct = () => h.server.directSent.map((d) => ({ caption: d.caption.replace(/top-\d+/, "top-N"), filename: d.filename, size: d.size }));
 
 // ============================================================================================================
@@ -67,7 +71,7 @@ describe("I1 · añadir un beat (solo audio) con éxito", () => {
     expect(await save({ ...b, bpm: "140", key: "cm", tags: ["trap"], rating: 4 })).toBeNull(); await settle();
     const creates = opCreates(m); expect(creates).toHaveLength(1);
     expect(creates[0].body).toMatchObject({ kind: "IMPORT", metadata: { name: "Mi beat", bpm: "140", key: "cm", tags: ["trap"], rating: 4 } });
-    expect(creates[0].body.parts).toMatchObject([{ partKey: "MASTER:0", role: "MASTER", filename: "Mi beat.mp3", mime: "audio/mpeg", plainSize: 2048, size: cipherSizeOf(2048) }]); // Ola 2: `size` es el tamaño cifrado (BGE1)
+    expect(creates[0].body.parts).toMatchObject([{ partKey: "MASTER:0", role: "MASTER", filename: "Mi beat.mp3", mime: "audio/mpeg", plainSize: 2048, size: cipherSizeOf(2048) }]); // `size` es el tamaño cifrado (BGE1)
     expect(creates[0].body.parts[0].sha256).toMatch(/^[0-9a-f]{64}$/); expect(creates[0].headers["Idempotency-Key"]).toMatch(/\S{8,}/);
     expect(creates[0].headers["X-Catalog-Era"]).toBe("era-fake"); expect(creates[0].headers["X-Catalog-Epoch"]).toBe("1");
     expect(sig(h.writes(m))).toEqual(["POST /catalog/v1/operations", "POST /catalog/v1/operations/top-N/parts/MASTER:0/send-ticket", "PUT /catalog/v1/operations/top-N/parts/MASTER:0/direct-receipt", "POST /catalog/v1/operations/top-N/commit", "POST /catalog/v1/operations/top-N/commit"]);
@@ -149,7 +153,7 @@ describe("I3 · resultado incierto / bloqueado / agotado: NUNCA se reenvía a ci
     expect(err?.message).toBe(DUP_PENDING); expect(opCreates(m)).toEqual([]); expect(h.server.directSent).toHaveLength(sent); expect(tickets(m)).toEqual([]);
     expect(h.writes(m)).toEqual([]); expect(sc().imports.review?.beat.id).toBe("local_file_otro"); expect(fakeImporter.released).toEqual([b.id]); // el segundo archivo sigue retenido
   });
-  it("C7.8: la identidad de la operación está persistida ANTES de entregar el primer byte al Puerto Direct", async () => {
+  it("la identidad de la operación está persistida ANTES de entregar el primer byte al Puerto Direct", async () => {
     h = await mountEditHarness(); const b = await addForReview("Orden"); const seen: Array<{ pendingAtSend: string[] }> = [];
     const port = h.server.directPort; const orig = port.send.bind(port);
     port.send = (async (...a: Parameters<typeof orig>) => { seen.push({ pendingAtSend: h.services.mutations.pendingOperations().map((r) => `${r.kind}:${r.nameKey}`) }); return orig(...a); }) as typeof port.send;
@@ -170,7 +174,7 @@ describe("I3 · resultado incierto / bloqueado / agotado: NUNCA se reenvía a ci
 // ============================================================================================================
 describe("I4 · rechazo / error del Cloud", () => {
   it("rechazos al CREAR la operación (cuota, nombre repetido, transporte): el error se muestra en la revisión abierta, sin subir nada, sin liberar, sin refresco", async () => {
-    const cases: Array<[string, string]> = [["QUOTA_EXCEEDED", "You've reached your plan's beat limit."], ["NAME_TAKEN", "A beat named \"\" already exists. Change the name to continue."], ["TRANSFER_UNAVAILABLE", "File storage isn't available right now. The beat was not saved."]];
+    const cases: Array<[string, string]> = [["QUOTA_EXCEEDED", "You've reached your plan's beat limit."], ["NAME_TAKEN", "A beat with this name already exists. Change the name to continue."], ["TRANSFER_UNAVAILABLE", "File storage isn't available right now. The beat was not saved."]];
     for (const [code, text] of cases) {
       h = await mountEditHarness(); const b = await addForReview("Rechazado"); const m = h.mark(); const r0 = h.refreshes();
       h.server.setFailure({ route: /\/operations$/, status: 409, code });
@@ -228,7 +232,7 @@ describe("I5 · cancelación por el usuario", () => {
   });
 });
 
-describe("X118 · acciones de revisión en la Gallery Web", () => {
+describe("acciones de revisión en la Gallery Web", () => {
   async function clickButton(label: string) {
     const button = Array.from(h.host.querySelectorAll("button")).find((item) => item.textContent?.trim().startsWith(label));
     expect(button, label).toBeDefined();
@@ -247,7 +251,7 @@ describe("X118 · acciones de revisión en la Gallery Web", () => {
     return beat;
   }
 
-  const reviewName = () => h.host.querySelector<HTMLInputElement>("input[aria-invalid]")?.value;
+  const reviewName = () => h.host.querySelector<HTMLInputElement>("#bgo-beat-title")?.value;
 
   beforeEach(async () => {
     vi.spyOn(platform.importer, "pickBeat");
@@ -350,7 +354,7 @@ describe("I7 · la tarjeta de subida aparece y desaparece en la secuencia actual
   async function timeline(prepare?: () => (() => void) | void, run = 14000) {
     const tl: string[] = []; const push = () => { const v = view(); if (tl[tl.length - 1] !== v) tl.push(v); };
     const b = await addForReview("Tarjeta"); const release = prepare?.(); push();
-    const p = sc().imports.saveReview(b); if (release) { await act(async () => { await vi.advanceTimersByTimeAsync(250); }); push(); release(); } for (let t = 0; t < run; t += 250) { await act(async () => { await vi.advanceTimersByTimeAsync(250); }); push(); } await p; push();
+    const p = saveReview(b); if (release) { await act(async () => { await vi.advanceTimersByTimeAsync(250); }); push(); release(); } for (let t = 0; t < run; t += 250) { await act(async () => { await vi.advanceTimersByTimeAsync(250); }); push(); } await p; push();
     return { tl, b };
   }
   it("éxito: revisión abierta → (se cierra y aparece la tarjeta con aviso «Subiendo»; overlay ocupado) → sube al 100 % → aviso «importado» con la tarjeta aún → la tarjeta se retira", async () => {

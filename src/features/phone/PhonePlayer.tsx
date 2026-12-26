@@ -2,19 +2,20 @@
 // the large player as a sheet. The title (small, only its words move) and the cover (large) also swipe sideways to the previous or next beat.
 import { useEffect, useRef, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from "react";
 import { ObjectLayer } from "../../components/ObjectLayer";
-import { Artwork } from "../../components/ui";
-import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/Player";
+import { Artwork } from "../../components/Artwork";
+import { PlaybarSeek, PlaybarSymbol, QueueList, RepeatIcon, ShuffleIcon, playbarActions, type PlayerProps } from "../../components/playbarParts";
 import { Button, GlassObject, Icon } from "../../design-system/components";
 import { cloneDrawn } from "../../design-system/cloneDrawn";
 import { pullsSheet } from "../../design-system/phoneLayers";
 import { usePointerGesture } from "../../design-system/usePointerGesture";
-import { playerMetaLabel, playerToggleTitle } from "../components/componentLogic";
+import { playerMetaLabel, playerToggleTitle } from "../../components/playerLabels";
 import type { AudioClock } from "../../hooks/useAudio";
 import queuePng from "../../assets/player-icons/music.note.list.png";
 import backwardFillPng from "../../assets/player-icons/backward.fill.png";
 import forwardFillPng from "../../assets/player-icons/forward.fill.png";
 import { PhoneMenuSheet } from "./PhoneMenuSheet";
 import "./phone-player.css";
+import { mmss } from "../../lib/words";
 
 /** A sideways swipe changes the beat past this distance (px) or this speed (px/ms). */
 const SWIPE_PX = 64, SWIPE_SPEED = .4;
@@ -75,13 +76,15 @@ function BeatSwipe({ beatId, step, onTap, pull = false, lead, end, children, ...
   return <div ref={ref} data-sheet-pull={pull ? "" : undefined} {...div}>{lead}<div data-track=""><div key={beatId} data-slide="" onAnimationEnd={() => { delete ref.current?.dataset.dir; }}>{children}</div></div>{end}</div>;
 }
 
-const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 /** Played and left, under the seek bar: with it, the only part that follows the song. */
 function Times({ clock }: { clock: AudioClock }) {
   const { progress, duration } = useSyncExternalStore(clock.subscribe, clock.get);
-  return <div className="bgp-times"><span>{minutes(progress * duration)}</span><span>-{minutes(duration * (1 - progress))}</span></div>;
+  return <div className="bgp-times"><span>{mmss(progress * duration)}</span><span>-{mmss(duration * (1 - progress))}</span></div>;
 }
 
+const setAction = (session: MediaSession, action: MediaSessionAction, run: (() => void) | null) => {
+  try { session.setActionHandler(action, run); } catch { /* an action this browser does not know */ }
+};
 /** The lock screen and the headphones: the beat's name, and their play, pause, next and previous. */
 function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisabled }: PlayerProps, on: boolean) {
   const latest = useRef({ onToggle, onNext, onPrev });
@@ -90,16 +93,20 @@ function useMediaSession({ beat, playing, onToggle, onNext, onPrev, controlsDisa
   useEffect(() => {
     if (!session) return;
     session.metadata = new MediaMetadata({ title: beat.name, artist: playerMetaLabel(beat.key, beat.bpm) });
-    const set = (action: MediaSessionAction, run: (() => void) | null) => { try { session.setActionHandler(action, run); } catch { /* an action this browser does not know */ } };
-    set("play", () => latest.current.onToggle());
-    set("pause", () => latest.current.onToggle());
-    set("nexttrack", controlsDisabled ? null : () => latest.current.onNext());
-    set("previoustrack", controlsDisabled ? null : () => latest.current.onPrev());
+    setAction(session, "play", () => latest.current.onToggle());
+    setAction(session, "pause", () => latest.current.onToggle());
+    setAction(session, "nexttrack", controlsDisabled ? null : () => latest.current.onNext());
+    setAction(session, "previoustrack", controlsDisabled ? null : () => latest.current.onPrev());
   }, [session, beat.name, beat.key, beat.bpm, controlsDisabled]);
   useEffect(() => { if (session) session.playbackState = playing ? "playing" : "paused"; }, [session, playing]);
+  useEffect(() => session ? () => { // the player is gone: nothing left to show or to press
+    for (const action of ["play", "pause", "nexttrack", "previoustrack"] as const) setAction(session, action, null);
+    session.metadata = null;
+    session.playbackState = "none";
+  } : undefined, [session]);
 }
 
-export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /** Off where the audio's own engine tells the lock screen (VisitorPlayer). */ lockScreen?: boolean }) {
+export function PhonePlayer({ lockScreen = true, ...props }: PlayerProps & { /** Off where the audio's own engine tells the lock screen (Playbar). */ lockScreen?: boolean }) {
   const { beat, playing, loading, clock, progress, queue, currentIndex, showQueue, shuffleEnabled, repeatMode, controlsDisabled = false,
     onToggle, onSeek, onPrev, onNext, onToggleShuffle, onCycleRepeat, onToggleQueue, onPlayQueueIndex, onAddBeat } = props;
   const [open, setOpen] = useState(false);

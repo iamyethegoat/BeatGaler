@@ -1,5 +1,5 @@
 'use strict';
-// Caracterización del arranque real de cloud-server/server.js (M4.1a): lanza `node cloud-server/server.js` en un proceso hijo con
+// Caracterización del arranque real de cloud-server/server.js: lanza `node cloud-server/server.js` en un proceso hijo con
 // un entorno por allowlist y guard de red, y devuelve cómo terminó el arranque (falló con qué mensaje, o llegó a listen).
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,15 +7,16 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { findLocalSecretFiles } = require('./local-secret-files.cjs');
 
-const cloudDir = path.resolve(__dirname, '../..');
-const root = path.dirname(cloudDir);
+const ownCloudDir = path.resolve(__dirname, '../..');
 const helpers = __dirname;
 const PASS_THROUGH = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'windir', 'WINDIR', 'ComSpec', 'COMSPEC', 'PATHEXT', 'NUMBER_OF_PROCESSORS',
   'PROCESSOR_ARCHITECTURE', 'OS', 'LANG', 'TZ', 'CI', 'GITHUB_ACTIONS'];
 
 // env: variables del Cloud a fijar (clave undefined = ausente). pgAllow: "host:puerto" de la instancia efímera verificada.
+// cloudDir: otra copia de cloud-server (una release anterior); por defecto, la de este árbol.
 // preloads: precargas extra de helpers/ (van antes de boot-gates-preload; p. ej. boot-stack-preload.cjs -> resultado.stack).
-async function bootCloud(env = {}, { timeoutMs = 60_000, pgAllow = '', preloads: extraPreloads = [], memory = false } = {}) {
+async function bootCloud(env = {}, { timeoutMs = 60_000, pgAllow = '', preloads: extraPreloads = [], memory = false, cloudDir = ownCloudDir } = {}) {
+  const root = path.dirname(cloudDir);
   if (findLocalSecretFiles(root).length) throw new Error('El arranque de prueba requiere un worktree limpio.');
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beatgaler-boot-gates-'));
   const child_env = {};
@@ -23,8 +24,6 @@ async function bootCloud(env = {}, { timeoutMs = 60_000, pgAllow = '', preloads:
   Object.assign(child_env, {
     TEMP: stateDir, TMP: stateDir,
     NODE_ENV: 'development',
-    BEATGALER_CONTROL_PLANE_AUTHORITY: 'json',
-    BEATGALER_POSTGRES_ENABLED: 'false',
     BEATGALER_STATE_DIR: stateDir,
     BEATGALER_DIRECT_TRANSPORT: 'false',
     TRANSPORT_BOTS_FILE: path.join(stateDir, 'no-pool.json'),

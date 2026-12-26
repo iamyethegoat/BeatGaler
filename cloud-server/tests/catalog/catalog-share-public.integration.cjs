@@ -1,7 +1,7 @@
 'use strict';
-// Ola 3 · S3 — la API pública /share/v1 (share-public + shared-media.issueSharedAccessMany) contra PostgreSQL real aislado
-// (`node scripts/catalog-check.cjs T14`). Beats sembrados como el navegador (Direct B sobre el Telegram FAKE); las puertas PACK y LINK se
-// insertan en SQL tal como las dejará el almacén del dueño (S2), y la resolución del token y los arriendos de visitante (S4) son dobles.
+// La API pública /share/v1 (share-public + shared-media.issueSharedAccessMany) contra PostgreSQL real aislado
+// (`node scripts/catalog-check.cjs integration`). Beats sembrados como el navegador (Direct B sobre el Telegram FAKE); las puertas PACK y LINK se
+// insertan en SQL tal como las dejará el almacén del dueño, y la resolución del token y los arriendos de visitante son dobles.
 // Cubre el SQL propio: página (beats ACTIVE en orden, título, MASTER para cada beat), puerta viva o 404 (PAUSED, caducada,
 // REVOKED, dueño en cuarentena), acceso por ítem, contador de reproducciones, y el token fuera de los logs. Etiqueta FAKE.
 const test = require('node:test');
@@ -24,14 +24,13 @@ const { seedDrawer, testDrawers, testFileKeys, testKeyring, withTestKeys } = req
 const { buildDoors } = require('../../catalog/shared-media.js');
 const { createLibraryTx } = require('../../catalog/library-tx.js');
 const { createSharePublic } = require('../../catalog/share-public.js');
-const { publicNameOf } = require('../../identity-accounts.js');
+const { publicNameOf } = require('../../identity-account-profile.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 const { Api } = require(path.join(__dirname, '..', '..', 'node_modules', 'telegram'));
 const bigInt = require(path.join(__dirname, '..', '..', 'node_modules', 'big-integer'));
 db.validateAdminTarget();
 const sdk = { Api, bigInt };
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const H = sha('x');
 let seq = 0; let keyN = 0;
@@ -48,7 +47,7 @@ async function withDb(fn) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 const peerOf = (chatId) => new Api.InputPeerChannel({ channelId: bigInt(String(chatId).replace(/^-100/, '')), accessHash: bigInt('7') });
 function modules(pool) {
   const a = auth(pool);
@@ -88,7 +87,7 @@ async function seedBeat(pool, m, lib, name) {
   return op.beatId;
 }
 const beatVersion = async (pool, lib, beatId) => (await pool.query('SELECT version::text AS version FROM catalog_beats WHERE user_id = $1 AND beat_id = $2', [lib.userId, beatId])).rows[0].version;
-// Una puerta con token como la dejará el almacén del dueño (S2): solo el hash del token y la versión de la clave que lo derivó.
+// Una puerta con token como la dejará el almacén del dueño: solo el hash del token y la versión de la clave que lo derivó.
 async function tokenDoor(pool, lib, { kind, beatIds, title = null }) {
   const token = crypto.randomBytes(16).toString('base64url');
   const doorId = `door-${crypto.randomUUID()}`;
@@ -99,7 +98,7 @@ async function tokenDoor(pool, lib, { kind, beatIds, title = null }) {
     [lib.userId, doorId, beatIds]);
   return { token, doorId };
 }
-// door-store.resolveToken (S2) mínimo: el dueño, la puerta y el tipo del hash, en cualquier estado.
+// door-store.resolveToken mínimo: el dueño, la puerta y el tipo del hash, en cualquier estado.
 const resolveToken = async (queryable, tokenHash) => {
   const r = (await queryable.query('SELECT owner_user_id, door_id, kind FROM access_doors WHERE token_hash = $1', [tokenHash])).rows[0];
   return r ? { ownerId: r.owner_user_id, doorId: r.door_id, kind: r.kind } : null;
@@ -112,7 +111,7 @@ function spyConsole() {
 }
 const rejects404 = (p, label) => assert.rejects(p, (e) => { assert.deepEqual([e.code, e.status, e.detail], ['NOT_FOUND', 404, {}], label); return true; }, label);
 
-test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta apagada/caducada/borrada y cuarentena; el token fuera de los logs', () => withDb(async (pool) => {
+test('/share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta apagada/caducada/borrada y cuarentena; el token fuera de los logs', () => withDb(async (pool) => {
   const A = await nativeLibrary(pool); const B = await nativeLibrary(pool);
   const m = modules(pool);
   const b1 = await seedBeat(pool, m, A, 'Alpha');
@@ -124,7 +123,7 @@ test('S3 /share/v1 contra PostgreSQL: página, acceso por ítem, played, puerta 
   const link = await tokenDoor(pool, A, { kind: 'LINK', beatIds: [b1] });
 
   const { sharedMedia } = buildDoors({ enabled: true, keyring: testKeyring(), resolveAccess: async () => ({}), pool, authority: m.a, fileKeys: m.fileKeys });
-  // El nombre público del dueño es la lectura real de la autoridad de cuentas (identity-accounts.publicNameOf) sobre esta base.
+  // El nombre público del dueño es la lectura real de la autoridad de cuentas (identity-account-profile.publicNameOf) sobre esta base.
   await pool.query("UPDATE users SET username = 'purp' WHERE id = $1", [A.userId]);
   const ownerNameOf = (id) => publicNameOf((sql, values) => pool.query(sql, values), id);
   assert.equal(await ownerNameOf(B.userId), null, 'without a username there is no public name');

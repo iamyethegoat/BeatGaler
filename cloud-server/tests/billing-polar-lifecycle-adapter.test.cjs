@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readPolarSandboxConfig } = require('../billing-polar-sandbox');
+const { readPolarSandboxConfig } = require('../billing-polar-config');
 const { createPolarSandboxLifecycleAdapter, collectList } = require('../billing-polar-lifecycle-adapter');
 const { SUBSCRIPTION_EVENT_TYPES } = require('../billing-lifecycle');
 

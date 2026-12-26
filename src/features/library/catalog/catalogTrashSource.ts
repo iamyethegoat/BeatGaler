@@ -1,13 +1,13 @@
-// Papelera NATIVA del catálogo para el panel de Ajustes → Trash. Sin esto el panel usaba `platform.trash` (transporte web LEGACY del INDEX):
-// no listaba la papelera PostgreSQL y «Empty trash» llamaba a la ruta legacy. Aquí: listar = beats en estado TRASH; restaurar = restoreBeats con
-// la versión esperada; vaciar = purga durable (operación del servidor, con sondeo acotado).
+// La papelera de Ajustes → Trash: listar = beats en estado TRASH; restaurar = restoreBeats con la versión esperada; vaciar = purga durable
+// (operación del servidor, con sondeo acotado).
 import type { Beat } from "../../../types";
-import type { PlatformTrashItem } from "../../../platform/contracts";
 import { DEFAULT_FILTERS, type CatalogApi, type CatalogBeatDto } from "./catalogApi";
 import { beatFromCatalogDetail, type CatalogMutations } from "./catalogMutations";
 import { sleep as wait } from "../../../lib/async";
+import { codeOf } from "../../../lib/errorCode";
 
-export interface CatalogTrashSource { listBeats(): Promise<PlatformTrashItem[]>; restoreBeat(id: string): Promise<Beat>; purgeBeats(): Promise<number> }
+export interface TrashItem { id: string; beat_name: string; trashed_at: number }
+export interface CatalogTrashSource { listBeats(): Promise<TrashItem[]>; restoreBeat(id: string): Promise<Beat>; purgeBeats(): Promise<number> }
 
 export function createCatalogTrashSource({ api, mutations, sleep = wait, pollMs = 800, pollMax = 25 }: {
   api: Pick<CatalogApi, "listBeats">; mutations: Pick<CatalogMutations, "restoreBeats" | "purgeTrash" | "purgeState">; sleep?: (ms: number) => Promise<void>; pollMs?: number; pollMax?: number;
@@ -25,18 +25,18 @@ export function createCatalogTrashSource({ api, mutations, sleep = wait, pollMs 
   return {
     async listBeats() {
       const items = await list(); known.clear(); for (const d of items) known.set(d.id, d);
-      return items.map((d) => ({ id: d.id, beat_name: d.name, trashed_at: Date.parse((d as { trash?: { trashedAt?: string } }).trash?.trashedAt ?? "") || Date.now(), is_cloud: true }));
+      return items.map((d) => ({ id: d.id, beat_name: d.name, trashed_at: Date.parse((d as { trash?: { trashedAt?: string } }).trash?.trashedAt ?? "") || Date.now() }));
     },
     async restoreBeat(id) {
       const dto = known.get(id); if (!dto) throw new Error("This beat is no longer in the trash; reload the list.");
       const r = await mutations.restoreBeats([{ beatId: id, expectedVersion: dto.version }]);
       if (r.status !== "COMPLETED") {
-        const code = (r.conflict?.error as { code?: string } | undefined)?.code;
+        const code = codeOf(r.conflict?.error);
         throw new Error(code === "NAME_TAKEN" ? `Can't restore "${dto.name}": an active beat already has that name. Rename one of them first.` : r.status === "CONFLICT" ? "The beat changed on another device; reload the trash." : "Couldn't restore the beat.");
       }
       known.delete(id); return beatFromCatalogDetail(dto, null);
     },
-    // §6.1-4 / E81: «eliminado» = los beats salieron de la biblioteca PostgreSQL (purga PURGED). La limpieza de sus archivos en Telegram sigue
+    // «Eliminado» = los beats salieron de la biblioteca PostgreSQL (purga PURGED). La limpieza de sus archivos en Telegram sigue
     // en segundo plano en el servidor y no bloquea nada (ni depende de restore_hold/cleanup). Pendiente/bloqueada/parcial → mensaje veraz.
     async purgeBeats() {
       const before = known.size || (await list()).length;

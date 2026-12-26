@@ -1,0 +1,7 @@
+# Migraciones con las que el código que no las conoce sigue funcionando igual: una por línea, el nombre exacto del archivo.
+# deploy/aws/rollback-release.sh solo vuelve a una release anterior si todas las que le faltan están aquí. Al añadir una migración, decide:
+# va aquí si solo añade (tablas, columnas opcionales, valores permitidos) o cambia una función sin cambiar lo que recibe ni devuelve; no va
+# si quita, renombra o endurece algo que el código anterior lee o escribe. Este archivo no cambia la suma de ningún .sql.
+0126_operations_watch.sql
+0127_store_tax_back_due.sql
+0128_member_numbers.sql

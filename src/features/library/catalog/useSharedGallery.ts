@@ -1,4 +1,4 @@
-// Ola 6 · mixed Gallery in the page (owner's decisions, 19-dic-2026): the fixed green «Shared» tag, the menu of a friend's beat (Play,
+// Mixed Gallery in the page (owner's decisions, 19-dic-2026): the fixed green «Shared» tag, the menu of a friend's beat (Play,
 // Download, Save a copy, Edit, Leave) and what each entry does through its grant, and the «Open» of an accepted invite (`reveal`, from
 // useCoworkOpen). Edit is the owner's Edit window (owner's decision, 2026-12-19: exactly the same, without the price), saving through the
 // grant (coworkBeatEdit: conflict window B, files and cover by the grant's REPLACE), with MY stars (personal: never the owner's) and the
@@ -7,7 +7,7 @@
 // (`services.sharedItems` null) this hook returns nothing and the Gallery is the one of before.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Beat } from "../../../types";
-import type { WebDrawerSave } from "../../../components/Drawer";
+import type { WebDrawerSave } from "../../../components/drawer/drawerSave";
 import type { FixedTag } from "../../design/GALLERY/TagNavigation";
 import type { CatalogServices } from "./catalogLibraryProvider";
 import type { CatalogCopyTarget } from "./catalogCommandsApi";

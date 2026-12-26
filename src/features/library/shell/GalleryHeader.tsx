@@ -3,12 +3,8 @@
 // and not the Gallery's menus, Inbox and People.
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import "../../design/shared/tokens.css";
-import "../../design/GALLERY/gallery.css";
-import "../../design/GALLERY/product-gallery.css";
-import "../../../design-system/tokens.css";
-import "../../../design-system/system.css";
 import "./shell.css";
+import "../../phone/phone-gallery.css";
 
 /** The veil is fully in after this much scroll, so at rest nothing is covered. */
 const VEIL_SCROLL = 46;

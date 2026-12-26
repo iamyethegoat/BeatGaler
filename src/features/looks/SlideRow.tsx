@@ -1,15 +1,15 @@
-// Ola 8: a row that slides sideways (the editor's tabs, «Yours» and «Unlock»), its edges fading where there is more — the uploader's row
+// A row that slides sideways (the editor's tabs, «Yours» and «Unlock»), its edges fading where there is more — the uploader's row
 // (publisher-v3 .pv3-flow-row). It moves smoothly (owner, 19-dic: the «Unlock» row jumped): a mouse wheel turned the row by a whole notch
 // at once, and a drag stopped dead on release. Now the wheel eases toward where it points (notches add up while it moves), a drag keeps a
 // little of its speed and glides to a stop, and a trackpad's own sideways scroll is left to the browser, which already does it smoothly.
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { reducedMotion } from "../../lib/reducedMotion";
 
 const EASE = 0.2; // share of the way left covered each frame (wheel)
 const FRICTION = 0.92; // speed kept each frame after a drag (glide)
 const LINE_PX = 16; // a wheel that counts in lines
 
-const reducedMotion = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The motion of one row: `wheelTo` eases toward a target, `glide` decays a speed. Pure over the element, so it is easy to test. */
 export function createRowMotion(el: HTMLElement, frame: (fn: () => void) => number = requestAnimationFrame, cancel: (id: number) => void = cancelAnimationFrame) {

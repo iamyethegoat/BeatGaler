@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const api = vi.hoisted(() => ({
   account: vi.fn(), plan: vi.fn(), catalog: vi.fn(), available: vi.fn(), open: vi.fn(),
 }));
-vi.mock("../../src/features/auth/webSession", () => ({
+vi.mock("../../src/features/auth/accountApi", () => ({
   beginMfaSetup: vi.fn(), changeBeatGalerEmail: vi.fn(), changeBeatGalerPassword: vi.fn(),
   disableMfa: vi.fn(), disconnectOAuthProvider: vi.fn(), enableMfa: vi.fn(),
   getBeatGalerAccountInfo: api.account, getBeatGalerCurrentPlan: api.plan,
@@ -28,9 +28,7 @@ const plan = {
   access: { commercialPlanId: "paid_entry", commercialAccessPlanId: "paid_entry", commercialAccessState: "paid",
     billing: { paidThrough: null, graceUntil: null, cancelAtPeriodEnd: false, nextPlanId: null, nextPlanEffectiveAt: null } },
 };
-const props = { currentFolder: null, customCursorEnabled: true,
-  onCustomCursorChanged: () => {}, telegramConnected: true, networkOnline: true, telegramUsername: null,
-  onDisconnectTelegram: async () => {}, onClose: () => {}, onFolderChanged: () => {} };
+const props = { networkOnline: true, onLogOut: async () => {}, onClose: () => {} };
 
 async function mount() {
   const host = document.createElement("div"); document.body.appendChild(host);
@@ -66,6 +64,17 @@ describe("Web subscriber management", () => {
     expect(api.open).toHaveBeenCalledOnce();
     expect(view.host.textContent).toContain("Subscriber management could not be opened");
     expect(view.host.textContent).not.toContain("provider private detail");
+    await view.close();
+  });
+
+  it("back from the portal with the browser's own Back, it can be opened again", async () => {
+    api.open.mockResolvedValue("#portal");
+    const view = await mount(); await view.click("Plan");
+    const manage = () => Array.from(view.host.querySelectorAll("button")).find((item) => /manage subscription|opening/i.test(item.textContent ?? ""))!;
+    await act(async () => { manage().click(); await Promise.resolve(); });
+    expect(manage().disabled).toBe(true);
+    await act(async () => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
+    expect(manage().disabled).toBe(false);
     await view.close();
   });
 

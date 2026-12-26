@@ -1,17 +1,21 @@
-/* The visitor's page (Ola 3 · W5), from Studio's approved phone prototype (src/system/visual/share-mobile.css, W5a, brand on top).
+/* The visitor's page, from Studio's approved phone prototype (brand on top).
    The cover, the title and the list are collection.css's. Layout only: pile, rows, buttons and playbar are the design system's and the app's own pieces. */
-.sm { box-sizing: border-box; position: relative; min-height: 100svh; overflow-x: clip; padding: calc(40px + env(safe-area-inset-top)) 12px calc(48px + env(safe-area-inset-bottom)); }
+.sm { box-sizing: border-box; position: relative; min-height: 100svh; overflow-x: clip;
+  padding: calc(40px + env(safe-area-inset-top)) 12px calc(48px + env(safe-area-inset-bottom)); }
 /* With the playbar, the end of the list stays above it. */
 .sm[data-started] { padding-bottom: calc(124px + env(safe-area-inset-bottom)); }
 
 /* The soft glow of a beat's link, in the colour of its cover. */
-.sm-glow { position: absolute; z-index: 0; left: 50%; top: calc(50% - 360px); width: 640px; height: 640px; margin-left: -320px; border-radius: 50%; pointer-events: none;
+.sm-glow { position: absolute; z-index: 0; left: 50%; top: calc(50% - 360px); width: 640px; height: 640px; margin-left: -320px; border-radius: 50%;
+  pointer-events: none;
   background: radial-gradient(closest-side, var(--sm-glow), transparent); opacity: .3; filter: blur(40px); transition: background 600ms var(--bg-ease); }
 .sm-body, .sm-brand { position: relative; z-index: 1; }
 
 /* A beat's link: the beat object's cover, a little smaller. The page sits in the middle of the screen. */
-.sm[data-kind="link"] { display: grid; align-content: center; padding-top: calc(64px + env(safe-area-inset-top)); } /* On a short screen, the cover stays below the bar. */
-.sm-cover { display: block; width: 260px; height: 260px; border-radius: var(--bg-r-24); object-fit: cover; background: #161617; box-shadow: 0 40px 60px -30px #000; }
+.sm[data-kind="link"] { display: grid; align-content: center; padding-top: calc(64px + env(safe-area-inset-top)); }
+/* On a short screen, the cover stays below the bar. */
+.sm-cover { display: block; width: 260px; height: 260px; border-radius: var(--bg-r-24); object-fit: cover; background: var(--bg-cover-empty);
+  box-shadow: 0 40px 60px -30px #000; }
 .sm-one > .sm-cover { margin-bottom: 4px; }
 
 /* BeatGaler: its box and name lead to the Landing, with Log in and Sign up. Quiet: small, greyed, never white like Play.
@@ -23,9 +27,12 @@
 .sm:is([data-kind="link"], .sm-gone) > .sm-brand { position: absolute; left: 12px; right: 12px; margin: 0; top: calc(12px + env(safe-area-inset-top)); }
 
 /* Notices: the system's toast, allowed to take two lines on a phone. */
-.sm-toast { position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13px;
-  background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu); animation: sm-drop var(--bg-slow) var(--bg-ease) backwards;
-  top: calc(16px + env(safe-area-inset-top)); height: auto; min-height: 44px; width: max-content; max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 22px; line-height: 1.35; text-wrap: balance; }
+.sm-toast { position: fixed; z-index: var(--bg-z-share-notice); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  font-weight: 600; font-size: 13px;
+  background: var(--bg-glass-menu); backdrop-filter: var(--bg-glass-menu-blur); box-shadow: var(--bg-edge), var(--bg-shadow-menu);
+    animation: sm-drop var(--bg-slow) var(--bg-ease) backwards;
+  top: calc(16px + env(safe-area-inset-top)); height: auto; min-height: 44px; width: max-content; max-width: calc(100vw - 32px); padding: 11px 18px;
+    border-radius: 22px; line-height: 1.35; text-wrap: balance; }
 @keyframes sm-drop { from { opacity: 0; transform: translateX(-50%) translateY(-10px); } }
 .sm-toast > .bg-icon { width: 16px; height: 16px; flex: none; }
 @media (max-width: 600px) {
@@ -36,7 +43,8 @@
   .sm[data-kind="link"] .sm-acts > .bg-btn:first-child { min-width: 100px; }
   .sm[data-kind="link"] .sm-acts > .bg-btn[data-variant="bare"] { padding: 0 8px; }
 }
-.sm-spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .25); border-top-color: #fff; animation: sm-spin 800ms linear infinite; }
+.sm-spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .25); border-top-color: #fff;
+  animation: sm-spin 800ms linear infinite; }
 @keyframes sm-spin { to { transform: rotate(360deg); } }
 
 /* «Download all» shows how far it went around the round button. */

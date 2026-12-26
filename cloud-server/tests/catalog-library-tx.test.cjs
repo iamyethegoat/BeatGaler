@@ -1,10 +1,10 @@
 'use strict';
 // Comportamiento de la transacción de biblioteca: read = instantánea + cuarentena + contexto; mutate = lock + cuarentena + congelada.
-// Excepciones del propietario: status (D13.4) sin cuarentena; round (D13.3) y continuePurge admiten una biblioteca congelada.
+// Excepciones del propietario: status sin cuarentena; round y continuePurge admiten una biblioteca congelada.
 const assert = require('node:assert/strict');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const { test } = require('node:test');
-const { createLibraryTx, PurgeStepError } = require('../catalog/library-tx');
+const { createLibraryTx, retryDeadlock, PurgeStepError } = require('../catalog/library-tx');
 const { CatalogAuthorityError } = require('../catalog/authority');
 const { CatalogQueryError } = require('../catalog/cursor');
 const { createCatalogMedia } = require('../catalog/media');
@@ -14,7 +14,9 @@ const { createCatalogOperations } = require('../catalog/operations');
 const { createCatalogCommands } = require('../catalog/commands');
 const { createPrefixPacks } = require('../catalog/prefix-packs');
 const { createCatalogQueries } = require('../catalog/queries');
-const { respondError } = require('../catalog/routes');
+const { respondError } = require('../catalog/http');
+const { recordError } = require('../error-log');
+const { plainSql } = require('./helpers/plain-sql.cjs');
 
 const H = { era: '1', epoch: '2' };
 const LIB = { authority: 'POSTGRES', active_generation_id: 'gen', revision: '7' };
@@ -23,7 +25,8 @@ const QUARANTINE = 'SELECT 1 FROM control_plane_flush_quarantine WHERE user_id =
 function fake({ lib = LIB, quarantined = false, state = 'IDLE', fail, rows = () => [], noLibrary } = {}) {
   const events = [];
   const client = {
-    async query(sql, params) {
+    async query(text, params) {
+      const sql = plainSql(text);
       events.push(sql);
       if (fail) await fail(sql);
       if (sql === QUARANTINE) return { rows: quarantined ? [{}] : [] };
@@ -49,7 +52,7 @@ test('read: instantánea de solo lectura, cuarentena antes del contexto y sin es
   assert.deepEqual(db.events.slice(-2), ['COMMIT', 'release']);
 });
 
-test('mutate: lock con era/época, publish/enqueue, biblioteca congelada rechazada salvo continuePurge y round (D13.3)', async () => {
+test('mutate: lock con era/época, publish/enqueue, biblioteca congelada rechazada salvo continuePurge y round', async () => {
   const db = fake();
   assert.deepEqual(await tx(db).mutate('u', H, (t) => [typeof t.publish, typeof t.enqueue]), ['function', 'function']);
   assert.deepEqual(db.events.slice(2, 6), ['BEGIN', 'SET LOCAL statement_timeout = 1000', QUARANTINE, ['lock', { userId: 'u', ...H }]]);
@@ -63,7 +66,7 @@ test('mutate: lock con era/época, publish/enqueue, biblioteca congelada rechaza
   }
 });
 
-test('cuarentena: toda intención falla cerrada antes del lock o del contexto, salvo status (D13.4)', async () => {
+test('cuarentena: toda intención falla cerrada antes del lock o del contexto, salvo status', async () => {
   for (const run of [(t) => t.read('u', assert.fail), (t) => t.deriveWrite('u', assert.fail), (t) => t.mutate('u', H, assert.fail),
     (t) => t.continuePurge('u', H, assert.fail), (t) => t.round('u', H, assert.fail)]) {
     const db = fake({ quarantined: true });
@@ -75,9 +78,8 @@ test('cuarentena: toda intención falla cerrada antes del lock o del contexto, s
   assert.deepEqual(db.events, ['availability', 'connect', SNAPSHOT, 'SET LOCAL statement_timeout = 1000', 'COMMIT', 'release']);
 });
 
-test('servicios: los estados siguen legibles en cuarentena (D13.4) y Shuffle admite una biblioteca congelada (D13.3)', async () => {
+test('servicios: los estados siguen legibles en cuarentena y Shuffle admite una biblioteca congelada', async () => {
   const statusReads = [
-    (db) => createCatalogPlayback(db).getRound({ userId: 'u', roundId: 'r' }),
     (db) => createCatalogPurge(db).getPurge({ userId: 'u', purgeId: 'p' }),
     (db) => createCatalogOperations({ ...db, resolveAccess: () => ({}) }).getOperation({ userId: 'u', operationId: 'o' }),
     (db) => createCatalogCommands(db).getOperation({ userId: 'u', operationId: 'o' }),
@@ -126,13 +128,37 @@ test('errores SQL: timeout 503, reglas nativas 409, resto 503 con SQLSTATE; el J
     const body = respondError({ status(s) { sent = s; return this; }, json: (v) => v }, error);
     assert.deepEqual([sent, body.code, body.detail.sqlstate], [status, expected, code]);
     assert.doesNotMatch(JSON.stringify(body), /internal constraint name|row detail/);
-    assert.deepEqual(log.mock.calls.at(-1).arguments[1], { variant: 'test', sqlstate: code, message: pg.message, detail: pg.detail });
+    const line = JSON.parse(log.mock.calls.at(-1).arguments[0].slice('[error] '.length));
+    assert.deepEqual([line.area, line.variant, line.code, line.message], ['catalog/library-tx', 'test', code, pg.message]);
+    assert.doesNotMatch(JSON.stringify(line), /row detail/);
   }
+  // Sin SQLSTATE (conexión caída, fallo de programación) también queda registrado, y una sola vez.
+  const before = log.mock.callCount();
+  const bug = await tx(fake()).mutate('u', H, () => undefined.boom).catch((e) => e);
+  assert.deepEqual([bug.code, bug.detail.reason], ['CATALOG_UNAVAILABLE', 'SQL_ERROR']);
+  const lost = await createLibraryTx({ pool: { connect: async () => { throw new Error('connection refused'); } }, variant: 'test',
+    authority: { availability: async () => {} } }).read('u', assert.fail).catch((e) => e);
+  assert.deepEqual([lost.status, lost.code], [503, 'CATALOG_UNAVAILABLE']);
+  recordError('catalog', bug);
+  assert.deepEqual(log.mock.calls.slice(before).map((c) => JSON.parse(c.arguments[0].slice(8))).map((l) => [l.name, l.message]),
+    [['TypeError', "Cannot read properties of undefined (reading 'boom')"], ['Error', 'connection refused']]);
   const purgeError = new PurgeStepError('PURGE_PROVIDER_BUSY', 'busy');
   assert.equal(tx(fake()).translateError(purgeError), purgeError);
   const begin = fake({ fail: (sql) => { if (sql.startsWith('BEGIN')) throw Object.assign(new Error('x'), { code: '57014' }); } });
   await assert.rejects(tx(begin).mutate('u', H, assert.fail), { code: 'CATALOG_QUERY_TIMEOUT' });
   assert.deepEqual(begin.events, ['availability', 'connect', 'BEGIN', 'release']);
+});
+
+test('retryDeadlock: repite entera la transacción que PostgreSQL deshizo por un bloqueo mutuo, tres veces como mucho, y nada más', async () => {
+  const run = async (codes, wrap = (code) => ({ code })) => {
+    let calls = 0;
+    const result = await retryDeadlock(async () => { const code = codes[calls]; calls += 1; if (code) throw Object.assign(new Error(code), wrap(code)); return 'ok'; }).catch((e) => e.message);
+    return [result, calls];
+  };
+  assert.deepEqual(await run(['40P01', '40001']), ['ok', 3]);
+  assert.deepEqual(await run(['40P01'], (sqlstate) => ({ code: 'CATALOG_UNAVAILABLE', detail: { sqlstate } })), ['ok', 2]);
+  assert.deepEqual(await run(['40P01', '40P01', '40P01']), ['40P01', 3]);
+  for (const code of ['23505', '57014', '08006', 'LEASE_FENCED']) assert.deepEqual(await run([code]), [code, 1], code);
 });
 
 test('publish: contadores en lista blanca y secuencias en orden con la revisión vigente', async () => {
@@ -152,7 +178,7 @@ test('publish: contadores en lista blanca y secuencias en orden con la revisión
   assert.ok(db.events.includes('UPDATE catalog_libraries SET revision = revision + 1, active_count = active_count + $2, pending_count = pending_count - $3, updated_at = now() WHERE user_id = $1 RETURNING revision::text AS revision'));
 });
 
-test('D13.5 y D13.8: MAIN usa 5 s en lectura y mutación y bloquea ambas en cuarentena', async () => {
+test('MAIN usa 5 s en lectura y mutación y bloquea ambas en cuarentena', async () => {
   for (const [call, begin] of [
     [(prefix) => prefix.manifest({ userId: 'u' }), SNAPSHOT],
     [(prefix) => prefix.cancelMain({ userId: 'u', ...H, packId: 'pk-12345678' }), 'BEGIN'],
@@ -163,7 +189,7 @@ test('D13.5 y D13.8: MAIN usa 5 s en lectura y mutación y bloquea ambas en cuar
   }
 });
 
-test('D13.8: la Gallery tiene 1 s por sentencia y 2 s en total; al vencer destruye la conexión sin rechazos sin gestionar', async (t) => {
+test('la Gallery tiene 1 s por sentencia y 2 s en total; al vencer destruye la conexión sin rechazos sin gestionar', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const lateFailure of [false, true]) {
     const { promise: started, resolve: start } = Promise.withResolvers();

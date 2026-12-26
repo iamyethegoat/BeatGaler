@@ -5,7 +5,7 @@
 // errores de revalidación (offline/401) y almacenamiento lleno/corrupto/lento.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_FILTERS, filtersKey, type CatalogPage } from "../../src/features/library/catalog/catalogApi";
 import {
   createFirstBlockCache, entryKey, identityOf, memoryFirstBlockBackend, FIRST_BLOCK_CACHE_MAX_ENTRIES_PER_ACCOUNT, type FirstBlockBackend, type FirstBlockIdentity,
@@ -16,6 +16,9 @@ import { CatalogAppShell } from "../../src/features/library/catalog/CatalogAppSh
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 import { installDomPolyfills } from "../helpers/shellDomPolyfills";
+import { bringGalleryPieces } from "../helpers/galleryPieces";
+
+beforeAll(bringGalleryPieces, 30_000);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let roots: Root[] = [];

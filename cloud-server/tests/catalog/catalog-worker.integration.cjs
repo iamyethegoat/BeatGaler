@@ -1,5 +1,5 @@
 'use strict';
-// T10 — Worker con leases contra PostgreSQL real aislado (`node scripts/catalog-check.cjs T10`): dos workers nunca confirman el mismo job
+// Worker con leases contra PostgreSQL real aislado (`node scripts/catalog-check.cjs integration`): dos workers nunca confirman el mismo job
 // con token viejo; fake lento (30 s de reloj) no retiene cliente SQL y la metadata de otra biblioteca sigue; caída antes/después de
 // claim/dispatch/recibo/commit → recuperación determinista (RECONCILE para envío incierto, nunca reenvío); conjuntos y bulk reanudan tras
 // "reinicio" sin recalcular miembros; health/backlog. No es G2 real.
@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('../helpers/catalog-test-db.cjs');
-const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Ola 2: cajones y claves de prueba
+const { DRAWER_CHAT, seedDrawer, testFileKeys, keyedOperations } = require('../helpers/catalog-file-keys.cjs'); // Cajones y claves de prueba
 const mig = require('../../postgres-migrations.js');
 const authority = require('../../catalog/authority.js');
 const operations = require('../../catalog/operations.js');
@@ -20,7 +20,6 @@ const { createCatalogWorker } = require('../../catalog/worker.js');
 
 const { Pool } = require(path.join(__dirname, '..', '..', 'node_modules', 'pg'));
 db.validateAdminTarget();
-const ENV_ON = { BEATGALER_CATALOG_NATIVE_ENABLED: 'true' };
 const H = crypto.createHash('sha256').update('x').digest('hex');
 let seq = 0; let keyN = 0;
 const key = () => `k-${++keyN}`;
@@ -37,7 +36,7 @@ async function withDb(fn, { max = 10 } = {}) {
     return await fn(pool, h);
   } finally { await pool.end(); await h.cleanup(); }
 }
-const auth = (pool) => authority.createCatalogAuthority({ pool, env: ENV_ON, controlPlaneAuthority: 'postgres' });
+const auth = (pool) => authority.createCatalogAuthority({ pool });
 function modules(pool, maxBeats = null) {
   const a = auth(pool);
   return {
@@ -75,8 +74,10 @@ const master = () => ({ partKey: 'm0', slotKey: 'MASTER', role: 'MASTER', partIn
 // Muestreo fino en una ventana amplia: el pool debe quedar sin clientes prestados en algún instante. Un cliente retenido durante el efecto remoto
 // nunca lo cumple; la renovación breve del lease (cada 30 ms) sí deja huecos, aunque en un CI lento pueden ser más cortos que 10 ms.
 const settlesIdle = async (pool, samples = 300) => { for (let i = 0; i < samples; i++) { if (pool.totalCount - pool.idleCount === 0) return true; await new Promise((r) => setTimeout(r, 1)); } return false; };
+// Espera a que se cumpla una condición, no a que pase un tiempo: en un CI lento 100 ms pueden no bastar.
+const until = async (check, what, timeoutMs = 20_000) => { for (const end = Date.now() + timeoutMs; Date.now() < end;) { const v = await check(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error(`no ocurrió a tiempo: ${what}`); };
 const jobsOf = async (pool, uid) => (await pool.query('SELECT job_id, kind, state, lease_generation::text AS g, attempts, lease_owner FROM catalog_jobs WHERE user_id = $1 ORDER BY created_at, job_id', [uid])).rows;
-// Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos (gateway T11 simulado). El documento de un mensaje
+// Transporte fake: verificación/búsqueda por identidad persistida con pausas y recuentos. El documento de un mensaje
 // es el del recibo o, sin él, 900000 + messageId (como el gateway real, que siempre lo devuelve).
 function fakeGateway({ verifyDelayMs = 0, messages = new Map() } = {}) {
   const calls = { verify: 0, search: 0, inflight: 0, maxInflight: 0 };
@@ -85,10 +86,11 @@ function fakeGateway({ verifyDelayMs = 0, messages = new Map() } = {}) {
     calls, messages,
     hold() { gate = new Promise((r) => { open = r; }); }, release() { open?.(); gate = null; },
     async verifyMessage({ messageId, declaredSize, documentId = null }) { calls.verify++; calls.inflight++; calls.maxInflight = Math.max(calls.maxInflight, calls.inflight); try { if (gate) await gate; if (verifyDelayMs) await new Promise((r) => setTimeout(r, verifyDelayMs)); const m = messages.get(messageId); if (!m) throw Object.assign(new Error('not found'), { code: 'FAKE_NOT_FOUND', status: 404 }); return { size: m.size ?? declaredSize, sha256: m.sha256 ?? null, documentId: documentId ?? String(900000 + messageId) }; } finally { calls.inflight--; } },
-    async proveUniqueMatch() { return true; }, // modela un transporte con prueba de archivo correcto y único (E5 opción A; el gateway de búsqueda real no la tiene)
+    async proveUniqueMatch() { return true; }, // modela un transporte con prueba de archivo correcto y único (el gateway de búsqueda real no la tiene)
     async searchByRandomId({ randomId }) { calls.search++; return [...messages.values()].filter((m) => m.randomId === randomId).map((m) => ({ messageId: m.messageId, documentId: String(900000 + m.messageId), size: m.size, sha256: m.sha256 ?? null })); },
   };
 }
+
 
 test('dos workers: cada job lo adquiere exactamente uno; lease vencido → generación +1 y el worker retrasado no confirma; recibo → verificación por worker → commit automático; health', () => withDb(async (pool, h) => {
   const lib = await nativeLibrary(pool); const { ops } = modules(pool, 10);
@@ -105,17 +107,20 @@ test('dos workers: cada job lo adquiere exactamente uno; lease vencido → gener
   assert.deepEqual(jobs.map((j) => j.kind).sort(), ['TRANSFER_COMMIT', 'TRANSFER_VERIFY']);
   // dos workers en pools distintos reclaman a la vez: cada job va a uno solo
   const pools = [new Pool({ ...h.config, max: 4 }), new Pool({ ...h.config, max: 4 })];
+  let runs = [];
   try {
     gw.hold();
     const workers = pools.map((p, i) => createCatalogWorker({ pool: p, operations: keyedOperations(operations, { pool: p, authority: auth(p), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: `w${i}`, options: { globalConcurrency: 2, renewEveryMs: 50 } }));
-    const runs = workers.map((w) => w.runOnce());
-    await new Promise((r) => setTimeout(r, 100));
+    runs = workers.map((w) => w.runOnce());
+    await until(() => gw.calls.inflight === 1, 'la verificación remota en curso');
     const leased = await jobsOf(pool, lib.userId);
     const verifyJob = leased.find((j) => j.kind === 'TRANSFER_VERIFY');
     assert.deepEqual([verifyJob.state, Boolean(verifyJob.lease_owner)], ['LEASED', true], 'la verificación está arrendada por exactamente un worker mientras el proveedor no responde');
     assert.ok(leased.every((j) => j.state !== 'LEASED' || /^w[01]$/.test(j.lease_owner)));
-    // mientras el verificador espera al proveedor, ningún cliente SQL del worker está retenido (C1.5)
-    assert.ok(pools.every((p) => p.totalCount - p.idleCount <= 0), 'sin conexiones retenidas durante el efecto remoto');
+    // mientras el verificador espera al proveedor, ningún cliente SQL del worker está retenido
+    // (el commit reclamado a la vez sí usa SQL: se espera a que termine)
+    for (const p of pools) assert.ok(await settlesIdle(p, 5000), 'sin conexiones retenidas durante el efecto remoto');
+    assert.equal(gw.calls.inflight, 1, 'el efecto remoto sigue en curso');
     gw.release();
     const results = (await Promise.all(runs)).flat();
     const outcomes = Object.fromEntries(results.map((r) => [r.jobId, r.outcome]));
@@ -141,7 +146,7 @@ test('dos workers: cada job lo adquiere exactamente uno; lease vencido → gener
     assert.equal((await jobsOf(pool, lib.userId)).find((j) => j.job_id === 'job-late').g, '2');
     const health = await workers[0].health();
     assert.deepEqual([health.running, health.backlog, health.blocked, health.leased], [0, 0, 0, 0]);
-  } finally { await Promise.all(pools.map((p) => p.end())); }
+  } finally { gw.release(); await Promise.allSettled(runs); await Promise.all(pools.map((p) => p.end())); } // sin cerrar la base a un job en marcha: taparía el primer error
 }));
 
 test('fake lento: con el proveedor pausado, una mutación de metadata de otra biblioteca completa en paralelo y el pool del worker no retiene clientes; FLOOD_WAIT respeta Retry-After', () => withDb(async (pool, h) => {
@@ -154,18 +159,19 @@ test('fake lento: con el proveedor pausado, una mutación de metadata de otra bi
   await ops.markDispatched({ ...hdrA, operationId: op.operationId, partKey: 'm0' });
   await ops.putReceipt({ ...hdrA, operationId: op.operationId, partKey: 'm0', receipt: { messageId: 7, size: 1000 } });
   const wpool = new Pool({ ...h.config, max: 2 });
+  let run = null;
   try {
     const w = createCatalogWorker({ pool: wpool, operations: keyedOperations(operations, { pool: wpool, authority: auth(wpool), resolveAccess: async () => ({ maxBeats: 10 }) }), transport: gw, owner: 'slow', options: { renewEveryMs: 30 } });
     gw.hold();
-    const run = w.runOnce();
-    await new Promise((r) => setTimeout(r, 80));
-    assert.equal(gw.calls.inflight, 1, 'el efecto remoto está en curso');
-    assert.ok(await settlesIdle(wpool), 'ningún cliente SQL retenido por el efecto remoto (la renovación de lease usa un cliente propio y breve)');
+    run = w.runOnce();
+    await until(() => gw.calls.inflight === 1, 'el efecto remoto en curso');
+    const leaseUntil = async () => (await pool.query('SELECT lease_until FROM catalog_jobs WHERE job_id = $1', [`job-verify-${op.operationId}-m0`])).rows[0].lease_until.getTime();
+    const before = await leaseUntil();
+    assert.ok(await settlesIdle(wpool, 5000), 'ningún cliente SQL retenido por el efecto remoto (la renovación de lease usa un cliente propio y breve)');
     const patched = await cmd.patchBeat({ ...hdrB, beatId: 'b0000', idempotencyKey: key(), expectedVersion: '1', patch: { rating: 3 } });
     assert.equal(patched.beat.version, '2', 'la metadata de otra biblioteca sigue completando');
-    await new Promise((r) => setTimeout(r, 70));
-    const lease = (await pool.query("SELECT lease_until > now() + interval '55 seconds' AS fresh FROM catalog_jobs WHERE job_id = $1", [`job-verify-${op.operationId}-m0`])).rows[0];
-    assert.equal(lease.fresh, true, 'el lease se renueva en transacción propia durante el efecto');
+    await until(async () => (await leaseUntil()) > before, 'el lease se renueva en transacción propia durante el efecto');
+    assert.equal(gw.calls.inflight, 1, 'el efecto remoto sigue en curso');
     gw.release();
     const r = await run;
     assert.equal(r[0].outcome, 'done');
@@ -179,7 +185,7 @@ test('fake lento: con el proveedor pausado, una mutación de metadata de otra bi
     assert.equal(rf.find((x) => x.jobId === `job-verify-${op2.operationId}-m0`).outcome, 'retry');
     const next = (await pool.query("SELECT next_attempt_at > now() + interval '110 seconds' AS later, state FROM catalog_jobs WHERE job_id = $1", [`job-verify-${op2.operationId}-m0`])).rows[0];
     assert.deepEqual([next.later, next.state], [true, 'QUEUED']);
-  } finally { await wpool.end(); }
+  } finally { gw.release(); await Promise.allSettled([run]); await wpool.end(); }
 }));
 
 test('reparto por turnos: un lote de 500 no hace esperar a otra biblioteca; dos workers no repiten job; diez esperas no gastan intentos', () => withDb(async (pool) => {
@@ -209,7 +215,7 @@ test('reparto por turnos: un lote de 500 no hace esperar a otra biblioteca; dos 
   }
 }));
 
-test('caídas en cada frontera: antes/después de claim, tras despacho sin recibo (cancel → RECONCILE → 0 coincidencias = incierto, 1 = adopta), tras recibo, tras commit (replay) — recuperación determinista sin reenvío', () => withDb(async (pool) => {
+test('caídas en cada frontera: antes/después de claim, tras despacho sin recibo (cancel → RECONCILE → 0 coincidencias = incierto, 1 = se anota sin instalar), tras recibo, tras commit (replay) — recuperación determinista sin reenvío', () => withDb(async (pool) => {
   const lib = await nativeLibrary(pool); const { ops } = modules(pool, 10);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
   const gw = fakeGateway();
@@ -226,7 +232,7 @@ test('caídas en cada frontera: antes/después de claim, tras despacho sin recib
   await pool.query("UPDATE catalog_jobs SET lease_until = now() - interval '1 second' WHERE job_id = $1", [abandoned[0].jobId]);
   const r2 = await mk('alive').runOnce();
   assert.deepEqual([r2[0].outcome, (await jobsOf(pool, lib.userId))[0].g], ['done', '2']);
-  // (3) muerte tras despacho, antes del recibo: cancel → RECONCILE; sin evidencia → incierto (retry, nunca reenvío); con evidencia única → adopta y commit
+  // (3) muerte tras despacho, antes del recibo: cancel → RECONCILE; sin evidencia → incierto (retry, nunca reenvío); con evidencia única → se anota y lo cancelado termina sin instalarse
   const op3 = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [master()], metadata: { name: 'c3' } } });
   const d = await ops.markDispatched({ ...hdr, operationId: op3.operationId, partKey: 'm0' });
   const rc = await ops.cancelOperation({ ...hdr, operationId: op3.operationId });
@@ -242,15 +248,105 @@ test('caídas en cada frontera: antes/después de claim, tras despacho sin recib
   const second = await w3.runOnce();
   assert.equal(second.find((x) => x.jobId === rj.job_id).outcome, 'done');
   const after3 = await ops.getOperation({ userId: lib.userId, operationId: op3.operationId });
-  assert.deepEqual([after3.status, after3.parts[0].dispatchState], ['READY', 'VERIFIED'], 'recibo adoptado por identidad y verificado');
-  await w3.runOnce(); // commit encolado por la reconciliación
-  assert.equal((await ops.getOperation({ userId: lib.userId, operationId: op3.operationId })).status, 'COMMITTED');
+  assert.deepEqual([after3.status, after3.parts[0].dispatchState, after3.reservation.state], ['CANCELED', 'VERIFIED', 'RELEASED'], 'recibo anotado por identidad y verificado; nada se instala');
   // (4) muerte tras commit, antes de la respuesta: el job de commit repetido es replay idempotente
-  const again = await ops.commitOperation({ ...hdr, operationId: op3.operationId });
+  const again = await ops.commitOperation({ ...hdr, operationId: op1.operationId });
   assert.deepEqual([again.status, again.operation.replay], [200, true]);
   const counts = (await pool.query('SELECT active_count::int AS a, pending_count::int AS p FROM catalog_libraries WHERE user_id = $1', [lib.userId])).rows[0];
-  assert.deepEqual(counts, { a: 2, p: 0 }, 'contadores exactos tras ambas recuperaciones');
+  assert.deepEqual(counts, { a: 1, p: 0 }, 'contadores exactos tras ambas recuperaciones');
   assert.equal(gw.calls.search, 2);
+}));
+
+test('cancelar lo ya enviado termina: sin búsqueda en el proveedor el worker cierra la operación y devuelve la plaza; lo verificado y un conflicto se cancelan al momento', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool); const { ops } = modules(pool, 10);
+  const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
+  const transport = { async searchByRandomId() { throw Object.assign(new Error('no search'), { code: 'SEARCH_UNSUPPORTED', transient: false }); },
+    async verifyMessage({ messageId }) { return { size: 1000, documentId: String(messageId) }; } };
+  const worker = createCatalogWorker({ pool, operations: ops, transport, owner: 'w', options: { renewEveryMs: 10_000 } });
+  const start = async (name, extra = {}) => {
+    const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [master()], metadata: { name }, ...extra } });
+    await ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: 'm0' });
+    return { ...hdr, operationId: op.operationId };
+  };
+  const seen = async (h) => {
+    const o = await ops.getOperation({ userId: lib.userId, operationId: h.operationId });
+    const pending = (await pool.query('SELECT pending_count::int AS n FROM catalog_libraries WHERE user_id = $1', [lib.userId])).rows[0].n;
+    return [o.status, o.reservation.state, o.parts[0].dispatchState, pending];
+  };
+  // (1) envío incierto: RECONCILE hasta que el worker pregunta y no se puede buscar
+  const uncertain = await start('incierto');
+  assert.equal((await ops.cancelOperation(uncertain)).status, 'RECONCILE');
+  assert.deepEqual((await worker.runOnce()).map((r) => r.outcome), ['done']);
+  assert.deepEqual(await seen(uncertain), ['CANCELED', 'RELEASED', 'DISPATCHED', 0], 'plaza libre y evidencia del envío intacta');
+  await assert.rejects(ops.putReceipt({ ...uncertain, partKey: 'm0', receipt: { messageId: 5, size: 1000 } }), { code: 'OPERATION_TRANSITION_INVALID' });
+  assert.deepEqual((await worker.runOnce()).map((r) => r.outcome), ['done'], 'el recibo tardío se verifica');
+  assert.deepEqual(await seen(uncertain), ['CANCELED', 'RELEASED', 'VERIFIED', 0], 'queda anotado sin reabrir la operación');
+  // (2) sin cancelar, un envío incierto sigue parado para revisión: nunca se cierra solo ni se reenvía
+  const open = await start('abierto');
+  const jobId = `job-reconcile-${open.operationId}-m0`;
+  await ops.enqueueJob({ userId: lib.userId, kind: 'TRANSFER_RECONCILE', operationId: open.operationId, payload: { partKey: 'm0' }, jobId });
+  assert.deepEqual((await worker.runOnce()).map((r) => r.outcome), ['blocked']);
+  assert.deepEqual(await seen(open), ['TRANSFERRING', 'HELD', 'DISPATCHED', 1]);
+  // …y cancelarlo después vuelve a poner en marcha ese mismo trabajo
+  assert.equal((await ops.cancelOperation(open)).status, 'RECONCILE');
+  assert.deepEqual((await worker.runOnce()).map((r) => r.outcome), ['done']);
+  assert.deepEqual(await seen(open), ['CANCELED', 'RELEASED', 'DISPATCHED', 0]);
+  // (3) todo verificado: no hay nada incierto
+  const verified = await start('verificado');
+  await ops.putReceipt({ ...verified, partKey: 'm0', receipt: { messageId: 6, size: 1000 } });
+  await ops.recordVerification({ ...verified, partKey: 'm0', evidence: { size: 1000, documentId: '6' } });
+  assert.equal((await ops.cancelOperation(verified)).status, 'CANCELED');
+  assert.deepEqual(await seen(verified), ['CANCELED', 'RELEASED', 'VERIFIED', 0]);
+  // (4) recibo sin verificar: la verificación puede ganar a la reconciliación, y aun así lo cancelado no se instala
+  const received = await start('con-recibo');
+  await ops.putReceipt({ ...received, partKey: 'm0', receipt: { messageId: 9, size: 1000 } });
+  assert.equal((await ops.commitOperation(received)).status, 202, 'el cliente ya había pedido el commit');
+  assert.equal((await ops.cancelOperation(received)).status, 'RECONCILE');
+  await worker.runOnce({ kinds: ['TRANSFER_VERIFY'] });
+  assert.deepEqual(await seen(received), ['CANCELED', 'RELEASED', 'VERIFIED', 0]);
+  await worker.runOnce(); await worker.runOnce();
+  assert.deepEqual(await seen(received), ['CANCELED', 'RELEASED', 'VERIFIED', 0]);
+  // …ni si el proceso cayó entre anotar la verificación y cerrar la operación, ni si el recibo llega después de cancelar
+  const fallen = await start('caido');
+  assert.equal((await ops.cancelOperation(fallen)).status, 'RECONCILE');
+  assert.equal((await ops.putReceipt({ ...fallen, partKey: 'm0', receipt: { messageId: 10, size: 1000 } })).status, 'RECONCILE');
+  const verdict = await ops.recordVerification({ ...fallen, partKey: 'm0', evidence: { size: 1000, documentId: '10' } });
+  assert.deepEqual([verdict.verified, verdict.ready], [true, false]);
+  await assert.rejects(ops.commitOperation(fallen), { code: 'OPERATION_TRANSITION_INVALID' });
+  await worker.runOnce();
+  assert.deepEqual(await seen(fallen), ['CANCELED', 'RELEASED', 'VERIFIED', 0]);
+  // (5) CONFLICT: la regla SQL no admite CONFLICT → RECONCILE y antes respondía 503
+  const beat = await start('beat');
+  await ops.putReceipt({ ...beat, partKey: 'm0', receipt: { messageId: 7, size: 1000 } });
+  await ops.recordVerification({ ...beat, partKey: 'm0', evidence: { size: 1000, documentId: '7' } });
+  const { operation } = await ops.commitOperation(beat);
+  const replace = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'REPLACE', beatId: operation.beatId, expectedVersion: '1', parts: [master()] } });
+  const conflict = { ...hdr, operationId: replace.operationId };
+  await ops.markDispatched({ ...conflict, partKey: 'm0' });
+  await ops.putReceipt({ ...conflict, partKey: 'm0', receipt: { messageId: 8, size: 1000 } });
+  await ops.recordVerification({ ...conflict, partKey: 'm0', evidence: { size: 1000, documentId: '8' } });
+  await pool.query('UPDATE catalog_beats SET version = version + 1 WHERE user_id = $1 AND beat_id = $2', [lib.userId, operation.beatId]);
+  await assert.rejects(ops.commitOperation(conflict), { code: 'VERSION_CONFLICT' });
+  assert.equal((await ops.cancelOperation(conflict)).status, 'CANCELED');
+}));
+
+test('un commit rechazado para siempre se para al primer intento: sin un día de reintentos y sin quedar como atascado', () => withDb(async (pool) => {
+  const lib = await nativeLibrary(pool); const { ops } = modules(pool, 10);
+  const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };
+  const worker = createCatalogWorker({ pool, operations: ops, transport: fakeGateway({ messages: new Map([[1, { messageId: 1, size: 1000 }], [2, { messageId: 2, size: 1000 }]]) }), owner: 'w', options: { renewEveryMs: 10_000 } });
+  const upload = async (messageId) => {
+    const op = await ops.createOperation({ ...hdr, idempotencyKey: key(), intent: { kind: 'IMPORT', parts: [master()], metadata: { name: 'igual' } } });
+    await ops.markDispatched({ ...hdr, operationId: op.operationId, partKey: 'm0' });
+    await ops.putReceipt({ ...hdr, operationId: op.operationId, partKey: 'm0', receipt: { messageId, size: 1000 } });
+    return op.operationId;
+  };
+  const ids = [await upload(1), await upload(2)];
+  for (let i = 0; i < 6; i++) await worker.runOnce();
+  const ended = await Promise.all(ids.map((operationId) => ops.getOperation({ userId: lib.userId, operationId })));
+  assert.deepEqual(ended.map((o) => [o.status, o.lastError]).sort(), [['COMMITTED', null], ['FAILED', 'NAME_TAKEN']]);
+  const jobs = (await pool.query("SELECT state, attempts FROM catalog_jobs WHERE kind = 'TRANSFER_COMMIT' ORDER BY state", [])).rows;
+  assert.deepEqual(jobs, [{ state: 'BLOCKED', attempts: 1 }, { state: 'DONE', attempts: 1 }]);
+  assert.deepEqual((await require('../../stuck-work').stuckWork(pool)).jobs, []);
 }));
 
 test('conjuntos y bulk reanudan tras "reinicio" del worker sin recalcular miembros: jobs encadenados, checkpoint por frontera, health con backlog y BLOCKED', () => withDb(async (pool) => {
@@ -294,7 +390,7 @@ test('conjuntos y bulk reanudan tras "reinicio" del worker sin recalcular miembr
   await ops.enqueueJob({ userId: lib.userId, kind: 'PURGE', payload: {}, jobId: 'job-purge' });
   for (let i = 0; i < 20; i++) { const r = await w3.runOnce(); if (!r.length) break; }
   b = await cmd.getOperation({ userId: lib.userId, operationId: bulk.operationId });
-  // T07: el miembro editado externamente (b0699, lote 14) sigue con versión distinta → la operación vuelve a CONFLICT en ese lote con 650 confirmados; no hay retry ciego
+  // El miembro editado externamente (b0699, lote 14) sigue con versión distinta → la operación vuelve a CONFLICT en ese lote con 650 confirmados; no hay retry ciego
   assert.deepEqual([b.status, b.progress.confirmed, b.progress.conflictBatchSeq], ['CONFLICT', 650, 15], 'lotes 3..15 tras reanudar; el 15 (b0699) entra en conflicto');
   assert.equal((await jobsOf(pool, lib.userId)).filter((j) => j.kind === 'OPERATION_STEP' && j.state !== 'DONE').length, 0, 'los pasos encadenados terminan DONE al entrar en CONFLICT');
   // cancelar y drenar: el worker completa la cancelación y el reporte cuadra
@@ -304,11 +400,11 @@ test('conjuntos y bulk reanudan tras "reinicio" del worker sin recalcular miembr
   b = await cmd.getOperation({ userId: lib.userId, operationId: bulk.operationId });
   assert.deepEqual([b.status, b.progress.confirmed + b.progress.notExecuted + b.progress.cancelled], ['CANCELLED', 700]);
   health = await w3.health();
-  assert.deepEqual([health.blocked, health.backlog, health.running], [0, 1, 0], 'PURGE sin módulo de purge montado (T15 lo inyecta): reintento transitorio visible en el backlog, nunca BLOCKED silencioso ni éxito ficticio');
+  assert.deepEqual([health.blocked, health.backlog, health.running], [0, 1, 0], 'PURGE sin módulo de purge montado (lo inyecta el worker): reintento transitorio visible en el backlog, nunca BLOCKED silencioso ni éxito ficticio');
   assert.equal((await jobsOf(pool, lib.userId)).find((j) => j.job_id === 'job-purge').state, 'QUEUED', 'sin purge inyectado el job espera (transitorio); con el módulo T15 lo procesa catalog-purge.integration');
 }));
 
-// Fencing atómico de leases (T10, hallazgos GPT-6): un worker con lease viejo/reasignado no puede fallar, completar ni persistir recibos.
+// Fencing atómico de leases: un worker con lease viejo/reasignado no puede fallar, completar ni persistir recibos.
 async function reconcileFixture(pool) {
   const lib = await nativeLibrary(pool); const { ops, q, cmd } = modules(pool, null);
   const hdr = { userId: lib.userId, era: lib.era, epoch: lib.epoch };

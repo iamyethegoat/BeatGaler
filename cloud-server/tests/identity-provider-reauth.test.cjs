@@ -1,7 +1,7 @@
 'use strict';
 
-// X80-C U3a · D8. completeProviderReauth of the PostgreSQL port (identity-accounts.js) with the real P5 engine and
-// scripted SQL: the permit (account_tokens) and the admission of the flow share ONE transaction; P5 admits only with the
+// completeProviderReauth of the PostgreSQL port (identity-accounts.js) with the real OAuth engine and
+// scripted SQL: the permit (account_tokens) and the admission of the flow share ONE transaction; OAuth admits only with the
 // evidence read inside that transaction, after the permit; it keeps the permit only after the COMMIT, and any refusal
 // finishes the flow without one. The real SQL runs in identity-account-contract-postgres.integration.cjs.
 const assert = require('node:assert/strict');
@@ -52,7 +52,7 @@ function database({ inTx = {} } = {}) {
 
 // A reauth flow started by SESSION, whose callback verified the subject: the poll of that session finds it `ready`.
 async function readyFlow() {
-  const flows = createOAuthFlows({ proveH4: () => true, readStart: async () => ({ epoch: EPOCH }) });
+  const flows = createOAuthFlows({ proveCookie: () => true, readStart: async () => ({ epoch: EPOCH }) });
   const started = await flows.start({ provider: 'google', purpose: 'reauth', installationId: 'inst-1', userId: 'u1', g: '4',
     sessionHash: SESSION, providerSubject: 'gsub' });
   const claim = flows.claimCallback({ state: started.state, provider: 'google', proof: 'cookie' });
@@ -73,7 +73,7 @@ function port(db, flows) {
 const delivered = { epoch: EPOCH, userId: 'u1', g: '4', sessionHash: SESSION, sessionLive: true, installationId: 'inst-1',
   associated: true };
 
-test('D8: one transaction issues the permit and admits the flow; P5 delivers that permit once', async () => {
+test('one transaction issues the permit and admits the flow; P5 delivers that permit once', async () => {
   const { flows, poll, ticket } = await readyFlow();
   const db = database();
   assert.deepEqual(await port(db, flows).completeProviderReauth({ ticket, actor: { userId: 'u1', sessionHash: SESSION } }),
@@ -96,7 +96,7 @@ test('D8: one transaction issues the permit and admits the flow; P5 delivers tha
   assert.deepEqual(flows.consume(final.ticket, delivered), { status: 'pending' }, 'delivered once');
 });
 
-test('D8: a session revoked before the COMMIT gets no permit and the flow ends without one', async () => {
+test('a session revoked before the COMMIT gets no permit and the flow ends without one', async () => {
   const { flows, poll, ticket } = await readyFlow();
   const db = database({ inTx: { session: null } });
   await assert.rejects(port(db, flows).completeProviderReauth({ ticket, actor: { userId: 'u1', sessionHash: SESSION } }),
@@ -106,14 +106,14 @@ test('D8: a session revoked before the COMMIT gets no permit and the flow ends w
   assert.deepEqual(flows.consume(final.ticket, {}), { status: 'final', ok: false });
 });
 
-test('D8: a generation moved by someone else inside the transaction refuses the admission', async () => {
+test('a generation moved by someone else inside the transaction refuses the admission', async () => {
   const { flows, poll, ticket } = await readyFlow();
   const db = database({ inTx: { g: '5' } });
   await assert.rejects(port(db, flows).completeProviderReauth({ ticket, actor: { userId: 'u1', sessionHash: SESSION } }));
   assert.deepEqual(flows.consume(poll().ticket, {}), { status: 'final', ok: false });
 });
 
-test('D8: only the session that started the flow completes it; nothing is read or written for another', async () => {
+test('only the session that started the flow completes it; nothing is read or written for another', async () => {
   const { flows, ticket } = await readyFlow();
   const db = database();
   const accounts = port(db, flows);

@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ checkout: vi.fn(), create: vi.fn() }));
-vi.mock("../../src/features/auth/webSession", () => ({ startBeatGalerCheckout: api.checkout }));
+vi.mock("../../src/features/auth/accountApi", () => ({ startBeatGalerCheckout: api.checkout }));
 vi.mock("@polar-sh/checkout/embed", () => ({ PolarEmbedCheckout: { create: api.create } }));
 
 import { awaitPaidPlan, openCheckout, plansEntryOnReturn } from "../../src/features/billing/checkout";

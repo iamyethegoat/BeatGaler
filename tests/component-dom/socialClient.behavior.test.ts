@@ -1,4 +1,4 @@
-// Ola 5 · W1 — the /social/v1 client and the Inbox summary poll (§2.8), against the manifest's double.
+// The /social/v1 client and the Inbox summary poll, against the manifest's double.
 import { describe, expect, it } from "vitest";
 import { CatalogApiError } from "../../src/features/library/catalog/catalogHttp";
 import { createSummaryPoller, INBOX_OPEN_MS, MAX_BACKOFF_MS, VISIBLE_MS } from "../../src/features/social/inboxSummary";

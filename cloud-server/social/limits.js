@@ -1,5 +1,5 @@
 'use strict';
-// Ola 5 · social limits (ADR-0008, §4; owner, 16-dec: the same for every plan). Counters are durable (auth_rate_limit_buckets,
+// Social limits (ADR-0008; owner: the same for every plan). Counters are durable (auth_rate_limit_buckets,
 // scopes `social:*`, keys stored as hashes) so a restart does not reset them. A refused call → 429 RATE_LIMITED with retryAfterMs, which
 // the HTTP layer sends as Retry-After.
 

@@ -1,7 +1,6 @@
-// Ola 8: invite links (owner, 19-dic): beatgaler.com/i/<@>. Whoever opens one is remembered on this device; once that person has an
+// Invite links (owner, 19-dic): beatgaler.com/i/<@>. Whoever opens one is remembered on this device; once that person has an
 // account the invite is claimed (it counts as soon as the account exists). The server decides whether it counts (a new account,
 // one invite per account, never yourself); a claim that cannot count is forgotten.
-import { CatalogApiError } from "../library/catalog/catalogHttp";
 
 const KEY = "beatgaler.invite.v1";
 const MAX_AGE_MS = 14 * 24 * 3_600_000;
@@ -47,7 +46,8 @@ export async function claimPendingInvite(claim: (handle: string) => Promise<unkn
     storage?.removeItem(KEY);
     return "claimed";
   } catch (error) {
-    if (error instanceof CatalogApiError && error.status >= 400 && error.status < 500 && error.status !== 429) { storage?.removeItem(KEY); return "dropped"; }
+    const { status } = error as { status?: unknown }; // of the server's refusal; a network error has none
+    if (typeof status === "number" && status >= 400 && status < 500 && status !== 429) { storage?.removeItem(KEY); return "dropped"; }
     return "kept";
   }
 }

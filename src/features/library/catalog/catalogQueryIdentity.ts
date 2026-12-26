@@ -1,4 +1,4 @@
-// Identidades de consulta del catálogo Web. Cada variante es deliberada y NO equivale a las demás; no se unifican sin decisión (X50).
+// Identidades de consulta del catálogo Web. Cada variante es deliberada y NO equivale a las demás; no se unifican sin decisión.
 import type { CatalogOrder, CatalogQueryFilters, CatalogSort } from "./catalogApi";
 
 /** Normalizada (q recortada y en minúsculas, tags sin duplicados y ordenados por bytes, con sort y, si es "desc", order): equivale al hash del servidor; clave del store y de la caché de primer bloque. */
@@ -7,15 +7,15 @@ export function filtersKey(f: CatalogQueryFilters, sort: CatalogSort, order: Cat
   return JSON.stringify({ state: f.state, q: f.q.trim().toLowerCase(), includeMode: f.includeMode, include: [...new Set(f.includeTags)].sort(byBytes), exclude: [...new Set(f.excludeTags)].sort(byBytes), sort, ...(order === "desc" ? { order } : {}), ...folderScope(f), ...(f.shared ? { shared: f.shared } : {}), ...(f.shared && f.grant ? { grant: f.grant } : {}) });
 }
 
-/** Ola 4: the folder part of a query, present only when asked: a query without it keeps the key it always had. */
+/** The folder part of a query, present only when asked: a query without it keeps the key it always had. */
 const folderScope = (f: CatalogQueryFilters): { folder?: string; loose?: true } => (f.folder ? { folder: f.folder } : f.loose ? { loose: true } : {});
 
-/** Ola 4: what the Gallery shows where the server has folders (`folders`): an open folder shows its beats; without a search or a
+/** What the Gallery shows where the server has folders (`folders`): an open folder shows its beats; without a search or a
  *  tag, the beats outside every folder (the folders are the piles before them); a search or a tag looks in the whole library.
  *  Without folders on the server the query never carries either. */
 export function withFolderScope(f: CatalogQueryFilters, folders: boolean): CatalogQueryFilters {
   const { folder, loose: _loose, grant, ...base } = f;
-  // Ola 6: the shared beats are in none of my folders; the server takes `shared` only without folder and loose, and `grant` (an open
+  // The shared beats are in none of my folders; the server takes `shared` only without folder and loose, and `grant` (an open
   // shared folder) only with `shared`. The plain Gallery (loose) never mixes them: they live in their shared folder.
   const rest = base.shared && grant ? { ...base, grant } : base;
   if (!folders || rest.shared) return rest;

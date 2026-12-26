@@ -1,6 +1,6 @@
 'use strict';
 
-// El vault de una cuenta (cloud-storage-composition.js). Ola 2: crear uno es solo SQL (identity-vaults.create); la
+// El vault de una cuenta (cloud-storage-composition.js). Crear uno es solo SQL (identity-vaults.create); la
 // composición no carga MASTER, Telegram ni ningún otro módulo.
 const assert = require('node:assert/strict');
 const test = require('node:test');

@@ -1,16 +1,17 @@
 'use strict';
 
-const { BODY_METADATA_BYTES, patchBeatInTx } = require('./commands');
+const { BODY_METADATA_BYTES } = require('./contract');
+const { patchBeatInTx } = require('./beat-edit');
 const { coworkOnceInTx } = require('./cowork');
 const { enabled, ownerOf, requirePlan, requireCoworkEditInTx } = require('./cowork-access');
 const { CatalogQueryError, inputInvalid, notFound } = require('./cursor');
+const { VERSION_RE, requireMatch } = require('./inputs');
 const { COWORK, expectedVersion } = require('./history-contract');
 const { validatePatch } = require('./metadata-rules');
 const { requestHash } = require('./requests');
 const { restoreInTx } = require('./history');
 
 const HISTORY_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-const GRANT_VERSION = /^[1-9][0-9]{0,17}$/;
 
 function createCoworkEdits({ pool, libraryTx, catalogConfig, resolveAccess, doorStore, lockUsers }) {
   async function patchBeat({
@@ -20,7 +21,7 @@ function createCoworkEdits({ pool, libraryTx, catalogConfig, resolveAccess, door
     if (!enabled(catalogConfig)) throw notFound('cowork');
     if (Object.keys(extra).length) throw inputInvalid('COWORK_PATCH');
     if (typeof beatId !== 'string' || !beatId) throw inputInvalid('BEAT_ID');
-    if (typeof grantVersion !== 'string' || !GRANT_VERSION.test(grantVersion)) throw inputInvalid('GRANT_VERSION');
+    requireMatch(grantVersion, VERSION_RE, 'GRANT_VERSION');
     const version = expectedVersion(ifMatch, bodyVersion);
     if (Buffer.byteLength(JSON.stringify(patch ?? null), 'utf8') > BODY_METADATA_BYTES) {
       throw new CatalogQueryError('PAYLOAD_TOO_LARGE', 413, 'patch exceeds 64 KiB', { max_bytes: BODY_METADATA_BYTES });
@@ -56,8 +57,8 @@ function createCoworkEdits({ pool, libraryTx, catalogConfig, resolveAccess, door
     if (!enabled(catalogConfig)) throw notFound('cowork');
     if (Object.keys(extra).length) throw inputInvalid('COWORK_RESTORE');
     if (typeof beatId !== 'string' || !beatId || beatId.length > 1024) throw inputInvalid('BEAT_ID');
-    if (typeof historyId !== 'string' || !HISTORY_ID.test(historyId)) throw inputInvalid('HISTORY_ID');
-    if (typeof grantVersion !== 'string' || !GRANT_VERSION.test(grantVersion)) throw inputInvalid('GRANT_VERSION');
+    requireMatch(historyId, HISTORY_ID, 'HISTORY_ID');
+    requireMatch(grantVersion, VERSION_RE, 'GRANT_VERSION');
     if (keepCurrentName !== undefined && keepCurrentName !== true) throw inputInvalid('RESTORE');
     const version = expectedVersion(ifMatch, bodyVersion);
     const hash = requestHash('cowork.restore', idempotencyKey, {

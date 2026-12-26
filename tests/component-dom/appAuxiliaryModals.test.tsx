@@ -3,7 +3,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Beat } from "../../src/types";
-import CloudFilesModal from "../../src/features/downloads/components/CloudFilesModal";
+import DownloadWindow from "../../src/features/downloads/DownloadWindow";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -11,12 +11,6 @@ function makeBeat(overrides: Partial<Beat> = {}): Beat {
   return {
     id: "beat-1",
     name: "Purple Beat",
-    mp3_path: null,
-    wav_path: null,
-    flp_path: null,
-    als_path: null,
-    offline_available: false,
-    telegram_file_id: null,
     ...overrides,
   } as Beat;
 }
@@ -47,14 +41,14 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-describe("CloudFilesModal extraction", () => {
+describe("DownloadWindow", () => {
   it("keeps the portal, download choices and Close action", async () => {
     const onDownload = vi.fn();
     const onClose = vi.fn();
-    const beat = makeBeat({ telegram_file_id: "remote-master" });
+    const beat = makeBeat({ assets: { master: { object_id: "remote-master" }, wav: null, artwork: null, project: null, stems: null } });
 
     await render(
-      <CloudFilesModal
+      <DownloadWindow
         beat={beat}
         files={[]}
         busyId={null}

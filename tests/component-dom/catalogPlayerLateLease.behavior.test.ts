@@ -9,12 +9,6 @@ import { createCatalogPlaybackSession } from "../../src/features/library/catalog
 import { createCatalogFakeApi } from "../helpers/catalogFakeApi";
 import { createCatalogFakeCommands, fakeBeats } from "../helpers/catalogFakeCommands";
 
-vi.mock("../../src/platform", () => ({
-  platform: {
-    media: { resolveUrl: (url: string) => url, releasePlayback: vi.fn() },
-  },
-}));
-
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => { resolve = done; });

@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 — dobles de prueba de las claves de archivo BGE1 y de los cajones. Sin red ni Telegram.
+// Dobles de prueba de las claves de archivo BGE1 y de los cajones. Sin red ni Telegram.
 //  - testKeyring/testFileKeys: un anillo de claves fijo con la forma de resolveSecretEnvelopeKeyring.
 //  - seedDrawer/testDrawers: un cajón OPEN y drawers.js (writeDrawerFor, recordStored) con un arriendo fijo (leaseForTicket) de TEST_SESSION,
 //    para las pruebas que no tratan de sesiones. Las que sí, usan createDrawers con bots sembrados (seedDrawerBots).

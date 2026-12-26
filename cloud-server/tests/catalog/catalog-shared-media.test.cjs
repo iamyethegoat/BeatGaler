@@ -1,5 +1,5 @@
 'use strict';
-// Ola 2 · S6b — acceso compartido sin base de datos: dobles de la lectura del dueño, del almacén de puertas y de la fila de acceso de S3.
+// Acceso compartido sin base de datos: dobles de la lectura del dueño, del almacén de puertas y de la fila de acceso.
 // La regla (doors.decideAccess), el DTO (media.toAccessDto) y las claves (file-keys) son los reales. El SQL de las puertas se prueba contra
 // PostgreSQL en catalog-doors.integration.cjs (CI).
 const test = require('node:test');
@@ -25,7 +25,7 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const NOW = Date.UTC(2026, 11, 16, 12);
 const HOUR = 3_600_000;
 
-// Fila de acceso con la forma de media.loadAccessRow (S3).
+// Fila de acceso con la forma de media.loadAccessRow.
 function accessRow({ slotKey = 'MASTER', problem = null } = {}) {
   return {
     ownerId: OWNER, generationId: 'native-g', fileId: `f-${slotKey}`, beatId: BEAT, role: slotKey === 'MASTER' ? 'MASTER' : 'WAV', slotKey, revision: '3', filename: 'x.mp3', mime: 'audio/mpeg',
@@ -112,7 +112,7 @@ test('grant through a LINK token: one owner read, key unwrapped after COMMIT, th
   assert.equal(w.shared.metrics.accesses, 1);
 });
 
-test('every deny or absence is the same 404, never unwraps, and the owner never comes through here (D4)', async () => {
+test('every deny or absence is the same 404, never unwraps, and the owner never comes through here', async () => {
   const past = NOW - HOUR; const future = NOW + HOUR;
   const cases = [
     ['private beat without doors', {}, {}],
@@ -255,7 +255,7 @@ test('media.loadAccessRow: una parte cifrada sin el documento que fijó la verif
   assert.deepEqual(row.problem, { code: 'ACCESS_DENIED', reason: 'PART_DOCUMENT_UNKNOWN', detail: { part_index: 1 } });
 });
 
-test('issueSharedAccessMany (Ola 3): one owner read, the token door alive or a whole 404; per item a grant or null; public cacheKey without the owner', async () => {
+test('issueSharedAccessMany: one owner read, the token door alive or a whole 404; per item a grant or null; public cacheKey without the owner', async () => {
   const rows = { MASTER: accessRow(), ARTWORK: accessRow({ slotKey: 'ARTWORK' }), 'FILES:0': accessRow({ slotKey: 'FILES:0' }) };
   const pack = door({ kind: 'PACK' });
   const w = world({ facts: { beat: beat(), doors: [pack] }, rows });
@@ -290,7 +290,7 @@ test('issueSharedAccessMany (Ola 3): one owner read, the token door alive or a w
     (e) => e.code === 'NOT_FOUND' && e.status === 404);
 });
 
-test('issueSharedAccessMany without a token (Ola 4, public profile): no token door to check; each item through the PROFILE door', async () => {
+test('issueSharedAccessMany without a token (public profile): no token door to check; each item through the PROFILE door', async () => {
   const rows = { MASTER: accessRow(), ARTWORK: accessRow({ slotKey: 'ARTWORK' }) };
   const profile = door({ doorId: 'door-p', kind: 'PROFILE', coversBeat: undefined, tokenHash: null });
   const items = [{ beatId: BEAT, slotKey: 'MASTER' }, { beatId: BEAT, slotKey: 'ARTWORK' }];
@@ -307,7 +307,7 @@ test('issueSharedAccessMany without a token (Ola 4, public profile): no token do
   assert.deepEqual(linkOnly.map((i) => i.access), [null, null]);
   const gone = await world({ facts: { beat: null, doors: [] }, rows }).shared.issueSharedAccessMany({ ownerId: OWNER, items });
   assert.deepEqual(gone.map((i) => i.access), [null, null]);
-  // the owner never comes through here (D4)
+  // the owner never comes through here
   await assert.rejects(pub.shared.issueSharedAccessMany({ viewerId: OWNER, ownerId: OWNER, items }), (e) => e.code === 'NOT_FOUND');
 });
 

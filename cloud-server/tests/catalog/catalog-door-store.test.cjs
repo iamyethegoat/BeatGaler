@@ -1,10 +1,11 @@
 'use strict';
-// Ola 2 · S6b — almacén de puertas sin base de datos: forma de los hechos que recibe decideAccess, caché de tipos y validación de las órdenes
+// Almacén de puertas sin base de datos: forma de los hechos que recibe decideAccess, caché de tipos y validación de las órdenes
 // antes de abrir la transacción. La semántica SQL (puertas de otro dueño, token, miembros, idempotencia, versión, BGN04) se prueba contra
 // PostgreSQL en catalog-doors.integration.cjs (CI).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { plainSql } = require('../helpers/plain-sql.cjs');
 const { loadDoorKinds, createDoorStore, resolveToken, DOOR_BEATS_MAX, FACTS_MANY_MAX } = require('../../catalog/door-store.js');
 const { createDoorTokens } = require('../../catalog/door-tokens.js');
 const { testKeyring } = require('../helpers/catalog-file-keys.cjs');
@@ -264,7 +265,7 @@ test('Cowork edit is bound to owner plan, grant, generation and version even wit
   }
 });
 
-// S6b: the invite link without a database. A scripted client holds one catalog_cowork row; PostgreSQL semantics are covered in
+// The invite link without a database. A scripted client holds one catalog_cowork row; PostgreSQL semantics are covered in
 // catalog-doors.integration.cjs.
 test('Cowork invite link: derived token, only its hash stored, uniform 404, one guest, friendship and no wasted link', async () => {
   const { createCowork } = require('../../catalog/cowork');
@@ -275,11 +276,12 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
   let link = null; // the stored link grant
   let other = null; // another open grant of the guest on the same target
   let friends = false; let blocked = false; let plan = { maxBeats: null };
-  const client = { async query(sql, params = []) {
+  const client = { async query(text, params = []) {
+    const sql = plainSql(text);
     if (sql.includes('FROM catalog_cowork_requests')) return { rows: requests.has(params.join()) ? [requests.get(params.join())] : [] };
     if (sql.startsWith('INSERT INTO catalog_cowork_requests')) { requests.set(params.slice(0, 3).join(), { request_hash: params[3], result_json: params[4] }); return { rows: [] }; }
     if (sql.startsWith('SELECT f.name')) return { rows: [{ name: 'Haze' }], rowCount: 1 };
-    if (sql.startsWith('UPDATE catalog_cowork\n  SET state=\'CLOSED\',reason=\'EXPIRED\'')) return { rows: [] };
+    if (sql.startsWith('UPDATE catalog_cowork SET state=\'CLOSED\',reason=\'EXPIRED\'')) return { rows: [] };
     if (sql.startsWith('SELECT grant_id AS "grantId"')) return { rows: link && link.state === 'PENDING' ? [{ grantId: link.grant_id, state: link.state, version: '1', expiresAt: link.expires_at, kekVersion: link.token_kek_version }] : [] };
     if (sql.startsWith('INSERT INTO catalog_cowork(')) {
       const [user_id, generation_id, beat_id, folder_id, grant_id, token_hash, token_kek_version] = params;
@@ -310,7 +312,7 @@ test('Cowork invite link: derived token, only its hash stored, uniform 404, one 
     if (sql.startsWith("UPDATE catalog_cowork SET state='CLOSED',closed_at")) { link.state = 'CLOSED'; return { rows: [{ grantId: link.grant_id, state: 'CLOSED', version: '2' }] }; }
     throw new Error(`unexpected query: ${sql.slice(0, 80)}`);
   } };
-  const pool = { query: (sql, params) => (sql.startsWith('SELECT user_id FROM catalog_cowork') ? { rows: link ? [{ user_id: OWNER }] : [] } : client.query(sql, params)) };
+  const pool = { query: (sql, params) => (plainSql(sql).startsWith('SELECT user_id FROM catalog_cowork') ? { rows: link ? [{ user_id: OWNER }] : [] } : client.query(sql, params)) };
   const libraryTx = { mutate: (owner, _h, fn) => fn({ client, uid: owner, ctx: { generation_id: 'g' }, publish: async () => steps.push('publish') }) };
   const graph = {
     lockUsers: async (_c, ...ids) => steps.push(`lock:${ids.join()}`), areFriends: async () => friends, blockedEitherWay: async () => blocked,

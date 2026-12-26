@@ -1,4 +1,4 @@
-// Ola 8: the drawn pieces (/looks/*.svg, BeatGaler's own static files) are read once and drawn inline, so a piece with
+// The drawn pieces (/looks/*.svg, BeatGaler's own static files) are read once and drawn inline, so a piece with
 // `tint: "HEAD"` can take the head's colour through `currentColor` (an <img> could not). The files only come from the repo, and
 // they still go through a short allow list here: no scripts, no foreign content, no event handlers, no links out of the file.
 import { useEffect, useState } from "react";

@@ -1,5 +1,5 @@
 'use strict';
-// Ola 4 · S8 — HTTP de perfiles, carpetas, denuncias y galería pública (DISENO-OLA4 §2.8 y §4). Solo glue HTTP: lo monta
+// HTTP de perfiles, carpetas, denuncias y galería pública. Solo glue HTTP: lo monta
 // routes.createCatalogRouter en su mismo router, bajo /catalog/v1 y con `Cache-Control: no-store`.
 // Todo tras BEATGALER_DOORS_ENABLED: sin `publicSide` (bandera apagada) cada ruta responde 404 NOT_FOUND.
 //  Con sesión (las órdenes llevan Idempotency-Key, X-Catalog-Era y X-Catalog-Epoch; sin ellas → 428):
@@ -16,14 +16,20 @@ const crypto = require('crypto');
 const { CatalogAuthorityError } = require('./authority');
 const { CatalogQueryError, notFound } = require('./cursor');
 const { createShareLimits } = require('./share-limits');
+const { CREATED_UNLESS_REPLAY, bodyOf, failRequest, idempotencyHeader, ifMatchVersion, mountBlocks, sendResult } = require('./http');
 
 const MINUTE = 60_000;
 const perMinute = (max) => Object.freeze({ max, windowMs: MINUTE });
-// §4 (raspado): peticiones por minuto de un origen sin sesión; accessItems, archivos por hora. handleCheck y report son por cuenta. Un origen son muchas
-// personas (share-limits.js): caben unas 150 visitas en un minuto (perfil, reserva, vínculo, cierre y un beat = 5 de `profile`).
+// Peticiones por minuto de un origen sin sesión; accessItems, archivos por hora. handleCheck y report son por cuenta. Un origen son
+// muchas personas (share-limits.js): caben unas 150 visitas en un minuto (perfil, reserva, vínculo, cierre y un beat = 5 de `profile`).
 const PUBLIC_LIMITS = Object.freeze({
-  profile: perMinute(900), list: perMinute(600), tags: perMinute(200), access: perMinute(600),
-  accessItems: Object.freeze({ max: 15_000, windowMs: 60 * MINUTE }), handleCheck: perMinute(20), report: perMinute(60),
+  profile: perMinute(900),
+  list: perMinute(600),
+  tags: perMinute(200),
+  access: perMinute(600),
+  accessItems: Object.freeze({ max: 15_000, windowMs: 60 * MINUTE }),
+  handleCheck: perMinute(20),
+  report: perMinute(60),
 });
 const SIGNED = '+';
 const ACCESS_ITEMS_MAX = 48;
@@ -31,126 +37,206 @@ const NOT_FOUND_BODY = Object.freeze({ error: 'Not found', code: 'NOT_FOUND', de
 
 // El limitador de las rutas públicas: cada regla y su doble para quien trae sesión. Uno por router (un solo proceso Cloud, ADR-0004).
 function createPublicLimits({ limits = PUBLIC_LIMITS, now } = {}) {
-  const rules = Object.fromEntries(Object.entries(limits).flatMap(([name, rule]) => [[name, rule], [name + SIGNED, { ...rule, max: rule.max * 2 }]]));
+  const rules = Object.fromEntries(
+    Object.entries(limits).flatMap(([name, rule]) => [
+      [name, rule],
+      [name + SIGNED, { ...rule, max: rule.max * 2 }],
+    ]),
+  );
   return createShareLimits({ limits: rules, now });
 }
 
-const isCatalogError = (error) => error instanceof CatalogAuthorityError || error instanceof CatalogQueryError;
 const rateLimited = (retryAfterMs) => new CatalogQueryError('RATE_LIMITED', 429, 'too many requests', { retryAfterMs });
-const etagOf = (prefix, version) => `W/"${prefix}-${version}"`;
+const PROFILE = Object.freeze({ etag: ({ profile }) => profile && `W/"p-${profile.version}"` });
+const FOLDER = Object.freeze({ etag: ({ folder }) => folder && `W/"f-${folder.version}"` });
 // If-Match de una carpeta: `W/"f-<v>"` (también sin W/ ni comillas, o la versión sola). Sin cabecera, la del cuerpo; sin ninguna → 428 del servicio.
-function folderVersion(req, fallback) {
-  const raw = req.get('if-match');
-  if (raw === undefined) return fallback;
-  return String(raw).trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1').replace(/^f-/, '');
+const folderVersion = ({ req, b }) => {
+  const version = ifMatchVersion(req);
+  return version === undefined ? b.expectedVersion : version.replace(/^f-/, '');
+};
+
+// ---------- con sesión: perfil propio, carpetas y denuncias ----------
+function signedBlocks({ publicSide: pub, take }) {
+  const itemsOf = ({ order, params, b }) => ({ ...order(), folderId: params.folderId, beatIds: b.beatIds });
+  return [
+    {
+      openIf: Boolean(pub),
+      rows: [
+        ['get', '/me/profile', ({ userId }) => pub.profiles.getMine({ userId }), PROFILE],
+        [
+          'put',
+          '/me/profile',
+          ({ req, order, ifMatch, b }) =>
+            pub.profiles.putMine({
+              ...order(),
+              ifMatch: ifMatch(),
+              ifNoneMatch: req.get('if-none-match') ?? null,
+              handle: b.handle,
+              line: b.line,
+              colors: b.colors,
+            }),
+          { ...PROFILE, status: (r) => (r.created && !r.replay ? 201 : 200) },
+        ],
+        [
+          'get',
+          '/me/profile/handle-check',
+          ({ userId, query }) => {
+            take('handleCheck', `u:${userId}`);
+            return pub.profiles.checkHandle({ userId, handle: query.handle });
+          },
+        ],
+
+        ['get', '/folders', ({ userId }) => pub.folders.list({ userId })],
+        [
+          'post',
+          '/folders',
+          ({ order, b }) => pub.folders.create({ ...order(), name: b.name, beatIds: b.beatIds ?? [] }),
+          { ...FOLDER, ...CREATED_UNLESS_REPLAY },
+        ],
+        [
+          'patch',
+          '/folders/:folderId',
+          (call) =>
+            pub.folders.update({
+              ...call.order(),
+              folderId: call.params.folderId,
+              expectedVersion: folderVersion(call),
+              name: call.b.name,
+              visibility: call.b.visibility,
+            }),
+          FOLDER,
+        ],
+        [
+          'post',
+          '/folders/:folderId/delete',
+          (call) => pub.folders.remove({ ...call.order(), folderId: call.params.folderId, expectedVersion: folderVersion(call) }),
+        ],
+        ['post', '/folders/:folderId/items', (call) => pub.folders.addItems(itemsOf(call)), FOLDER],
+        ['post', '/folders/:folderId/items/remove', (call) => pub.folders.removeItems(itemsOf(call)), FOLDER],
+
+        // Denuncias: las retiradas del dueño y su apelación; denunciar pide sesión y solo alcanza lo que quien denuncia ve.
+        ['get', '/moderation', ({ userId }) => pub.moderation.mine({ userId })],
+        [
+          'post',
+          '/moderation/reports/:reportId/appeal',
+          ({ req, userId, params, b }) =>
+            pub.moderation.appeal({
+              userId,
+              ...idempotencyHeader(req),
+              reportId: params.reportId,
+              statement: b.statement,
+              evidence: b.evidence,
+            }),
+          CREATED_UNLESS_REPLAY,
+        ],
+        [
+          'post',
+          '/public/reports',
+          ({ req, userId, b }) => {
+            const key = idempotencyHeader(req);
+            take('report' + SIGNED, `u:${userId}`);
+            return pub.moderation.report({
+              reporterId: userId,
+              ...key,
+              target: b.target,
+              reason: b.reason,
+              details: b.details,
+              evidence: b.evidence,
+              sworn: b.sworn ?? false,
+            });
+          },
+          CREATED_UNLESS_REPLAY,
+        ],
+      ],
+    },
+  ];
+}
+
+// ---------- con sesión opcional: el perfil público de alguien ----------
+// Una fila: [método, ruta, regla de PUBLIC_LIMITS, función(call) → cuerpo, { status, items }]. call: { viewerId, at (de quién), params, query, b, ip
+// }; `items(b)`: cuántos archivos pide (solo el acceso).
+function visitorRows(pub) {
+  const session =
+    (operation) =>
+    ({ viewerId, at, b, ip }) => {
+      if (!pub.sessions) throw notFound('route');
+      return pub.sessions[operation]({ ...b, ...at, viewerId, ip });
+    };
+  // El número de archivos cuenta contra accessItems antes de validar el cuerpo: una lista inválida gasta como una entera.
+  const itemCount = ({ items }) => (Array.isArray(items) ? Math.min(Math.max(items.length, 1), ACCESS_ITEMS_MAX) : 1);
+  return [
+    ['get', '', 'profile', ({ at, viewerId }) => pub.gallery.profile({ ...at, viewerId })],
+    [
+      'get',
+      '/beats',
+      'list',
+      ({ at, query }) => pub.gallery.beats({ ...at, cursor: query.cursor, limit: query.limit, tag: query.tag, q: query.q }),
+    ],
+    ['get', '/beats/:beatId', 'profile', ({ at, params }) => pub.gallery.beat({ ...at, beatId: params.beatId })],
+    ['get', '/tags', 'tags', ({ at }) => pub.gallery.tags(at)],
+    ['get', '/folders', 'list', ({ at }) => pub.gallery.folders(at)],
+    ['get', '/folders/:folderId', 'profile', ({ at, params }) => pub.gallery.folder({ ...at, folderId: params.folderId })],
+    [
+      'get',
+      '/folders/:folderId/beats',
+      'list',
+      ({ at, params, query }) => pub.gallery.folderBeats({ ...at, folderId: params.folderId, cursor: query.cursor, limit: query.limit }),
+    ],
+    ['post', '/session', 'profile', session('session')],
+    ['post', '/session/stop', 'profile', session('stop')],
+    ['post', '/session/report', 'profile', session('report')],
+    [
+      'post',
+      '/access',
+      'access',
+      ({ at, viewerId, b }) => pub.gallery.access({ ...at, viewerId, items: b.items }),
+      { status: 201, items: itemCount },
+    ],
+  ];
 }
 
 // publicSide: { profiles, folders, gallery, moderation, limits? } (catalog-assembly.assemblePublicSide) o null.
-// handle, writeHeaders, body y respondError son los del router del catálogo; getActor(req) → la sesión resuelta o null.
-function mountPublicSide(router, { prefix, publicSide = null, handle, getActor, writeHeaders, eraHeaders, body, respondError, log = () => {} }) {
-  const pub = publicSide;
-  const limits = pub ? pub.limits || createPublicLimits() : null;
+// handle es el del router del catálogo; getActor(req) → la sesión resuelta o null.
+function mountPublicSide(router, { prefix, publicSide = null, handle, getActor }) {
+  const limits = publicSide ? publicSide.limits || createPublicLimits() : null;
+  const take = (name, key, n = 1) => {
+    const ms = limits.take(name, key, n);
+    if (ms) throw rateLimited(ms);
+  };
+  mountBlocks(router, prefix, handle, signedBlocks({ publicSide, take }));
+
   // Los orígenes sin sesión se cuentan por un HMAC de su IP con una clave de este proceso: la IP no se guarda.
   const originSalt = crypto.randomBytes(32);
-  const originOf = (ip) => crypto.createHmac('sha256', originSalt).update(String(ip ?? '')).digest('hex');
-  const take = (name, key, n = 1) => { const ms = limits.take(name, key, n); if (ms) throw rateLimited(ms); };
-  const idempotencyKey = (req) => {
-    const key = req.get('idempotency-key');
-    if (!key) throw new CatalogQueryError('PRECONDITION_REQUIRED', 428, 'Idempotency-Key header is required', { missing: ['Idempotency-Key'] });
-    return key;
-  };
-
-  // ---------- con sesión ----------
-  const signed = (fn) => handle(async (req, res, userId, actor) => {
-    if (!pub) throw notFound('route');
-    return fn(req, res, userId, actor);
-  });
-  const profileBody = (res, r) => { if (r.profile) res.setHeader('ETag', etagOf('p', r.profile.version)); return r; };
-  router.get(`${prefix}/me/profile`, signed(async (_req, res, userId) => ({ body: profileBody(res, await pub.profiles.getMine({ userId })) })));
-  router.put(`${prefix}/me/profile`, signed(async (req, res, userId) => {
-    const b = body(req);
-    const r = await pub.profiles.putMine({ userId, ...writeHeaders(req), ifMatch: req.get('if-match') ?? null, ifNoneMatch: req.get('if-none-match') ?? null,
-      handle: b.handle, line: b.line, colors: b.colors });
-    return { status: r.created && !r.replay ? 201 : 200, body: profileBody(res, r) };
-  }));
-  router.get(`${prefix}/me/profile/handle-check`, signed(async (req, _res, userId) => {
-    take('handleCheck', `u:${userId}`);
-    return { body: await pub.profiles.checkHandle({ userId, handle: req.query.handle }) };
-  }));
-
-  const folderBody = (res, r) => { if (r.folder) res.setHeader('ETag', etagOf('f', r.folder.version)); return r; };
-  router.get(`${prefix}/folders`, signed(async (_req, _res, userId) => ({ body: await pub.folders.list({ userId }) })));
-  router.post(`${prefix}/folders`, signed(async (req, res, userId) => {
-    const b = body(req);
-    const r = await pub.folders.create({ userId, ...writeHeaders(req), name: b.name, beatIds: b.beatIds ?? [] });
-    return { status: r.replay ? 200 : 201, body: folderBody(res, r) };
-  }));
-  router.patch(`${prefix}/folders/:folderId`, signed(async (req, res, userId) => {
-    const b = body(req);
-    return { body: folderBody(res, await pub.folders.update({ userId, ...writeHeaders(req), folderId: req.params.folderId, expectedVersion: folderVersion(req, b.expectedVersion),
-      name: b.name, visibility: b.visibility })) };
-  }));
-  router.post(`${prefix}/folders/:folderId/delete`, signed(async (req, _res, userId) => ({ body: await pub.folders.remove({ userId, ...writeHeaders(req),
-    folderId: req.params.folderId, expectedVersion: folderVersion(req, body(req).expectedVersion) }) })));
-  router.post(`${prefix}/folders/:folderId/items`, signed(async (req, res, userId) => ({ body: folderBody(res, await pub.folders.addItems({ userId, ...writeHeaders(req),
-    folderId: req.params.folderId, beatIds: body(req).beatIds })) })));
-  router.post(`${prefix}/folders/:folderId/items/remove`, signed(async (req, res, userId) => ({ body: folderBody(res, await pub.folders.removeItems({ userId, ...writeHeaders(req),
-    folderId: req.params.folderId, beatIds: body(req).beatIds })) })));
-
-  // Denuncias: las retiradas del dueño y su apelación; denunciar pide sesión (D3) y solo alcanza lo que quien denuncia ve.
-  router.get(`${prefix}/moderation`, signed(async (_req, _res, userId) => ({ body: await pub.moderation.mine({ userId }) })));
-  router.post(`${prefix}/moderation/reports/:reportId/appeal`, signed(async (req, _res, userId) => {
-    const b = body(req);
-    const r = await pub.moderation.appeal({ userId, idempotencyKey: idempotencyKey(req), reportId: req.params.reportId, statement: b.statement, evidence: b.evidence });
-    return { status: r.replay ? 200 : 201, body: r };
-  }));
-  router.post(`${prefix}/public/reports`, signed(async (req, _res, userId) => {
-    const key = idempotencyKey(req);
-    take('report' + SIGNED, `u:${userId}`);
-    const b = body(req);
-    const r = await pub.moderation.report({ reporterId: userId, idempotencyKey: key, target: b.target, reason: b.reason, details: b.details, evidence: b.evidence, sworn: b.sworn ?? false });
-    return { status: r.replay ? 200 : 201, body: r };
-  }));
-
-  // ---------- con sesión opcional ----------
-  // fn(req, viewerId) → { status?, body }. `rule`: la regla de PUBLIC_LIMITS; `items(req)`: cuántos archivos pide (solo el acceso).
-  const visitor = (rule, fn, items = null) => async (req, res) => {
-    try {
-      if (!pub) throw notFound('route');
-      const actor = getActor(req, null);
-      const viewerId = actor && typeof actor.userId === 'string' && actor.userId ? actor.userId : null;
-      const key = viewerId ? `u:${viewerId}` : `o:${originOf(req.ip)}`;
-      const suffix = viewerId ? SIGNED : '';
-      take(rule + suffix, key);
-      if (items) take('accessItems' + suffix, key, items(req));
-      const result = await fn(req, viewerId);
-      res.status(result.status || 200).json(result.body);
-    } catch (error) {
-      if (res.headersSent) return;
-      if (isCatalogError(error) && error.status === 404) { res.status(404).json(NOT_FOUND_BODY); return; }
-      if (!isCatalogError(error)) log('[catalog] unexpected error', error?.message || error);
-      respondError(res, error);
-    }
-  };
-  const profilePath = `${prefix}/public/profiles/:handle`;
-  const at = (req) => ({ handle: req.params.handle });
-  router.get(profilePath, visitor('profile', async (req, viewerId) => ({ body: await pub.gallery.profile({ ...at(req), viewerId }) })));
-  router.get(`${profilePath}/beats`, visitor('list', async (req) => ({ body: await pub.gallery.beats({ ...at(req), cursor: req.query.cursor, limit: req.query.limit, tag: req.query.tag, q: req.query.q }) })));
-  router.get(`${profilePath}/beats/:beatId`, visitor('profile', async (req) => ({ body: await pub.gallery.beat({ ...at(req), beatId: req.params.beatId }) })));
-  router.get(`${profilePath}/tags`, visitor('tags', async (req) => ({ body: await pub.gallery.tags(at(req)) })));
-  router.get(`${profilePath}/folders`, visitor('list', async (req) => ({ body: await pub.gallery.folders(at(req)) })));
-  router.get(`${profilePath}/folders/:folderId`, visitor('profile', async (req) => ({ body: await pub.gallery.folder({ ...at(req), folderId: req.params.folderId }) })));
-  router.get(`${profilePath}/folders/:folderId/beats`, visitor('list', async (req) => ({ body: await pub.gallery.folderBeats({ ...at(req), folderId: req.params.folderId,
-    cursor: req.query.cursor, limit: req.query.limit }) })));
-  // El número de archivos cuenta contra accessItems antes de validar el cuerpo: una lista inválida gasta como una entera.
-  const itemCount = (req) => { const list = body(req).items; return Array.isArray(list) ? Math.min(Math.max(list.length, 1), ACCESS_ITEMS_MAX) : 1; };
-  for (const [path, operation] of [['session', 'session'], ['session/stop', 'stop'], ['session/report', 'report']]) {
-    router.post(`${profilePath}/${path}`, visitor('profile', async (req, viewerId) => {
-      if (!pub.sessions) throw notFound('route');
-      return { body: await pub.sessions[operation]({ ...body(req), ...at(req), viewerId, ip: req.ip }) };
-    }));
-  }
-  router.post(`${profilePath}/access`, visitor('access', async (req, viewerId) => ({ status: 201, body: await pub.gallery.access({ ...at(req), viewerId, items: body(req).items }) }), itemCount));
+  const originOf = (ip) =>
+    crypto
+      .createHmac('sha256', originSalt)
+      .update(String(ip ?? ''))
+      .digest('hex');
+  const visitor =
+    (rule, run, { status, items } = {}) =>
+    async (req, res) => {
+      try {
+        if (!publicSide) throw notFound('route');
+        const actor = getActor(req, null);
+        const viewerId = actor && typeof actor.userId === 'string' && actor.userId ? actor.userId : null;
+        const key = viewerId ? `u:${viewerId}` : `o:${originOf(req.ip)}`;
+        const suffix = viewerId ? SIGNED : '';
+        const b = bodyOf(req);
+        take(rule + suffix, key);
+        if (items) take('accessItems' + suffix, key, items(b));
+        sendResult(res, await run({ viewerId, at: { handle: req.params.handle }, params: req.params, query: req.query, b, ip: req.ip }), {
+          status,
+        });
+      } catch (error) {
+        if (error instanceof CatalogAuthorityError && error.status === 404 && !res.headersSent) {
+          res.status(404).json(NOT_FOUND_BODY);
+          return;
+        }
+        failRequest(res, error, 'catalog-public');
+      }
+    };
+  for (const [method, path, rule, run, options] of visitorRows(publicSide))
+    router[method](`${prefix}/public/profiles/:handle${path}`, visitor(rule, run, options));
 }
 
 module.exports = { PUBLIC_LIMITS, NOT_FOUND_BODY, createPublicLimits, mountPublicSide };

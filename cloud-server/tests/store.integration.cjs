@@ -1,5 +1,5 @@
 'use strict';
-// Ola 7 · la tienda de beats sobre el PostgreSQL desechable de `node scripts/run-cloud-tests.mjs --integration` (DATABASE_URL), con las
+// La tienda de beats sobre el PostgreSQL desechable de `node scripts/run-cloud-tests.mjs --integration` (DATABASE_URL), con las
 // piezas reales (store, delivery, webhooks, routers, catálogo, copias, purga) y dos DOBLES: Stripe (un objeto con los métodos de
 // store/stripe.js; la firma del webhook sí es la real) y Telegram (FAKE, helpers/catalog-copies-lab.cjs). Nada sale de la máquina.
 const test = require('node:test');
@@ -19,9 +19,10 @@ const { catalogLimits } = require('../access-runtime.js');
 const { buildStoreServices } = require('../store');
 const { createStoreRouter, createStorePublicRouter } = require('../store/routes');
 const { signPayload } = require('../store/stripe');
+const { createStripeNotices } = require('../store/stripe-notices');
 const { createStoreWebhooks } = require('../store/webhooks');
 const licenses = require('../store/licenses');
-const { createModerationDesk } = require('../catalog/moderation');
+const { createModerationDesk } = require('../catalog/moderation-desk');
 const { createModerationCli } = require('../operator/moderation-cli');
 const { prepareLab, modules, nativeLibrary, hdrOf, drain, sharing, linkFor, currentFile, key, sha } = require('./helpers/catalog-copies-lab.cjs');
 const { testKeyring } = require('./helpers/catalog-file-keys.cjs');
@@ -97,7 +98,7 @@ test('comprar sin cuenta: precio y archivos los fija el servidor; firma, repetic
   const raw = Buffer.from(JSON.stringify({ id: 'evt_forged', type: 'checkout.session.completed', created: 1, account: A.account, data: { object: paid } }));
   for (const signatureHeader of [undefined, '', 't=1,v1=00', signPayload({ rawBody: raw, secret: 'whsec_another_secret_000' }), signPayload({ rawBody: raw, secret: SECRET, timestamp: Math.floor(Date.now() / 1000) - 3600 }),
     signPayload({ rawBody: Buffer.concat([raw, Buffer.from(' ')]), secret: SECRET })]) {
-    await rejects(s.webhooks.receive({ rawBody: raw, signatureHeader }), 'SIGNATURE_INVALID');
+    await rejects(s.webhooks.receive('STRIPE', { rawBody: raw, headers: { 'stripe-signature': signatureHeader } }), 'SIGNATURE_INVALID');
   }
   assert.equal((await one('SELECT count(*)::int AS n FROM store_webhook_events')).n, 0);
   // Firmado, pero no cuadra con el pedido (otra cuenta, otro importe, otra moneda, otra sesión de pago): no se paga ni se entrega.
@@ -385,9 +386,9 @@ test('eventos en desorden, disputa y reembolso: el acceso se pausa o se retira; 
   assert.equal((await orderRow(order.orderId)).status, 'PAID');
   assert.deepEqual(await accessOf(s, token, ['MASTER', 'FILES:0']), ['MASTER:yes', 'FILES:0:yes']);
   // Un aviso del otro modo de Stripe (de prueba, con la clave real) se anota y no hace nada, aunque la firma valga.
-  const live = createStoreWebhooks({ store: s.store, delivery: s.delivery, secret: SECRET, livemode: true });
+  const live = createStoreWebhooks({ store: s.store, delivery: s.delivery, sources: { STRIPE: createStripeNotices({ store: s.store, delivery: s.delivery, secret: SECRET, livemode: true }) } });
   const testBody = Buffer.from(JSON.stringify({ id: 'evt_testmode_1', type: 'charge.refunded', livemode: false, account: opts.account, data: { object: { ...charge, refunded: true } } }));
-  assert.equal((await live.receive({ rawBody: testBody, signatureHeader: signPayload({ rawBody: testBody, secret: SECRET }) })).handled, false);
+  assert.equal((await live.receive('STRIPE', { rawBody: testBody, headers: { 'stripe-signature': signPayload({ rawBody: testBody, secret: SECRET }) } })).handled, false);
   assert.deepEqual([(await one("SELECT state FROM store_webhook_events WHERE event_id = 'evt_testmode_1'")).state, (await orderRow(order.orderId)).status], ['IGNORED', 'PAID']);
   // De un aviso se guarda solo lo que la tienda lee: ni el correo, ni el nombre, ni la calle del comprador.
   await s.send('checkout.session.completed', { ...paid, customer_email: 'bo@buyer.invalid', customer_details: { email: 'bo@buyer.invalid', name: 'Bo Buyer', address: { country: 'US', state: 'CA', line1: '1 Secret St', postal_code: '94103' } } }, { ...opts, id: 'evt_private_1' });
@@ -596,7 +597,7 @@ test('legal: países abiertos (vacío = cerrado), firma del productor, plazo y l
   const lines = [];
   const noisy = buildStoreServices({ pool, authority: s.m.a, keyring: testKeyring(), fileKeys: s.m.fileKeys, webOrigin: WEB, stripe: s.stripe, env: { STRIPE_CONNECT_WEBHOOK_SECRET: SECRET }, log: (l) => lines.push(l) });
   noisy.stop();
-  for (let i = 0; i < 3; i++) await assert.rejects(noisy.webhooks.receive({ rawBody: Buffer.from('{"id":"evt_private_body"}'), signatureHeader: 't=1,v1=00' }));
+  for (let i = 0; i < 3; i++) await assert.rejects(noisy.webhooks.receive('STRIPE', { rawBody: Buffer.from('{"id":"evt_private_body"}'), headers: { 'stripe-signature': 't=1,v1=00' } }));
   assert.deepEqual([lines.length, /invalid signature/.test(lines[0]), /evt_private_body|v1=/.test(lines.join())], [1, true, false]);
   // Apertura, paso 1: ningún país abierto y solo el @ del propietario. La tienda arranca, él vende, y a cualquier otro se le dice claro.
   const step1 = shop({ sellers: '', handles: `${await handleOf(O)}:MX` });
@@ -798,4 +799,26 @@ test('HTTP: bandera apagada → 404 en todo; encendida → oferta pública, chec
     assert.equal((await on.call('GET', '/store/v1/seller', { headers: { authorization: `Bearer ${A.userId}` } })).body.seller.state, 'READY');
     assert.equal((await on.call('GET', `/store/v1/orders/${bought.body.orderId}/license`, { headers: { authorization: `Bearer ${A.userId}` } })).body.sha256, row.terms_sha256);
   } finally { await on.close(); }
+});
+
+test('el correo de una compra que falló se reintenta solo, y el fallo se registra sin el enlace', async (t) => {
+  const printed = t.mock.method(console, 'error', () => {});
+  let down = true;
+  const s = shop({ sendMail: async (msg) => { if (down) throw new Error(`mail provider down for ${msg.token}`); } });
+  const A = await s.seller();
+  const beat = await s.forSale(A, 'Late mail', { BASIC: null });
+  const order = await s.buy(A, beat, 'BASIC', 2900);
+  await s.send('checkout.session.completed', ...s.paidEvent(order));
+  const pending = await orderRow(order.orderId);
+  assert.deepEqual([pending.status, pending.mail_sent_at, s.mails.length], ['PAID', null, 0]);
+  const log = printed.mock.calls.map((call) => String(call.arguments[0])).join('\n');
+  assert.match(log, /PURCHASE_MAIL_FAILED/);
+  assert.ok(!log.includes(s.tokenOf(order)) && !log.includes('bo@buyer.invalid'));
+
+  down = false;
+  await pool.query("UPDATE store_orders SET delivered_at = now() - interval '10 minutes' WHERE order_id = $1", [order.orderId]);
+  await s.delivery.retryMails();
+  await s.delivery.retryMails();
+  assert.deepEqual(s.mails.map((mail) => mail.token), [`${WEB}/o/${s.tokenOf(order)}`]);
+  assert.notEqual((await orderRow(order.orderId)).mail_sent_at, null);
 });

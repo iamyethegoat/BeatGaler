@@ -1,9 +1,9 @@
-// E70 — Direct B (Web): tipos y fachada LIGERA del puerto navegador ↔ Telegram.
+// Direct B (Web): tipos y fachada LIGERA del puerto navegador ↔ Telegram.
 // Este módulo no importa mtcute, el Worker ni el control de sesión: catalogTransfer y catalogMediaClient solo lo conocen a él, de modo que la
 // Gallery no paga ningún coste de arranque. La implementación real (catalogDirectPort.ts) se carga con `import()` en el primer uso.
 
 /**
- * Ola 2 (BGE1): clave y parte de una lectura o un envío. La CryptoKey no es exportable y viaja en cada mensaje al Worker, que no guarda claves.
+ * Clave y parte de una lectura o un envío. La CryptoKey no es exportable y viaja en cada mensaje al Worker, que no guarda claves.
  * `partIndex` es el `part_index` del catálogo (un mensaje de Telegram del slot) y `partPlainSize`, sus bytes en claro.
  */
 export interface DirectCipher { key: CryptoKey; keyId: string; partIndex: number; partPlainSize: number }
@@ -65,7 +65,7 @@ export class DirectUnavailableError extends Error {
 }
 
 /**
- * Espera máxima a la sesión Direct ANTES de iniciar una operación. E77: Direct B es el ÚNICO transporte de archivos; si la sesión no está lista
+ * Espera máxima a la sesión Direct ANTES de iniciar una operación. Direct B es el ÚNICO transporte de archivos; si la sesión no está lista
  * en el plazo, la operación falla con un error claro (DIRECT_UNAVAILABLE) y sin efectos: nunca se usa el Cloud para mover bytes. La apertura
  * sigue en segundo plano y jamás se interrumpe una transferencia ya iniciada. Sin `maxWaitMs` espera la apertura completa.
  */
@@ -108,7 +108,7 @@ export function directEnvironmentSupported(): boolean {
 
 /**
  * Fachada que difiere la carga del transporte real hasta que haga falta (y solo si el servidor anuncia el plano directo).
- * E73: una sola carga y una sola apertura compartidas por todos los llamadores (preconexión, subida, lectura, prefijos). La apertura, su plazo
+ * Una sola carga y una sola apertura compartidas por todos los llamadores (preconexión, subida, lectura, prefijos). La apertura, su plazo
  * (DIRECT_OPEN_TIMEOUT_MS) y la espera tras un fallo viven en el puerto real: una espera acotada nunca dura más que la apertura en curso
  * (cada rango de un streaming termina cuando ella termina, no paga el plazo entero otra vez) ni se rinde antes de tiempo si la apertura
  * aún puede acabar dentro de su propio plazo.
