@@ -13,7 +13,7 @@ export type EmailStep = "start" | "typing" | "rest";
 
 const EMPTY_FORM = {
   /** The email to log in with; `email` is the one of a sign-up or a password reset. */
-  identifier: "", email: "", password: "", passwordShown: false,
+  identifier: "", email: "", name: "", password: "", passwordShown: false,
   mfaCode: "", withRecoveryCode: false,
   signupId: "", signupCode: "",
   resetToken: "", newPassword: "", confirmNewPassword: "",

@@ -51,7 +51,7 @@ describe("signup steps", () => {
     await flush();
     await act(async () => { button("Continue with email").click(); });
     await type("#auth-register-email", "nadie@example.com"); await submit();
-    await type("#auth-register-password", "clave-larga-1");
+    await type("#auth-register-name", "goat"); await type("#auth-register-password", "clave-larga-1");
   };
 
   it("counts the form seen, sent, the code screen and a wrong code, without anything that was typed", async () => {

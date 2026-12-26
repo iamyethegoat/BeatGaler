@@ -76,6 +76,11 @@
 .bgl-flow-center > .bgo-error { margin: 0; }
 .bgl-flow-go { min-width: 240px; }
 .bgl-flow-editor { width: min(908px, 100%); }
+.bgl-flow-close { position: absolute; top: 16px; right: 16px; z-index: 3; }
+/* What has to be read and pressed scrolls when the screen is small: nothing may be left out of reach. */
+.bgl-flow:is([data-step="pieces"], [data-step="line"], [data-step="editor"]) { overflow: hidden auto; overscroll-behavior: contain; place-items: start; }
+.bgl-flow:is([data-step="pieces"], [data-step="line"], [data-step="editor"]) > :not(.bgl-flow-close) { margin: auto; }
+.bgl-flow .bgl-look { max-width: calc(100vw - 80px); height: auto; }
 
 .bgl-wall { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 0; pointer-events: none; }
 .bgl-wall::after { content: ""; position: absolute; inset: 0;
@@ -141,3 +146,16 @@
 }
 .bgl-owner-look { width: 100%; height: 100%; }
 span.bg-card-owner { display: inline-block; overflow: hidden; vertical-align: middle; }
+
+/* «Create profile» without room for its two columns: the picture above, its pieces below and the button always in sight. */
+@media (max-width: 899px) {
+  .bgl-flow-layer { padding: 8px; }
+  .bgl-flow { border-radius: var(--bg-r-24); }
+  .bgl-wheel { width: calc(100vw - 16px); }
+  .bgl-flow:is([data-step="pieces"], [data-step="line"]) > :not(.bgl-flow-close) { padding: 64px 16px 24px; }
+  .bgl-flow-editor > .bgl-editor { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 48px 16px 0; }
+  .bgl-flow-editor .bgl-editor-look { width: 200px; height: 200px; margin-bottom: 12px; }
+  .bgl-flow-editor .bgo-foot { position: sticky; bottom: 0; z-index: 2; margin: 0 -16px; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); justify-content: center;
+    background: linear-gradient(transparent, #141416 30%); }
+  :root[data-theme="light"] .bgl-flow-editor .bgo-foot { background: linear-gradient(transparent, #fbfbfc 30%); }
+}

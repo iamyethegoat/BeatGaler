@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { Button } from "../../../design-system/components";
 import { failureReason, track } from "../../analytics/analytics";
 import { playTrace } from "../../playback/playTrace";
-import { registerBeatGalerAccount } from "../webSession";
+import { accountNameOf, registerBeatGalerAccount } from "../webSession";
 import { loginBeatGalerAccount } from "../webSignIn";
 import { AuthField, EMAIL_FIELD, SubmitButton } from "./entryParts";
 import { ProviderStatus } from "./ProviderStatus";
@@ -35,7 +35,7 @@ export function EmailScreen({ entry, enter, oauth }: ScreenProps & { oauth: OAut
   const createAccount = entry.onSubmit(async () => {
     track("signup_started", { method: "email" });
     try {
-      const result = await registerBeatGalerAccount(form.email, form.password);
+      const result = await registerBeatGalerAccount(form.name, form.email, form.password);
       if (!("signup_pending" in result)) {
         track("signup_completed", { method: "email" });
         enter(result);
@@ -72,8 +72,13 @@ export function EmailScreen({ entry, enter, oauth }: ScreenProps & { oauth: OAut
           : <AuthField {...EMAIL_FIELD} id="auth-login-identifier" autoFocus={askingEmail} spellCheck={false}
               value={form.identifier} onChange={identifier => fill({ identifier })} end={continueArrow} />}
       {emailStep === "rest" && (registering ? <>
-        {/* Typed once: it can be seen. The name is given (its owner changes it in My profile). */}
-        <AuthField id="auth-register-password" label="Password" type={form.passwordShown ? "text" : "password"} autoFocus
+        {/* The name is asked once, here: its owner can change it later in My profile. */}
+        <AuthField id="auth-register-name" label="Name" placeholder="yourname" autoFocus
+          value={form.name} onChange={typed => fill({ name: accountNameOf(typed) })}
+          autoComplete="nickname" autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={3} required
+          hint="Your @ is this name and 4 numbers." />
+        {/* Typed once: it can be seen. */}
+        <AuthField id="auth-register-password" label="Password" type={form.passwordShown ? "text" : "password"}
           value={form.password} onChange={password => fill({ password })}
           autoComplete="new-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={8} required
           hint="At least 8 characters."

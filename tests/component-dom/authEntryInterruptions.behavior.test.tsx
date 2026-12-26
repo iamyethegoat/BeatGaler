@@ -82,7 +82,7 @@ describe("the connection drops in the middle of a step", () => {
     await open("register");
     await click(button("Continue with email"));
     await type("auth-register-email", "nadie@example.test"); await submit();
-    await type("auth-register-password", "clave-larga-1"); await submit();
+    await type("auth-register-name", "goat"); await type("auth-register-password", "clave-larga-1"); await submit();
     await lostAndBack("Check your email", { "auth-signup-code": "123-456" });
     await submit(); // still failing: the step and the code stay
     expect(field("auth-signup-code").value).toBe("123-456");
@@ -130,7 +130,7 @@ it("a wrong address in the code step starts again from the email; Confirm also r
   await click(button("Use another email"));
   expect(title()).toBe("Create account");
   await type("auth-register-email", "otra@example.test"); await submit();
-  await type("auth-register-password", "clave-larga-1"); await submit();
+  await type("auth-register-name", "goat"); await type("auth-register-password", "clave-larga-1"); await submit();
   expect(title()).toBe("Check your email");
   expect(field("auth-signup-code").value).toBe("");
   await type("auth-signup-code", "123-456"); await submit();

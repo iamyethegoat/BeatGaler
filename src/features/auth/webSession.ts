@@ -170,12 +170,13 @@ async function storeSession(result: AuthResponse): Promise<BeatGalerAccount> {
   return result.user;
 }
 
-/** What a new account's name starts with; Galer Cloud adds its 4 numbers. Its owner chooses another in My profile. */
-const NEW_ACCOUNT_NAME = "producer";
+/** What a new account's name can hold: its @ is this name and the 4 numbers BeatGaler gives it (20 characters in all). */
+const NAME_MAX = 16;
+export const accountNameOf = (typed: string) => typed.toLowerCase().replace(/[^a-z0-9._]/g, "").slice(0, NAME_MAX);
 
-export async function registerBeatGalerAccount(email: string, password: string): Promise<BeatGalerAccount | PendingBeatGalerSignup> {
+export async function registerBeatGalerAccount(name: string, email: string, password: string): Promise<BeatGalerAccount | PendingBeatGalerSignup> {
   await settleBeatGalerLogout();
-  const result = await authRequest("/auth/register", { usernameBase: NEW_ACCOUNT_NAME, email, password, beatgalerUserId: await getBeatGalerInstallationId() });
+  const result = await authRequest("/auth/register", { usernameBase: name, email, password, beatgalerUserId: await getBeatGalerInstallationId() });
   if (result?.signup_pending) return result as PendingBeatGalerSignup;
   return await storeSession(result);
 }
