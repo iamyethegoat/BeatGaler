@@ -271,10 +271,10 @@ test('propiedades — ninguna lectura pública deja ver un beat que no sale', ()
     const profileHeld = round === 4;
     if (profileHeld) await hold(pool, lib, 'PROFILE', (await m.profiles.getMine({ userId: lib.userId })).profile.profileId);
     let oldHandle = null;
-    if (round % 2 === 1) { // @ cambiado: el viejo deja de resolver al momento
+    if (round % 2 === 1) { // @ cambiado: el viejo sigue llevando a su perfil, y a nada más
       oldHandle = handle;
       const p = (await m.profiles.getMine({ userId: lib.userId })).profile;
-      if (!p.held) handle = (await m.profiles.putMine({ ...hdr(lib), ifMatch: `W/"p-${p.version}"`, handle: `moved${round}${handle.slice(-4)}` })).profile.handle;
+      if (!p.held) handle = (await m.profiles.putMine({ ...hdr(lib), ifMatch: `W/"p-${p.version}"`, handle: `moved_${'abcdef'[round]}${await numberOf(pool, lib)}` })).profile.handle;
       else oldHandle = null;
     }
 
@@ -295,7 +295,7 @@ test('propiedades — ninguna lectura pública deja ver un beat que no sale', ()
 
     const seen = [];
     const record = (x) => { seen.push(JSON.stringify(x)); return x; };
-    if (oldHandle) assert.equal((await errorOf(m.gallery.profile({ handle: oldHandle }))).status, 404);
+    if (oldHandle) assert.deepEqual(record(await m.gallery.profile({ handle: oldHandle })), await m.gallery.profile({ handle }));
     if (profileHeld) {
       for (const call of [() => m.gallery.profile({ handle }), () => m.gallery.beats({ handle }), () => m.gallery.tags({ handle }), () => m.gallery.folders({ handle }),
         () => m.gallery.access({ handle, viewerId: viewer.userId, items: [{ beatId: ids[0], slotKey: 'ARTWORK' }] })]) assert.equal((await errorOf(call())).status, 404, `round ${round}`);

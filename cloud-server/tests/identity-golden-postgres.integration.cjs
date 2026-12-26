@@ -185,7 +185,7 @@ test('login, restauración, contraseña, MFA y logout', async () => {
     keys(setup, 'ok secret otpauth_url');
     assert.equal(setup.ok, true);
     assert.match(setup.secret, /^[A-Z2-7]{32}$/);
-    assert.equal(setup.otpauth_url, 'otpauth://totp/BeatGaler%3Agoldencredentials%230001?secret=' + setup.secret + '&issuer=BeatGaler&digits=6&period=30');
+    assert.equal(setup.otpauth_url, `otpauth://totp/BeatGaler%3A${encodeURIComponent(loginJson.user.username)}?secret=${setup.secret}&issuer=BeatGaler&digits=6&period=30`);
     const factors = async () => (await pool.query('SELECT factor_type,enabled,secret_ciphertext AS ciphertext,secret_nonce AS nonce,secret_key_version AS "keyVersion" FROM mfa_factors WHERE user_id=$1', [account.id])).rows;
     assert.deepEqual(await factors(), []);
     const enabled = json(await post('mfa/enable', { code: totp(setup.secret) }), 200);
