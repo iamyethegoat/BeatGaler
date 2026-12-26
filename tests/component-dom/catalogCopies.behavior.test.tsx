@@ -115,7 +115,7 @@ describe("a saved copy in the Gallery", () => {
     await drawer(beatFromCatalogDetail(fromSol));
     const object = document.body.querySelector("[data-beat-object]")!;
     expect(object.querySelector(".bgo-by")!.textContent).toBe("Saved from sol.wav");
-    expect(object.querySelector(".bgo-by > img")).not.toBeNull();
+    expect(object.querySelector(".bgo-by > .bgl-look")).not.toBeNull();
     const buttons = labels("[data-beat-object] button");
     expect(buttons).toEqual(expect.arrayContaining(["Play", "Download"]));
     for (const gone of ["Copy link", "Publish to YouTube", "Private", "Public"]) expect(buttons).not.toContain(gone);
@@ -127,7 +127,7 @@ describe("a saved copy in the Gallery", () => {
     await drawer(beatFromCatalogDetail({ ...fromSol, copy: { ...fromSol.copy, source: null } }));
     const line = () => document.body.querySelector(".bgo-by")!;
     expect(line().textContent).toBe("Saved from a deleted account");
-    expect(line().querySelector("img")).toBeNull();
+    expect(line().querySelector(".bgl-look")).toBeNull();
     await drawer(beatFromCatalogDetail(dto));
     expect(line().textContent).toBe("Saved copy");
   });
