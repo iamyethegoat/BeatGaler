@@ -244,15 +244,15 @@ function createLooks({ pool, inbox = null, limits = null } = {}) {
 
   // Entraste con el link de alguien (su @): guarda la invitación por su id; cuenta cuando tienes el correo verificado y 5 beats subidos (0112, dueño 19-dic 17:20 UTC), en el mes
   // en que lo cumples; tu invitador recibe entonces los premios de ese mes que alcanzó. Solo una cuenta nueva (menos de 14 días), una por cuenta,
-  // nunca a ti mismo. Un @ que no existe → 404 INVITE_NOT_FOUND; uno que no aplica → 409 INVITE_NOT_VALID.
+  // nunca a ti mismo. Vale también con un @ que el invitador ya dejó (0129). Un @ que no existe → 404 INVITE_NOT_FOUND; uno que no aplica → 409 INVITE_NOT_VALID.
   async function claimInvite(userId, rawCode) { // rawCode: el @ del link
     if (!isUserId(userId)) throw inputInvalid('USER_ID');
     if (limits) await limits.consume('lookCode', userId);
     const handle = typeof rawCode === 'string' ? normalizeHandle(rawCode.trim().replace(/^@/, '')) : null;
     if (!handle) throw new CatalogQueryError('INVITE_NOT_FOUND', 404, 'invite is not valid', {});
     return tx(async (client) => {
-      const inviter = (await client.query('SELECT user_id FROM catalog_public_profiles WHERE handle = $1', [handle])).rows[0];
-      if (!inviter) throw new CatalogQueryError('INVITE_NOT_FOUND', 404, 'invite is not valid', {});
+      const inviter = (await client.query('SELECT catalog_handle_owner($1) AS user_id', [handle])).rows[0];
+      if (!inviter.user_id) throw new CatalogQueryError('INVITE_NOT_FOUND', 404, 'invite is not valid', {});
       const fresh = (await client.query(`SELECT 1 FROM users u WHERE u.id = $1 AND u.provisional_id IS NULL
         AND u.created_at > now() - make_interval(days => $2)`, [userId, INVITE_WINDOW_DAYS])).rows[0];
       if (inviter.user_id === userId || !fresh) throw conflict('INVITE_NOT_VALID', 'this account cannot use an invite');

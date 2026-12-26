@@ -121,8 +121,9 @@ test('@ tomado (otro perfil o el username de otra cuenta), reservado o sin las 4
   const changed = await m.profiles.putMine({ ...hdr(A), ifMatch: 'W/"p-1"', handle: 'second1234' });
   assert.equal(changed.profile.handle, 'second1234'); assert.equal(changed.profile.version, '2');
   assert.ok(Date.parse(changed.profile.handleChangeAvailableAt) > Date.now() + 29 * 86400e3);
-  assert.equal(await resolveHandle(pool, 'first1234'), null);
+  assert.equal((await resolveHandle(pool, 'first1234')).handle, 'second1234', 'el @ que dejó sigue llevando a él (0129)');
   assert.equal((await create(m, B, { handle: 'first1234' })).profile.handle, 'first1234', 'otro usuario toma el @ viejo al momento');
+  assert.equal((await pool.query("SELECT catalog_handle_owner('first1234') AS u")).rows[0].u, B.userId, 'y entonces lleva a quien lo tiene ahora');
   const cool = await errorOf(m.profiles.putMine({ ...hdr(A), ifMatch: 'W/"p-2"', handle: 'third1234' }));
   assert.equal(cool.code, 'HANDLE_CHANGE_COOLDOWN'); assert.equal(cool.status, 429);
   assert.equal(cool.detail.retryAt, changed.profile.handleChangeAvailableAt);

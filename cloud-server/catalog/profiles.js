@@ -111,12 +111,12 @@ async function ensureProfileInTx(client, { uid, insertDoorInTx, handle = null, r
 }
 
 // Perfil visible desde fuera con ese @ (ya normalizado o en bruto), o null: no existe, está reservado o retirado.
-// `ownerId` es interno: nunca sale en una respuesta pública. Sin historial de @: un @ viejo ya no resuelve.
+// `ownerId` es interno: nunca sale en una respuesta pública. Un @ que dejó y que nadie tiene lleva al perfil, con su @ de ahora (0129).
 // → { ownerId, profileId, handle } | null
 async function resolveHandle(queryable, handle) {
   const h = rules.normalizeHandle(handle);
   if (!h || rules.isReserved(h)) return null;
-  const r = (await queryable.query(`SELECT p.user_id, p.profile_id, p.handle FROM catalog_public_profiles p WHERE p.handle = $1 AND ${visibleProfileSql('p')}`, [h])).rows[0];
+  const r = (await queryable.query(`SELECT p.user_id, p.profile_id, p.handle FROM catalog_public_profiles p WHERE p.user_id = catalog_handle_owner($1) AND ${visibleProfileSql('p')}`, [h])).rows[0];
   return r ? { ownerId: r.user_id, profileId: r.profile_id, handle: r.handle } : null;
 }
 
