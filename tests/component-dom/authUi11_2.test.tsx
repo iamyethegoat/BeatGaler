@@ -89,7 +89,7 @@ describe("F2 11.2 complete Auth UI", () => {
     expect(host.querySelector<HTMLInputElement>("#auth-register-email")?.autocomplete).toBe("email");
     expect(host.querySelector<HTMLInputElement>("#auth-register-password")?.autocomplete).toBe("new-password");
     // Email and password, nothing else; the password is typed once and can be seen.
-    expect([...host.querySelectorAll("form input")].map(input => input.id)).toEqual(["auth-register-email", "auth-register-password"]);
+    expect([...host.querySelectorAll("form input")].map(input => input.id)).toEqual(["auth-register-email", "auth-register-name", "auth-register-password"]);
     expect(button(host, "Create account")?.getAttribute("type")).toBe("submit");
     await act(async () => button(host, "Show")?.click());
     expect(host.querySelector<HTMLInputElement>("#auth-register-password")?.type).toBe("text");
@@ -130,6 +130,8 @@ describe("F2 11.2 complete Auth UI", () => {
     await act(async () => button(host, "Sign up")?.click());
     await continueWithEmail(host, "#auth-register-email", "nadie@example.test");
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === `${SAME_ORIGIN_API}/auth/register`)).toHaveLength(0);
+    await act(async () => setValue(host.querySelector<HTMLInputElement>("#auth-register-name")!, "@Goat Beats!"));
+    expect(host.querySelector<HTMLInputElement>("#auth-register-name")?.value).toBe("goatbeats"); // only what an @ can hold
     await act(async () => setValue(host.querySelector<HTMLInputElement>("#auth-register-password")!, "clave-larga-1"));
     await submit(host);
 
@@ -140,8 +142,8 @@ describe("F2 11.2 complete Auth UI", () => {
     expect(button(host, "Verify email")).toBeUndefined();
     const registrations = fetchMock.mock.calls.filter(([input]) => String(input) === `${SAME_ORIGIN_API}/auth/register`);
     expect(registrations).toHaveLength(1);
-    // The name is given, and never comes from the email: it is public.
-    expect(JSON.parse(String(registrations[0][1]?.body))).toMatchObject({ email: "nadie@example.test", usernameBase: "producer", password: "clave-larga-1" });
+    // The name is the one chosen, and never comes from the email: it is public.
+    expect(JSON.parse(String(registrations[0][1]?.body))).toMatchObject({ email: "nadie@example.test", usernameBase: "goatbeats", password: "clave-larga-1" });
 
     const code = host.querySelector<HTMLInputElement>("#auth-signup-code")!;
     await act(async () => {

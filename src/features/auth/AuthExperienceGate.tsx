@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import {
   fetchJson,
   getBeatGalerInstallationId,
+  accountNameOf,
   registerBeatGalerAccount,
   verifyBeatGalerSignup,
   resendBeatGalerSignup,
@@ -128,6 +129,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
   const [notice, setNotice] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
   const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [passwordShown, setPasswordShown] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
@@ -318,7 +320,7 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
     setBusy(true); setError(null); setNotice(null);
     track("signup_started", { method: "email" });
     try {
-      const result = await registerBeatGalerAccount(email, password);
+      const result = await registerBeatGalerAccount(name, email, password);
       if ('signup_pending' in result) {
         setPassword("");
         if (result.signup_id) {
@@ -563,8 +565,13 @@ export default function AuthExperienceGate({ children, initialPhase = "login", o
                   : <AuthField id="auth-login-identifier" label="Email" placeholder="you@email.com" type="email" autoFocus={emailStep === "typing"} value={identifier} onChange={setIdentifier} autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required
                       end={emailStep === "typing" && <SubmitButton variant="primary" size={36} icon="back" label="Continue" />} />}
               {emailStep === "rest" && (registering ? <>
-                {/* Typed once: it can be seen. The name is given (its owner changes it in My profile). */}
-                <AuthField id="auth-register-password" label="Password" type={passwordShown ? "text" : "password"} autoFocus value={password} onChange={setPassword} autoComplete="new-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={8} required hint="At least 8 characters."
+                {/* The name is asked once, here: its owner can change it later in My profile. */}
+                <AuthField id="auth-register-name" label="Name" placeholder="yourname" autoFocus
+                  value={name} onChange={typed => setName(accountNameOf(typed))}
+                  autoComplete="nickname" autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={3} required
+                  hint="Your @ is this name and 4 numbers." />
+                {/* Typed once: it can be seen. */}
+                <AuthField id="auth-register-password" label="Password" type={passwordShown ? "text" : "password"} value={password} onChange={setPassword} autoComplete="new-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={8} required hint="At least 8 characters."
                   end={<Button variant="bare" size={36} aria-pressed={passwordShown} aria-label="Show password" onClick={() => setPasswordShown(shown => !shown)}>{passwordShown ? "Hide" : "Show"}</Button>} />
                 <SubmitButton variant="primary" size={48} busy={busy}>Create account</SubmitButton>
               </> : <>

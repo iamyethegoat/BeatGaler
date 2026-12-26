@@ -99,7 +99,7 @@ export function useLooks({ api, profileApi, profile, notify, onFinished }: {
   const layer = api && me && (<>
     {flow && palette && <CreateProfileFlow api={api} me={me} initialStep={flow} handle={profile.handle} line={profile.current?.line ?? null} palette={palette}
       saveLine={saveLine} onLooks={setMe}
-      onFinished={() => { setFlow(null); void refresh(); onFinished(profile.handle); }} />}
+      onClose={() => setFlow(null)} onFinished={() => { setFlow(null); void refresh(); onFinished(profile.handle); }} />}
     {!flow && !unlocksOff && unlocks.length > 0 && <UnlockLayer api={api} me={me} groups={unlocks} onLooks={setMe} onClose={closeUnlocks} />}
   </>);
 

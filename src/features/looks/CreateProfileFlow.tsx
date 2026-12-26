@@ -1,5 +1,5 @@
-// Ola 8: «Create profile» (owner, 19-dic, DISENO-OLA8 §§16-22). A large solid window with no X: everything is kept as it happens, and
-// closing the browser halfway brings you back to the same step with the same picture.
+// Ola 8: «Create profile» (owner, 19-dic, DISENO-OLA8 §§16-22). A large solid window. Everything is kept as it happens: leaving halfway (its X,
+// or the browser closed) brings you back to the same step with the same picture.
 //  1. A wall of BeatGaler pictures sliding slowly, and «Create profile».
 //  2. The wheel: backgrounds and silhouettes pass under the marker and slow down for a good while; at the very end it is not predictable
 //     (it passes one and comes back, or stops short and creeps on). A soft click for each picture, and one when it stops.
@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { Button, Field } from "../../design-system/components";
+import { Button, Close, Field } from "../../design-system/components";
 import { ProfileLook } from "./ProfileLook";
 import { LookEditor } from "./LookEditor";
 import { playLookSound, prepareLookSounds } from "./lookSounds";
@@ -169,11 +169,11 @@ function Confetti({ colors, seed }: { colors: readonly string[]; seed: number })
   return <canvas ref={canvas} className="bgl-confetti" aria-hidden="true" />;
 }
 
-export function CreateProfileFlow({ api, me, initialStep, handle, line, palette, saveLine, onLooks, onFinished }: {
+export function CreateProfileFlow({ api, me, initialStep, handle, line, palette, saveLine, onLooks, onFinished, onClose }: {
   api: LooksApi; me: LooksMe | null; initialStep: FlowStep; handle: string | null; line: string | null; palette: LooksPalette;
   /** Writes the Line (and makes the public profile with the account's @ the first time). → the @, or an error message. */
   saveLine: (line: string) => Promise<{ handle: string } | { error: string }>;
-  onLooks: (me: LooksMe) => void; onFinished: () => void;
+  onLooks: (me: LooksMe) => void; onFinished: () => void; onClose: () => void;
 }) {
   const [step, setStep] = useState<FlowStep>(initialStep);
   const [result, setResult] = useState<LookLayer[] | null>(me?.created ? me.layers : null);
@@ -235,6 +235,7 @@ export function CreateProfileFlow({ api, me, initialStep, handle, line, palette,
   return createPortal(
     <div className="bg-root bg-design bgl-flow-layer">
       <div className="bgl-flow" role="dialog" aria-modal="true" aria-label="Create profile" data-step={step}>
+        {step !== "roll" && step !== "reveal" && <Close className="bgl-flow-close" onClick={onClose} />}
         {step === "wall" && <>
           <Wall palette={palette} />
           <div className="bgl-flow-center">

@@ -85,7 +85,7 @@ describe("the screens of the pieces you get", () => {
     const api = fakeApi();
     const onLooks = vi.fn();
     await render(<CreateProfileFlow api={api} me={me([BG, SIL, HAT, EARS_L, EARS_D], { setup: "STARTED" })} initialStep="pieces" handle="goat" line={null}
-      palette={{ tones: [], pieces: [] }} saveLine={async () => ({ handle: "goat" })} onLooks={onLooks} onFinished={() => undefined} />);
+      palette={{ tones: [], pieces: [] }} saveLine={async () => ({ handle: "goat" })} onLooks={onLooks} onFinished={() => undefined} onClose={() => undefined} />);
     expect(title()).toBe("Beta Hat");
     expect([...document.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Not now");
     await press("Put it on");
@@ -96,6 +96,17 @@ describe("the screens of the pieces you get", () => {
     expect(api.equip).toHaveBeenCalledWith("7", { EARS: "ears-dark" });
     expect(onLooks).toHaveBeenCalled();
     expect(document.querySelector(".bgl-line-step")).not.toBeNull(); // then the Line
+  });
+  it("«Create profile» can always be left: its last step has an X and «Go to profile», and leaving does not finish it", async () => {
+    const api = fakeApi();
+    const [onClose, onFinished] = [vi.fn(), vi.fn()];
+    await render(<CreateProfileFlow api={api} me={me([BG, SIL, HAT], { setup: "STARTED" })} initialStep="editor" handle="goat" line={null}
+      palette={{ tones: [], pieces: [] }} saveLine={async () => ({ handle: "goat" })} onLooks={() => undefined} onFinished={onFinished} onClose={onClose} />);
+    await press("Close");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.finish).not.toHaveBeenCalled();
+    await press("Go to profile");
+    expect(onFinished).toHaveBeenCalledTimes(1);
   });
   it("over the Gallery: each new piece in turn, «Not now» goes on, and the last one closes", async () => {
     const api = fakeApi();
